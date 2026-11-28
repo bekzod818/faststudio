@@ -32,7 +32,8 @@ new tables or infrastructure, plus protection against CSRF.
    and logout; plus `Origin`/`Sec-Fetch-Site` same-origin check. Applies to
    every unsafe method including login.
 5. **Rate limiting**: pluggable `RateLimiter`, default in-memory 5 attempts /
-   15 min per client IP + username.
+   15 min per client IP + username. *(v0.2: also per client IP + matched
+   account when the backend provides `accounts`; see docs/threat-model.md T2.)*
 
 ## Alternatives considered
 

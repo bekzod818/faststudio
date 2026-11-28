@@ -112,9 +112,9 @@ _PRE_FOLDED = str.maketrans({"ŀ": "l", "Ŀ": "L"})
 #: and format characters (soft hyphen, zero-width space and joiners, bidi
 #: marks), which accent-insensitive collations ignore.
 _DROPPED_CATEGORIES = frozenset({"Mn", "Mc", "Me", "Cf"})
-#: Other characters that collation ignores: Arabic tatweel, NKo and
-#: Samaritan modifiers, Mongolian nirugu, Vedic signs.
-_IGNORED = frozenset("\u0640\u07fa\u0824\u0828\u180a\u1cd3\u1cf2\u1cf3")
+#: Other characters that collation ignores: Arabic tatweel and tail
+#: fragment, NKo and Samaritan modifiers, Mongolian nirugu, Vedic signs.
+_IGNORED = frozenset("\u0640\u07fa\u0824\u0828\u180a\u1cd3\u1cf2\u1cf3\ufe73")
 _COMBINING_LETTER = "COMBINING LATIN SMALL LETTER "
 
 
@@ -152,6 +152,56 @@ def rate_limit_username(username: str) -> str:
     return folded.translate(_FOLDED_LETTERS).strip()
 
 
+def client_address(request: Request) -> str:
+    """Return the client address the login limiters count against."""
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit_keys(client: str, username: str, account_id: str | None) -> list[str]:
+    """Keys for the configured rate limiter: per username and per matched account.
+
+    The username key (``client|name``) uses `rate_limit_username`. The
+    account key (``client#id``) is added once the backend has matched the
+    username to an account, so every spelling the database signs in as that
+    account (case, accents, any collation look-alike) shares one bucket. The
+    client part is an address or "unknown", never "|" or "#", so the two
+    kinds of keys cannot collide.
+    """
+    keys = [f"{client}|{rate_limit_username(username)}"]
+    if account_id is not None:
+        keys.append(f"{client}#{account_id}")
+    return keys
+
+
+async def _login_account(context: AdminContext, username: str) -> str | None:
+    """Return the account `username` signs in as (the `accounts` capability)."""
+    accounts = context.capabilities.accounts
+    if accounts is None:  # custom backend without it: per-username keys only
+        return None
+    async with context.session_maker() as session:
+        return await accounts.find_account(session, username)
+
+
+async def check_rate_limits(
+    context: AdminContext, client: str, keys: list[str], action: str
+) -> None:
+    """Count one attempt against the per-client budget and every key (429 if over)."""
+    decision = await context.client_rate_limiter.hit(client)
+    for key in keys:
+        if not decision.allowed:
+            break
+        decision = await context.rate_limiter.hit(key)
+    if not decision.allowed:
+        logger.warning("%s rate limit reached for client %s", action, client)
+        raise ApiError(429, "rate_limited", headers={"Retry-After": str(decision.retry_after)})
+
+
+async def reset_rate_limits(context: AdminContext, keys: list[str]) -> None:
+    """Forget the attempts of `keys` after a success (the per-client budget stays)."""
+    for key in dict.fromkeys(keys):
+        await context.rate_limiter.reset(key)
+
+
 def _user_response(user: AuthenticatedUser) -> UserResponse:
     return UserResponse(user=UserMeta(id=user.id, username=user.username))
 
@@ -160,19 +210,15 @@ def _user_response(user: AuthenticatedUser) -> UserResponse:
 async def login(body: LoginRequest, request: Request) -> Response:
     """Verify credentials, start a session and rotate the CSRF token."""
     context = get_context(request)
-    client = request.client.host if request.client else "unknown"
-    key = f"{client}|{rate_limit_username(body.username)}"
-    decision = await context.client_rate_limiter.hit(client)
-    if decision.allowed:
-        decision = await context.rate_limiter.hit(key)
-    if not decision.allowed:
-        logger.warning("Login rate limit reached for client %s", client)
-        raise ApiError(429, "rate_limited", headers={"Retry-After": str(decision.retry_after)})
+    client = client_address(request)
+    account_id = await _login_account(context, body.username)
+    keys = rate_limit_keys(client, body.username, account_id)
+    await check_rate_limits(context, client, keys, "Login")
     user = await context.auth_backend.authenticate(request, body.username, body.password)
     if user is None:
         logger.info("Failed login attempt from client %s", client)
         raise ApiError(401, "invalid_credentials")
-    await context.rate_limiter.reset(key)
+    await reset_rate_limits(context, [*keys, *rate_limit_keys(client, user.username, user.id)])
     value, session = context.sessions.issue(user_id=user.id, auth_version=user.auth_version)
     secure = context.settings.secure_cookies
     path = cookie_path(request)

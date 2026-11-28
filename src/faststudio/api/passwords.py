@@ -25,10 +25,13 @@ from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import load_or_404
 from faststudio.api.auth import (
     CurrentUser,
+    check_rate_limits,
+    client_address,
     cookie_path,
     current_user,
     get_context,
-    rate_limit_username,
+    rate_limit_keys,
+    reset_rate_limits,
 )
 from faststudio.api.errors import ApiError
 from faststudio.api.write import writing
@@ -76,14 +79,10 @@ async def change_password(
     """Change the signed-in admin's password and re-issue their session."""
     accounts = _accounts(request)
     context = get_context(request)
-    client = request.client.host if request.client else "unknown"
-    key = f"{client}|{rate_limit_username(user.username)}"
-    decision = await context.client_rate_limiter.hit(client)
-    if decision.allowed:
-        decision = await context.rate_limiter.hit(key)
-    if not decision.allowed:
-        logger.warning("Password change rate limit reached for client %s", client)
-        raise ApiError(429, "rate_limited", headers={"Retry-After": str(decision.retry_after)})
+    client = client_address(request)
+    # The same keys as a login as this account, so both share their budget.
+    keys = rate_limit_keys(client, user.username, user.id)
+    await check_rate_limits(context, client, keys, "Password change")
     if not await accounts.check_password(session, user.id, body.current_password):
         logger.info("Wrong current password on a password change from client %s", client)
         raise _invalid("current_password", ["The current password is incorrect."], "invalid")
@@ -97,7 +96,7 @@ async def change_password(
         except LookupError:  # deleted meanwhile
             raise ApiError(404, "not_found") from None
         await session.flush()
-    await context.rate_limiter.reset(key)
+    await reset_rate_limits(context, keys)
     # Every session of this account is now stale (new hash, new auth_version):
     # issue a fresh one, and a CSRF token bound to it.
     renewed = await context.auth_backend.get_user(request, user.id)

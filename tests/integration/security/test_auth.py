@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from http.cookies import SimpleCookie
 from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from fastapi import FastAPI, Request
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from faststudio import Admin, InMemoryRateLimiter, hash_password
+from faststudio import (
+    Admin,
+    AuthenticatedUser,
+    InMemoryRateLimiter,
+    ModelUserBackend,
+    hash_password,
+)
 from faststudio.api._paths import LOGIN_PATH
+from faststudio.auth.capabilities import BackendCapabilities
 from faststudio.security.rate_limit import CLIENT_MAX_ATTEMPTS
 from tests.factories.models import AdminUser
 from tests.integration.security._accounts import AuthAdminFactory
@@ -204,6 +212,109 @@ async def test_spellings_one_database_may_match_share_a_bucket(
     for _ in range(2):
         await _login(https_client, "jose", "x")
     assert (await _login(https_client, variant, "x")).status_code == 429
+
+
+class _LookAlikeBackend(ModelUserBackend):
+    """Signs in "4dmin" as "admin": stands in for a collation look-alike that
+    `rate_limit_username` does not fold (the database decides, not the key)."""
+
+    @staticmethod
+    def _collate(username: str) -> str:
+        return username.replace("4", "a")
+
+    async def authenticate(
+        self, request: Request, username: str, password: str
+    ) -> AuthenticatedUser | None:
+        return await super().authenticate(request, self._collate(username), password)
+
+    @property
+    def faststudio_capabilities(self) -> BackendCapabilities:
+        capabilities = super().faststudio_capabilities
+        return replace(capabilities, accounts=_LookAlikeAccounts(capabilities.accounts))
+
+
+class _LookAlikeAccounts:
+    """The `accounts` capability of `_LookAlikeBackend`: the same lookup as sign-in."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    @property
+    def password_validators(self) -> Any:
+        return self._inner.password_validators
+
+    def required_fields(self) -> Any:
+        return self._inner.required_fields()
+
+    async def user_inputs(self, *args: Any) -> Any:
+        return await self._inner.user_inputs(*args)
+
+    async def check_password(self, *args: Any) -> Any:
+        return await self._inner.check_password(*args)
+
+    async def set_password(self, *args: Any) -> Any:
+        return await self._inner.set_password(*args)
+
+    async def create_admin(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._inner.create_admin(*args, **kwargs)
+
+    async def find_account(self, session: AsyncSession, username: str) -> str | None:
+        found: str | None = await self._inner.find_account(
+            session, _LookAlikeBackend._collate(username)
+        )
+        return found
+
+
+async def test_every_spelling_of_an_account_shares_its_bucket(
+    make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient
+) -> None:
+    """Keyed on the matched account: look-alikes the folded key misses are caught too."""
+    make_auth_admin(
+        auth_backend=_LookAlikeBackend(AdminUser),
+        rate_limiter=InMemoryRateLimiter(max_attempts=2, window_seconds=60),
+    )
+    assert (await _login(https_client, "4dmin")).status_code == 200  # the look-alike signs in
+    for _ in range(2):
+        assert (await _login(https_client, "admin", "wrong")).status_code == 401
+    assert (await _login(https_client, "4dmin", "wrong")).status_code == 429
+    assert (await _login(https_client, "4dmin")).status_code == 429  # even the right password
+    # Unknown usernames keep per-username buckets only.
+    for _ in range(2):
+        assert (await _login(https_client, "nobody", "x")).status_code == 401
+    assert (await _login(https_client, "n0body", "x")).status_code == 401
+
+
+async def test_a_look_alike_success_resets_the_account_bucket(
+    make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient
+) -> None:
+    make_auth_admin(
+        auth_backend=_LookAlikeBackend(AdminUser),
+        rate_limiter=InMemoryRateLimiter(max_attempts=2, window_seconds=60),
+    )
+    assert (await _login(https_client, "admin", "wrong")).status_code == 401
+    assert (await _login(https_client, "4dmin")).status_code == 200
+    for _ in range(2):  # the "admin" and account buckets both start over
+        assert (await _login(https_client, "admin", "wrong")).status_code == 401
+
+
+async def test_account_bucket_is_per_client(
+    make_auth_admin: AuthAdminFactory, app: FastAPI
+) -> None:
+    """Failed attempts from one address never lock the account for another."""
+    make_auth_admin(
+        auth_backend=_LookAlikeBackend(AdminUser),
+        rate_limiter=InMemoryRateLimiter(max_attempts=2, window_seconds=60),
+    )
+
+    def client(host: str) -> httpx.AsyncClient:
+        transport = httpx.ASGITransport(app, client=(host, 1234))
+        return httpx.AsyncClient(transport=transport, base_url="https://testserver")
+
+    async with client("203.0.113.7") as attacker, client("198.51.100.9") as owner:
+        for name in ("admin", "4dmin"):
+            assert (await _login(attacker, name, "wrong")).status_code == 401
+        assert (await _login(attacker, "4dmin")).status_code == 429
+        assert (await _login(owner, "4dmin")).status_code == 200
 
 
 async def test_one_client_cannot_spray_many_usernames(
