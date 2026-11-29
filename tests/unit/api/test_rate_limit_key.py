@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from faststudio.api.auth import rate_limit_username
+from faststudio.api.auth import rate_limit_keys, rate_limit_username
 
 
 @pytest.mark.parametrize(
@@ -40,6 +40,7 @@ def test_variants_of_one_name_share_a_key(variant: str) -> None:
         ("straße", "strasse"),
         ("ᾳ", "α"),  # noqa: RUF001 - Greek on purpose; iota subscript: MySQL compares it as the bare vowel
         ("مـحمد", "محمد"),  # tatweel
+        ("adm\ufe73in", "admin"),  # Arabic tail fragment, repeatable
     ],
 )
 def test_letters_the_collation_equates_share_a_key(variant: str, plain: str) -> None:
@@ -76,3 +77,16 @@ def test_plain_names_are_unchanged(name: str) -> None:
 def test_distinct_names_stay_distinct() -> None:
     assert rate_limit_username("ann") != rate_limit_username("anne")
     assert rate_limit_username("bob") != rate_limit_username("rob")
+
+
+def test_keys_per_username_and_per_matched_account() -> None:
+    assert rate_limit_keys("203.0.113.7", "José", None) == ["203.0.113.7|jose"]
+    assert rate_limit_keys("203.0.113.7", "José", "42") == ["203.0.113.7|jose", "203.0.113.7#42"]
+
+
+@pytest.mark.parametrize("username", ["#42", "x#42", "|42", "42"])
+def test_username_keys_never_collide_with_account_keys(username: str) -> None:
+    """The client part holds neither separator, so no username can forge an account key."""
+    (name_key,) = rate_limit_keys("unknown", username, None)
+    assert name_key != rate_limit_keys("unknown", "other", "42")[1]
+    assert name_key.startswith("unknown|")

@@ -51,7 +51,7 @@ SQLAlchemy expressions); host app configuration (trusted, validated at startup).
 | argon2id hashing (`argon2-cffi` defaults); verification never raises on malformed hashes; no plaintext ever stored or logged (failed logins log only the client address). `LoginRequest` hides the password from `repr` and validation errors; passwords are capped at 1024 chars (argon2 cost) and usernames reject control/bidi characters (log injection). | `tests/unit/auth/test_passwords.py`, `tests/unit/schemas/test_contract.py` |
 | Identical status, body and code for unknown user vs wrong password vs inactive/non-admin. | `tests/integration/security/test_auth.py` |
 | Dummy argon2 verification for unknown or ambiguous usernames and for rows without a usable argon2 hash (NULL, legacy bcrypt, SSO-only); inactive/non-admin rows still verify the password; the dummy hash is computed at startup; the `AuthBackend` protocol documents this as a requirement for custom backends. | `tests/unit/auth/test_model_backend.py` (asserts the verifications run) |
-| Login rate limit (default 5 / 15 min per client IP + username normalized to approximate MySQL's accent-insensitive collation (marks, invisible and other ignorable characters dropped, NFKC, casefold, other-script digits and stroke letters mapped, trimmed; not a full collation table, the per-client budget below caps the rest), counted before verifying, reset on success; rejected attempts do not extend the lockout) ⇒ 429 with `Retry-After`; pluggable `RateLimiter`. | `tests/unit/security/test_rate_limit.py`, `tests/integration/security/test_auth.py` |
+| Login rate limit (default 5 / 15 min per client IP + username normalized to approximate MySQL's accent-insensitive collation (marks, invisible and other ignorable characters dropped, NFKC, casefold, other-script digits and stroke letters mapped, trimmed), and, once the backend's `accounts` capability matches the username to an account, also per client IP + account, so every spelling the database signs in as that account (any collation look-alike, e.g. `🅐lice` for `alice` on MySQL) shares one bucket; counted before verifying, reset on success (the typed spelling, the account's own username and the account); rejected attempts do not extend the lockout) ⇒ 429 with `Retry-After`; pluggable `RateLimiter`. The client and username checks run before any database query, so a throttled client costs no query. When only the account bucket is full, the answer is `401 invalid_credentials` after a dummy verification (same time as a wrong password, the password is not checked), so a look-alike spelling cannot reveal whether an account exists. Password changes count against the same keys. Backends without `accounts` get the per-username key only. | `tests/unit/security/test_rate_limit.py`, `tests/integration/security/test_auth.py`, `tests/integration/security/test_login_limit_servers.py` |
 | Per-client budget across all usernames: at most 30 login attempts per client IP per 15 min (in-process, never reset by a success), so one address cannot spray a password over many usernames. | `tests/integration/security/test_auth.py::test_one_client_cannot_spray_many_usernames` |
 | argon2 runs in worker threads (at most 4 concurrent verifications per event loop, the rest queue), so login floods cannot block the event loop the admin shares with the host app. Custom `AuthBackend`s must not hash on the event loop either. | `tests/unit/auth/test_passwords.py::test_async_verification_runs_off_the_event_loop` |
 | Constant-time comparisons (`hmac.compare_digest`) for CSRF tokens, CSRF header vs cookie, and `auth_version`. | code review, `tests/unit/auth/test_tokens.py` |
@@ -61,11 +61,17 @@ Residual risks (documented, accepted for v0.1):
 
 - The in-memory limiter is per process; multi-worker deployments need a
   shared `RateLimiter`.
-- Limits are per client IP + username and per client IP. An attacker with
-  many addresses (e.g. rotating IPv6) gets more guesses against one account, and database
-  collations that treat spellings as equal beyond NFKC/casefold/trim (e.g.
-  accent-insensitive) may give extra buckets. Use a shared limiter with a
-  per-account or per-network budget for internet-facing admins.
+- Limits are per client IP + username, per client IP + matched account, and
+  per client IP. An attacker with many addresses (e.g. rotating IPv6) gets
+  more guesses against one account. Use a shared limiter with a per-network
+  budget for internet-facing admins. A custom `AuthBackend` without the
+  `accounts` capability gets the per-username key only, so look-alike
+  spellings its lookup accepts beyond the normalization above get extra
+  buckets.
+- An admin who, after 5 failed attempts, types a look-alike of their own
+  username (e.g. `🅐lice` on MySQL) sees "invalid username or password"
+  rather than "too many attempts" until the window passes. So does any
+  spelling whose own username bucket is not yet full.
 - Anyone who knows an admin's username can keep that account locked out from
   their IP (5 attempts per window). **Behind a reverse proxy without trusted
   proxy headers (uvicorn `--proxy-headers --forwarded-allow-ips`), all clients

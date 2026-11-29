@@ -33,7 +33,7 @@ class RateLimitDecision:
 
 @runtime_checkable
 class RateLimiter(Protocol):
-    """Counts login attempts per key (client IP + username).
+    """Counts login attempts per key (client IP + username, or client IP + account).
 
     Implement this protocol to share limits across processes (e.g. Redis).
     """
