@@ -142,7 +142,7 @@ class Admin:
                 scan every skipped row; raise it only if your database can
                 afford that, otherwise narrow results with search, filters or
                 sorting. 1 to 10 000 000.
-            rate_limiter: Login throttling; defaults to `InMemoryRateLimiter()`
+            rate_limiter: Login and password-change throttling; defaults to `InMemoryRateLimiter()`
                 (5 attempts per 15 minutes per client IP and username, and per
                 client IP and matched account, per process). Keys are opaque
                 strings.

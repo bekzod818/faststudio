@@ -67,16 +67,15 @@ ADR-0011 "Public API at 0.2.0").
 | `faststudio.auth.guard` | `AccountGuard`, `FlagAccountGuard`, `WriteIntent`, `WriteRefused`, ... |
 | `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `new_session_token` |
 | `faststudio.cli` | `main`, `CliIO` (a seam for tests; its methods are private) |
-| `faststudio.contrib.auth` (and its `models`, `backend`, `admins`) | `AuthModels`, `DatabaseAuthBackend`, the admin factories, `normalize_username`; the mixins for type hints only |
+| `faststudio.contrib.auth` (and its `models`, `backend`, `admins`) | `AuthModels`, `DatabaseAuthBackend`, the admin factories, `normalize_username`, the re-exported validators; in `models` also `MAX_USERNAME_LENGTH` and the mixins (for type hints only) |
 
 The HTTP API is public as documented in `api-contract.md`; the Python module
 `faststudio.schemas.contract` that defines it is not. `faststudio.api` is
 private as a whole. `RateLimiter` keys are opaque strings whose format may
 change.
 
-## Extension points (designed now, public later)
+## Extension points (not yet public)
 
-- `AuthBackend` and `RateLimiter` are public protocols in v0.1.0.
 - Field types resolve through an internal registry (`introspection/_types.py`);
   a public registry for custom types/widgets is planned (ROADMAP v0.2).
 - `ModelAdmin` query hooks (`_get_list_query`) stay private until an ADR

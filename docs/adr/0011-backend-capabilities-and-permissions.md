@@ -244,8 +244,9 @@ Frozen at 0.2.0, in addition to everything public in v0.1.1:
   the four validators, `DEFAULT_VALIDATORS`, `validate_password`, the six
   password helpers, `new_session_token`, `faststudio.cli.main`, and
   `contrib.auth`'s `AuthModels`, `DatabaseAuthBackend`, `user_admin`,
-  `group_admin`, `permission_admin`, `normalize_username`,
-  `MAX_USERNAME_LENGTH` and the mixins (for type hints).
+  `group_admin`, `permission_admin`, `normalize_username`, and in
+  `contrib.auth.models` also `MAX_USERNAME_LENGTH` and the mixins (for type
+  hints).
 - **Options:** `Admin(session_max_age=int | timedelta, session_idle_timeout,
   sync_permissions_on_startup)`; `ModelAdmin.many_to_many`,
   `many_to_many_limits`, `extra_permissions` and the four
