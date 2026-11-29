@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from faststudio.admin import Admin, mounted_admins
+from faststudio.admin import Admin, _mounted_admins
 from faststudio.cli._io import CliError
 from faststudio.exceptions import ConfigurationError
 
@@ -98,7 +98,7 @@ def _call_factory(spec: str, factory: Callable[[], object]) -> object:
 
 
 def _the_mounted_admin(spec: str, app: FastAPI) -> Admin:
-    admins = mounted_admins(app)
+    admins = _mounted_admins(app)
     if len(admins) == 1:
         return admins[0]
     if not admins:

@@ -7,7 +7,8 @@ returning either. Passwords are only ever read from an
 interactive prompt, twice; ``--yes`` answers confirmations, never passwords.
 
 Exit codes: 0 success, 1 the command refused or failed, 2 usage error (bad
-arguments, ``--app`` not found, input needed without a terminal).
+arguments, ``--app`` not found, input needed without a terminal), 130
+interrupted with Ctrl-C.
 """
 
 from __future__ import annotations

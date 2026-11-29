@@ -104,6 +104,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Changed
 
+- The public API is now defined per module: in a public module (listed in
+  docs/architecture.md, "Public API") the public names are exactly its
+  `__all__`. `faststudio.admin`, `faststudio.model_admin` and
+  `faststudio.auth.session` gained an `__all__`.
 - The login rate limit treats spellings that MySQL's default collation
   signs in as one account as one username: besides case and width, also
   accents (`José` / `jose`), invisible characters (soft hyphen, zero-width
@@ -116,8 +120,8 @@ listed under **Changed** or **Removed** with migration notes.
   count against the same keys. When only the account's budget is used up,
   login answers `401 invalid_credentials` (not 429), so a look-alike cannot
   reveal whether an account exists. Throttled requests never query the
-  database. `RateLimiter` implementations see a second kind of key
-  (`<client>#<account id>`); the protocol is unchanged.
+  database. `RateLimiter` implementations see more keys (keys are opaque
+  strings); the protocol is unchanged.
 - The admin UI's first download is about a quarter smaller (main script
   505 kB → 375 kB, gzip 160 kB → 121 kB): the login page and its form
   libraries load only when needed.

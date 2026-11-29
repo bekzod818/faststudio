@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 from itsdangerous import BadData, URLSafeSerializer
 
+__all__ = ["new_session_token"]
+
 SESSION_COOKIE = "faststudio_session"
 _SALT = "faststudio.session"
 # Tolerated clock skew for cookies issued "in the future" (multiple servers).

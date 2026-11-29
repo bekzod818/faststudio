@@ -80,8 +80,11 @@ those tests is skipped.
   guard in `tests/conftest.py` (`tests/_leaks.py`) fails the test that leaves
   an aiosqlite connection open, instead of a random later test.
 - Never commit `src/faststudio/static/` (built output).
-- Public API changes are deliberate: everything not exported from
-  `faststudio/__init__.py` is private.
+- Public API changes are deliberate. The public modules are listed in
+  `docs/architecture.md` ("Public API"); in a public module the public names
+  are exactly its `__all__`, everything else (and every other module, such as
+  `faststudio.api`) is private. `tests/unit/test_package.py` pins each
+  `__all__`; renaming or removing a public name needs an ADR.
 
 ## Recommended branch protection for `main`
 

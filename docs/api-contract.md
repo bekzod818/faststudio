@@ -394,7 +394,7 @@ characters, and at most 50 issues are returned.
 | 409 | `last_admin` | the write would leave no active admin |
 | 413 | `payload_too_large` | request body over 1 MiB |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
-| 429 | `rate_limited` | too many login attempts (`Retry-After` header set) |
+| 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set) |
 | 500 | `internal_error` | unexpected error (details logged server-side only) |
 
 ## Type mapping
@@ -405,7 +405,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | SQLAlchemy | `type` | Wire format | Input validation | Widget | Cell |
 |---|---|---|---|---|---|
 | single-column `ForeignKey` to the target's single-column primary key | `foreign_key` | target PK value | the FK column's own type (`relation.value_type`) | async combobox | label |
-| `relationship()` over a plain association table, listed in `ModelAdmin.many_to_many` | `many_to_many` | list of target PK values | each key like the target PK; distinct; at most `max_items` | read-only (multi-select in v0.2 M16) | not listable |
+| `relationship()` over a plain association table, listed in `ModelAdmin.many_to_many` | `many_to_many` | list of target PK values | each key like the target PK; distinct; at most `max_items` | searchable multi-select | not listable |
 | `String(n)`, `Unicode` | `string` | string | `max_length=n` | text input | text |
 | `Text`, `UnicodeText` | `text` | string | – | textarea | truncated |
 | `Integer`, `SmallInteger`, `BigInteger` | `integer` | number | strict int | number | right-aligned |

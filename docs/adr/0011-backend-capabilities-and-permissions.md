@@ -227,3 +227,37 @@ applies to edit, delete and link counts (404).
   `hash_password`, `hash_password_async`, `verify_password_async`,
   `dummy_verify_async`, `is_password_hash`, `prepare_dummy_hash`. Contrib
   depends only on public core API; custom backends need the same helpers.
+
+## Public API at 0.2.0 (freeze review, maintainer-approved 2026-11-29)
+
+The architect's freeze review (docs/plans/v0.2.md, item 6) found no renames.
+Frozen at 0.2.0, in addition to everything public in v0.1.1:
+
+- **Protocols:** `AccountGuard`, `PermissionBackend`, `AccountManager`,
+  `UsernameAudit`, `SessionRevocation`, `PasswordValidator` (and v0.1's
+  `AuthBackend`, `RateLimiter`).
+- **Keyword-only dataclasses:** `BackendCapabilities`, `PermissionSchema`,
+  `AuditedAccount`, `WriteIntent`, `CliIO` (its fields; its methods are
+  private).
+- **Other names:** `ALL`, `AllPermissions`, `Permissions`, `FlagAccountGuard`,
+  `WriteRefused`, `RefusalCode`, `WriteAction`, `PostWriteCheck`, `has_perm`,
+  the four validators, `DEFAULT_VALIDATORS`, `validate_password`, the six
+  password helpers, `new_session_token`, `faststudio.cli.main`, and
+  `contrib.auth`'s `AuthModels`, `DatabaseAuthBackend`, `user_admin`,
+  `group_admin`, `permission_admin`, `normalize_username`, and in
+  `contrib.auth.models` also `MAX_USERNAME_LENGTH` and the mixins (for type
+  hints).
+- **Options:** `Admin(session_max_age=int | timedelta, session_idle_timeout,
+  sync_permissions_on_startup)`; `ModelAdmin.many_to_many`,
+  `many_to_many_limits`, `extra_permissions` and the four
+  `has_*_permission` hooks; `ModelUserBackend(password_validators,
+  password_endpoints, session_token_field)`; `DatabaseAuthBackend(...,
+  register_admins)`.
+- **CLI:** `createadmin`, `changepassword`, `syncpermissions`, `checkusers`,
+  `--app`, exit codes 0, 1, 2 and 130.
+- **HTTP contract** (`schema_version` "1"): the additions in plan §5.
+
+Rule: in a public module (listed in docs/architecture.md, "Public API") the
+public names are exactly its `__all__`, pinned by
+`tests/unit/test_package.py`. `faststudio.api` and the Python module
+`faststudio.schemas.contract` are private; `RateLimiter` keys are opaque.

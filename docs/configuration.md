@@ -19,7 +19,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `secure_cookies` | `bool` | `True` | – | `Secure` cookie flag. Browsers accept secure cookies on `http://localhost`, so keep this on for local dev too. `False` logs a warning at startup. |
 | `max_page_size` | `int` | `100` | – | Hard cap for list requests and `ModelAdmin.page_size`; 1–1000. |
 | `max_list_offset` | `int` | `10_000` | – | Lists and relation pickers never skip this many rows or more; see [Deep pagination](#deep-pagination). 1–10 000 000. |
-| `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
+| `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
 | `sync_permissions_on_startup` | `bool` | `False` | – | Create missing permissions on the first admin request, as `faststudio syncpermissions` does without `--prune`; needs a permission schema (e.g. `contrib.auth`). A failure is logged and retried. |
 
@@ -160,7 +160,8 @@ cookies, CSRF protection, expiry and rate limiting around them.
 
 For several workers, pass a shared `rate_limiter` implementing
 `faststudio.RateLimiter` (async `hit(key) -> RateLimitDecision` and
-`reset(key)`), e.g. backed by Redis.
+`reset(key)`), e.g. backed by Redis. Treat keys as opaque strings: their
+format is not part of the public API.
 
 ## Databases
 
@@ -308,8 +309,8 @@ class PostAdmin(ModelAdmin, model=Post):
 Without a permission backend (for example with `ModelUserBackend`) every
 signed-in admin may do everything the `ModelAdmin` flags allow, as in v0.1.
 A backend can add per-user permissions through its optional
-`faststudio_capabilities` (ADR-0011); `faststudio.contrib.auth` (v0.2) will
-provide users, groups and permissions out of the box.
+`faststudio_capabilities` (ADR-0011); `faststudio.contrib.auth` provides
+users, groups and permissions out of the box.
 
 **Codenames** are `"<identity>.<action>"` with the actions `view`, `create`,
 `edit` and `delete` (`edit` implies `view`), plus your own:
@@ -434,7 +435,8 @@ never runs, and the CLI never creates tables: run your migrations first.
   command that needs input refuses.
 - **Exit codes:** 0 success, 1 the command refused or failed (nothing is
   changed), 2 usage error (bad arguments, `--app` not found, input needed
-  without a terminal). Database errors are reported by type only.
+  without a terminal), 130 interrupted with Ctrl-C (nothing is changed).
+  Database errors are reported by type only.
 - `Admin(..., sync_permissions_on_startup=True)` runs the sync (never
   `--prune`) on the first admin request instead. Several workers or
   replicas starting at once are fine: concurrent inserts of the same
@@ -482,11 +484,11 @@ admin = Admin(app, engine=engine, auth_backend=DatabaseAuthBackend(auth))
   permissions. The last active superuser cannot be deactivated, demoted or
   deleted, and nobody can do that to their own account.
 - **Passwords.** New users get an unusable password: they cannot sign in
-  until one is set, with "Set password" (by a superuser) or the CLI (v0.2).
+  until one is set, with "Set password" (by a superuser) or the CLI.
   The password endpoints are on. `password_validators=` works as for
   `ModelUserBackend`.
 - **Permission rows** follow your registered models (`<identity>.<action>`
-  and `extra_permissions`); `faststudio syncpermissions` (v0.2) creates them.
+  and `extra_permissions`); `faststudio syncpermissions` creates them.
   The permissions admin is read-only.
 
 **Customizing the admins.** By default the users, groups and permissions

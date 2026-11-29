@@ -1,7 +1,11 @@
+import importlib
 import re
+
+import pytest
 
 import faststudio
 from faststudio import ConfigurationError, FastStudioError
+from faststudio.auth.guard import WriteIntent
 
 
 def test_version_is_pep440() -> None:
@@ -31,3 +35,90 @@ def test_public_api_is_explicit() -> None:
         "has_perm",
         "hash_password",
     ]
+
+
+#: The public surface frozen at 0.2.0 (ADR-0011 "Public API at 0.2.0"). In a
+#: public module the public names are exactly its ``__all__``; changing this
+#: table is a public API change (CONTRIBUTING.md).
+FROZEN_MODULES = {
+    "faststudio.admin": ["Admin"],
+    "faststudio.model_admin": ["ModelAdmin"],
+    "faststudio.auth.capabilities": [
+        "ALL",
+        "AccountManager",
+        "AllPermissions",
+        "AuditedAccount",
+        "BackendCapabilities",
+        "PermissionBackend",
+        "PermissionSchema",
+        "Permissions",
+        "SessionRevocation",
+        "UsernameAudit",
+    ],
+    "faststudio.auth.guard": [
+        "AccountGuard",
+        "FlagAccountGuard",
+        "PostWriteCheck",
+        "RefusalCode",
+        "WriteAction",
+        "WriteIntent",
+        "WriteRefused",
+    ],
+    "faststudio.auth.validators": [
+        "CommonPasswordValidator",
+        "DEFAULT_VALIDATORS",
+        "MinimumLengthValidator",
+        "NumericPasswordValidator",
+        "PasswordValidator",
+        "UserAttributeSimilarityValidator",
+        "validate_password",
+    ],
+    "faststudio.auth.passwords": [
+        "dummy_verify_async",
+        "hash_password",
+        "hash_password_async",
+        "is_password_hash",
+        "prepare_dummy_hash",
+        "verify_password_async",
+    ],
+    "faststudio.auth.permissions": ["has_perm"],
+    "faststudio.auth.session": ["new_session_token"],
+    "faststudio.cli": ["CliIO", "main"],
+    "faststudio.contrib.auth": [
+        "AuthModels",
+        "CommonPasswordValidator",
+        "DEFAULT_VALIDATORS",
+        "DatabaseAuthBackend",
+        "MinimumLengthValidator",
+        "NumericPasswordValidator",
+        "PasswordValidator",
+        "UserAttributeSimilarityValidator",
+        "group_admin",
+        "normalize_username",
+        "permission_admin",
+        "user_admin",
+    ],
+    "faststudio.contrib.auth.admins": ["group_admin", "permission_admin", "user_admin"],
+    "faststudio.contrib.auth.backend": ["DatabaseAuthBackend"],
+    "faststudio.contrib.auth.models": [
+        "AuthModels",
+        "GroupMixin",
+        "MAX_USERNAME_LENGTH",
+        "PermissionMixin",
+        "UserMixin",
+        "normalize_username",
+    ],
+}
+
+
+@pytest.mark.parametrize("module", sorted(FROZEN_MODULES))
+def test_public_modules_declare_their_frozen_names(module: str) -> None:
+    imported = importlib.import_module(module)
+    assert sorted(imported.__all__) == FROZEN_MODULES[module]
+    for name in imported.__all__:
+        assert hasattr(imported, name)
+
+
+def test_write_intent_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        WriteIntent(object, object(), "create", {})  # type: ignore[call-arg]  # keyword-only
