@@ -170,8 +170,12 @@ def rate_limit_keys(client: str, username: str, account_id: str | None) -> list[
     """
     keys = [f"{client}|{rate_limit_username(username)}"]
     if account_id is not None:
-        keys.append(f"{client}#{account_id}")
+        keys.append(_account_key(client, account_id))
     return keys
+
+
+def _account_key(client: str, account_id: str) -> str:
+    return f"{client}#{account_id}"
 
 
 async def _login_account(context: AdminContext, username: str) -> str | None:
@@ -192,9 +196,10 @@ async def _check_account_limit(
     invalid_credentials` after a dummy verification (same time as a wrong
     password), not a 429: a 429 here would tell whether a look-alike
     spelling belongs to an existing account. The password is never checked.
+    (An unknown spelling also runs `authenticate`'s indexed lookup, far
+    below the variance of argon2.)
     """
-    (_, key) = rate_limit_keys(client, "", account_id)
-    if not (await context.rate_limiter.hit(key)).allowed:
+    if not (await context.rate_limiter.hit(_account_key(client, account_id))).allowed:
         logger.warning("Login rate limit reached for an account from client %s", client)
         await dummy_verify_async(password)
         raise ApiError(401, "invalid_credentials")

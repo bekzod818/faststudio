@@ -280,12 +280,42 @@ async def test_every_spelling_of_an_account_shares_its_bucket(
     # A full account bucket answers like a wrong password (no 429: that would
     # reveal that "4dmin" is an account), and the password is not checked.
     refused = await _login(https_client, "4dmin")
+    assert refused.status_code == 401
     assert refused.json() == INVALID
     assert "retry-after" not in refused.headers
     # Unknown usernames keep per-username buckets only.
     for _ in range(2):  # "n4me" collates to the unknown "name": still its own bucket
         assert (await _login(https_client, "name", "x")).status_code == 401
     assert (await _login(https_client, "n4me", "x")).status_code == 401
+
+
+async def test_a_full_account_bucket_takes_as_long_as_a_wrong_password(
+    make_auth_admin: AuthAdminFactory,
+    https_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal runs a dummy verification and never checks the password."""
+    backend = _LookAlikeBackend(AdminUser)
+    make_auth_admin(
+        auth_backend=backend,
+        rate_limiter=InMemoryRateLimiter(max_attempts=1, window_seconds=60),
+    )
+    assert (await _login(https_client, "admin", "wrong")).status_code == 401
+    dummies: list[str] = []
+    authenticated: list[str] = []
+
+    def dummy(password: str) -> bool:
+        dummies.append(password)
+        return False
+
+    async def authenticate(*args: Any) -> None:
+        authenticated.append("called")
+
+    monkeypatch.setattr("faststudio.auth.passwords.dummy_verify", dummy)
+    monkeypatch.setattr(backend, "authenticate", authenticate)
+    assert (await _login(https_client, "4dmin", "pw-admin")).json() == INVALID
+    assert dummies == ["pw-admin"]
+    assert authenticated == []
 
 
 async def test_a_look_alike_success_resets_the_account_bucket(
