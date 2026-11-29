@@ -276,8 +276,11 @@ async def test_every_spelling_of_an_account_shares_its_bucket(
     assert (await _login(https_client, "4dmin")).status_code == 200  # the look-alike signs in
     for _ in range(2):
         assert (await _login(https_client, "admin", "wrong")).status_code == 401
-    assert (await _login(https_client, "4dmin", "wrong")).status_code == 429
-    assert (await _login(https_client, "4dmin")).status_code == 429  # even the right password
+    # A full account bucket answers like a wrong password (no 429: that would
+    # reveal that "4dmin" is an account), and the password is not checked.
+    refused = await _login(https_client, "4dmin")
+    assert refused.json() == INVALID
+    assert "retry-after" not in refused.headers
     # Unknown usernames keep per-username buckets only.
     for _ in range(2):
         assert (await _login(https_client, "nobody", "x")).status_code == 401
@@ -313,7 +316,7 @@ async def test_account_bucket_is_per_client(
     async with client("203.0.113.7") as attacker, client("198.51.100.9") as owner:
         for name in ("admin", "4dmin"):
             assert (await _login(attacker, name, "wrong")).status_code == 401
-        assert (await _login(attacker, "4dmin")).status_code == 429
+        assert (await _login(attacker, "4dmin")).status_code == 401  # even the right password
         assert (await _login(owner, "4dmin")).status_code == 200
 
 

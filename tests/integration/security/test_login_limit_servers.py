@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from faststudio import Admin, InMemoryRateLimiter, ModelUserBackend
@@ -82,7 +83,26 @@ async def test_collation_look_alikes_share_the_account_bucket(
     http.cookies.clear()
     for _ in range(2):
         assert await _login(http, "alice", "wrong") == 401
-    if look_alike_signs_in:  # the same account: its bucket is full
-        assert await _login(http, LOOK_ALIKE, PASSWORD) == 429
-    else:  # an unknown username on PostgreSQL: its own bucket
-        assert await _login(http, LOOK_ALIKE, PASSWORD) == 401
+    # MySQL: the same account, whose bucket is full, so even the right
+    # password is refused (as a plain 401, never a 429 that would reveal the
+    # account). PostgreSQL: an unknown username.
+    assert await _login(http, LOOK_ALIKE, PASSWORD) == 401
+
+
+async def test_throttled_logins_never_reach_the_database(
+    http: httpx.AsyncClient, db: AsyncEngine
+) -> None:
+    """The in-memory checks come first: a 429 costs no query (security review)."""
+    for _ in range(2):
+        assert await _login(http, "alice", "wrong") == 401
+    statements: list[str] = []
+
+    def record(*args: object) -> None:
+        statements.append(str(args[2]))
+
+    event.listen(db.sync_engine, "before_cursor_execute", record)
+    try:
+        assert await _login(http, "alice", PASSWORD) == 429
+    finally:
+        event.remove(db.sync_engine, "before_cursor_execute", record)
+    assert statements == []

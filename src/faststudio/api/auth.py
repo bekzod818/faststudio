@@ -22,6 +22,7 @@ from faststudio.auth.cookies import (
     session_cookie,
     single_cookie,
 )
+from faststudio.auth.passwords import dummy_verify_async
 from faststudio.auth.session import SESSION_COOKIE
 from faststudio.schemas.contract import LoginRequest, UserMeta, UserResponse
 
@@ -182,6 +183,23 @@ async def _login_account(context: AdminContext, username: str) -> str | None:
         return await accounts.find_account(session, username)
 
 
+async def _check_account_limit(
+    context: AdminContext, client: str, account_id: str, password: str
+) -> None:
+    """Count a login against the matched account's bucket.
+
+    When only this bucket is full, the answer is a plain `401
+    invalid_credentials` after a dummy verification (same time as a wrong
+    password), not a 429: a 429 here would tell whether a look-alike
+    spelling belongs to an existing account. The password is never checked.
+    """
+    (_, key) = rate_limit_keys(client, "", account_id)
+    if not (await context.rate_limiter.hit(key)).allowed:
+        logger.warning("Login rate limit reached for an account from client %s", client)
+        await dummy_verify_async(password)
+        raise ApiError(401, "invalid_credentials")
+
+
 async def check_rate_limits(
     context: AdminContext, client: str, keys: list[str], action: str
 ) -> None:
@@ -211,13 +229,18 @@ async def login(body: LoginRequest, request: Request) -> Response:
     """Verify credentials, start a session and rotate the CSRF token."""
     context = get_context(request)
     client = client_address(request)
-    account_id = await _login_account(context, body.username)
-    keys = rate_limit_keys(client, body.username, account_id)
+    # The cheap in-memory checks come first: a throttled client never reaches
+    # the database.
+    keys = rate_limit_keys(client, body.username, None)
     await check_rate_limits(context, client, keys, "Login")
+    account_id = await _login_account(context, body.username)
+    if account_id is not None:
+        await _check_account_limit(context, client, account_id, body.password)
     user = await context.auth_backend.authenticate(request, body.username, body.password)
     if user is None:
         logger.info("Failed login attempt from client %s", client)
         raise ApiError(401, "invalid_credentials")
+    # Only this account's buckets: the typed spelling, its own username, itself.
     await reset_rate_limits(context, [*keys, *rate_limit_keys(client, user.username, user.id)])
     value, session = context.sessions.issue(user_id=user.id, auth_version=user.auth_version)
     secure = context.settings.secure_cookies

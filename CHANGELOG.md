@@ -113,8 +113,11 @@ listed under **Changed** or **Removed** with migration notes.
   (`ModelUserBackend`, `contrib.auth`). Every spelling the database signs in
   as one account, including collation look-alikes the username key misses
   (`🅐lice` on MySQL), now shares that account's budget. Password changes
-  count against the same keys. `RateLimiter` implementations see a second
-  kind of key (`<client>#<account id>`); the protocol is unchanged.
+  count against the same keys. When only the account's budget is used up,
+  login answers `401 invalid_credentials` (not 429), so a look-alike cannot
+  reveal whether an account exists. Throttled requests never query the
+  database. `RateLimiter` implementations see a second kind of key
+  (`<client>#<account id>`); the protocol is unchanged.
 - The admin UI's first download is about a quarter smaller (main script
   505 kB → 375 kB, gzip 160 kB → 121 kB): the login page and its form
   libraries load only when needed.
