@@ -31,6 +31,7 @@ CSRF_HEADER = "X-FastStudio-CSRF"
 LOGIN = f"/admin{LOGIN_PATH}"
 LOGOUT = "/admin/api/v1/auth/logout"
 ME = "/admin/api/v1/auth/me"
+PASSWORD = "/admin/api/v1/auth/password"
 INVALID = {
     "error": {
         "code": "invalid_credentials",
@@ -282,9 +283,9 @@ async def test_every_spelling_of_an_account_shares_its_bucket(
     assert refused.json() == INVALID
     assert "retry-after" not in refused.headers
     # Unknown usernames keep per-username buckets only.
-    for _ in range(2):
-        assert (await _login(https_client, "nobody", "x")).status_code == 401
-    assert (await _login(https_client, "n0body", "x")).status_code == 401
+    for _ in range(2):  # "n4me" collates to the unknown "name": still its own bucket
+        assert (await _login(https_client, "name", "x")).status_code == 401
+    assert (await _login(https_client, "n4me", "x")).status_code == 401
 
 
 async def test_a_look_alike_success_resets_the_account_bucket(
@@ -318,6 +319,53 @@ async def test_account_bucket_is_per_client(
             assert (await _login(attacker, name, "wrong")).status_code == 401
         assert (await _login(attacker, "4dmin")).status_code == 401  # even the right password
         assert (await _login(owner, "4dmin")).status_code == 200
+
+
+async def test_password_changes_count_against_the_account_bucket(
+    make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient
+) -> None:
+    """Wrong current passwords fill the account bucket that look-alike logins share."""
+    make_auth_admin(
+        auth_backend=_LookAlikeBackend(AdminUser, password_endpoints=True),
+        rate_limiter=InMemoryRateLimiter(max_attempts=2, window_seconds=60),
+    )
+    assert (await _login(https_client, "4dmin")).status_code == 200
+    wrong = {"current_password": "not it", "new_password": "a brand new passphrase"}
+    for _ in range(2):
+        token = https_client.cookies[CSRF_COOKIE]
+        changed = await https_client.post(PASSWORD, json=wrong, headers={CSRF_HEADER: token})
+        assert changed.status_code == 422
+    https_client.cookies.clear()
+    # "4dmin" has its own username bucket, but the account's bucket is full.
+    assert (await _login(https_client, "4dmin")).json() == INVALID
+
+
+class _NoAccountsBackend:
+    """A custom backend without capabilities: only "carol" / "pw-carol" signs in."""
+
+    async def authenticate(
+        self, request: Request, username: str, password: str
+    ) -> AuthenticatedUser | None:
+        if (username, password) == ("carol", "pw-carol"):
+            return AuthenticatedUser(id="7", username="carol", auth_version="1")
+        return None
+
+    async def get_user(self, request: Request, user_id: str) -> AuthenticatedUser | None:
+        return None
+
+
+async def test_backends_without_accounts_keep_the_username_bucket(
+    make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient
+) -> None:
+    make_auth_admin(
+        auth_backend=_NoAccountsBackend(),
+        rate_limiter=InMemoryRateLimiter(max_attempts=2, window_seconds=60),
+    )
+    assert (await _login(https_client, "carol", "wrong")).status_code == 401
+    assert (await _login(https_client, "carol", "pw-carol")).status_code == 200  # resets
+    for _ in range(2):
+        assert (await _login(https_client, "carol", "wrong")).status_code == 401
+    assert (await _login(https_client, "Carol", "pw-carol")).status_code == 429
 
 
 async def test_one_client_cannot_spray_many_usernames(

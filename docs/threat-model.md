@@ -70,8 +70,8 @@ Residual risks (documented, accepted for v0.1):
   buckets.
 - An admin who, after 5 failed attempts, types a look-alike of their own
   username (e.g. `🅐lice` on MySQL) sees "invalid username or password"
-  rather than "too many attempts" until the window passes; their usual
-  spelling still gets the 429.
+  rather than "too many attempts" until the window passes. So does any
+  spelling whose own username bucket is not yet full.
 - Anyone who knows an admin's username can keep that account locked out from
   their IP (5 attempts per window). **Behind a reverse proxy without trusted
   proxy headers (uvicorn `--proxy-headers --forwarded-allow-ips`), all clients
