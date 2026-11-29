@@ -160,7 +160,8 @@ cookies, CSRF protection, expiry and rate limiting around them.
 
 For several workers, pass a shared `rate_limiter` implementing
 `faststudio.RateLimiter` (async `hit(key) -> RateLimitDecision` and
-`reset(key)`), e.g. backed by Redis.
+`reset(key)`), e.g. backed by Redis. Treat keys as opaque strings: their
+format is not part of the public API.
 
 ## Databases
 
@@ -308,8 +309,8 @@ class PostAdmin(ModelAdmin, model=Post):
 Without a permission backend (for example with `ModelUserBackend`) every
 signed-in admin may do everything the `ModelAdmin` flags allow, as in v0.1.
 A backend can add per-user permissions through its optional
-`faststudio_capabilities` (ADR-0011); `faststudio.contrib.auth` (v0.2) will
-provide users, groups and permissions out of the box.
+`faststudio_capabilities` (ADR-0011); `faststudio.contrib.auth` provides
+users, groups and permissions out of the box.
 
 **Codenames** are `"<identity>.<action>"` with the actions `view`, `create`,
 `edit` and `delete` (`edit` implies `view`), plus your own:
@@ -434,7 +435,8 @@ never runs, and the CLI never creates tables: run your migrations first.
   command that needs input refuses.
 - **Exit codes:** 0 success, 1 the command refused or failed (nothing is
   changed), 2 usage error (bad arguments, `--app` not found, input needed
-  without a terminal). Database errors are reported by type only.
+  without a terminal), 130 interrupted with Ctrl-C (nothing is changed).
+  Database errors are reported by type only.
 - `Admin(..., sync_permissions_on_startup=True)` runs the sync (never
   `--prune`) on the first admin request instead. Several workers or
   replicas starting at once are fine: concurrent inserts of the same

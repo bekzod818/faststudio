@@ -38,7 +38,7 @@ RefusalCode = Literal["self_lockout", "last_admin"]
 PostWriteCheck = Callable[[], Awaitable[None]]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class WriteIntent:
     """A pending write.
 

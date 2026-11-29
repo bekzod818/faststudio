@@ -52,6 +52,28 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `security/` | security headers, same-origin API guard, secret validation, rate limiting |
 | `_spa.py` | index.html rendering, runtime config injection, history fallback |
 
+## Public API
+
+The public names of a public module are exactly its `__all__`; any other
+name, and every module not listed here, is private and may change without
+notice. `tests/unit/test_package.py` pins each `__all__` (frozen at 0.2.0,
+ADR-0011 "Public API at 0.2.0").
+
+| Module | Public names |
+|---|---|
+| `faststudio` | the top-level exports (`Admin`, `ModelAdmin`, `AuthBackend`, `ModelUserBackend`, `RateLimiter`, `has_perm`, ...) |
+| `faststudio.admin`, `faststudio.model_admin` | `Admin`, `ModelAdmin` |
+| `faststudio.auth.capabilities` | `BackendCapabilities` and the capability protocols and types |
+| `faststudio.auth.guard` | `AccountGuard`, `FlagAccountGuard`, `WriteIntent`, `WriteRefused`, ... |
+| `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `new_session_token` |
+| `faststudio.cli` | `main`, `CliIO` (a seam for tests; its methods are private) |
+| `faststudio.contrib.auth` (and its `models`, `backend`, `admins`) | `AuthModels`, `DatabaseAuthBackend`, the admin factories, `normalize_username`; the mixins for type hints only |
+
+The HTTP API is public as documented in `api-contract.md`; the Python module
+`faststudio.schemas.contract` that defines it is not. `faststudio.api` is
+private as a whole. `RateLimiter` keys are opaque strings whose format may
+change.
+
 ## Extension points (designed now, public later)
 
 - `AuthBackend` and `RateLimiter` are public protocols in v0.1.0.

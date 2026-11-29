@@ -104,6 +104,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Changed
 
+- The public API is now defined per module: in a public module (listed in
+  docs/architecture.md, "Public API") the public names are exactly its
+  `__all__`. `faststudio.admin`, `faststudio.model_admin` and
+  `faststudio.auth.session` gained an `__all__`.
 - The login rate limit treats spellings that MySQL's default collation
   signs in as one account as one username: besides case and width, also
   accents (`José` / `jose`), invisible characters (soft hyphen, zero-width

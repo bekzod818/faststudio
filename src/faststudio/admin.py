@@ -42,6 +42,8 @@ from faststudio.security.rate_limit import (
     RateLimiter,
 )
 
+__all__ = ["Admin"]
+
 _T = TypeVar("_T")
 logger = logging.getLogger("faststudio")
 _A = TypeVar("_A", bound=type[ModelAdmin])
@@ -53,7 +55,7 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _ADMIN_ATTR = "_faststudio_admin"
 
 
-def mounted_admins(app: FastAPI) -> list[Admin]:
+def _mounted_admins(app: FastAPI) -> list[Admin]:
     """Return the Admins mounted on `app` or its mounted sub-apps (private; for the CLI).
 
     Follows mounts and ASGI middleware wrappers (their ``app`` attribute);
@@ -140,12 +142,14 @@ class Admin:
                 scan every skipped row; raise it only if your database can
                 afford that, otherwise narrow results with search, filters or
                 sorting. 1 to 10 000 000.
+            rate_limiter: Login throttling; defaults to `InMemoryRateLimiter()`
+                (5 attempts per 15 minutes per client IP and username, and per
+                client IP and matched account, per process). Keys are opaque
+                strings.
             sync_permissions_on_startup: Create missing permissions (as
                 ``faststudio syncpermissions`` does, never deleting) on the
                 first admin request. Needs a backend with a permission
                 schema, such as `contrib.auth`.
-            rate_limiter: Login throttling; defaults to `InMemoryRateLimiter()`
-                (5 attempts per 15 minutes per client IP and username, per process).
             show_powered_by: Show the "Powered by FastStudio" footer.
 
         Raises:

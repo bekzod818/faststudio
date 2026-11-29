@@ -11,6 +11,8 @@ from starlette.requests import Request
 from faststudio.auth.permissions import model_permission
 from faststudio.exceptions import ConfigurationError
 
+__all__ = ["ModelAdmin"]
+
 
 class ModelAdmin:
     """Declares how one SQLAlchemy model appears in FastStudio.
