@@ -9,6 +9,18 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- docs/auth.md: choosing an auth backend, setting up `contrib.auth`, what
+  each permission allows in the API and the UI, related models, escalation
+  rules, custom rules, passwords (with the common-password list's
+  provenance), sessions and the CLI.
+- docs/upgrading.md: 0.1 → 0.2 needs no changes; what to check if you
+  customized backends, rate limiters or API clients; moving from
+  `ModelUserBackend` to `contrib.auth`.
+- `examples/rbac`: a `contrib.auth` app with a view-only group and a custom
+  `articles.publish` permission, tested end to end (API and Playwright).
+
 ### Fixed
 
 - Admin UI: deleting a record could make its page fetch the deleted record

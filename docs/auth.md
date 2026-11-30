@@ -1,0 +1,220 @@
+# Users, permissions and sessions
+
+This guide explains who can sign in to FastStudio and what each admin may
+do. Option-by-option reference lives in
+[configuration.md](configuration.md); the security reasoning in
+[threat-model.md](threat-model.md); the decisions in ADR-0004, ADR-0009,
+ADR-0011 and ADR-0013.
+
+## Choose an authentication backend
+
+| Backend | Who signs in | Permissions | Use it when |
+|---|---|---|---|
+| `ModelUserBackend(User)` | rows of your own user model with `is_admin` (and `is_active`) | none: every admin may do everything the `ModelAdmin` flags allow (v0.1 behaviour) | a few trusted administrators |
+| `faststudio.contrib.auth` | staff accounts in tables FastStudio declares on your `Base` | users, groups and per-model permissions, edited in the admin | several people need different access |
+| your own `AuthBackend` | whatever you check | optional, through `faststudio_capabilities` | you already have users and roles elsewhere |
+
+All three get the same sign-in protection: signed session cookies, CSRF
+tokens and login rate limiting. The **account guard** (an admin cannot lock
+themselves out, and the last active admin cannot be removed) comes with
+`ModelUserBackend` and `contrib.auth`; your own backend has it only if it
+returns an `AccountGuard` (for example `FlagAccountGuard`) from
+`faststudio_capabilities`.
+
+> **contrib.auth accounts are admin staff, not your application's users.**
+> Every active user in those tables can sign in to the admin. Never store
+> customers or members there.
+
+## Set up `contrib.auth`
+
+The short version (the full, tested steps are in
+[configuration.md, "First setup"](configuration.md#users-groups-and-permissions-contribauth)):
+
+```python
+auth = AuthModels(Base)  # faststudio_user, faststudio_group, faststudio_permission, ...
+admin = Admin(app, engine=engine, auth_backend=DatabaseAuthBackend(auth))
+```
+
+1. Create the tables with your migrations (Alembic autogenerate sees them,
+   because they live on your `Base`). Keep database credentials out of
+   `alembic.ini`.
+2. `faststudio createadmin --app main:admin` creates the first superuser.
+3. `faststudio syncpermissions --app main:admin` creates one permission per
+   model and action. Run it again after adding models, or pass
+   `sync_permissions_on_startup=True`.
+4. Sign in as the superuser and build groups for everyone else.
+
+[`examples/rbac`](../examples/rbac/README.md) is a runnable app that does all
+of this, including a custom permission.
+
+## How permissions work
+
+A **permission** is a codename `"<identity>.<action>"`, for example
+`articles.view`. Every registered model has four actions: `view`, `create`,
+`edit` and `delete`. `ModelAdmin.extra_permissions` adds your own
+(`{"publish": "Publish articles"}` gives `articles.publish`), checked in your
+code with `faststudio.has_perm(request, "articles.publish")`.
+
+- **Superusers** hold every permission, including ones created later.
+- **Other users** hold the permissions granted to them directly plus those of
+  their groups. They are resolved once per request, with one query.
+- **`edit` implies `view`.** The others are independent.
+- Permissions combine with the `ModelAdmin` flags and hooks: `can_create =
+  False` turns creating off for everyone, and `has_edit_permission(request,
+  obj)` can refuse a single record (see "Custom rules" below).
+- Changes take effect on the next request. They do not end sessions.
+
+### What each grant allows
+
+| Grant | API | Admin UI |
+|---|---|---|
+| `view` | list and retrieve | The model appears in the sidebar; its records are read-only ("Editing … is disabled."). |
+| `edit` | implies `view`; `PATCH` | The edit form and Save. |
+| `create` + `view` | `POST` returns the full record | "Add …"; after saving, the new record opens. |
+| `create` without `view` | `POST` → `201` with a **minimal row**: the primary key and the submitted fields only (no labels, no server-generated values) | Nothing: the model is not listed, so creating is API-only. |
+| `delete` + `view` | `DELETE` | A Delete button on the record page, with a confirmation listing the links it removes. |
+| `delete` without `view` | `DELETE` → `204` when the record exists and the hook allows it, `404` when it does not exist, `403` when `has_delete_permission(obj)` refuses | Nothing: records cannot be reached. API-only. |
+| no permission | `403` on every route of the model | The model is not listed. |
+
+A model identity is not secret: a model the admin may not view answers
+`403`, an unknown one `404`. A record that `has_view_permission(request, obj)`
+refuses answers `404` on retrieve, edit, delete and link counts, like a
+record that does not exist.
+
+### Related models
+
+An admin who may not `view` a model also loses access to it through other
+models:
+
+- foreign-key and many-to-many fields pointing to it show the **key instead
+  of the label**, and are **read-only** for that admin (writing them is
+  refused like any read-only field, so nobody can probe which keys exist);
+- its choices (the dropdowns) answer `403`;
+- delete confirmations leave out its links. Deleting still removes them:
+  deleting needs only the delete permission on the record's own model.
+
+### Escalation rules
+
+When users, groups or permissions are edited in the admin, FastStudio
+refuses (`403`) any write by an admin who does not hold every permission
+(`ALL`) if it would:
+
+- change a superuser flag, or edit or delete an account that holds `ALL`;
+- give anyone a codename the admin does not hold, from either side of a
+  relationship: granting a permission to a user or a group, adding a user to
+  a group, adding a group to a user, renaming a permission.
+
+The check is deliberately conservative: adding a codename the admin lacks to
+a group is refused even if every member already holds it. Only superusers
+can hand out what they hold without limit. The last active superuser cannot
+be deactivated, demoted or deleted, and nobody can do that to their own
+account (`409`).
+
+### Custom rules
+
+The four `has_*_permission` hooks are async classmethods on your
+`ModelAdmin`. Each defaults to the static flag **and** the permission;
+call `super()` to keep that and add your own condition:
+
+```python
+from faststudio import ModelAdmin, has_perm
+
+
+class ArticleAdmin(ModelAdmin, model=Article):
+    extra_permissions = {"publish": "Publish articles"}
+
+    @classmethod
+    async def has_edit_permission(cls, request, obj=None) -> bool:
+        if obj is not None and obj.published and not await has_perm(request, "articles.publish"):
+            return False
+        return await super().has_edit_permission(request, obj)
+```
+
+Object-level checks (`obj`) run on retrieve, edit and delete. **They do not
+filter lists or choices**, so do not rely on them to hide rows (a list-query
+hook is planned for v0.3).
+
+## Passwords
+
+Passwords are hashed with argon2id. New passwords set through FastStudio
+(the HTTP endpoints and the CLI) must pass the backend's validators.
+`DEFAULT_VALIDATORS` requires at least 12 characters, not similar to the
+username or email, not only digits, and not one of 20 000 common passwords.
+See [configuration.md, "Passwords"](configuration.md#passwords) to change
+them.
+
+**The bundled common-password list** is the 20 000 most frequent entries of
+Dropbox zxcvbn's `data/passwords.txt`:
+
+- source: <https://github.com/dropbox/zxcvbn>, commit
+  `67c4ece9efc40c9d0a1d7d995b2b22a91be500c2`;
+- licence: MIT (the zxcvbn repository's licence). zxcvbn credits Mark
+  Burnett's 10M password corpus, reported as released to the public domain;
+- it holds passwords only (no usernames or other personal data), and is
+  rebuilt reproducibly by `scripts/build_common_passwords.py`.
+
+The full provenance and licence text are in `faststudio/auth/data/NOTICE`
+(shipped in the package) and `THIRD_PARTY_NOTICES`.
+
+Where passwords are set:
+
+| Who | How |
+|---|---|
+| the first superuser, any account from a terminal | `faststudio createadmin`, `faststudio changepassword USERNAME` (asked twice, interactively; never from arguments or environment variables) |
+| a signed-in admin, their own | "Change password" in the header (needs the current password) |
+| a superuser, someone else's | "Set password" on the user's page |
+
+New `contrib.auth` users get an unusable password and cannot sign in until
+one is set. Setting a password signs that account out everywhere. With
+`ModelUserBackend` the HTTP password endpoints are off unless
+`password_endpoints=True`, because there every admin holds every permission
+and could reset any other admin's password.
+
+## Sessions and sign-in protection
+
+- **Sessions** are signed cookies, valid for `session_max_age` (8 hours by
+  default) after sign-in. `session_idle_timeout` also ends them after a
+  period without requests.
+- **Sign out everywhere** (a header button) ends every session of the
+  signed-in admin in every browser. `contrib.auth` supports it;
+  `ModelUserBackend` needs `session_token_field`.
+- Changing a password, deactivating an account or removing admin rights ends
+  that account's sessions on their next request.
+- **Login rate limiting:** 5 attempts per 15 minutes per client address and
+  username, and per client address and matched account (so spellings the
+  database treats as the same account share one budget); a successful
+  sign-in resets both. Each client address also gets at most 30 attempts
+  per 15 minutes across all usernames. Password changes count against the
+  same budgets. The default limiter is in memory, per process:
+  with several workers pass a shared `rate_limiter`.
+
+Details: [configuration.md, "Sessions"](configuration.md#sessions).
+
+## Command line
+
+| Command | Does |
+|---|---|
+| `faststudio createadmin --app main:admin` | creates a superuser (`contrib.auth`) or an active admin (`ModelUserBackend`) |
+| `faststudio changepassword USERNAME --app main:admin` | sets a new password and signs the account out everywhere |
+| `faststudio syncpermissions --app main:admin [--dry-run] [--prune]` | creates missing permissions; `--prune` deletes stale ones after confirmation |
+| `faststudio checkusers --app main:admin [--fix]` | `contrib.auth`: finds usernames whose normalized form drifted, and collisions |
+
+Exit codes: 0 success, 1 refused or failed (nothing changed), 2 usage
+error, 130 interrupted. Full reference:
+[configuration.md, "Command line"](configuration.md#command-line-faststudio).
+
+## Your own permission backend
+
+A backend adds permissions by returning a `BackendCapabilities` from a
+`faststudio_capabilities` property: `permissions` resolves a user to `ALL` or
+a set of codenames, and `permission_schema` tells FastStudio where users,
+groups and permissions are stored, so the escalation rules can check edits
+to them. Without a schema, grants edited in the admin are not checked
+(startup logs a warning); `syncpermissions` needs the schema too. The
+other optional capabilities: `accounts` enables `createadmin`,
+`changepassword`, the password endpoints and the per-account rate limit;
+`session_revocation` enables "Sign out everywhere"; `username_audit`
+enables `checkusers`. See
+[configuration.md, "Permissions"](configuration.md#permissions) and
+ADR-0011; `faststudio.contrib.auth` is a complete implementation that uses
+only the public API.

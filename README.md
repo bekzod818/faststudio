@@ -132,6 +132,16 @@ app covering every field type:
 
 Full reference: [docs/configuration.md](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md).
 
+## Users and permissions
+
+Out of the box every admin you sign in with `ModelUserBackend` may do
+everything. For staff with different access, `faststudio.contrib.auth` adds
+users, groups and per-model permissions stored in your database, edited in
+the admin. [docs/auth.md](https://github.com/bekzod818/faststudio/blob/main/docs/auth.md) explains the options, and
+[`examples/rbac`](https://github.com/bekzod818/faststudio/blob/main/examples/rbac/README.md) is a runnable app with a
+view-only group. Upgrading from 0.1: [docs/upgrading.md](https://github.com/bekzod818/faststudio/blob/main/docs/upgrading.md)
+(no changes required).
+
 ## Security
 
 FastStudio treats the admin as a high-value target. Every API route except
