@@ -454,7 +454,11 @@ never runs, and the CLI never creates tables: run your migrations first.
 tables FastStudio declares on your own SQLAlchemy base:
 
 ```python
+# main.py
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+
 from faststudio import Admin
 from faststudio.contrib.auth import AuthModels, DatabaseAuthBackend
 
@@ -464,12 +468,42 @@ class Base(DeclarativeBase):
 
 
 auth = AuthModels(Base)  # faststudio_user, faststudio_group, faststudio_permission, ...
+engine = create_async_engine("sqlite+aiosqlite:///app.db")
+app = FastAPI()
+# secret_key defaults to the FASTSTUDIO_SECRET_KEY environment variable
 admin = Admin(app, engine=engine, auth_backend=DatabaseAuthBackend(auth))
+# admin.register(...) your own models here
 ```
 
 > **These are admin staff accounts, not your application's users.** Every
 > active user in these tables can sign in to the admin. Never store your
 > application's end users (customers, members) here.
+
+**First setup**, in this order:
+
+1. Export `FASTSTUDIO_SECRET_KEY` (see "Generating a secret key"). Every
+   step below imports `main.py`, which builds the `Admin`, and that needs
+   the key.
+2. Create the tables with Alembic (`pip install alembic`):
+   ```bash
+   alembic init -t async migrations
+   ```
+   In `alembic.ini` set `sqlalchemy.url` to your database URL. In
+   `migrations/env.py` replace `target_metadata = None` with
+   `from main import Base` and `target_metadata = Base.metadata`. Then:
+   ```bash
+   alembic revision --autogenerate -m "admin tables"
+   alembic upgrade head
+   ```
+3. `faststudio createadmin --app main:admin` creates the first superuser
+   (it asks for the username and the password twice).
+4. `faststudio syncpermissions --app main:admin` creates a permission for
+   every registered model. Run it again after registering new models (or
+   use `sync_permissions_on_startup=True`).
+5. `uvicorn main:app`, open `/admin` and sign in as the superuser. To give
+   someone restricted access, create a group with the permissions it needs
+   (for example `notes.view` only), create the user in that group and use
+   "Set password" on the user.
 
 - **Tables.** Create them with your migrations: Alembic autogenerate sees
   them because they live on your `Base` (`table_prefix=` changes the
