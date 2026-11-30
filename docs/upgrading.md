@@ -32,6 +32,9 @@ Most apps are not affected. The full list is under "Changed" in
   matched account). Treat keys as opaque strings; the protocol is unchanged.
 - **API clients** (not the bundled UI): a write sent with an expired session
   cookie now gets `401 not_authenticated` instead of `403 csrf_failed`.
+  When only an account's login budget is used up (another spelling of the
+  same account was throttled), login answers `401 invalid_credentials`
+  rather than `429`.
 - **Imports from private modules:** in a public module the public names are
   exactly its `__all__`; everything else, and `faststudio.api` as a whole,
   is private ([architecture.md, "Public API"](architecture.md#public-api)).
@@ -56,8 +59,11 @@ There is no automatic migration: the two keep accounts in different tables.
 2. Switch the `Admin` to `DatabaseAuthBackend(auth)`, then run
    `faststudio createadmin` and `faststudio syncpermissions`.
 3. Recreate the other admins in the admin UI and set their passwords there
-   ("Set password"). If you prefer a script, create the users through the
-   ORM (so the normalized username is set) and copy the argon2id hashes from
-   your own user table.
+   ("Set password"). If you prefer a script, copy only the rows that were
+   active admins (every active `contrib.auth` user can sign in), create them
+   through the ORM (so the normalized username is set) and copy their
+   argon2id hashes. Make superusers deliberately and put everyone else in
+   groups. Copied hashes skip the password validators; ask for a new
+   password later if that matters.
 4. Remove the old user model's `ModelAdmin` if it was only there for admin
    accounts.

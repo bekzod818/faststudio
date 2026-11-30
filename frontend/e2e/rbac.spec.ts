@@ -86,8 +86,13 @@ test("a view-only group gives a read-only admin", async ({ page, browser }) => {
     data: { title: "new" },
     headers,
   });
+  const remove = await readerTab.request.delete("./api/v1/models/articles/items/1", { headers });
   const users = await readerTab.request.get("./api/v1/models/faststudio_user/items");
-  expect([edit.status(), create.status(), users.status()]).toEqual([403, 403, 403]);
+  // Refused by authorization ("forbidden"), not by the CSRF check.
+  for (const response of [edit, create, remove, users]) {
+    expect(response.status()).toBe(403);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("forbidden");
+  }
   await expectClean(readerTab, readerState);
   await readerTab.context().close();
 });

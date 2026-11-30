@@ -15,8 +15,11 @@ ADR-0011 and ADR-0013.
 | your own `AuthBackend` | whatever you check | optional, through `faststudio_capabilities` | you already have users and roles elsewhere |
 
 All three get the same sign-in protection: signed session cookies, CSRF
-tokens, login rate limiting, and the account guard (an admin cannot lock
-themselves out, and the last active admin cannot be removed).
+tokens and login rate limiting. The **account guard** (an admin cannot lock
+themselves out, and the last active admin cannot be removed) comes with
+`ModelUserBackend` and `contrib.auth`; your own backend has it only if it
+returns an `AccountGuard` (for example `FlagAccountGuard`) from
+`faststudio_capabilities`.
 
 > **contrib.auth accounts are admin staff, not your application's users.**
 > Every active user in those tables can sign in to the admin. Never store
@@ -207,9 +210,11 @@ A backend adds permissions by returning a `BackendCapabilities` from a
 a set of codenames, and `permission_schema` tells FastStudio where users,
 groups and permissions are stored, so the escalation rules can check edits
 to them. Without a schema, grants edited in the admin are not checked
-(startup logs a warning). The optional capabilities `accounts`,
-`session_revocation` and `username_audit` enable the CLI, "Sign out
-everywhere" and `checkusers`. See
+(startup logs a warning); `syncpermissions` needs the schema too. The
+other optional capabilities: `accounts` enables `createadmin`,
+`changepassword`, the password endpoints and the per-account rate limit;
+`session_revocation` enables "Sign out everywhere"; `username_audit`
+enables `checkusers`. See
 [configuration.md, "Permissions"](configuration.md#permissions) and
 ADR-0011; `faststudio.contrib.auth` is a complete implementation that uses
 only the public API.
