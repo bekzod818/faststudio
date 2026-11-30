@@ -62,7 +62,7 @@ and the definition of "admin".
    - **Implications:** `edit` implies `view`. `create` and `delete` without
      `view` are API-only, because `/meta` lists only viewable models.
      Create without view returns a minimal `Row` (`pk` plus the submitted
-     fields). The full table will be in docs/auth.md (M21).
+     fields). The full table is in docs/auth.md ("What each grant allows").
 6. **Escalation rules**, enforced by core before the account guard, on
    **create, update and delete**. The guard capability declares the
    superuser-like flag and the permission-bearing M2M fields, including any

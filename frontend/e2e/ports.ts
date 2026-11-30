@@ -2,3 +2,5 @@
 export const PORT = "4173";
 /** Port of tests/e2e/idle_server.py (idle timeout, advanceable session clock). */
 export const IDLE_PORT = "4174";
+/** Port of examples/rbac (contrib.auth users, groups and permissions). */
+export const RBAC_PORT = "4175";

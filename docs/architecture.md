@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: v0.1.0 in development. Sections describe the target MVP design
-> approved in Phase 1; implementation status is tracked in the milestone table.
+> Status: v0.2.0 released. v0.1 milestones are listed below; v0.2's are in
+> [plans/v0.2.md](plans/v0.2.md).
 
 ## Overview
 
@@ -29,7 +29,12 @@ FastStudio is two halves joined by a versioned JSON contract:
    (`schemas/_dynamic.py`). Misconfiguration raises `ConfigurationError` at
    import time, never at request time.
 3. Requests pass the security-headers middleware, then the CSRF check (unsafe
-   methods), then the session dependency (all routes except login).
+   methods), then the session dependency (all routes except login). Model
+   routes then resolve the admin's permissions once (`api/_authz.py`, one
+   query with a permission backend, none without) and ask the `ModelAdmin`
+   hooks before the body is read; writes to users, groups and permissions
+   also pass the escalation rules (`api/_escalation.py`) and the account
+   guard (ADR-0009, ADR-0011; [auth.md](auth.md)).
 4. List queries are built only in `query/` from allowlisted field names
    mapped to SQLAlchemy column objects. User input never becomes SQL text.
 
@@ -47,7 +52,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `query/` | strict parameter parsing (`_params.py`) and statement building (`_list.py`); the only place request input meets SQL |
 | `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list, retrieve, choices, link counts) and `write.py` (create, update, delete), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
 | `cli/` | the `faststudio` command (`argparse`): createadmin, changepassword, syncpermissions, checkusers |
-| `contrib/auth/` | optional: `AuthModels`, `DatabaseAuthBackend`, default admins (core never imports it) |
+| `contrib/auth/` | optional: `AuthModels`, `DatabaseAuthBackend`, default admins. Core never imports it, and it uses only the public API (a test checks both) |
 | `auth/` | `AuthBackend` protocol, `ModelUserBackend`, passwords, session, CSRF; backend capabilities (`capabilities.py`), the account guard (`guard.py`, ADR-0009/0011) and `has_perm` (`permissions.py`) |
 | `security/` | security headers, same-origin API guard, secret validation, rate limiting |
 | `_spa.py` | index.html rendering, runtime config injection, history fallback |
@@ -74,12 +79,24 @@ The HTTP API is public as documented in `api-contract.md`; the Python module
 private as a whole. `RateLimiter` keys are opaque strings whose format may
 change.
 
-## Extension points (not yet public)
+## Extension points
+
+Public (frozen at 0.2.0):
+
+- `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
+- `BackendCapabilities` returned from `faststudio_capabilities`: permissions
+  and their schema, the account guard, account management (the CLI),
+  session revocation, username audit (ADR-0011, [auth.md](auth.md)).
+- `ModelAdmin` permission hooks (`has_view_permission` and friends) and
+  `extra_permissions`; `has_perm` in your own code.
+- `PasswordValidator`, `RateLimiter`, `AccountGuard`.
+
+Not yet public:
 
 - Field types resolve through an internal registry (`introspection/_types.py`);
-  a public registry for custom types/widgets is planned (ROADMAP v0.2).
+  a public registry for custom types and widgets is on the ROADMAP (v0.3).
 - `ModelAdmin` query hooks (`_get_list_query`) stay private until an ADR
-  promotes them.
+  promotes them (a list-query hook for row-level visibility is planned).
 - The metadata payload carries `schema_version` so the SPA and backend can
   evolve independently; additive changes keep version `"1"`.
 

@@ -56,8 +56,8 @@ refused (FastStudio logs a warning at startup when it is not unique).
 
 ### Passwords
 
-New passwords set through FastStudio (the HTTP endpoints below, and the CLI
-in v0.2) are checked by the backend's validators, after the hard limits (not
+New passwords set through FastStudio (the HTTP endpoints below, and the
+CLI) are checked by the backend's validators, after the hard limits (not
 empty, at most 1024 characters, no NUL):
 
 ```python
