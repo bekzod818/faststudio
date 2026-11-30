@@ -9,6 +9,12 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Admin UI: deleting a record could make its page fetch the deleted record
+  once more before leaving (a `404` in the browser console). The record is
+  now dropped from the cache only after its page has closed.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

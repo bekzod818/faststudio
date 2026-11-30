@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import {
   LOGIN_PATH,
@@ -93,9 +94,10 @@ export function useUpdateItem(identity: string, pk: string) {
 }
 
 /**
- * Deletes a record. The caller leaves the record's page first and then calls
- * `forget()`: removing the cached record while its page is still mounted
- * would make the page refetch it (a 404).
+ * Deletes a record. `forget()` drops it from the cache; call it only once the
+ * record's page has unmounted: removing the cached record while its page is
+ * still mounted would make the page refetch it (a 404). It is stable for one
+ * record, so it can be an effect dependency.
  */
 export function useDeleteItem(identity: string, pk: string) {
   const api = useApi();
@@ -106,11 +108,11 @@ export function useDeleteItem(identity: string, pk: string) {
       invalidateAfterWrite(queryClient);
     },
   });
-  const forget = () => {
+  const forget = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: queryKeys.item(identity, pk) });
     queryClient.removeQueries({ queryKey: queryKeys.item(identity, pk) });
     queryClient.removeQueries({ queryKey: queryKeys.links(identity, pk) });
-  };
+  }, [queryClient, identity, pk]);
   return { ...mutation, forget };
 }
 

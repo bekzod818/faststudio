@@ -214,6 +214,33 @@ describe("delete", () => {
     expect(get.mock.calls.filter(([url]) => url === "/models/users/items/7")).toHaveLength(1);
   });
 
+  it("drops the deleted record from the cache only after its page is gone", async () => {
+    // React Router applies navigations in a transition: `navigate()` can resolve
+    // while the record page is still mounted, and a mounted page whose query is
+    // removed fetches the deleted record again (a 404 in the console; CI E2E).
+    const del = vi.fn().mockResolvedValue(undefined);
+    const { router, queryClient } = setup("/models/users/items/7", { client: { delete: del } });
+    const pageMountedAtRemoval: boolean[] = [];
+    const removeQueries = queryClient.removeQueries.bind(queryClient);
+    vi.spyOn(queryClient, "removeQueries").mockImplementation((filters) => {
+      if (JSON.stringify(filters?.queryKey) === JSON.stringify(["item", "users", "7"])) {
+        pageMountedAtRemoval.push(screen.queryByRole("heading", { name: "User 7" }) !== null);
+      }
+      removeQueries(filters);
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/models/users");
+    });
+    await waitFor(() => {
+      expect(pageMountedAtRemoval).toEqual([false]);
+    });
+    expect(queryClient.getQueryData(["item", "users", "7"])).toBeUndefined();
+  });
+
   it("reports a refused delete and stays on the record", async () => {
     const del = vi
       .fn()
