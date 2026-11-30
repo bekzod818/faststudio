@@ -514,7 +514,7 @@ admin = Admin(app, engine=engine, auth_backend=DatabaseAuthBackend(auth))
 5. `uvicorn main:app`, open `/admin` and sign in as the superuser. To give
    someone restricted access, create a group with the permissions it needs
    (for example `notes.view` only), create the user in that group with
-   "Superuser" left off, and use "Set password" on the user.
+   "Is superuser" left off, and use "Set password" on the user.
 
 - **Tables.** Create them with your migrations: Alembic autogenerate sees
   them because they live on your `Base` (`table_prefix=` changes the

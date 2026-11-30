@@ -9,6 +9,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - Many-to-many fields (ADR-0010). `ModelAdmin.many_to_many` opts in
@@ -356,6 +358,7 @@ listed under **Changed** or **Removed** with migration notes.
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.1.1
 [0.1.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.1.0
