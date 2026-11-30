@@ -293,8 +293,8 @@ for create without view; see Authorization).
   SQLite) and the current links are read with a locking read, so concurrent
   link writes to the same record are serialized: they never merge and never
   store a duplicate pair. This is tested on SQLite, PostgreSQL (READ
-  COMMITTED, REPEATABLE READ, SERIALIZABLE) and MySQL 8.4 (REPEATABLE READ,
-  READ COMMITTED, SERIALIZABLE); MariaDB is not tested. **Exception:** under PostgreSQL REPEATABLE READ concurrent link edits of
+  COMMITTED, SERIALIZABLE) and MySQL 8.4 (REPEATABLE READ, READ COMMITTED,
+  SERIALIZABLE); MariaDB is not tested. **Exception:** under PostgreSQL REPEATABLE READ concurrent link edits of
   one record may merge (tested, documented in configuration.md). Under
   SERIALIZABLE the second writer gets `409 conflict`.
   Only missing links are inserted. A lost race (a foreign-key violation, a
