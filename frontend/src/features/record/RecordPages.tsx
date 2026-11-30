@@ -1,5 +1,5 @@
 import { ArrowLeft, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
@@ -124,6 +124,18 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const item = useItem(model.identity, pk);
   const update = useUpdateItem(model.identity, pk);
   const remove = useDeleteItem(model.identity, pk);
+  const { forget } = remove;
+  // Set once this record is deleted. Its cache entry is dropped when the page
+  // unmounts: navigations run in a transition, so the page can stay mounted
+  // after `navigate()` resolves, and a mounted page whose query is removed
+  // fetches the deleted record again (a 404).
+  const deleted = useRef(false);
+  useEffect(() => {
+    deleted.current = false;
+    return () => {
+      if (deleted.current) forget();
+    };
+  }, [forget]);
   const meta = useMeta().data;
   const userId = meta?.user.id;
   const models = meta?.models ?? [];
@@ -156,13 +168,11 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const deleteRecord = () => {
     remove.mutate(undefined, {
       onSuccess: () => {
+        deleted.current = true;
         setConfirming(false);
         toast.success(`${title} deleted.`);
-        // The record is gone: unsaved edits to it cannot be kept. Leave its
-        // page before dropping it from the cache (a mounted page would refetch).
-        void Promise.resolve(
-          navigate(routes.list(model.identity), { replace: true, state: SKIP_GUARD }),
-        ).then(remove.forget);
+        // The record is gone: unsaved edits to it cannot be kept.
+        void navigate(routes.list(model.identity), { replace: true, state: SKIP_GUARD });
       },
       onError: (error) => {
         setConfirming(false);
