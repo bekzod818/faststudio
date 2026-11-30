@@ -17,7 +17,7 @@ Admin self-lockout and last-admin protection (ADR-0009), lock races answered
 with 409, a configurable list offset cap (`max_list_offset`), a test-suite
 leak guard, and a clearer threat model for sessions.
 
-## v0.2 — Relationships, users and permissions
+## v0.2 — Relationships, users and permissions (released)
 
 - Many-to-many fields (simple association tables) with a searchable
   multi-select *(ADR)*
