@@ -11,6 +11,7 @@ from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import encode_pk, format_label, relation_labels, to_row
+from faststudio.api.actions import action_allowed
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
 from faststudio.auth.capabilities import ALL
@@ -55,6 +56,15 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
         for registered in context.registry
         if registered.identity in await viewable(request)
     }
+    actions = {
+        registered.identity: [
+            found.name
+            for found in registered.actions.values()
+            if await action_allowed(request, registered, found)
+        ]
+        for registered in context.registry
+        if registered.identity in permissions
+    }
     return MetaResponse(
         schema_version=SCHEMA_VERSION,
         version=__version__,
@@ -66,6 +76,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             guard=guard,
             permissions=permissions,
             set_password=password_endpoints and perms is ALL,
+            actions=actions,
         ),
         capabilities=CapabilitiesMeta(
             change_password=password_endpoints,

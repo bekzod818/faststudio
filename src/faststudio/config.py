@@ -20,6 +20,8 @@ MAX_PAGE_SIZE_LIMIT = 1000
 #: Default and largest allowed `max_list_offset` (rows an OFFSET may skip).
 DEFAULT_MAX_LIST_OFFSET = 10_000
 MAX_LIST_OFFSET_LIMIT = 10_000_000
+#: Default `max_action_keys`, lowered to `max_page_size` when that is smaller.
+DEFAULT_MAX_ACTION_KEYS = 100
 _SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
 
 
@@ -65,6 +67,8 @@ class Settings:
     show_powered_by: bool
     #: Sessions also end after this long without a request (ADR-0013); None = off.
     session_idle_timeout: timedelta | None = None
+    #: Most records one action request may select (ADR-0015).
+    max_action_keys: int = 100
 
     @property
     def api_url(self) -> str:
@@ -109,6 +113,7 @@ def resolve_settings(
     max_list_offset: int,
     show_powered_by: bool,
     session_idle_timeout: int | timedelta | None = None,
+    max_action_keys: int | None = None,
 ) -> Settings:
     """Validate raw options and return :class:`Settings`.
 
@@ -143,6 +148,14 @@ def resolve_settings(
     if not 1 <= max_list_offset <= MAX_LIST_OFFSET_LIMIT:
         msg = f"max_list_offset must be between 1 and {MAX_LIST_OFFSET_LIMIT}."
         raise ConfigurationError(msg)
+    if max_action_keys is None:
+        action_keys = min(DEFAULT_MAX_ACTION_KEYS, max_page_size)
+    else:
+        _require_type("max_action_keys", max_action_keys, int)
+        if not 1 <= max_action_keys <= max_page_size:
+            msg = "max_action_keys must be between 1 and max_page_size."
+            raise ConfigurationError(msg)
+        action_keys = max_action_keys
     settings = Settings(
         secret_key=resolve_secret_key(secret_key),
         title=clean_title,
@@ -153,6 +166,7 @@ def resolve_settings(
         max_page_size=max_page_size,
         max_list_offset=max_list_offset,
         show_powered_by=show_powered_by,
+        max_action_keys=action_keys,
     )
     if not secure_cookies:
         logger.warning(

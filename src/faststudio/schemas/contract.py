@@ -16,6 +16,9 @@ from faststudio.introspection._types import FieldType
 
 __all__ = [
     "SCHEMA_VERSION",
+    "ActionMeta",
+    "ActionRequest",
+    "ActionResponse",
     "CapabilitiesMeta",
     "ChangePasswordRequest",
     "ChoiceMeta",
@@ -59,6 +62,7 @@ ErrorCode = Literal[
     "csrf_failed",
     "forbidden",
     "out_of_scope",
+    "action_refused",
     "not_found",
     "method_not_allowed",
     "conflict",
@@ -161,6 +165,18 @@ class AccountMeta(_Contract):
     set_password: bool
 
 
+class ActionMeta(_Contract):
+    """A bulk or row action the admin may run on the model (ADR-0015)."""
+
+    name: str
+    label: str
+    #: Where the UI offers it; clients ignore unknown values.
+    placement: Literal["bulk", "row", "both"]
+    #: Question to confirm before running, or null.
+    confirm: str | None
+    destructive: bool
+
+
 class ModelMeta(_Contract):
     """Everything the SPA needs to render one registered model."""
 
@@ -180,6 +196,8 @@ class ModelMeta(_Contract):
     fields: list[FieldMeta]
     #: Set on the model that stores the admins' accounts, else null.
     account: AccountMeta | None
+    #: Actions the admin may run (model-level permission), in declaration order.
+    actions: list[ActionMeta]
 
 
 class UserMeta(_Contract):
@@ -258,6 +276,19 @@ class LinkCountsResponse(_Contract):
     """`GET /models/{identity}/items/{pk}/links`: every affected opted-in field."""
 
     items: list[LinkCount]
+
+
+class ActionRequest(_Contract):
+    """`POST /models/{identity}/actions/{name}`: the selected primary keys (URL form)."""
+
+    pks: list[str] = Field(min_length=1)
+
+
+class ActionResponse(_Contract):
+    """Result of an action: its plain-text message (or null) and how many records it ran on."""
+
+    message: str | None
+    count: int
 
 
 class SpaConfig(_Contract):
