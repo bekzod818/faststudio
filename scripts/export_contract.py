@@ -36,6 +36,7 @@ RESPONSES: tuple[type[BaseModel], ...] = (
     contract.Row,
     contract.ChoicesResponse,
     contract.LinkCountsResponse,
+    contract.ActionResponse,
     contract.ErrorResponse,
     contract.SpaConfig,
 )
@@ -43,6 +44,7 @@ REQUESTS: tuple[type[BaseModel], ...] = (
     contract.LoginRequest,
     contract.ChangePasswordRequest,
     contract.SetPasswordRequest,
+    contract.ActionRequest,
 )
 # Literal unions emitted as named definitions so generated code can share them.
 NAMED_ENUMS: dict[str, list[str]] = {

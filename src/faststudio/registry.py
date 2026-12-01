@@ -7,6 +7,7 @@ closed: anything ambiguous is a ``ConfigurationError`` at startup.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import inspect
 import logging
@@ -22,6 +23,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import NoReferenceError
 from sqlalchemy.orm import Mapper
 
+from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
 from faststudio.exceptions import ConfigurationError
 from faststudio.introspection._columns import (
@@ -87,6 +89,33 @@ _UNSUPPORTED_OPTIONS: dict[str, str] = {
 }
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ResolvedAction:
+    """One validated entry of ``ModelAdmin.actions`` (ADR-0015)."""
+
+    name: str
+    label: str
+    #: "edit", "delete" or an `extra_permissions` key.
+    permission: str
+    confirm: str | None
+    destructive: bool
+    placement: Placement
+    #: The host function; None for the built-in `delete_selected`.
+    function: ActionFunction | None
+
+
+#: The built-in bulk delete (it goes through the single-delete path).
+DELETE_SELECTED_ACTION = ResolvedAction(
+    name=DELETE_SELECTED,
+    label="Delete selected",
+    permission="delete",
+    confirm="Delete the selected records? This cannot be undone.",
+    destructive=True,
+    placement="bulk",
+    function=None,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class RegisteredModel:
     """A validated, resolved ``ModelAdmin``. Request code only reads these values."""
@@ -124,6 +153,10 @@ class RegisteredModel:
     #: Generated write schemas (`schemas/_dynamic.py`); only their fields are writable.
     create_schema: type[WriteSchema]
     update_schema: type[WriteSchema]
+    #: `ModelAdmin.actions` by name, in declaration order (ADR-0015).
+    actions: Mapping[str, ResolvedAction] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 class Registry:
@@ -303,13 +336,50 @@ class _Validator:
             column_labels=column_labels,
             many_to_many=MappingProxyType(many_to_many),
             page_size=self._page_size(),
-            extra_permissions=self._extra_permissions(identity),
+            extra_permissions=(extra := self._extra_permissions(identity)),
+            actions=self._actions(extra),
             can_create=can_create,
             can_edit=self._flag("can_edit"),
             can_delete=self._flag("can_delete"),
             create_schema=create_schema,
             update_schema=update_schema,
         )
+
+    def _actions(self, extra_permissions: Mapping[str, str]) -> Mapping[str, ResolvedAction]:
+        value: object = self.cls.actions
+        if isinstance(value, str) or not isinstance(value, Sequence):
+            raise self.fail("actions must be a list or tuple of @action functions.")
+        resolved: dict[str, ResolvedAction] = {}
+        allowed = {"edit", "delete", *extra_permissions}
+        for entry in value:
+            if entry == DELETE_SELECTED:
+                found = DELETE_SELECTED_ACTION
+            else:
+                spec = spec_of(entry)
+                if spec is None:
+                    raise self.fail(
+                        f"actions: {entry!r} must be decorated with "
+                        f"@faststudio.actions.action, or be {DELETE_SELECTED!r}."
+                    )
+                if spec.permission not in allowed:
+                    raise self.fail(
+                        f"actions: {getattr(entry, '__name__', entry)!r} needs permission "
+                        f"{spec.permission!r}, which is neither 'edit', 'delete' nor a key "
+                        "of extra_permissions."
+                    )
+                found = ResolvedAction(
+                    name=entry.__name__,
+                    label=spec.label,
+                    permission=spec.permission,
+                    confirm=spec.confirm,
+                    destructive=spec.destructive,
+                    placement=spec.placement,
+                    function=entry,
+                )
+            if found.name in resolved:
+                raise self.fail(f"actions: {found.name!r} is listed twice.")
+            resolved[found.name] = found
+        return MappingProxyType(resolved)
 
     # ------------------------------------------------------------------ model
     def _pk_field(self) -> str:

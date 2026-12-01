@@ -36,6 +36,8 @@ def test_output_is_deterministic(exporter: ModuleType) -> None:
 def test_schema_exposes_every_top_level_shape(exporter: ModuleType) -> None:
     schema = exporter.build_schema()
     assert set(schema["properties"]) == {
+        "ActionRequest",
+        "ActionResponse",
         "ChangePasswordRequest",
         "ChoicesResponse",
         "ErrorResponse",

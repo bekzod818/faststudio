@@ -71,6 +71,9 @@ class ModelAdmin:
     #: Each becomes the codename ``"<identity>.<key>"``; check it with
     #: ``faststudio.has_perm``. Keys match ``[a-z][a-z0-9_]{0,40}``.
     extra_permissions: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    #: Bulk and row actions (ADR-0015): ``@faststudio.actions.action`` functions,
+    #: and ``"delete_selected"`` for the built-in bulk delete.
+    actions: ClassVar[Sequence[object]] = ()
     can_create: ClassVar[bool] = True
     can_edit: ClassVar[bool] = True
     can_delete: ClassVar[bool] = True
@@ -157,6 +160,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "many_to_many",
         "many_to_many_limits",
         "extra_permissions",
+        "actions",
         "can_create",
         "can_edit",
         "can_delete",

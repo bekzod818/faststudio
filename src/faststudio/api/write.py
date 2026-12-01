@@ -657,17 +657,34 @@ async def delete_item(
     await _require_visible(request, registered, obj)
     await require(request, registered, "delete", obj)
     async with writing(session, registered.identity, "delete"):
-        registry = get_context(request).registry
-        await _delete_links(session, registry, registered, getattr(obj, registered.pk_field))
-        for statement in dependents_statements(sa_inspect(registered.model), obj):
-            if (await session.execute(statement)).first() is not None:
-                raise ApiError(409, "conflict", "Related records still reference this record.")
-        # After the related-records check, so a refused delete never locks admin rows.
-        intent = WriteIntent(model=registered.model, obj=obj, action="delete", changes={})
-        await _check_escalation(request, session, registered, intent, {})
-        check = await _guard(request, session, user, intent)
-        await session.delete(obj)
+        check = await delete_record(request, session, registered, obj, user)
         await session.flush()
         if check is not None:
             await check()
     return Response(status_code=204)
+
+
+async def delete_record(
+    request: Request,
+    session: AsyncSession,
+    registered: RegisteredModel,
+    obj: object,
+    user: AuthenticatedUser,
+) -> PostWriteCheck | None:
+    """Delete one loaded, authorized record (also used by `delete_selected`, ADR-0015).
+
+    Removes its opted-in links, refuses with 409 while other rows still
+    reference it, then runs the escalation rules and the account guard. The
+    caller flushes and runs the returned post-write check.
+    """
+    registry = get_context(request).registry
+    await _delete_links(session, registry, registered, getattr(obj, registered.pk_field))
+    for statement in dependents_statements(sa_inspect(registered.model), obj):
+        if (await session.execute(statement)).first() is not None:
+            raise ApiError(409, "conflict", "Related records still reference this record.")
+    # After the related-records check, so a refused delete never locks admin rows.
+    intent = WriteIntent(model=registered.model, obj=obj, action="delete", changes={})
+    await _check_escalation(request, session, registered, intent, {})
+    check = await _guard(request, session, user, intent)
+    await session.delete(obj)
+    return check

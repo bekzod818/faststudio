@@ -33,7 +33,7 @@ from faststudio.auth.validators import PasswordValidator
 from faststudio.config import DEFAULT_MAX_LIST_OFFSET, Settings, resolve_settings
 from faststudio.exceptions import ConfigurationError
 from faststudio.model_admin import ModelAdmin
-from faststudio.registry import Registry, resolve_model_admin
+from faststudio.registry import RegisteredModel, Registry, resolve_model_admin
 from faststudio.security.headers import SecurityHeadersMiddleware
 from faststudio.security.rate_limit import (
     CLIENT_MAX_ATTEMPTS,
@@ -113,6 +113,7 @@ class Admin:
         rate_limiter: RateLimiter | None = None,
         show_powered_by: bool = True,
         sync_permissions_on_startup: bool = False,
+        max_action_keys: int | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -151,6 +152,8 @@ class Admin:
                 first admin request. Needs a backend with a permission
                 schema, such as `contrib.auth`.
             show_powered_by: Show the "Powered by FastStudio" footer.
+            max_action_keys: Most records one action may select (ADR-0015).
+                Default ``min(100, max_page_size)``; at most ``max_page_size``.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -180,6 +183,7 @@ class Admin:
             max_page_size=max_page_size,
             max_list_offset=max_list_offset,
             show_powered_by=show_powered_by,
+            max_action_keys=max_action_keys,
         )
 
         self._registry = Registry()
@@ -266,8 +270,31 @@ class Admin:
                 raise ConfigurationError(msg)
         if self._escalation is not None:
             self._escalation.check_model(registered)
+        self._check_actions(registered)
         self._registry.add(registered)
         return model_admin
+
+    def _check_actions(self, registered: RegisteredModel) -> None:
+        """Refuse custom actions on account and permission models (ADR-0015 §8).
+
+        Host code there would bypass the account guard (ADR-0009) and the
+        escalation rules (ADR-0011); only `delete_selected` goes through both.
+        """
+        custom = [a.name for a in registered.actions.values() if a.function is not None]
+        if not custom:
+            return
+        guard = self._capabilities.account_guard
+        guarded = guard is not None and guard.guards(registered.model)
+        schema = self._escalation is not None and (
+            self._escalation.side_of(registered.model) is not None
+        )
+        if guarded or schema:
+            msg = (
+                f"{registered.admin_class.__name__}: custom actions ({', '.join(custom)}) are "
+                "not allowed on admin accounts, groups or permissions: they would bypass the "
+                "account guard and the escalation rules. Only 'delete_selected' is."
+            )
+            raise ConfigurationError(msg)
 
     @property
     def base_url(self) -> str:

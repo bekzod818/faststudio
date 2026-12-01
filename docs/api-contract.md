@@ -143,6 +143,7 @@ body is read:
 | `POST items` | create |
 | `PATCH items/{pk}` | edit (also on the record); `edit` implies `view`; a record hidden from retrieve is `404` |
 | `DELETE items/{pk}` | delete (also on the record; `404` if it does not exist or is hidden from retrieve) |
+| `POST actions/{name}` | run an action (ADR-0015) on `{"pks": [...]}` (1 to `max_action_keys` distinct keys): model view and the action's permission (`403`), every key must be a visible record (`404`, like a missing one), every record must pass the view hook (`404`) and, for `edit`/`delete` actions, the matching object hook (`403`); all or nothing. Answers `ActionResponse {message, count}`; `message` is plain text |
 
 - **Related models the admin may not view** (A1): their labels fall back to
   the key (`labels`, `many_labels`), `/meta` gives the field no target
@@ -402,6 +403,7 @@ characters, and at most 50 issues are returned.
 | 404 | `not_found` | unknown model identity, field or primary key; any unknown `/api/*` path (never the SPA) |
 | 405 | `method_not_allowed` | wrong method on an API route, or a non-GET request to a UI path |
 | 409 | `conflict` | database integrity error or lost lock race with a concurrent write (no SQL in the message) |
+| 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
 | 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account |
 | 409 | `last_admin` | the write would leave no active admin |
 | 413 | `payload_too_large` | request body over 1 MiB |

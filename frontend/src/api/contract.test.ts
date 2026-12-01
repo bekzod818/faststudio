@@ -78,6 +78,7 @@ const meta: MetaResponse = {
       ordering: ["-id"],
       sortable_fields: ["id", "team_id"],
       account: null,
+      actions: [],
       page_size: 25,
       permissions: { view: true, create: true, edit: true, delete: false },
       fields: [field],

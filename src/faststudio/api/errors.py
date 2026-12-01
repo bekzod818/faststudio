@@ -27,6 +27,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     "csrf_failed": "CSRF validation failed.",
     "forbidden": "Forbidden.",
     "out_of_scope": "After this change you could no longer see the record.",
+    "action_refused": "The action was refused.",
     "not_found": "Not found.",
     "method_not_allowed": "Method not allowed.",
     "conflict": "Conflict.",

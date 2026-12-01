@@ -177,6 +177,63 @@ class ArticleAdmin(ModelAdmin, model=Article):
   the "related records still reference this record" refusal, and link counts
   on the delete confirmation. See threat model T9.
 
+### Actions
+
+Actions run your code on records an admin selects (ADR-0015):
+
+```python
+from faststudio import ModelAdmin
+from faststudio.actions import ActionRefused, action
+
+
+@action(label="Publish", permission="publish", confirm="Publish the selected articles?")
+async def publish(request, session, objects):
+    if any(not article.body for article in objects):
+        raise ActionRefused("Empty articles cannot be published.")
+    for article in objects:
+        article.published = True
+    return f"{len(objects)} articles published."
+
+
+class ArticleAdmin(ModelAdmin, model=Article):
+    extra_permissions = {"publish": "Publish articles"}
+    actions = (publish, "delete_selected")
+```
+
+- An action runs all or nothing: the admin needs view on the model and the
+  action's permission (`edit`, `delete` or the codename); the selected records
+  are loaded within `visible_rows` and locked in primary-key order; every
+  record must pass `has_view_permission` (else `404`) and, for `edit` and
+  `delete` actions, the matching object hook (else `403`); then your function
+  runs in one transaction and the records are re-checked against
+  `visible_rows` (`403 out_of_scope`).
+- For a codename action (`permission="publish"`) no `has_edit_permission`
+  runs: put per-record rules in the function and refuse with
+  `ActionRefused`, which rolls everything back (`409 action_refused`).
+- Messages are shown as plain text (at most 500 characters).
+- `"delete_selected"` deletes each record exactly like the Delete button,
+  including the account guard and the escalation rules. Custom actions are
+  refused on the admin account, group and permission models.
+- At most `max_action_keys` records per run (default `min(100, max_page_size)`).
+- Your function must not commit: FastStudio commits after the visibility
+  re-check, and a commit inside the function is refused (`500`). Rolling
+  back discards everything the action did so far.
+- Every row of a registered model the function adds or changes through the
+  session is re-checked against that model's `visible_rows`, not only the
+  selection, including rows whose many-to-many links change. Changes to admin
+  account, group or permission rows (through any class mapped onto those
+  tables), and any link through a permission
+  association table (granting a permission or a group membership, from either
+  side), are refused (`500`): those go through the account guard and the
+  escalation rules only.
+  This covers deletes too, also ORM `cascade="delete"`. Core statements
+  (`session.execute(update(...))`, `delete(...)`) and database-side
+  `ON DELETE CASCADE` are not tracked; prefer the ORM inside actions.
+- Lost lock races are retried before your function runs (at most 5 attempts
+  in about 2 seconds). Each wait is still bounded by the database:
+  `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on
+  PostgreSQL (unset by default).
+
 ## Passwords
 
 Passwords are hashed with argon2id. New passwords set through FastStudio

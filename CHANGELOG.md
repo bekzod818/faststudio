@@ -18,6 +18,17 @@ listed under **Changed** or **Removed** with migration notes.
   would leave the record outside it is refused with the new error code
   `403 out_of_scope`. `faststudio.auth.permissions.current_admin(request)`
   returns the signed-in admin for such rules.
+- Bulk and row actions (ADR-0015): decorate an async function with
+  `faststudio.actions.action` and list it in `ModelAdmin.actions`, together with
+  the built-in `"delete_selected"`. `POST /models/{identity}/actions/{name}`
+  runs it on up to `Admin(max_action_keys=...)` records (default
+  `min(100, max_page_size)`), all or
+  nothing: model view and the action's permission, the selected records loaded
+  within `visible_rows` and locked in primary-key order, the object hooks on
+  every record, one transaction and a visibility re-check. `ActionRefused`
+  answers `409 action_refused` with a plain-text message. `/meta` lists the
+  actions each admin may run (`ModelMeta.actions`). Custom actions are refused
+  on admin account, group and permission models.
 
 ## [0.2.1] - 2026-12-02
 

@@ -51,6 +51,7 @@ export function testModel(overrides: Partial<ModelMeta> = {}): ModelMeta {
     page_size: 2,
     permissions: { view: true, create: true, edit: true, delete: true },
     account: null,
+    actions: [],
     fields: [
       testField({ name: "id", label: "ID", type: "integer", primary_key: true, readonly: true }),
       testField({ name: "email", label: "Email" }),

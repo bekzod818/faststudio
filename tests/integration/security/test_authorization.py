@@ -53,6 +53,7 @@ class DocAdmin(ModelAdmin, model=Doc):
     list_display = ("id", "title", "folder_id")
     many_to_many = ("badges",)
     extra_permissions = {"publish": "Publish documents"}  # noqa: RUF012 - a ModelAdmin option
+    actions = ("delete_selected",)
 
     @classmethod
     async def has_view_permission(cls, request: Request, obj: object | None = None) -> bool:
@@ -309,11 +310,13 @@ ROUTES = [
     ("POST", "/models/docs/items", {"title": "x"}),
     ("PATCH", "/models/docs/items/1", {"title": "x"}),
     ("DELETE", "/models/docs/items/1", None),
+    ("POST", "/models/docs/actions/delete_selected", {"pks": ["1"]}),
 ]
+KEYS = ["list", "get", "links", "choices", "post", "patch", "delete", "action"]
 
 #: Who may do what on docs, by route: True allowed, else the expected status.
 MATRIX: dict[str, dict[str, bool | int]] = {
-    "nobody": dict.fromkeys(["list", "get", "links", "choices", "post", "patch", "delete"], 403),
+    "nobody": dict.fromkeys(KEYS, 403),
     "viewer": {
         "list": True,
         "get": True,
@@ -322,6 +325,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "post": 403,
         "patch": 403,
         "delete": 403,
+        "action": 403,
     },
     "editor": {
         "list": True,
@@ -331,6 +335,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "post": 403,
         "patch": True,
         "delete": 403,
+        "action": 403,
     },
     "creator": {
         "list": 403,
@@ -340,6 +345,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "post": True,
         "patch": 403,
         "delete": 403,
+        "action": 403,
     },
     "deleter": {
         "list": 403,
@@ -349,6 +355,17 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "post": 403,
         "patch": 403,
         "delete": True,
+        "action": 403,  # actions need model view (ADR-0015)
+    },
+    "curator": {
+        "list": True,
+        "get": True,
+        "links": True,
+        "choices": 403,
+        "post": 403,
+        "patch": 403,
+        "delete": True,
+        "action": True,
     },
 }
 
@@ -356,7 +373,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
 @pytest.mark.parametrize("username", list(MATRIX))
 @pytest.mark.parametrize(
     ("key", "route"),
-    list(zip(["list", "get", "links", "choices", "post", "patch", "delete"], ROUTES, strict=True)),
+    list(zip(KEYS, ROUTES, strict=True)),
 )
 async def test_route_matrix(
     sign_in: SignIn, db: AsyncEngine, username: str, key: str, route: tuple[str, str, Any]
@@ -403,6 +420,19 @@ async def test_object_hooks_hide_and_lock_records(sign_in: SignIn) -> None:
     deleter = await sign_in("deleter")
     assert (await deleter.delete("/models/docs/items/2")).status_code == 403
     assert (await deleter.delete("/models/docs/items/99")).status_code == 404
+
+
+async def test_actions_follow_the_object_hooks(sign_in: SignIn) -> None:
+    """Hidden by the view hook: 404, like a missing record; refused by delete: 403."""
+    curator = await sign_in("curator")
+
+    async def run(pk: str) -> httpx.Response:
+        return await curator.post("/models/docs/actions/delete_selected", {"pks": [pk]})
+
+    hidden, missing, locked = await run("3"), await run("99"), await run("2")
+    assert (hidden.status_code, _code(hidden)) == (404, "not_found")
+    assert hidden.json() == missing.json()
+    assert (locked.status_code, _code(locked)) == (403, "forbidden")
 
 
 async def test_object_hooks_do_not_filter_lists(sign_in: SignIn) -> None:
