@@ -7,6 +7,7 @@ closed: anything ambiguous is a ``ConfigurationError`` at startup.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import inspect
 import logging
@@ -153,7 +154,9 @@ class RegisteredModel:
     create_schema: type[WriteSchema]
     update_schema: type[WriteSchema]
     #: `ModelAdmin.actions` by name, in declaration order (ADR-0015).
-    actions: Mapping[str, ResolvedAction] = MappingProxyType({})
+    actions: Mapping[str, ResolvedAction] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 class Registry:
