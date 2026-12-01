@@ -15,14 +15,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import secrets
 import time
 
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from faststudio.api._db_errors import is_lost_race
+from faststudio.api._db_errors import backoff_delay, is_lost_race
 from faststudio.api._escalation import EscalationRules
 from faststudio.api._permission_sync import apply_sync, plan_sync
 from faststudio.registry import Registry
@@ -86,7 +85,7 @@ class StartupPermissionSync:
                     plan = await plan_sync(session, self._rules, self._registry)
                     await apply_sync(session, self._rules, plan, prune=False)
             except StatementError as exc:
-                delay = 0.05 * 2 ** (attempt - 1) * (1 + secrets.randbelow(1000) / 1000)
+                delay = backoff_delay(attempt)
                 over_budget = _monotonic() + delay - started > RACE_BUDGET
                 if attempt >= RACE_ATTEMPTS or over_budget or not is_lost_race(exc):
                     raise

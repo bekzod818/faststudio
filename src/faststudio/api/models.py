@@ -60,7 +60,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
         registered.identity: [
             found.name
             for found in registered.actions.values()
-            if await action_allowed(request, registered, found)
+            if await action_allowed(request, registered, found, permissions[registered.identity])
         ]
         for registered in context.registry
         if registered.identity in permissions

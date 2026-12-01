@@ -26,7 +26,8 @@ def selected_rows_statement(
     """
     pk = attribute(registered, registered.pk_field)
     statement = select(registered.model).where(pk.in_(list(keys)), criterion).order_by(pk.asc())
-    return statement.with_for_update() if lock else statement
+    # `OF` the model only: joined-eager relationships add outer joins PostgreSQL cannot lock.
+    return statement.with_for_update(of=registered.model) if lock else statement
 
 
 def touch_rows_statement(

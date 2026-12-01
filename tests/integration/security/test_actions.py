@@ -63,6 +63,10 @@ class Comment(ActBase):
     article: Mapped[Article] = relationship(back_populates="comments")
 
 
+class _LockLostError(Exception):
+    sqlite_errorcode = 5  # SQLITE_BUSY: a lost lock race (api/_db_errors.py)
+
+
 @action(label="Publish", permission="publish", confirm="Publish them?")
 async def publish(request: Request, session: AsyncSession, objects: Sequence[Article]) -> str:
     del request, session
@@ -103,16 +107,85 @@ async def weird(request: Request, session: AsyncSession, objects: Sequence[Artic
 
 @action(label="Blank", permission="edit")
 async def blank(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    """NOT NULL violation: an IntegrityError on SQLite, PostgreSQL and MySQL's default
+    STRICT_TRANS_TABLES mode (since 5.7)."""
     del request
     objects[0].title = None  # type: ignore[assignment]  # NOT NULL: the database refuses
     await session.flush()
+
+
+@action(label="Commit", permission="edit")
+async def committer(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request
+    objects[0].owner = "secret"
+    await session.commit()  # forbidden: the visibility re-check must run first
+
+
+@action(label="Add hidden", permission="edit")
+async def adder(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    session.add(Article(id=50, title="sneaky", body="x", owner="secret"))
+
+
+@action(label="Change another", permission="edit")
+async def other_row(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    spare = await session.get(Article, 7)
+    assert spare is not None
+    spare.owner = "secret"  # not selected, still re-checked
+
+
+@action(label="Promote", permission="edit")
+async def promote(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    account = await session.get(AuthUser, 3)
+    assert account is not None
+    account.is_superuser = True  # bypasses the guard and the escalation rules: refused
+
+
+@action(label="Comment", permission="edit")
+async def commenter(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request
+    session.add(Comment(id=50, article_id=objects[0].id))  # Comment is not registered
+
+
+@action(label="Trash", permission="edit")
+async def trash(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request
+    for article in objects:
+        await session.delete(article)
+
+
+BUSY_CALLS: list[int] = []
+
+
+@action(label="Busy", permission="edit")
+async def busy(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, session, objects
+    BUSY_CALLS.append(1)
+    raise OperationalError("UPDATE ...", {}, _LockLostError())  # after the host started
 
 
 class ArticleAdmin(ModelAdmin, model=Article):
     identity = "articles"
     list_display = ("id", "title", "owner", "published")
     extra_permissions = {"publish": "Publish articles"}  # noqa: RUF012 - a ModelAdmin option
-    actions = (publish, archive, give_away, explode, weird, blank, "delete_selected")
+    actions = (
+        publish,
+        archive,
+        give_away,
+        explode,
+        weird,
+        blank,
+        committer,
+        adder,
+        other_row,
+        promote,
+        busy,
+        commenter,
+        trash,
+        "delete_selected",
+    )
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -283,10 +356,30 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "explode",
             "weird",
             "blank",
+            "committer",
+            "adder",
+            "other_row",
+            "promote",
+            "busy",
+            "commenter",
+            "trash",
             "delete_selected",
         ],
         "publisher": ["publish"],
-        "editor": ["archive", "give_away", "explode", "weird", "blank"],
+        "editor": [
+            "archive",
+            "give_away",
+            "explode",
+            "weird",
+            "blank",
+            "committer",
+            "adder",
+            "other_row",
+            "promote",
+            "busy",
+            "commenter",
+            "trash",
+        ],
         "deleter": ["delete_selected"],
         "viewer": [],
         "blind": [],  # the model is not even listed
@@ -328,6 +421,8 @@ async def test_permissions_are_checked_first(sign_in: SignIn) -> None:
     assert (await editor.run("delete_selected", ["1"])).status_code == 403
     unknown = await editor.run("nope", ["1"])
     assert (unknown.status_code, _code(unknown)) == (404, "not_found")
+    # Without model view, real and unknown names look the same (no name oracle).
+    assert (await blind.run("nope", ["1"])).status_code == 403
 
 
 async def test_hidden_or_missing_records_are_not_found(sign_in: SignIn, db: AsyncEngine) -> None:
@@ -395,6 +490,7 @@ async def test_an_action_may_not_move_records_out_of_scope(
     [
         ([], "too_short"),
         (["1", "1"], "value_error"),
+        (["1", "01"], "value_error"),  # the same key once parsed
         (["1", "2", "3", "6", "7", "1x"], "too_long"),  # max_action_keys=5
         (["not-a-key"], "value_error"),
         ("1", "list_type"),
@@ -437,12 +533,18 @@ async def test_delete_selected_is_all_or_nothing(sign_in: SignIn, db: AsyncEngin
 # --------------------------------------------------------------------------- locking
 
 
-class _LockLostError(Exception):
-    sqlite_errorcode = 5  # SQLITE_BUSY: a lost lock race (api/_db_errors.py)
+class _DeadlockError(Exception):
+    sqlstate = "40P01"  # PostgreSQL deadlock_detected
 
 
+class _MySQLDeadlockError(Exception):
+    def __init__(self) -> None:
+        super().__init__(1213, "Deadlock found")  # ER_LOCK_DEADLOCK
+
+
+@pytest.mark.parametrize("lost", [_LockLostError, _DeadlockError, _MySQLDeadlockError])
 async def test_lost_lock_races_are_retried(
-    sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch, lost: type[Exception]
 ) -> None:
     editor = await sign_in("editor")
     real = actions_module._load_locked
@@ -451,7 +553,7 @@ async def test_lost_lock_races_are_retried(
     async def flaky(*args: Any, **kwargs: Any) -> list[object]:
         calls.append(1)
         if len(calls) < 3:
-            raise OperationalError("SELECT ...", {}, _LockLostError())
+            raise OperationalError("SELECT ...", {}, lost())
         return await real(*args, **kwargs)
 
     async def no_wait(_: float) -> None:
@@ -493,9 +595,60 @@ async def test_concurrent_actions_on_overlapping_rows(sign_in: SignIn, db: Async
     responses = await asyncio.gather(
         first.run("archive", ["7", "1"]), second.run("archive", ["1", "7"])
     )
-    statuses = sorted(r.status_code for r in responses)
-    assert statuses in ([200, 200], [200, 409]), [r.text for r in responses]
+    # Locks are taken in key order, so the second request waits instead of deadlocking.
+    assert [r.status_code for r in responses] == [200, 200], [r.text for r in responses]
     titles = await _articles(db)
-    archived = titles[1][0].count("(archived)")
-    assert archived == statuses.count(200)
-    assert titles[7][0].count("(archived)") == archived
+    assert titles[1][0] == "draft (archived) (archived)"
+    assert titles[7][0] == "spare (archived) (archived)"
+
+
+async def test_host_code_is_never_retried(sign_in: SignIn, db: AsyncEngine) -> None:
+    """A lock conflict after the action started is a 409, with exactly one run."""
+    editor = await sign_in("editor")
+    BUSY_CALLS.clear()
+    response = await editor.run("busy", ["1"])
+    assert (response.status_code, _code(response)) == (409, "conflict")
+    assert BUSY_CALLS == [1]
+
+
+# --------------------------------------------------------------------------- what host code may do
+
+
+async def test_host_code_may_not_commit(sign_in: SignIn, db: AsyncEngine) -> None:
+    editor = await sign_in("editor")
+    response = await editor.run("committer", ["1"])
+    assert (response.status_code, _code(response)) == (500, "internal_error")
+    assert (await _articles(db))[1][1] == "alice"  # nothing was saved
+
+
+@pytest.mark.parametrize("name", ["adder", "other_row"])
+async def test_every_affected_row_is_rechecked(sign_in: SignIn, db: AsyncEngine, name: str) -> None:
+    """Rows the action adds or changes besides the selection must stay in scope too."""
+    editor = await sign_in("editor")
+    response = await editor.run(name, ["1"])
+    assert (response.status_code, _code(response)) == (403, "out_of_scope")
+    rows = await _articles(db)
+    assert 50 not in rows
+    assert rows[7][1] == "alice"
+
+
+async def test_host_code_may_not_change_account_rows(sign_in: SignIn, db: AsyncEngine) -> None:
+    editor = await sign_in("editor")
+    response = await editor.run("promote", ["1"])
+    assert (response.status_code, _code(response)) == (500, "internal_error")
+    async with AsyncSession(db) as session:
+        account = await session.get(AuthUser, 3)
+        assert account is not None
+        assert account.is_superuser is False
+
+
+async def test_unregistered_and_deleted_rows_need_no_scope(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    editor = await sign_in("editor")
+    assert (await editor.run("commenter", ["1"])).status_code == 200
+    trashed = await editor.run("trash", ["7"])
+    assert trashed.status_code == 200, trashed.text
+    async with AsyncSession(db) as session:
+        assert await session.get(Comment, 50) is not None
+    assert 7 not in await _articles(db)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from sqlalchemy.exc import StatementError
 
 # SQLite primary result codes: SQLITE_BUSY (incl. BUSY_SNAPSHOT/RECOVERY/TIMEOUT
@@ -51,3 +53,9 @@ def is_lost_race(exc: StatementError) -> bool:
     args: tuple[object, ...] = getattr(orig, "args", ())
     number = args[0] if args else None
     return type(number) is int and number in _MYSQL_RACES
+
+
+def backoff_delay(attempt: int) -> float:
+    """Seconds to wait before retry `attempt` (1-based): 50 ms doubling, with up to 100% jitter."""
+    jitter: float = 1 + secrets.randbelow(1000) / 1000
+    return 0.05 * 2.0 ** (attempt - 1) * jitter

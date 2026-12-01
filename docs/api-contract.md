@@ -400,10 +400,10 @@ characters, and at most 50 issues are returned.
 | 403 | `csrf_failed` | missing/invalid CSRF token or cross-origin request |
 | 403 | `forbidden` | action disabled by `can_create` / `can_edit` / `can_delete`, refused by a permission hook, or an escalation rule (see Authorization) |
 | 403 | `out_of_scope` | the create or update would leave the record (or a linked target) outside what the admin may see (`visible_rows`); nothing was changed |
-| 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
 | 404 | `not_found` | unknown model identity, field or primary key; any unknown `/api/*` path (never the SPA) |
 | 405 | `method_not_allowed` | wrong method on an API route, or a non-GET request to a UI path |
 | 409 | `conflict` | database integrity error or lost lock race with a concurrent write (no SQL in the message) |
+| 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
 | 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account |
 | 409 | `last_admin` | the write would leave no active admin |
 | 413 | `payload_too_large` | request body over 1 MiB |

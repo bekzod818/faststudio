@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import DateTime, String, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from starlette.requests import Request
 
 from faststudio import Admin, ConfigurationError, ModelAdmin, ModelUserBackend, hash_password
@@ -25,6 +28,10 @@ from tests.factories.models import AdminUser, Base, Engineer, Team
 @action(label="Rename", permission="edit")
 async def rename(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
     del request, session, objects
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _admin_class(model: type[Any] = Team, **options: Any) -> type[ModelAdmin]:
@@ -242,3 +249,128 @@ async def test_delete_selected_goes_through_the_account_guard(
     assert ok.status_code == 200, ok.text
     async with AsyncSession(accounts) as session:
         assert await session.get(AdminUser, 2) is None
+
+
+def test_locking_selects_are_ordered_and_lock_only_the_model() -> None:
+    """PostgreSQL and MySQL: `ORDER BY pk ... FOR UPDATE OF <the model's table>`."""
+    from sqlalchemy.dialects import mysql, postgresql  # noqa: PLC0415
+
+    from faststudio.query._actions import selected_rows_statement  # noqa: PLC0415
+
+    class TeamAdmin(ModelAdmin, model=Team):
+        list_display = ("id",)
+
+    registered = resolve_model_admin(TeamAdmin, max_page_size=100)
+    statement = selected_rows_statement(registered, [2, 1], Team.name != "x", lock=True)
+    pg = str(statement.compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
+    my = str(statement.compile(dialect=mysql.dialect()))
+    assert "ORDER BY teams.id ASC FOR UPDATE OF teams" in pg
+    assert "ORDER BY teams.id ASC FOR UPDATE" in my
+    unlocked = str(selected_rows_statement(registered, [1], Team.name != "x", lock=False))
+    assert "FOR UPDATE" not in unlocked
+
+
+async def test_the_sqlite_touch_never_changes_rows_out_of_scope(tmp_path: Path) -> None:
+    """Triggers fire only for scoped keys, and `onupdate` columns keep their value."""
+
+    class TouchBase(DeclarativeBase):
+        pass
+
+    class Note(TouchBase):
+        __tablename__ = "touch_notes"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+        owner: Mapped[str] = mapped_column(String(20))
+        changed: Mapped[datetime] = mapped_column(
+            DateTime, default=datetime(2000, 1, 1), onupdate=_now
+        )
+
+    class NoteAdmin(ModelAdmin, model=Note):
+        list_display = ("id",)
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/touch.db")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TouchBase.metadata.create_all)
+            await conn.execute(text("CREATE TABLE touch_log (note_id INTEGER)"))
+            await conn.execute(
+                text(
+                    "CREATE TRIGGER touch_trigger AFTER UPDATE ON touch_notes "
+                    "BEGIN INSERT INTO touch_log VALUES (NEW.id); END"
+                )
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO touch_notes VALUES "
+                    "(1, 'me', '2000-01-01'), (2, 'them', '2000-01-01')"
+                )
+            )
+        registered = resolve_model_admin(NoteAdmin, max_page_size=100)
+        async with engine.begin() as conn:
+            await conn.execute(touch_rows_statement(registered, [1, 2], Note.owner == "me"))
+        async with engine.connect() as conn:
+            logged = (await conn.execute(text("SELECT note_id FROM touch_log"))).scalars().all()
+            changed = (await conn.execute(text("SELECT changed FROM touch_notes"))).scalars().all()
+        assert logged == [1]  # the hidden row 2 was never touched
+        assert set(changed) == {"2000-01-01"}  # onupdate set to itself: unchanged
+    finally:
+        await engine.dispose()
+
+
+async def test_delete_selected_runs_the_escalation_rules(tmp_path: Path, secret_key: str) -> None:
+    """A manager without every permission may not delete an account that holds them all."""
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from tests.factories.auth_models import AuthBase, AuthPermission, user_permissions  # noqa: PLC0415
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/escalation.db")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(AuthBase.metadata.create_all)
+        hashed = hash_password("a long test passphrase")
+        async with AsyncSession(engine) as session:
+            session.add_all(
+                [
+                    AuthUser(id=1, username="root", password_hash=hashed, is_superuser=True),
+                    AuthUser(id=2, username="manager", password_hash=hashed),
+                    AuthPermission(id=1, codename="t_users.view"),
+                    AuthPermission(id=2, codename="t_users.delete"),
+                ]
+            )
+            await session.flush()
+            await session.execute(
+                insert(user_permissions),
+                [{"user_id": 2, "permission_id": 1}, {"user_id": 2, "permission_id": 2}],
+            )
+            await session.commit()
+        app = FastAPI()
+        admin = Admin(app, engine=engine, auth_backend=PermBackend(), secret_key=secret_key)
+        admin.register(
+            _admin_class(
+                AuthUser,
+                identity="t_users",
+                exclude=("password_hash",),
+                actions=("delete_selected",),
+            )
+        )
+        origin = "https://testserver"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=origin) as http:
+            await http.get("/admin/api/v1/auth/me")
+            headers = {"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": origin}
+            login = await http.post(
+                "/admin/api/v1/auth/login",
+                json={"username": "manager", "password": "a long test passphrase"},
+                headers=headers,
+            )
+            assert login.status_code == 200, login.text
+            headers["x-faststudio-csrf"] = http.cookies["faststudio_csrftoken"]
+            response = await http.post(
+                "/admin/api/v1/models/t_users/actions/delete_selected",
+                json={"pks": ["1"]},
+                headers=headers,
+            )
+        assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
+        async with AsyncSession(engine) as session:
+            assert await session.get(AuthUser, 1) is not None
+    finally:
+        await engine.dispose()

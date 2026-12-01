@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import secrets
 import time
 import unicodedata
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio.actions import ActionRefused
 from faststudio.api._authz import allowed, resolve_permissions, viewable
-from faststudio.api._db_errors import is_lock_conflict
+from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._many import bind_to
 from faststudio.api._paths import API_PREFIX
@@ -38,8 +38,13 @@ from faststudio.api.write import _read_body, delete_record, writing
 from faststudio.auth.guard import PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
 from faststudio.query._actions import selected_rows_statement, touch_rows_statement
-from faststudio.registry import RegisteredModel, ResolvedAction
-from faststudio.schemas.contract import ActionRequest, ActionResponse, ValidationIssue
+from faststudio.registry import RegisteredModel, Registry, ResolvedAction
+from faststudio.schemas.contract import (
+    ActionRequest,
+    ActionResponse,
+    PermissionsMeta,
+    ValidationIssue,
+)
 
 logger = logging.getLogger("faststudio.api")
 # Every route resolves the admin's permissions first (ADR-0011 §5; route test).
@@ -59,12 +64,24 @@ _monotonic = time.monotonic
 
 
 async def action_allowed(
-    request: Request, registered: RegisteredModel, found: ResolvedAction
+    request: Request,
+    registered: RegisteredModel,
+    found: ResolvedAction,
+    permissions: PermissionsMeta | None = None,
 ) -> bool:
-    """Return whether the admin may run `found` (model level; listed in `/meta`)."""
-    if found.permission in {"edit", "delete"}:
-        return await allowed(request, registered, found.permission)  # type: ignore[arg-type]
+    """Return whether the admin may run `found` (model level; listed in `/meta`).
+
+    `permissions` (from `/meta`) avoids asking the hooks again.
+    """
+    if found.permission == "edit":
+        return permissions.edit if permissions else await allowed(request, registered, "edit")
+    if found.permission == "delete":
+        return permissions.delete if permissions else await allowed(request, registered, "delete")
     return await has_perm(request, f"{registered.identity}.{found.permission}")
+
+
+class HostCommitError(RuntimeError):
+    """Raised when action code commits the request's transaction (it must not)."""
 
 
 def plain_message(message: str | None) -> str | None:
@@ -92,9 +109,6 @@ async def _selected_keys(request: Request, registered: RegisteredModel) -> list[
     if len(payload.pks) > limit:
         msg = f"At most {limit} records per action."
         raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="too_long")])
-    if len(set(payload.pks)) != len(payload.pks):
-        msg = "Each record may be selected once."
-        raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="value_error")])
     keys: list[object] = []
     for index, raw in enumerate(payload.pks):
         key = parse_pk(registered, raw)
@@ -102,6 +116,9 @@ async def _selected_keys(request: Request, registered: RegisteredModel) -> list[
             issue = ValidationIssue(loc=["pks", index], msg="Not a valid key.", type="value_error")
             raise _invalid([issue])
         keys.append(key)
+    if len(set(keys)) != len(keys):  # parsed: "1" and "01" are the same record
+        msg = "Each record may be selected once."
+        raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="value_error")])
     return keys
 
 
@@ -139,7 +156,7 @@ async def _lock_selected(
         try:
             return await _load_locked(session, registered, keys, criterion)
         except StatementError as exc:
-            delay = 0.05 * 2 ** (attempt - 1) * (1 + secrets.randbelow(1000) / 1000)
+            delay = backoff_delay(attempt)
             over_budget = _monotonic() + delay - started > LOCK_BUDGET
             if attempt >= LOCK_ATTEMPTS or over_budget or not is_lock_conflict(exc):
                 raise
@@ -156,8 +173,9 @@ async def _authorize_rows(
         if not await allowed(request, registered, "view", obj):
             raise ApiError(404, "not_found")
     if found.permission in {"edit", "delete"}:
+        action: Literal["edit", "delete"] = "edit" if found.permission == "edit" else "delete"
         for obj in objects:
-            if not await allowed(request, registered, found.permission, obj):  # type: ignore[arg-type]
+            if not await allowed(request, registered, action, obj):
                 raise ApiError(403, "forbidden")
 
 
@@ -191,7 +209,8 @@ async def _run_host_action(
     if function is None:  # pragma: no cover - only custom actions reach here
         raise ApiError(500, "internal_error")
     try:
-        result: object = await function(request, session, objects)
+        with _no_commit(session):
+            result: object = await function(request, session, objects)
     except ActionRefused as exc:
         raw: object = exc.message  # host code may pass anything
         message = plain_message(raw if isinstance(raw, str) else None)
@@ -214,18 +233,95 @@ async def _run_host_action(
     return plain_message(result)
 
 
+@contextmanager
+def _no_commit(session: AsyncSession) -> Iterator[None]:
+    """Refuse commits by action code: the visibility re-check must run first (500)."""
+
+    def refuse(_: object) -> None:
+        raise HostCommitError
+
+    sync = session.sync_session
+    event.listen(sync, "before_commit", refuse)
+    try:
+        yield
+    finally:
+        event.remove(sync, "before_commit", refuse)
+
+
+@contextmanager
+def _tracking(session: AsyncSession, seen: set[object]) -> Iterator[None]:
+    """Collect every object flushed as new or changed (autoflushes included)."""
+
+    def track(flushing: object, _context: object, _instances: object) -> None:
+        seen.update(getattr(flushing, "new", ()))
+        seen.update(getattr(flushing, "dirty", ()))
+
+    sync = session.sync_session
+    event.listen(sync, "before_flush", track)
+    try:
+        yield
+    finally:
+        event.remove(sync, "before_flush", track)
+
+
+def _registered_for(registry: Registry, obj: object) -> RegisteredModel | None:
+    """Return the registered model of `obj`: its own class, else the closest base."""
+    candidates = [r for r in registry if isinstance(obj, r.model)]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda r: len(r.model.__mro__))  # the most derived class
+
+
+async def _check_affected(
+    request: Request,
+    session: AsyncSession,
+    registered: RegisteredModel,
+    found: ResolvedAction,
+    *,
+    affected: set[object],
+    scope: Scope,
+) -> None:
+    """Re-check every row the action added or changed (B1); refuse account rows.
+
+    Rows of the admin account, group and permission models must change only
+    through the account guard and the escalation rules (500: a host bug).
+    """
+    context = get_context(request)
+    guard, rules = context.capabilities.account_guard, context.escalation
+    keys: dict[str, tuple[RegisteredModel, list[object]]] = {}
+    for obj in affected:
+        state = sa_inspect(obj)
+        if state.deleted or state.was_deleted or state.transient:
+            continue
+        model = type(obj)
+        if (guard is not None and guard.guards(model)) or (
+            rules is not None and rules.side_of(model) is not None
+        ):
+            logger.warning(
+                "Action %s on %s changed an account or permission row; refused.",
+                found.name,
+                registered.identity,
+            )
+            raise ApiError(500, "internal_error")
+        target = _registered_for(context.registry, obj)
+        if target is not None:
+            keys.setdefault(target.identity, (target, []))[1].append(getattr(obj, target.pk_field))
+    for target, pks in keys.values():
+        await scope.require_contains(session, target, pks)
+
+
 @router.post("/models/{identity}/actions/{name}", response_model=ActionResponse)
 async def run_action(
     request: Request, registered: ModelDep, name: str, session: DbSession, user: CurrentUser
 ) -> ActionResponse:
     """Run a bulk or row action on the selected records, all or nothing."""
+    # Model view first: no probing of action names or keys on a model one cannot view.
+    if registered.identity not in await viewable(request):
+        raise ApiError(403, "forbidden")
     found = registered.actions.get(name)
     if found is None:
         raise ApiError(404, "not_found")
-    # Model view first: a codename alone must not let an admin probe keys blindly.
-    if registered.identity not in await viewable(request) or not await action_allowed(
-        request, registered, found
-    ):
+    if not await action_allowed(request, registered, found):
         raise ApiError(403, "forbidden")
     keys = await _selected_keys(request, registered)
     scope = Scope(request)
@@ -239,12 +335,11 @@ async def run_action(
                 request, session, registered, objects, user
             )
         else:
-            message = await _run_host_action(request, session, registered, found, objects)
-            await session.flush()
-            remaining = [
-                getattr(obj, registered.pk_field)
-                for obj in objects
-                if not (sa_inspect(obj).deleted or sa_inspect(obj).was_deleted)
-            ]
-            await scope.require_contains(session, registered, remaining)  # B1
+            affected: set[object] = set(objects)
+            with _tracking(session, affected):
+                message = await _run_host_action(request, session, registered, found, objects)
+                await session.flush()
+            await _check_affected(
+                request, session, registered, found, affected=affected, scope=scope
+            )
     return ActionResponse(message=message, count=len(objects))

@@ -214,7 +214,19 @@ class ArticleAdmin(ModelAdmin, model=Article):
 - `"delete_selected"` deletes each record exactly like the Delete button,
   including the account guard and the escalation rules. Custom actions are
   refused on the admin account, group and permission models.
-- At most `max_action_keys` records per run (default 100).
+- At most `max_action_keys` records per run (default `min(100, max_page_size)`).
+- Your function must not commit or roll back: FastStudio commits after the
+  visibility re-check, and a commit inside the function is refused (`500`).
+- Every row of a registered model the function adds or changes through the
+  session is re-checked against that model's `visible_rows`, not only the
+  selection. Changes to admin account, group or permission rows are refused
+  (`500`): those go through the account guard and the escalation rules only.
+  Core statements (`session.execute(update(...))`, `delete(...)`) are not
+  tracked; prefer the ORM inside actions.
+- Lost lock races are retried before your function runs (at most 5 attempts
+  in about 2 seconds). Each wait is still bounded by the database:
+  `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on
+  PostgreSQL (unset by default).
 
 ## Passwords
 
