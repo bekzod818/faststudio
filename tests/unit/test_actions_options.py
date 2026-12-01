@@ -1,0 +1,244 @@
+"""`@action`, `ModelAdmin.actions` and `max_action_keys` are validated up front (ADR-0015)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from starlette.requests import Request
+
+from faststudio import Admin, ConfigurationError, ModelAdmin, ModelUserBackend, hash_password
+from faststudio.actions import action
+from faststudio.api.actions import plain_message
+from faststudio.config import resolve_settings
+from faststudio.query._actions import touch_rows_statement
+from faststudio.registry import resolve_model_admin
+from tests.factories.auth_models import AuthUser, PermBackend
+from tests.factories.models import AdminUser, Base, Engineer, Team
+
+
+@action(label="Rename", permission="edit")
+async def rename(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    del request, session, objects
+
+
+def _admin_class(model: type[Any] = Team, **options: Any) -> type[ModelAdmin]:
+    return type("Admin", (ModelAdmin,), {"list_display": ("id",), **options}, model=model)
+
+
+# --------------------------------------------------------------------------- @action
+
+
+def test_actions_must_be_async() -> None:
+    def sync(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request, session, objects
+
+    with pytest.raises(ConfigurationError, match="must be `async def`"):
+        action(label="Sync", permission="edit")(sync)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"label": "", "permission": "edit"},
+        {"label": "x" * 81, "permission": "edit"},
+        {"label": "Ok", "permission": "Edit!"},
+        {"label": "Ok", "permission": "edit", "placement": "everywhere"},
+        {"label": "Ok", "permission": "edit", "destructive": "yes"},
+        {"label": "Ok", "permission": "edit", "confirm": ""},
+    ],
+)
+def test_action_arguments_are_checked(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ConfigurationError):
+        action(**kwargs)
+
+
+def test_the_builtin_name_is_reserved() -> None:
+    async def delete_selected(request: Request, session: AsyncSession, objects: Any) -> None:
+        del request, session, objects
+
+    with pytest.raises(ConfigurationError, match="delete_selected"):
+        action(label="Mine", permission="edit")(delete_selected)
+
+
+# --------------------------------------------------------------------------- ModelAdmin.actions
+
+
+def test_actions_resolve_in_declaration_order() -> None:
+    registered = resolve_model_admin(
+        _admin_class(actions=("delete_selected", rename)), max_page_size=100
+    )
+    assert list(registered.actions) == ["delete_selected", "rename"]
+    assert registered.actions["delete_selected"].function is None
+    assert registered.actions["rename"].function is rename
+
+
+@pytest.mark.parametrize(
+    ("actions", "message"),
+    [
+        ("delete_selected", "list or tuple"),
+        ((rename, rename), "listed twice"),
+        ((print,), "must be decorated"),
+        (("delete_everything",), "must be decorated"),
+    ],
+)
+def test_bad_actions_are_refused(actions: object, message: str) -> None:
+    with pytest.raises(ConfigurationError, match=message):
+        resolve_model_admin(_admin_class(actions=actions), max_page_size=100)
+
+
+def test_action_permissions_must_exist() -> None:
+    @action(label="Publish", permission="publish")
+    async def publish(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request, session, objects
+
+    with pytest.raises(ConfigurationError, match="needs permission 'publish'"):
+        resolve_model_admin(_admin_class(actions=(publish,)), max_page_size=100)
+    allowed = _admin_class(actions=(publish,), extra_permissions={"publish": "Publish"})
+    assert "publish" in resolve_model_admin(allowed, max_page_size=100).actions
+
+
+def test_custom_actions_are_refused_on_account_models(secret_key: str) -> None:
+    """Host code there would bypass the account guard (ADR-0009)."""
+    engine = create_async_engine("sqlite+aiosqlite://")
+    admin = Admin(
+        FastAPI(), engine=engine, auth_backend=ModelUserBackend(AdminUser), secret_key=secret_key
+    )
+    with pytest.raises(ConfigurationError, match="custom actions"):
+        admin.register(_admin_class(AdminUser, exclude=("password_hash",), actions=(rename,)))
+    admin.register(
+        _admin_class(AdminUser, exclude=("password_hash",), actions=("delete_selected",))
+    )
+
+
+def test_custom_actions_are_refused_on_permission_models(secret_key: str) -> None:
+    """... and the escalation rules (ADR-0011)."""
+    engine = create_async_engine("sqlite+aiosqlite://")
+    admin = Admin(FastAPI(), engine=engine, auth_backend=PermBackend(), secret_key=secret_key)
+    with pytest.raises(ConfigurationError, match="custom actions"):
+        admin.register(_admin_class(AuthUser, exclude=("password_hash",), actions=(rename,)))
+    admin.register(_admin_class(Team, actions=(rename,)))  # ordinary models are fine
+
+
+# --------------------------------------------------------------------------- settings
+
+
+def _settings(secret_key: str, **options: Any) -> Any:
+    values: dict[str, Any] = {
+        "secret_key": secret_key,
+        "title": "T",
+        "base_url": "/admin",
+        "session_max_age": 3600,
+        "secure_cookies": True,
+        "max_page_size": 100,
+        "max_list_offset": 10_000,
+        "show_powered_by": True,
+    }
+    values.update(options)
+    return resolve_settings(**values)
+
+
+def test_max_action_keys_defaults_and_bounds(secret_key: str) -> None:
+    assert _settings(secret_key).max_action_keys == 100
+    assert _settings(secret_key, max_page_size=20).max_action_keys == 20  # page size caps it
+    assert _settings(secret_key, max_action_keys=7).max_action_keys == 7
+    for bad in (0, 101, True, "10"):
+        with pytest.raises(ConfigurationError, match="max_action_keys"):
+            _settings(secret_key, max_action_keys=bad)
+
+
+# --------------------------------------------------------------------------- helpers
+
+RLO, LRI, ZWSP = chr(0x202E), chr(0x2066), chr(0x200B)  # bidi override, isolate, zero width
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        (None, None),
+        ("Done.", "Done."),
+        ("  a" + RLO + "b" + LRI + "c\nd\x00  ", "abcd"),
+        (ZWSP + RLO, None),
+        ("x" * 600, "x" * 500),
+    ],
+)
+def test_messages_are_plain_text(raw: str | None, shown: str | None) -> None:
+    assert plain_message(raw) == shown
+
+
+def test_the_sqlite_touch_targets_the_base_table_through_the_scope() -> None:
+    """Joined inheritance: UPDATE the base table, with the scope in a subquery."""
+
+    class EngineerAdmin(ModelAdmin, model=Engineer):
+        list_display = ("id", "language")
+
+    registered = resolve_model_admin(EngineerAdmin, max_page_size=100)
+    sql = str(touch_rows_statement(registered, [1, 2], Engineer.language == "python"))
+    assert sql.startswith("UPDATE employees SET id=employees.id")
+    assert "WHERE employees.id IN (SELECT" in sql
+    assert "engineers.language" in sql.split("IN (SELECT", 1)[1]
+
+
+# --------------------------------------------------------------------------- the guard
+
+
+@pytest.fixture
+async def accounts(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/accounts.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all, tables=[Base.metadata.tables["admin_users"]])
+    async with AsyncSession(engine) as session:
+        hashed = hash_password("a long test passphrase")
+        session.add_all(
+            AdminUser(id=i, username=name, password_hash=hashed, is_active=True, is_admin=True)
+            for i, name in [(1, "alice"), (2, "bob")]
+        )
+        await session.commit()
+    yield engine
+    await engine.dispose()
+
+
+async def test_delete_selected_goes_through_the_account_guard(
+    accounts: AsyncEngine, secret_key: str
+) -> None:
+    app = FastAPI()
+    admin = Admin(
+        app, engine=accounts, auth_backend=ModelUserBackend(AdminUser), secret_key=secret_key
+    )
+    admin.register(
+        _admin_class(AdminUser, exclude=("password_hash",), actions=("delete_selected",))
+    )
+    origin = "https://testserver"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=origin) as http:
+        await http.get("/admin/api/v1/auth/me")
+        headers = {"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": origin}
+        login = await http.post(
+            "/admin/api/v1/auth/login",
+            json={"username": "alice", "password": "a long test passphrase"},
+            headers=headers,
+        )
+        assert login.status_code == 200, login.text
+        headers["x-faststudio-csrf"] = http.cookies["faststudio_csrftoken"]
+        response = await http.post(
+            "/admin/api/v1/models/admin_users/actions/delete_selected",
+            json={"pks": ["2", "1"]},  # includes alice's own account
+            headers=headers,
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "self_lockout"
+        async with AsyncSession(accounts) as session:
+            assert await session.get(AdminUser, 2) is not None  # nothing was deleted
+        # Deleting only bob passes the guard's post-write check (an admin remains).
+        ok = await http.post(
+            "/admin/api/v1/models/admin_users/actions/delete_selected",
+            json={"pks": ["2"]},
+            headers=headers,
+        )
+    assert ok.status_code == 200, ok.text
+    async with AsyncSession(accounts) as session:
+        assert await session.get(AdminUser, 2) is None
