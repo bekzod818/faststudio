@@ -22,7 +22,7 @@ from sqlalchemy import ColumnElement, event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstanceState, Session
+from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio.actions import ActionRefused
@@ -249,24 +249,49 @@ def _no_commit(session: AsyncSession) -> Iterator[None]:
         event.remove(sync, "before_commit", refuse)
 
 
+def _changed_links(state: InstanceState[Any]) -> list[RelationshipProperty[Any]]:
+    """Many-to-many relationships of `state` whose links change (association rows)."""
+    return [
+        prop
+        for prop in state.mapper.relationships
+        if prop.secondary is not None
+        and (history := state.attrs[prop.key].history)
+        and (history.added or history.deleted)
+    ]
+
+
 @contextmanager
-def _tracking(session: AsyncSession, seen: dict[InstanceState[Any], object]) -> Iterator[None]:
+def _tracking(
+    session: AsyncSession,
+    seen: dict[InstanceState[Any], object],
+    forbidden_tables: frozenset[Any],
+    refused: list[str],
+) -> Iterator[None]:
     """Collect every object flushed as new, changed or deleted (autoflushes included).
 
     Keyed by instance state, because objects may be unhashable (e.g.
     `MappedAsDataclass` models); the values keep the objects alive, since the
     session's identity map holds them only weakly. A "dirty" object counts
-    only when its own columns changed: a backref collection (e.g.
-    `user.articles` after `article.author = user`) is not a change to that row.
+    when its own columns or its many-to-many links change: a one-to-many
+    backref (e.g. `user.articles` after `article.author = user`) writes no
+    row of its own and does not count. A link through a table in
+    `forbidden_tables` (the permission association tables) is recorded in
+    `refused`, whichever side made it.
     """
 
     def track(flushing: Session, _context: object, _instances: object) -> None:
-        changed = [
-            *flushing.new,
-            *flushing.deleted,
-            *(o for o in flushing.dirty if flushing.is_modified(o, include_collections=False)),
-        ]
-        seen.update((sa_inspect(obj), obj) for obj in changed)
+        dirty = set(map(id, flushing.dirty))
+        for obj in [*flushing.new, *flushing.deleted, *flushing.dirty]:
+            state = sa_inspect(obj)
+            links = _changed_links(state)
+            refused.extend(p.key for p in links if p.secondary in forbidden_tables)
+            if (
+                id(obj) in dirty
+                and not links
+                and not flushing.is_modified(obj, include_collections=False)
+            ):
+                continue  # only a backref collection changed
+            seen[state] = obj
 
     sync = session.sync_session
     event.listen(sync, "before_flush", track)
@@ -291,6 +316,7 @@ async def _check_affected(
     found: ResolvedAction,
     *,
     affected: dict[InstanceState[Any], object],
+    refused: list[str],
     scope: Scope,
 ) -> None:
     """Re-check every row the action added or changed (B1); refuse account rows.
@@ -300,6 +326,11 @@ async def _check_affected(
     """
     context = get_context(request)
     guard, rules = context.capabilities.account_guard, context.escalation
+    if refused:
+        logger.warning(
+            "Action %s on %s changed permission links; refused.", found.name, registered.identity
+        )
+        raise ApiError(500, "internal_error")
     keys: dict[str, tuple[RegisteredModel, list[object]]] = {}
     for state, obj in affected.items():
         model = type(obj)
@@ -348,10 +379,19 @@ async def run_action(
             )
         else:
             affected: dict[InstanceState[Any], object] = {sa_inspect(o): o for o in objects}
-            with _tracking(session, affected):
+            refused: list[str] = []
+            rules = get_context(request).escalation
+            tables = rules.tables if rules is not None else frozenset()
+            with _tracking(session, affected, tables, refused):
                 message = await _run_host_action(request, session, registered, found, objects)
                 await session.flush()
             await _check_affected(
-                request, session, registered, found, affected=affected, scope=scope
+                request,
+                session,
+                registered,
+                found,
+                affected=affected,
+                refused=refused,
+                scope=scope,
             )
     return ActionResponse(message=message, count=len(objects))

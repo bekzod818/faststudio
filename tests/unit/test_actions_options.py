@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import DateTime, ForeignKey, String, text
+from sqlalchemy import Column, DateTime, ForeignKey, String, Table, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -396,12 +396,27 @@ class Writer(TrackBase):
     posts: Mapped[list[Post]] = relationship(back_populates="writer")
 
 
+post_tags = Table(
+    "track_post_tags",
+    TrackBase.metadata,
+    Column("post_id", ForeignKey("track_posts.id"), primary_key=True),
+    Column("tag_id", ForeignKey("track_tags.id"), primary_key=True),
+)
+
+
+class Tag(TrackBase):
+    __tablename__ = "track_tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
 class Post(TrackBase):
     __tablename__ = "track_posts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     writer_id: Mapped[int | None] = mapped_column(ForeignKey("track_writers.id"))
     writer: Mapped[Writer | None] = relationship(back_populates="posts")
+    tags: Mapped[list[Tag]] = relationship(secondary=post_tags)
 
 
 async def test_backref_collections_are_not_changes_to_the_other_row(tmp_path: Path) -> None:
@@ -422,7 +437,7 @@ async def test_backref_collections_are_not_changes_to_the_other_row(tmp_path: Pa
             await session.refresh(post, ["writer"])
             await session.refresh(second, ["posts"])
             seen: dict[Any, object] = {}
-            with _tracking(session, seen):
+            with _tracking(session, seen, frozenset(), []):
                 post.writer = second
                 await session.flush()
             assert [type(obj).__name__ for obj in seen.values()] == ["Post"]
@@ -480,3 +495,29 @@ async def test_actions_work_on_unhashable_models(accounts: AsyncEngine, secret_k
         memo = await session.get(Memo, 1)
         assert memo is not None
         assert memo.title == "HELLO"
+
+
+async def test_link_changes_count_and_forbidden_links_are_reported(tmp_path: Path) -> None:
+    """A many-to-many link writes association rows: the owner counts as changed."""
+    from faststudio.api.actions import _tracking  # noqa: PLC0415
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/links.db")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TrackBase.metadata.create_all)
+        async with AsyncSession(engine) as session:
+            session.add_all([Post(id=1), Tag(id=1)])
+            await session.commit()
+            post, tag = await session.get(Post, 1), await session.get(Tag, 1)
+            assert post is not None
+            assert tag is not None
+            await session.refresh(post, ["tags"])
+            seen: dict[Any, object] = {}
+            refused: list[str] = []
+            with _tracking(session, seen, frozenset({post_tags}), refused):
+                post.tags.append(tag)
+                await session.flush()
+            assert [type(obj).__name__ for obj in seen.values()] == ["Post"]
+            assert refused == ["tags"]  # post_tags plays a permission table here
+    finally:
+        await engine.dispose()

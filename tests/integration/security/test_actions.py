@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from sqlalchemy import ColumnElement, ForeignKey, String, insert, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
@@ -166,6 +166,36 @@ async def remove_account(
     await session.delete(account)  # bypasses self_lockout and last_admin: refused
 
 
+@action(label="Grant", permission="edit")
+async def grant(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    permission = await session.scalar(
+        select(AuthPermission)
+        .where(AuthPermission.codename == "articles.delete")
+        .options(selectinload(AuthPermission.users))
+    )
+    editor = await session.get(AuthUser, 3)
+    assert permission is not None
+    assert editor is not None
+    permission.users.append(editor)  # a grant through the association table: refused
+
+
+@action(label="Grant to me", permission="edit")
+async def grant_reverse(
+    request: Request, session: AsyncSession, objects: Sequence[Article]
+) -> None:
+    del request, objects
+    permission = await session.scalar(
+        select(AuthPermission).where(AuthPermission.codename == "articles.delete")
+    )
+    editor = await session.scalar(
+        select(AuthUser).where(AuthUser.id == 3).options(selectinload(AuthUser.permissions))
+    )
+    assert permission is not None
+    assert editor is not None
+    editor.permissions.append(permission)  # the same grant from the user's side
+
+
 BUSY_CALLS: list[int] = []
 
 
@@ -195,6 +225,8 @@ class ArticleAdmin(ModelAdmin, model=Article):
         commenter,
         trash,
         remove_account,
+        grant,
+        grant_reverse,
         "delete_selected",
     )
 
@@ -375,6 +407,8 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "commenter",
             "trash",
             "remove_account",
+            "grant",
+            "grant_reverse",
             "delete_selected",
         ],
         "publisher": ["publish"],
@@ -392,6 +426,8 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "commenter",
             "trash",
             "remove_account",
+            "grant",
+            "grant_reverse",
         ],
         "deleter": ["delete_selected"],
         "viewer": [],
@@ -673,3 +709,22 @@ async def test_unregistered_and_deleted_rows_need_no_scope(
     async with AsyncSession(db) as session:
         assert await session.get(Comment, 50) is not None
     assert 7 not in await _articles(db)
+
+
+@pytest.mark.parametrize("name", ["grant", "grant_reverse"])
+async def test_host_code_may_not_grant_permissions(
+    sign_in: SignIn, db: AsyncEngine, name: str
+) -> None:
+    """Links through a permission association table bypass the escalation rules: refused."""
+    editor = await sign_in("editor")
+    response = await editor.run(name, ["1"])
+    assert (response.status_code, _code(response)) == (500, "internal_error")
+    async with AsyncSession(db) as session:
+        links = await session.scalars(
+            select(user_permissions.c.permission_id).where(user_permissions.c.user_id == 3)
+        )
+        granted = set(links.all())
+        codes = await session.scalars(
+            select(AuthPermission.codename).where(AuthPermission.id.in_(granted))
+        )
+        assert "articles.delete" not in set(codes.all())
