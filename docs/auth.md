@@ -215,14 +215,16 @@ class ArticleAdmin(ModelAdmin, model=Article):
   including the account guard and the escalation rules. Custom actions are
   refused on the admin account, group and permission models.
 - At most `max_action_keys` records per run (default `min(100, max_page_size)`).
-- Your function must not commit or roll back: FastStudio commits after the
-  visibility re-check, and a commit inside the function is refused (`500`).
+- Your function must not commit: FastStudio commits after the visibility
+  re-check, and a commit inside the function is refused (`500`). Rolling
+  back discards everything the action did so far.
 - Every row of a registered model the function adds or changes through the
   session is re-checked against that model's `visible_rows`, not only the
   selection. Changes to admin account, group or permission rows are refused
   (`500`): those go through the account guard and the escalation rules only.
-  Core statements (`session.execute(update(...))`, `delete(...)`) are not
-  tracked; prefer the ORM inside actions.
+  This covers deletes too, also ORM `cascade="delete"`. Core statements
+  (`session.execute(update(...))`, `delete(...)`) and database-side
+  `ON DELETE CASCADE` are not tracked; prefer the ORM inside actions.
 - Lost lock races are retried before your function runs (at most 5 attempts
   in about 2 seconds). Each wait is still bounded by the database:
   `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on

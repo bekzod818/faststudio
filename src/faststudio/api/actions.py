@@ -22,6 +22,7 @@ from sqlalchemy import ColumnElement, event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstanceState, Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio.actions import ActionRefused
@@ -249,12 +250,23 @@ def _no_commit(session: AsyncSession) -> Iterator[None]:
 
 
 @contextmanager
-def _tracking(session: AsyncSession, seen: set[object]) -> Iterator[None]:
-    """Collect every object flushed as new or changed (autoflushes included)."""
+def _tracking(session: AsyncSession, seen: dict[InstanceState[Any], object]) -> Iterator[None]:
+    """Collect every object flushed as new, changed or deleted (autoflushes included).
 
-    def track(flushing: object, _context: object, _instances: object) -> None:
-        seen.update(getattr(flushing, "new", ()))
-        seen.update(getattr(flushing, "dirty", ()))
+    Keyed by instance state, because objects may be unhashable (e.g.
+    `MappedAsDataclass` models); the values keep the objects alive, since the
+    session's identity map holds them only weakly. A "dirty" object counts
+    only when its own columns changed: a backref collection (e.g.
+    `user.articles` after `article.author = user`) is not a change to that row.
+    """
+
+    def track(flushing: Session, _context: object, _instances: object) -> None:
+        changed = [
+            *flushing.new,
+            *flushing.deleted,
+            *(o for o in flushing.dirty if flushing.is_modified(o, include_collections=False)),
+        ]
+        seen.update((sa_inspect(obj), obj) for obj in changed)
 
     sync = session.sync_session
     event.listen(sync, "before_flush", track)
@@ -278,7 +290,7 @@ async def _check_affected(
     registered: RegisteredModel,
     found: ResolvedAction,
     *,
-    affected: set[object],
+    affected: dict[InstanceState[Any], object],
     scope: Scope,
 ) -> None:
     """Re-check every row the action added or changed (B1); refuse account rows.
@@ -289,11 +301,9 @@ async def _check_affected(
     context = get_context(request)
     guard, rules = context.capabilities.account_guard, context.escalation
     keys: dict[str, tuple[RegisteredModel, list[object]]] = {}
-    for obj in affected:
-        state = sa_inspect(obj)
-        if state.deleted or state.was_deleted or state.transient:
-            continue
+    for state, obj in affected.items():
         model = type(obj)
+        # First, also for deletes: account rows change only through the guard.
         if (guard is not None and guard.guards(model)) or (
             rules is not None and rules.side_of(model) is not None
         ):
@@ -303,6 +313,8 @@ async def _check_affected(
                 registered.identity,
             )
             raise ApiError(500, "internal_error")
+        if state.deleted or state.was_deleted or state.transient:
+            continue  # gone: nothing left to re-check
         target = _registered_for(context.registry, obj)
         if target is not None:
             keys.setdefault(target.identity, (target, []))[1].append(getattr(obj, target.pk_field))
@@ -335,7 +347,7 @@ async def run_action(
                 request, session, registered, objects, user
             )
         else:
-            affected: set[object] = set(objects)
+            affected: dict[InstanceState[Any], object] = {sa_inspect(o): o for o in objects}
             with _tracking(session, affected):
                 message = await _run_host_action(request, session, registered, found, objects)
                 await session.flush()

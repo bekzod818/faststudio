@@ -10,9 +10,15 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import DateTime, String, text
+from sqlalchemy import DateTime, ForeignKey, String, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    MappedAsDataclass,
+    mapped_column,
+    relationship,
+)
 from starlette.requests import Request
 
 from faststudio import Admin, ConfigurationError, ModelAdmin, ModelUserBackend, hash_password
@@ -374,3 +380,103 @@ async def test_delete_selected_runs_the_escalation_rules(tmp_path: Path, secret_
             assert await session.get(AuthUser, 1) is not None
     finally:
         await engine.dispose()
+
+
+# --------------------------------------------------------------------------- affected-row tracking
+
+
+class TrackBase(DeclarativeBase):
+    pass
+
+
+class Writer(TrackBase):
+    __tablename__ = "track_writers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    posts: Mapped[list[Post]] = relationship(back_populates="writer")
+
+
+class Post(TrackBase):
+    __tablename__ = "track_posts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    writer_id: Mapped[int | None] = mapped_column(ForeignKey("track_writers.id"))
+    writer: Mapped[Writer | None] = relationship(back_populates="posts")
+
+
+async def test_backref_collections_are_not_changes_to_the_other_row(tmp_path: Path) -> None:
+    """`post.writer = w2` changes the post only; the writers' collections are backrefs."""
+    from faststudio.api.actions import _tracking  # noqa: PLC0415
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/track.db")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TrackBase.metadata.create_all)
+        async with AsyncSession(engine) as session:
+            session.add_all([Writer(id=1), Writer(id=2), Post(id=1, writer_id=1)])
+            await session.commit()
+            post = await session.get(Post, 1)
+            second = await session.get(Writer, 2)
+            assert post is not None
+            assert second is not None
+            await session.refresh(post, ["writer"])
+            await session.refresh(second, ["posts"])
+            seen: dict[Any, object] = {}
+            with _tracking(session, seen):
+                post.writer = second
+                await session.flush()
+            assert [type(obj).__name__ for obj in seen.values()] == ["Post"]
+    finally:
+        await engine.dispose()
+
+
+class DataclassBase(MappedAsDataclass, DeclarativeBase):
+    pass
+
+
+class Memo(DataclassBase):
+    """Dataclass models are unhashable (`eq=True` sets `__hash__ = None`)."""
+
+    __tablename__ = "dc_memos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(40))
+
+
+@action(label="Shout", permission="edit")
+async def shout(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    del request, session
+    for memo in objects:
+        memo.title = memo.title.upper()
+
+
+async def test_actions_work_on_unhashable_models(accounts: AsyncEngine, secret_key: str) -> None:
+    async with accounts.begin() as conn:
+        await conn.run_sync(DataclassBase.metadata.create_all)
+    async with AsyncSession(accounts) as session:
+        session.add(Memo(id=1, title="hello"))
+        await session.commit()
+    app = FastAPI()
+    admin = Admin(
+        app, engine=accounts, auth_backend=ModelUserBackend(AdminUser), secret_key=secret_key
+    )
+    admin.register(_admin_class(Memo, identity="memos", actions=(shout,)))
+    origin = "https://testserver"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=origin) as http:
+        await http.get("/admin/api/v1/auth/me")
+        headers = {"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": origin}
+        login = await http.post(
+            "/admin/api/v1/auth/login",
+            json={"username": "alice", "password": "a long test passphrase"},
+            headers=headers,
+        )
+        assert login.status_code == 200, login.text
+        headers["x-faststudio-csrf"] = http.cookies["faststudio_csrftoken"]
+        response = await http.post(
+            "/admin/api/v1/models/memos/actions/shout", json={"pks": ["1"]}, headers=headers
+        )
+    assert response.status_code == 200, response.text
+    async with AsyncSession(accounts) as session:
+        memo = await session.get(Memo, 1)
+        assert memo is not None
+        assert memo.title == "HELLO"

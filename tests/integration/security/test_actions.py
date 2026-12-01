@@ -156,6 +156,16 @@ async def trash(request: Request, session: AsyncSession, objects: Sequence[Artic
         await session.delete(article)
 
 
+@action(label="Remove account", permission="edit")
+async def remove_account(
+    request: Request, session: AsyncSession, objects: Sequence[Article]
+) -> None:
+    del request, objects
+    account = await session.get(AuthUser, 1)  # the root superuser
+    assert account is not None
+    await session.delete(account)  # bypasses self_lockout and last_admin: refused
+
+
 BUSY_CALLS: list[int] = []
 
 
@@ -184,6 +194,7 @@ class ArticleAdmin(ModelAdmin, model=Article):
         busy,
         commenter,
         trash,
+        remove_account,
         "delete_selected",
     )
 
@@ -363,6 +374,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "busy",
             "commenter",
             "trash",
+            "remove_account",
             "delete_selected",
         ],
         "publisher": ["publish"],
@@ -379,6 +391,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "busy",
             "commenter",
             "trash",
+            "remove_account",
         ],
         "deleter": ["delete_selected"],
         "viewer": [],
@@ -640,6 +653,14 @@ async def test_host_code_may_not_change_account_rows(sign_in: SignIn, db: AsyncE
         account = await session.get(AuthUser, 3)
         assert account is not None
         assert account.is_superuser is False
+
+
+async def test_host_code_may_not_delete_account_rows(sign_in: SignIn, db: AsyncEngine) -> None:
+    editor = await sign_in("editor")
+    response = await editor.run("remove_account", ["1"])
+    assert (response.status_code, _code(response)) == (500, "internal_error")
+    async with AsyncSession(db) as session:
+        assert await session.get(AuthUser, 1) is not None
 
 
 async def test_unregistered_and_deleted_rows_need_no_scope(
