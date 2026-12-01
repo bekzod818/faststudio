@@ -221,7 +221,8 @@ class ArticleAdmin(ModelAdmin, model=Article):
 - Every row of a registered model the function adds or changes through the
   session is re-checked against that model's `visible_rows`, not only the
   selection, including rows whose many-to-many links change. Changes to admin
-  account, group or permission rows, and any link through a permission
+  account, group or permission rows (through any class mapped onto those
+  tables), and any link through a permission
   association table (granting a permission or a group membership, from either
   side), are refused (`500`): those go through the account guard and the
   escalation rules only.

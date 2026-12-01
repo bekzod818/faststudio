@@ -521,3 +521,53 @@ async def test_link_changes_count_and_forbidden_links_are_reported(tmp_path: Pat
             assert refused == ["tags"]  # post_tags plays a permission table here
     finally:
         await engine.dispose()
+
+
+class _Guard:
+    """A stub account guard: `guards` and `check_model` as configured."""
+
+    def __init__(self, *, guards: bool = False, refuse: bool = False) -> None:
+        self._guards, self._refuse = guards, refuse
+
+    def guards(self, model: type[Any]) -> bool:
+        del model
+        return self._guards
+
+    def check_model(self, model: type[Any]) -> None:
+        if self._refuse:
+            msg = f"{model.__name__} maps the account table"
+            raise ConfigurationError(msg)
+
+
+class _Rules:
+    def __init__(self, side: str | None) -> None:
+        self._side = side
+
+    def side_of(self, model: type[Any]) -> str | None:
+        del model
+        return self._side
+
+
+@pytest.mark.parametrize(
+    ("guard", "rules", "protected", "expected"),
+    [
+        (None, None, set(), False),
+        (_Guard(), None, set(), False),
+        (_Guard(guards=True), None, set(), True),
+        (_Guard(refuse=True), None, set(), True),  # another mapping of the account table
+        (None, _Rules("user"), set(), True),
+        (None, _Rules(None), {Team.__table__}, True),  # mapped onto a protected table
+    ],
+)
+def test_protected_rows_are_recognized(
+    guard: Any,
+    rules: Any,
+    protected: set[Any],
+    expected: bool,
+) -> None:
+    from sqlalchemy import inspect as sa_inspect  # noqa: PLC0415
+
+    from faststudio.api.actions import _protected_row  # noqa: PLC0415
+
+    state = sa_inspect(Team(id=1, name="core"))
+    assert _protected_row(state, guard, rules, protected) is expected

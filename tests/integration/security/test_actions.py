@@ -63,6 +63,18 @@ class Comment(ActBase):
     article: Mapped[Article] = relationship(back_populates="comments")
 
 
+class PermissionLink(ActBase):
+    """A host class mapped onto the permission association table (never registered)."""
+
+    __table__ = user_permissions
+
+
+class AccountView(ActBase):
+    """A second mapping of the account table, e.g. a read model (never registered)."""
+
+    __table__ = AuthUser.__table__
+
+
 class _LockLostError(Exception):
     sqlite_errorcode = 5  # SQLITE_BUSY: a lost lock race (api/_db_errors.py)
 
@@ -196,6 +208,23 @@ async def grant_reverse(
     editor.permissions.append(permission)  # the same grant from the user's side
 
 
+@action(label="Link", permission="edit")
+async def link_grant(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    permission_id = await session.scalar(
+        select(AuthPermission.id).where(AuthPermission.codename == "articles.delete")
+    )
+    session.add(PermissionLink(user_id=3, permission_id=permission_id))
+
+
+@action(label="Flip", permission="edit")
+async def account_flip(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, objects
+    account = await session.get(AccountView, 3)
+    assert account is not None
+    account.is_superuser = True  # type: ignore[attr-defined]
+
+
 BUSY_CALLS: list[int] = []
 
 
@@ -227,6 +256,8 @@ class ArticleAdmin(ModelAdmin, model=Article):
         remove_account,
         grant,
         grant_reverse,
+        link_grant,
+        account_flip,
         "delete_selected",
     )
 
@@ -409,6 +440,8 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "remove_account",
             "grant",
             "grant_reverse",
+            "link_grant",
+            "account_flip",
             "delete_selected",
         ],
         "publisher": ["publish"],
@@ -428,6 +461,8 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "remove_account",
             "grant",
             "grant_reverse",
+            "link_grant",
+            "account_flip",
         ],
         "deleter": ["delete_selected"],
         "viewer": [],
@@ -711,7 +746,7 @@ async def test_unregistered_and_deleted_rows_need_no_scope(
     assert 7 not in await _articles(db)
 
 
-@pytest.mark.parametrize("name", ["grant", "grant_reverse"])
+@pytest.mark.parametrize("name", ["grant", "grant_reverse", "link_grant"])
 async def test_host_code_may_not_grant_permissions(
     sign_in: SignIn, db: AsyncEngine, name: str
 ) -> None:
@@ -728,3 +763,16 @@ async def test_host_code_may_not_grant_permissions(
             select(AuthPermission.codename).where(AuthPermission.id.in_(granted))
         )
         assert "articles.delete" not in set(codes.all())
+
+
+async def test_other_mappings_of_account_tables_are_refused(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    """Checked by mapped table, not by class: a read model of the users table is refused."""
+    editor = await sign_in("editor")
+    response = await editor.run("account_flip", ["1"])
+    assert (response.status_code, _code(response)) == (500, "internal_error")
+    async with AsyncSession(db) as session:
+        account = await session.get(AuthUser, 3)
+        assert account is not None
+        assert account.is_superuser is False

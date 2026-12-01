@@ -29,6 +29,7 @@ from faststudio.actions import ActionRefused
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api._escalation import EscalationRules
 from faststudio.api._many import bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
@@ -36,8 +37,9 @@ from faststudio.api._serialize import parse_pk
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
 from faststudio.api.write import _read_body, delete_record, writing
-from faststudio.auth.guard import PostWriteCheck, WriteRefused
+from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
+from faststudio.exceptions import ConfigurationError
 from faststudio.query._actions import selected_rows_statement, touch_rows_statement
 from faststudio.registry import RegisteredModel, Registry, ResolvedAction
 from faststudio.schemas.contract import (
@@ -309,6 +311,33 @@ def _registered_for(registry: Registry, obj: object) -> RegisteredModel | None:
     return max(candidates, key=lambda r: len(r.model.__mro__))  # the most derived class
 
 
+def _protected_row(
+    state: InstanceState[Any],
+    guard: AccountGuard | None,
+    rules: EscalationRules | None,
+    protected: set[Any],
+) -> bool:
+    """Return whether `state` is a row of an account, group or permission table.
+
+    Checked by mapped table, not only by class: another class mapped onto the
+    same tables (an association object, a read model) writes the same rows.
+    """
+    model = state.mapper.class_
+    if set(state.mapper.tables) & protected:
+        return True
+    if rules is not None and rules.side_of(model) is not None:
+        return True
+    if guard is None:
+        return False
+    if guard.guards(model):
+        return True
+    try:
+        guard.check_model(model)  # refuses other mappings of the account table
+    except ConfigurationError:
+        return True
+    return False
+
+
 async def _check_affected(
     request: Request,
     session: AsyncSession,
@@ -331,13 +360,15 @@ async def _check_affected(
             "Action %s on %s changed permission links; refused.", found.name, registered.identity
         )
         raise ApiError(500, "internal_error")
+    protected: set[Any] = set()
+    if rules is not None:
+        protected.update(rules.tables)
+        for side_model in rules.models.values():
+            protected.update(sa_inspect(side_model).tables)
     keys: dict[str, tuple[RegisteredModel, list[object]]] = {}
     for state, obj in affected.items():
-        model = type(obj)
         # First, also for deletes: account rows change only through the guard.
-        if (guard is not None and guard.guards(model)) or (
-            rules is not None and rules.side_of(model) is not None
-        ):
+        if _protected_row(state, guard, rules, protected):
             logger.warning(
                 "Action %s on %s changed an account or permission row; refused.",
                 found.name,
