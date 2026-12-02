@@ -102,8 +102,10 @@ every request, static files included.
      neither checked nor replaced. A valid session-bound token therefore
      never becomes an anonymous one, which would break the next write with
      `403 csrf_failed`.
-   - Anonymous tokens are never accepted while a session cookie is
-     present.
+   - Anonymous tokens are never accepted while a valid session is
+     resolved, except on the login route, as today
+     (`security/csrf.py`, `login=True`). Signing in again with an expired or
+     revoked session cookie still works.
    - **Without a store,** the middleware keeps today's behaviour: it checks
      and re-issues on every non-asset response.
 10. **Logout during an outage.**

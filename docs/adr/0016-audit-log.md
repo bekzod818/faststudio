@@ -173,9 +173,15 @@ The record has three constraints:
       `key IN (SELECT <wire cast of pk> FROM <table> WHERE <criterion>)`.
       - The wire cast is defined and tested only for integer and string
         primary keys, on SQLite, PostgreSQL and MySQL. String keys are
-        compared case- and pad-sensitively (`COLLATE utf8mb4_bin` on MySQL,
-        `COLLATE BINARY` on SQLite), so an event for a hidden row `"ABC"`
-        never matches a visible row `"abc"` or `"abc "`.
+        compared as bytes, so the comparison is case- and pad-sensitive:
+        - MySQL and MariaDB: `CAST(… AS BINARY)` on both sides.
+          `utf8mb4_bin` is PAD SPACE there, so it is not used.
+        - SQLite: `COLLATE BINARY`.
+        - PostgreSQL: the default comparison, which is already pad- and
+          case-sensitive for deterministic collations.
+
+        An event for a hidden row `"ABC"` therefore never matches a visible
+        row `"abc"` or `"abc "`.
       - For any other primary-key type, every event of a scoped model is
         hidden. This fails closed.
       - Events for rows outside the scope, including deleted rows, are

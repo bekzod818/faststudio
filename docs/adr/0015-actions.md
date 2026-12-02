@@ -82,12 +82,18 @@ single writes: permission, visibility, the account guard and transactions.
 
       Otherwise the answer is `403`.
    2. **Locking (B9).** Rows are loaded through `scoped()` (ADR-0014),
-      ordered by primary key, with `SELECT … FOR UPDATE`. SQLite has no row
-      locks, so the database write lock is taken first with a no-op
-      `UPDATE` on the selected rows' own primary keys. `_lock_record` today
-      targets an M2M link's `local_pk`, so M25 adds a generic touch for
-      models without M2M fields. A missing key, or a key outside the scope,
-      is `404`.
+      ordered by primary key, with `SELECT … FOR UPDATE`.
+      - SQLite has no row locks, so the database write lock is taken first
+        with a no-op `UPDATE … WHERE pk IN (…) AND <criterion>`. The touch
+        is limited to the scoped keys, so triggers never fire on rows the
+        admin cannot see.
+      - It keeps `touch_record_statement`'s handling of `onupdate` columns,
+        which sets them to themselves.
+      - With joined-table inheritance, it targets the base table.
+      - `_lock_record` today targets an M2M link's `local_pk`, so M25 adds
+        this generic touch for models without M2M fields.
+
+      A missing key, or a key outside the scope, is `404`.
    3. **Object level.** `has_view_permission(request, obj)` runs on every
       row, and a refusal is `404`, the same as missing, as in
       `_require_visible`. Then the action's object hook runs on every row:
