@@ -1,7 +1,7 @@
 # ADR-0016: Audit log
 
-- Status: Proposed (2026-12-02; plan approved for M23 with amendments
-  B1–B10, ADR pending architect review and maintainer approval)
+- Status: Accepted (2026-12-02, maintainer approval of PR #37, with
+  amendments B1–B10 and the M23 review changes)
 - Date: 2026-12-02
 - Builds on: ADR-0011, ADR-0012, ADR-0014, ADR-0015. Plan: docs/plans/v0.3.md
 
@@ -123,8 +123,8 @@ The record has three constraints:
      - `DatabaseAuditSink(record_unknown_usernames=True)` sets it.
      - The reason for the default: users often type a password into the
        username field.
-     - *This narrows the B5 wording ("submitted username"); the maintainer
-       decides it on approval.*
+     - *This narrows the B5 wording ("submitted username"). The maintainer
+       approved it with PR #37 on 2026-12-02.*
    - Attempts refused by the rate limiter are not recorded one by one,
      because they are already logged. Failed-login rows still grow by up to
      30 per client address per 15 minutes; `pruneaudit` is the remedy.

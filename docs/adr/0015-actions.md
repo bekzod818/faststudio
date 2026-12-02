@@ -1,7 +1,7 @@
 # ADR-0015: Bulk and row actions
 
-- Status: Proposed (2026-12-02; plan approved for M23 with amendments
-  B1–B10, ADR pending architect review and maintainer approval)
+- Status: Accepted (2026-12-02, maintainer approval of PR #37, with
+  amendments B1–B10 and the M23 review changes)
 - Date: 2026-12-02
 - Builds on: ADR-0009, ADR-0011, ADR-0014. Plan: docs/plans/v0.3.md
 
