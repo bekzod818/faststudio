@@ -340,6 +340,37 @@ async def _scoped_fields(
     return scoped
 
 
+async def _check_scoped_keys(
+    session: AsyncSession,
+    registry: Registry,
+    registered: RegisteredModel,
+    scoped: dict[str, list[Any]],
+    *,
+    current: dict[str, set[object]],
+    scope: Scope,
+) -> None:
+    """Check fields whose target has `visible_rows`, in one pass under the record lock.
+
+    Keys already linked need only exist (they may have left the scope since);
+    added keys must be visible. Every field's issues are raised together, so
+    the 422 details never tell a hidden key from a missing one (ADR-0014).
+    """
+    issues: list[ValidationIssue] = []
+    for name, keys in scoped.items():
+        linked = [key for key in keys if key in current.get(name, set())]
+        new = [key for key in keys if key not in current.get(name, set())]
+        found = await _visible_keys(session, registry, registered, name, linked, scope=None)
+        found |= await _visible_keys(session, registry, registered, name, new, scope=scope)
+        if any(key not in found for key in keys):
+            issues.append(
+                ValidationIssue(
+                    loc=[name], msg="Referenced record does not exist.", type="foreign_key"
+                )
+            )
+    if issues:
+        raise _invalid(issues)
+
+
 async def _hidden_links(
     session: AsyncSession,
     registry: Registry,
@@ -566,22 +597,27 @@ async def update_item(
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope, obj=obj)
     pk_value = getattr(obj, registered.pk_field)
-    await _check_many(session, registry, registered, many, scope=None)  # existence, as in v0.2
+    # Fields with a scoped target are checked once, under the lock (no oracle in
+    # the 422 details); the others exactly as in v0.2, before it.
+    scoped = await _scoped_fields(registry, registered, many, scope)
+    plain = {name: keys for name, keys in many.items() if name not in scoped}
+    await _check_many(session, registry, registered, plain, scope=None)
     if sent:
         async with writing(session, registered.identity, "update"):
             # Lock and read the links first: the escalation rules need what is added,
-            # and only added keys are checked (ADR-0014).
+            # and only added keys must be visible (ADR-0014).
             current = await _current_links(session, registered, pk_value, many)
             added = _added(many, current)
-            scoped_added = await _scoped_fields(registry, registered, added, scope)
-            await _check_many(session, registry, registered, scoped_added, scope=scope)
+            await _check_scoped_keys(
+                session, registry, registered, scoped, current=current, scope=scope
+            )
             keep = await _hidden_links(session, registry, registered, current, scope)
             # The guard sees many-to-many fields too, as lists of keys (ADR-0010 §5):
             # the keys the field will hold, kept hidden links included.
             changes = {
                 **sent,
                 **{
-                    name: [*keys, *sorted(keep[name], key=repr)]
+                    name: [*keys, *sorted(keep[name] - set(keys), key=repr)]
                     for name, keys in many.items()
                     if keep.get(name)
                 },

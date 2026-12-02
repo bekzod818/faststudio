@@ -163,7 +163,9 @@ class ArticleAdmin(ModelAdmin, model=Article):
   not checked.
 - Only the model's own tables may appear at the top level of the criterion;
   rules about other tables go in `EXISTS` or `IN` subqueries. Anything else
-  is a server error, never a guess. `current_admin(request).id` is a string:
+  is a server error, never a guess; so is a non-boolean expression. Untyped
+  raw SQL (`literal_column`, `text`-based functions) is accepted, so give it
+  `type_=Boolean`. `current_admin(request).id` is a string:
   convert it for typed columns. `current_admin` works only during an admin
   API request (anywhere else it raises `ConfigurationError`).
 - The hook runs once per request and model. Keep the criterion on indexed

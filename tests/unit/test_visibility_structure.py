@@ -103,24 +103,39 @@ def test_the_api_layer_never_loads_records_by_identity() -> None:
     assert offenders == [], offenders
 
 
-#: API modules allowed to build `select(...)` inline, and why.
+#: API functions allowed to build `select(...)` inline (`module:function`), and why.
 INLINE_SELECTS: dict[str, str] = {
-    "_escalation.py": "internal read: escalation rules (ADR-0014 point 7)",
-    "_permission_sync.py": "internal read: permission sync (ADR-0014 point 7)",
-    "_scope.py": "validates a criterion's FROM list; executes nothing",
-    "write.py": "locks the record already loaded in scope (`_lock_record`)",
+    "_escalation.py:_lock": "internal read: escalation rules (ADR-0014 point 7)",
+    "_escalation.py:_codenames": "internal read: escalation rules (ADR-0014 point 7)",
+    "_escalation.py:_group_codenames": "internal read: escalation rules (ADR-0014 point 7)",
+    "_permission_sync.py:plan_sync": "internal read: permission sync (ADR-0014 point 7)",
+    "_permission_sync.py:_created_query": "internal read: permission sync (ADR-0014 point 7)",
+    "_scope.py:validated_criterion": "validates a criterion's FROM list; executes nothing",
+    "write.py:_lock_record": "locks the record already loaded in scope",
 }
+
+
+def _inline_selects(path: Path) -> set[str]:
+    """`module:function` for every `select(...)` call inside a function of `path`."""
+    found: set[str] = set()
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "select"
+            ):
+                found.add(f"{path.name}:{function.name}")
+    return found
 
 
 def test_inline_selects_in_the_api_layer_are_listed() -> None:
     """Row reads belong in `query/` builders, which take the criterion."""
     found = {
-        path.name
-        for path in (PACKAGE / "api").glob("*.py")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "select"
+        name for path in sorted((PACKAGE / "api").glob("*.py")) for name in _inline_selects(path)
     }
     assert found <= set(INLINE_SELECTS), sorted(found - set(INLINE_SELECTS))
     assert set(INLINE_SELECTS) <= found, sorted(set(INLINE_SELECTS) - found)  # no stale entries

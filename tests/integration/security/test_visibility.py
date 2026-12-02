@@ -67,6 +67,14 @@ doc_badges = Table(
 )
 
 
+doc_tags = Table(  # a second many-to-many field to the scoped badges
+    "v_doc_tags",
+    VisBase.metadata,
+    Column("doc_id", ForeignKey("v_docs.id"), primary_key=True),
+    Column("badge_id", ForeignKey("v_badges.id"), primary_key=True),
+)
+
+
 class Folder(VisBase):
     __tablename__ = "v_folders"
 
@@ -90,6 +98,7 @@ class Doc(VisBase):
     level: Mapped[int] = mapped_column(Integer, default=0)
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("v_folders.id"), nullable=True)
     badges: Mapped[list[Badge]] = relationship(secondary=doc_badges, back_populates="docs")
+    tags: Mapped[list[Badge]] = relationship(secondary=doc_tags)
 
 
 def _unscoped(request: Request) -> bool:
@@ -100,7 +109,7 @@ class DocAdmin(ModelAdmin, model=Doc):
     identity = "docs"
     list_display = ("id", "title", "level", "folder_id")
     search_fields = ("title",)
-    many_to_many = ("badges",)
+    many_to_many = ("badges", "tags")
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -507,3 +516,14 @@ async def test_the_reverse_side_may_not_leave_the_scope(sign_in: SignIn, db: Asy
     response = await editor.patch("/models/badges/items/3", {"docs": []})
     assert (response.status_code, _code(response)) == (403, "out_of_scope")
     assert await _badges_of(db, 4) == {3}  # rolled back
+
+
+async def test_errors_across_fields_do_not_tell_hidden_from_missing(sign_in: SignIn) -> None:
+    """With two scoped fields, the 422 details are the same for a hidden or a missing key."""
+    editor = await sign_in("editor")
+    hidden = await editor.patch("/models/docs/items/4", {"badges": [3, 2], "tags": [999]})
+    missing = await editor.patch("/models/docs/items/4", {"badges": [3, 998], "tags": [999]})
+    assert hidden.status_code == missing.status_code == 422
+    assert hidden.json() == missing.json()
+    locs = [issue["loc"] for issue in hidden.json()["error"]["details"]]
+    assert locs == [["badges"], ["tags"]]
