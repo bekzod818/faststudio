@@ -33,8 +33,10 @@ builders in `query/` and in `api/write.py`:
    hooks. The default returns `None`, meaning every row.
    - **It returns a SQL criterion, not a statement**, so a host cannot
      change the selected columns or join extra rows in.
-   - **Only the model's own table may appear at the top level.** Rules about
-     related tables go inside `EXISTS` or `IN (subquery)`.
+   - **Only the mapper's own tables (`mapper.tables`, which includes
+     joined-table inheritance) may appear at the top level.** Rules about
+     related tables go inside `EXISTS` or `IN (subquery)`. The check uses
+     the public `select(pk).where(criterion).get_final_froms()`.
    - **The result is validated on every call.**
      - Anything other than `None` or a `ColumnElement` raises `TypeError`,
        which answers `500` and fails closed. Python `True` and `False` are
@@ -87,8 +89,9 @@ builders in `query/` and in `api/write.py`:
      the scope.
    - **Links to targets outside the scope are kept.** Replace semantics
      would otherwise remove links the admin cannot see, so a write that
-     omits them leaves them in place. Removing a hidden link is impossible
-     through that admin, and this is documented.
+     omits them leaves them in place. Such an admin cannot remove a hidden
+     link by editing the field. Deleting the record still removes all of its
+     links, hidden ones included (ADR-0010); T9 lists this.
 
 ### Writes may not leave the scope (B1)
 

@@ -63,7 +63,8 @@ single writes: permission, visibility, the account guard and transactions.
 5. **Route.** `POST /api/v1/models/{identity}/actions/{name}` with the body
    `{"pks": ["…", …]}`.
    - The body holds 1 to `max_action_keys` keys. This is a new `Admin`
-     option, default 100, capped at `max_page_size`.
+     option whose default is `min(100, max_page_size)`. A configured value
+     above `max_page_size` is a `ConfigurationError`.
    - Duplicate or malformed keys are `422`.
    - The route is in the protected router (`current_user`,
      `resolve_permissions`), so CSRF applies.
@@ -81,18 +82,22 @@ single writes: permission, visibility, the account guard and transactions.
 
       Otherwise the answer is `403`.
    2. **Locking (B9).** Rows are loaded through `scoped()` (ADR-0014),
-      ordered by primary key, with `SELECT … FOR UPDATE`. On SQLite, which
-      has no row locks, the database write lock is taken first with the
-      no-op `UPDATE` that `_lock_record` already uses. A missing key, or a
-      key outside the scope, is `404`.
+      ordered by primary key, with `SELECT … FOR UPDATE`. SQLite has no row
+      locks, so the database write lock is taken first with a no-op
+      `UPDATE` on the selected rows' own primary keys. `_lock_record` today
+      targets an M2M link's `local_pk`, so M25 adds a generic touch for
+      models without M2M fields. A missing key, or a key outside the scope,
+      is `404`.
    3. **Object level.** `has_view_permission(request, obj)` runs on every
       row, and a refusal is `404`, the same as missing, as in
       `_require_visible`. Then the action's object hook runs on every row:
       - `has_edit_permission(request, obj)` for `edit`;
       - `has_delete_permission(request, obj)` for `delete`;
       - for codename actions, nothing more. The codename is the grant, and
-        the function is trusted host code that decides what it changes; it
-        can refuse with `ActionRefused`.
+        the function is trusted host code that decides what it changes.
+        `has_edit_permission(obj)` does not run for them, so object rules
+        for a codename action belong in the function, which refuses with
+        `ActionRefused`. docs/auth.md says so.
 
       An edit or delete refusal is `403`, and nothing runs.
    4. **Run.** The function runs inside one `writing()` transaction.

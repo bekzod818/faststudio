@@ -91,20 +91,34 @@ every request, static files included.
 
 8. **Sessions are resolved lazily and once.** The session is resolved at
    most once per request, memoized in the ASGI scope, and only where it is
-   needed: unsafe API requests (CSRF) and `current_user`. It is never
-   resolved for `/assets/` or for the SPA's HTML. A `StoreUnavailable` turns
-   into `503` only on those paths. Without a store the refactor preserves
-   today's behaviour.
-9. **Logout during an outage.** Logout no longer depends on `current_user`.
-   - It always clears the browser's cookies.
-   - It tries `revoke`, and answers `503` if the revoke failed, so the UI
-     does not claim a revocation that did not happen.
-   - The failure is logged without values.
-   - Login during an outage answers `503`.
+   needed: unsafe API requests (CSRF) and `current_user`.
+   - It is never resolved for `/assets/` or for the SPA's HTML.
+   - A `StoreUnavailable` turns into `503` only on the paths where the
+     session is resolved.
+9. **CSRF cookie handling in store mode.** The CSRF cookie is checked and
+   re-issued only on responses where the session was resolved: API
+   responses after `current_user`, login, and logout.
+   - On other responses, such as the SPA's HTML, the CSRF cookie is
+     neither checked nor replaced. A valid session-bound token therefore
+     never becomes an anonymous one, which would break the next write with
+     `403 csrf_failed`.
+   - Anonymous tokens are never accepted while a session cookie is
+     present.
+   - **Without a store,** the middleware keeps today's behaviour: it checks
+     and re-issues on every non-asset response.
+10. **Logout during an outage.**
+    - **Logout's cookies are always cleared.** Logout no longer depends on
+      `current_user`. A `503` from the CSRF middleware on the logout path
+      also carries the session-ending cookies, so the browser's cookies are
+      cleared even when the store cannot be reached.
+    - **A failed revoke answers `503`.** Logout tries `revoke`, and if that
+      fails it answers `503`, so the UI does not claim a revocation that did
+      not happen. The failure is logged without values.
+    - **Login answers `503`** during an outage.
 
 ### Implementations
 
-10. **`InMemorySessionStore` (core).** For a single process, development and
+11. **`InMemorySessionStore` (core).** For a single process, development and
     tests; the docs say so, and startup warns when it detects several
     workers. It is bounded (B8):
     - `max_sessions_per_account` (default 20): a new login evicts that
@@ -114,7 +128,7 @@ every request, static files included.
       least-recently-used session is evicted and that admin is signed out;
     - expired entries are removed on access, and swept when the store
       grows.
-11. **`faststudio.contrib.sessions`.** `SessionModels(Base)` declares one
+12. **`faststudio.contrib.sessions`.** `SessionModels(Base)` declares one
     table on the host's `Base` (FastStudio never creates it), and
     `DatabaseSessionStore(models, session_maker)` uses it.
     - It offers `clear_expired() -> int`.
@@ -122,17 +136,17 @@ every request, static files included.
       `Admin.session_store` if the method exists, and exits with code 2 and
       a clear message otherwise. It is a documented optional method, not
       part of the protocol.
-12. **`faststudio.contrib.redis.RedisSessionStore(redis, *, prefix=…)`.**
+13. **`faststudio.contrib.redis.RedisSessionStore(redis, *, prefix=…)`.**
     Session keys expire through Redis TTLs, and a per-account set supports
     `revoke_account`. It raises `StoreUnavailable` on connection errors
     (ADR-0018).
 
 ### Rollout
 
-13. **Turning a store on signs everyone out once.** Stateless cookies are
+14. **Turning a store on signs everyone out once.** Stateless cookies are
     not accepted in store mode, because accepting them would defeat
     revocation.
-14. **Turning a store off makes older stateless cookies valid again** until
+15. **Turning a store off makes older stateless cookies valid again** until
     they expire. The docs say to rotate `secret_key` when doing that.
 
 ## Alternatives considered
@@ -165,6 +179,8 @@ every request, static files included.
   - fixation (B8);
   - the per-account and global caps;
   - lazy resolution (no store call for `/assets/`);
+  - in store mode, loading the SPA HTML with a valid session and then
+    writing succeeds (the CSRF cookie is untouched on HTML);
   - `503` on `StoreUnavailable`, and logout during an outage;
   - the salt separation;
   - the cookie without a store is byte-identical to 0.2.

@@ -39,6 +39,13 @@ The record has three constraints:
    - `effect: "created" | "updated" | "deleted" | None`, the effect on the
      row. Actions need it, because one `action:<name>` can update some rows
      and delete others.
+   - `subject_id: str | None` and `subject_label: str | None`: the account
+     an authentication event is about, when that is not the actor. For
+     `login_failed` the actor fields are `None`/`"[anonymous]"` and the
+     subject fields name the targeted account, so the actor index never
+     attributes an attacker's attempts to the victim.
+   - `submitted_username: str | None`: only for `login_failed` with an
+     unknown name, and only when the sink opts in (point 7).
    - `model` (identity) and `key` (wire form), or `None`.
    - `changes: Mapping[str, object]`:
      - `update`: `{field: [old, new]}` for fields that changed;
@@ -105,13 +112,19 @@ The record has three constraints:
 
 7. **The events:** `login` (success), `login_failed`, `logout` and
    `sign_out_everywhere`.
-   - `login_failed` records the account it matched (`actor_id` and
-     `actor_label` of that account) when the submitted name resolves to an
-     account. Otherwise `actor_label` is `"[unknown]"`.
-   - The raw submitted name is stored only when the host opts in with
-     `DatabaseAuditSink(record_unknown_usernames=True)`. Users often type a
-     password into the username field. *This narrows the B5 wording
-     ("submitted username"), and the maintainer decides it on approval.*
+   - `login_failed` records the account the submitted name resolves to in
+     `subject_id` and `subject_label`. Otherwise `subject_label` is
+     `"[unknown]"`.
+   - The raw submitted name of an unknown account goes into
+     `submitted_username` only when the sink opts in.
+     - Core reads the documented optional attribute
+       `record_unknown_usernames` on the configured sink, defaulting to
+       False.
+     - `DatabaseAuditSink(record_unknown_usernames=True)` sets it.
+     - The reason for the default: users often type a password into the
+       username field.
+     - *This narrows the B5 wording ("submitted username"); the maintainer
+       decides it on approval.*
    - Attempts refused by the rate limiter are not recorded one by one,
      because they are already logged. Failed-login rows still grow by up to
      30 per client address per 15 minutes; `pruneaudit` is the remedy.
@@ -141,8 +154,10 @@ The record has three constraints:
    - Indexes: on time, on (model, key), and on actor.
    - `DatabaseAuditSink(models)` writes rows through the session it is
      given.
-   - It also offers `prune(session, older_than) -> int`. The CLI looks for
-     that method on `Admin.audit_log` (see point 12).
+   - It also offers `async prune(session, older_than: datetime) -> int`.
+     `older_than` is an aware cutoff, and the method returns the number of
+     rows deleted. The CLI looks for that method on `Admin.audit_log` (see
+     point 12).
    - `contrib.audit` uses only public API.
 10. **A read-only "Audit log" admin.** `contrib.audit` provides a
     `ModelAdmin` factory whose create, edit and delete hooks always return
@@ -157,7 +172,10 @@ The record has three constraints:
       whose `key` matches a row in that scope today:
       `key IN (SELECT <wire cast of pk> FROM <table> WHERE <criterion>)`.
       - The wire cast is defined and tested only for integer and string
-        primary keys, on SQLite, PostgreSQL and MySQL.
+        primary keys, on SQLite, PostgreSQL and MySQL. String keys are
+        compared case- and pad-sensitively (`COLLATE utf8mb4_bin` on MySQL,
+        `COLLATE BINARY` on SQLite), so an event for a hidden row `"ABC"`
+        never matches a visible row `"abc"` or `"abc "`.
       - For any other primary-key type, every event of a scoped model is
         hidden. This fails closed.
       - Events for rows outside the scope, including deleted rows, are
@@ -172,8 +190,9 @@ The record has three constraints:
       user model is not registered, they have no model and only `ALL` sees
       them.
 
-    Without a permission backend every admin holds `ALL` and sees
-    everything. Threat model T10 says so.
+    Without a permission backend every admin holds `ALL`. Each admin then
+    sees every event, except those hidden by a `visible_rows` hook that
+    scopes `ALL` holders. Threat model T10 says so.
 12. **Retention.** `faststudio pruneaudit --older-than DAYS` calls
     `prune(session, older_than)` on `Admin.audit_log` when that method
     exists, and exits with code 2 and a clear message otherwise.
@@ -223,6 +242,8 @@ The record has three constraints:
   - the 64 KiB cap after redaction;
   - the read-only admin;
   - B2 on all three databases for integer, string and UUID keys, the last
-    hidden;
+    hidden, including case-variant and trailing-space string keys;
+  - `login_failed` puts the target in the subject fields;
+    `submitted_username` is set only when the sink opts in;
   - CLI events carry the OS user and hostname;
   - Alembic autogenerate sees the table.

@@ -20,8 +20,9 @@ the rule "no new runtime dependency".
 1. **`Admin(client_rate_limiter=…)`** replaces the hard-coded per-client
    limiter. The default stays `InMemoryRateLimiter(max_attempts=30,
    window_seconds=900)`. It is validated like `rate_limiter`.
-2. **Outages.** `faststudio.security.rate_limit.RateLimiterUnavailable` is
-   a new public exception. A limiter raises it when its backend is
+2. **Outages.** `RateLimiterUnavailable` is a new public exception, exported
+   from the top-level `faststudio` package next to `RateLimiter` (the
+   `faststudio.security.rate_limit` module stays private). A limiter raises it when its backend is
    unreachable.
    - Core maps it to `503` on login and on both password routes. These
      routes never run unlimited.
@@ -45,8 +46,10 @@ the rule "no new runtime dependency".
        into one entry. Refused attempts are not recorded, as the protocol
        requires.
    - **`retry_after`** is computed from the oldest entry, and is at least 1.
-   - **Keys.** Each limiter key is HMAC-SHA256 hashed with `key_secret`,
-     which the docs say to derive from the admin's `secret_key`. A plain
+   - **Keys.** Each limiter key is HMAC-SHA256 hashed with `key_secret`.
+     A `key_secret` shorter than 32 bytes is a `ConfigurationError`. The
+     docs derive it as `HMAC-SHA256(secret_key, "faststudio.rate-limit")`,
+     a purpose-bound key, never the raw `secret_key`. A plain
      hash would not hide anything: client addresses and usernames are
      low-entropy and can be recovered by dictionary. The hash also bounds
      key length.
@@ -76,7 +79,7 @@ the rule "no new runtime dependency".
 
 - **Public names:**
   - `Admin(client_rate_limiter=…)`;
-  - `RateLimiterUnavailable`;
+  - `faststudio.RateLimiterUnavailable`;
   - the `redis` extra;
   - `faststudio.contrib.redis`: `RedisRateLimiter`, `RedisSessionStore`.
 - **Docs.** docs/configuration.md ("Rate limiting") and threat model T1 are
@@ -86,7 +89,7 @@ the rule "no new runtime dependency".
   - concurrent hits never exceed `max_attempts`, including with frozen,
     identical timestamps;
   - refused attempts are not recorded;
-  - keys are HMAC-hashed;
+  - keys are HMAC-hashed, and a short `key_secret` is refused;
   - `503` when Redis is down, including on `reset` after a successful
     login;
   - the missing-extra error;

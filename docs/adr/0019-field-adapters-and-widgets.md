@@ -37,13 +37,20 @@ only its own scripts. The maintainer decided that v0.3 offers
      attributes.
    - `supports`: a `frozenset[Literal["search", "filter", "order"]]`, empty
      by default.
+   - `accepts`: an optional `Callable[[TypeEngine[Any]], bool]`, a
+     per-column predicate. When it returns False the adapter does not
+     apply to that column, which keeps its built-in mapping.
 2. **Per admin, not global.** Adapters are passed as
    `Admin(field_adapters=[…])`. They are consulted before the built-in
    mapping (`value_type()`), so an `unsupported` column becomes a normal
    field.
-3. **Adapted columns may not be primary keys or foreign keys.** Those keys
-   flow through URL parsing, labels and M2M link tables, which an adapter
-   cannot reach. Registration refuses them.
+3. **Adapters never apply to primary-key or foreign-key columns.** Those
+   keys flow through URL parsing, labels and M2M link tables, which an
+   adapter cannot reach. Such columns keep the built-in mapping, so a broad
+   adapter such as `match=String` does not break models with string keys.
+   Naming a key column in an adapter-only option, such as `widgets` with a
+   widget its built-in type does not allow, is an ordinary registration
+   error.
 4. **Matching (B4).** A column matches an adapter whose `match` is its type
    class or a base class of it. The most specific match wins, nearest in
    the MRO. Two adapters with the same `match` is a `ConfigurationError` at
@@ -78,7 +85,8 @@ only its own scripts. The maintainer decided that v0.3 offers
      existing `Time` column stays read-only (`unsupported`) until the host
      adds `TIME` to `field_adapters`. This keeps "no behaviour change on
      upgrade".
-   - `Time(timezone=True)` is refused by `TIME` and stays `unsupported`.
+   - `TIME`'s `accepts` predicate returns False for `Time(timezone=True)`,
+     so such columns stay `unsupported`.
 
 ### Widget hints
 
@@ -158,7 +166,8 @@ only its own scripts. The maintainer decided that v0.3 offers
 - **Tests:**
   - adapter round trips;
   - allowed field types;
-  - key-column refusal;
+  - key columns keep the built-in mapping under a broad adapter;
+  - `accepts` (including `Time(timezone=True)` under `TIME`);
   - most-specific matching and the duplicate-adapter error;
   - the B4 registration refusals;
   - the error mapping, including the wrapped `TypeError`, with no values in
