@@ -22,3 +22,11 @@ and re-validates every input.
 - New field types need coordinated backend + frontend work (see the
   `add-field-type` skill); custom widgets require a future registry (ROADMAP).
 - Additive metadata changes keep `schema_version`; breaking ones bump it.
+
+## Amendment (2026-12-02, ADR-0019)
+
+Client-side validation is a hand-written codec
+(`frontend/src/features/form/codec.ts`) driven by the same metadata, not
+generated Zod schemas; zod is used only by the login form. The server stays
+authoritative. Custom widgets are served as hints from a closed built-in set
+(`FieldMeta.widget`, ADR-0019); host JavaScript is not loaded.

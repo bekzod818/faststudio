@@ -28,19 +28,26 @@ leak guard, and a clearer threat model for sessions.
 - Session improvements: optional idle timeout and "sign out everywhere"
   (still stateless) *(ADR)*
 
-## v0.3 — Actions, extensibility and auditing
+## v0.3 — Actions, extensibility and auditing (planned)
 
-- Custom bulk and row actions *(ADR)*
-- Public extension points: custom field types and form widgets registry *(ADR)*
-- Audit log of admin changes
-- Server-side session store (revocable sessions; Redis/DB backends)
-- Shared rate limiter backends (Redis), including the per-client login budget
-- List-query hook for row-level visibility (object-level permissions on lists and choices)
-- Composite primary keys
-- Association objects with extra columns and inline/related editing
+Plan: [docs/plans/v0.3.md](docs/plans/v0.3.md).
+
+- Row-level visibility: a `visible_rows` hook applied to lists, counts,
+  choices, labels and writes *(ADR-0014)*
+- Custom bulk and row actions *(ADR-0015)*
+- Audit log of admin changes and sign-ins *(ADR-0016)*
+- Optional server-side session store (revocable sessions; memory, database
+  and Redis) *(ADR-0017)*
+- Shared rate limiter backends (Redis, as the `faststudio[redis]` extra),
+  including the per-client login budget *(ADR-0018)*
+- Public extension points: field type adapters and built-in widget hints
+  *(ADR-0019)*
 
 ## v0.4 — Data workflows
 
+- Composite primary keys *(ADR)* (moved from v0.3)
+- Association objects with extra columns and inline/related editing *(ADR)*
+  (moved from v0.3)
 - File and image uploads with pluggable storage *(ADR)*
 - Export to CSV / Excel
 - Dashboard widgets and charts
