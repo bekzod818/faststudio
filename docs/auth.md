@@ -131,8 +131,51 @@ class ArticleAdmin(ModelAdmin, model=Article):
 ```
 
 Object-level checks (`obj`) run on retrieve, edit and delete. **They do not
-filter lists or choices**, so do not rely on them to hide rows (a list-query
-hook is planned for v0.3).
+filter lists or choices**: to hide rows, use `visible_rows` (below).
+
+### Row-level visibility
+
+`visible_rows` returns a SQL criterion selecting the rows an admin may see,
+or `None` for every row:
+
+```python
+from faststudio import ModelAdmin
+from faststudio.auth.permissions import current_admin, has_perm
+
+
+class ArticleAdmin(ModelAdmin, model=Article):
+    @classmethod
+    async def visible_rows(cls, request):
+        if await has_perm(request, "articles.publish"):
+            return None  # editors-in-chief see everything
+        return Article.owner_id == int(current_admin(request).id)
+```
+
+- It applies to every read: lists and their counts, choices, labels in other
+  models, single records (`404` otherwise) and relation keys sent in writes
+  (`422`, the same answer as a key that does not exist).
+- Writes are checked by difference: keys a record already has are not
+  re-checked, and links to rows the admin cannot see are kept when a
+  many-to-many field is saved.
+- A create or update that would leave the record outside the criterion (for
+  example handing an article to another owner) is refused with
+  `403 out_of_scope`. A hook that returns `None` (here: for publishers) is
+  not checked.
+- Only the model's own tables may appear at the top level of the criterion;
+  rules about other tables go in `EXISTS` or `IN` subqueries. Anything else
+  is a server error, never a guess; so is a non-boolean expression. Untyped
+  raw SQL (`literal_column`, `text`-based functions) is accepted, so give it
+  `type_=Boolean`. `current_admin(request).id` is a string:
+  convert it for typed columns. `current_admin` works only during an admin
+  API request (anywhere else it raises `ConfigurationError`).
+- The hook runs once per request and model. Keep the criterion on indexed
+  columns: it is part of every list query.
+- When the criterion reads another model (for example "articles in folders I
+  own"), give that model its own `visible_rows` too: editing the folder is
+  not re-checked against the articles' scope.
+- Some things can still hint at hidden rows: unique-constraint conflicts,
+  the "related records still reference this record" refusal, and link counts
+  on the delete confirmation. See threat model T9.
 
 ## Passwords
 

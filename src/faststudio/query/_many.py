@@ -5,7 +5,20 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from typing import Any, TypeVar
 
-from sqlalchemy import Delete, Insert, Select, Update, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Delete,
+    Insert,
+    Select,
+    Update,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.orm import InstrumentedAttribute
 
 from faststudio.introspection._many import ManyToManyLink
 
@@ -67,9 +80,17 @@ def touch_record_statement(link: ManyToManyLink, pk: object) -> Update:
     return update(table).where(link.local_pk == pk).values(unchanged)
 
 
-def existing_keys_statement(link: ManyToManyLink, keys: Sequence[object]) -> Select[Any]:
-    """Which of `keys` exist as target primary keys (one chunk)."""
-    return select(link.target_pk).where(link.target_pk.in_(list(keys)))
+def existing_keys_statement(
+    target_pk: ColumnElement[Any] | InstrumentedAttribute[Any],
+    keys: Sequence[object],
+    criterion: ColumnElement[bool],
+) -> Select[Any]:
+    """Which of `keys` exist as target primary keys within `criterion` (one chunk).
+
+    `target_pk` is the registered target's mapped attribute when there is one,
+    so the criterion's inheritance joins apply, else the link's table column.
+    """
+    return select(target_pk).where(target_pk.in_(list(keys)), criterion)
 
 
 def insert_links_statement(link: ManyToManyLink, pk: object, keys: Sequence[object]) -> Insert:

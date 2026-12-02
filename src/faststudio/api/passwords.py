@@ -23,6 +23,7 @@ from faststudio.api._authz import allowed, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import load_or_404
+from faststudio.api._scope import Scope
 from faststudio.api.auth import (
     CurrentUser,
     check_rate_limits,
@@ -138,7 +139,7 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
         raise ApiError(403, "forbidden")
     if not await allowed(request, registered, "edit"):
         raise ApiError(403, "forbidden")  # setting a password is an edit of the account
-    obj = await load_or_404(session, registered, pk)
+    obj = await load_or_404(session, registered, pk, await Scope(request).where(registered))
     if not await allowed(request, registered, "view", obj):
         raise ApiError(404, "not_found")  # hidden from retrieve: hidden here too
     if not await allowed(request, registered, "edit", obj):

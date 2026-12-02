@@ -26,6 +26,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     "invalid_credentials": "Invalid username or password.",
     "csrf_failed": "CSRF validation failed.",
     "forbidden": "Forbidden.",
+    "out_of_scope": "After this change you could no longer see the record.",
     "not_found": "Not found.",
     "method_not_allowed": "Method not allowed.",
     "conflict": "Conflict.",

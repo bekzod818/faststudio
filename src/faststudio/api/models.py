@@ -9,6 +9,7 @@ from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._many import link_counts
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
+from faststudio.api._scope import Scope
 from faststudio.api._serialize import encode_pk, format_label, relation_labels, to_row
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
@@ -85,12 +86,19 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
         settings.max_page_size,
         max_list_offset=settings.max_list_offset,
     )
-    page_query, count_query = list_statements(registered, params)
+    scope = Scope(request)
+    page_query, count_query = list_statements(registered, params, await scope.where(registered))
     rows = (await session.execute(page_query)).scalars().all()
     total = (await session.execute(count_query)).scalar_one()
     fields = registered.list_display
     labels = await relation_labels(
-        session, context.registry, registered, rows, fields, visible=await viewable(request)
+        session,
+        context.registry,
+        registered,
+        rows,
+        fields,
+        visible=await viewable(request),
+        scope=scope,
     )
     return ListResponse(
         items=[
@@ -106,14 +114,18 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
 async def retrieve_item(request: Request, registered: ModelDep, pk: str, session: DbSession) -> Row:
     """Return one record with all visible fields.
 
-    A record the view hook refuses is a 404, like a missing one (no oracle).
+    A record outside the admin's visibility (ADR-0014), or one the view hook
+    refuses, is a 404, like a missing one.
     """
     await require(request, registered, "view")
-    obj = await load_or_404(session, registered, pk)
+    scope = Scope(request)
+    obj = await load_or_404(session, registered, pk, await scope.where(registered))
     if not await allowed(request, registered, "view", obj):
         raise ApiError(404, "not_found")
     registry = get_context(request).registry
-    return await detail_row(session, registry, registered, obj, await viewable(request))
+    return await detail_row(
+        session, registry, registered, obj, await viewable(request), scope=scope
+    )
 
 
 @router.get("/models/{identity}/items/{pk}/links", response_model=LinkCountsResponse)
@@ -127,7 +139,7 @@ async def item_links(
     except fields of models the admin may not view.
     """
     await require(request, registered, "delete")
-    obj = await load_or_404(session, registered, pk)
+    obj = await load_or_404(session, registered, pk, await Scope(request).where(registered))
     if registered.identity in await viewable(request) and not await allowed(
         request, registered, "view", obj
     ):
@@ -169,7 +181,9 @@ async def choices(
         request.query_params.multi_items(),
         max_list_offset=get_context(request).settings.max_list_offset,
     )
-    page_query, count_query = choices_statements(target, q, page)
+    page_query, count_query = choices_statements(
+        target, q, page, await Scope(request).where(target)
+    )
     total = (await session.execute(count_query)).scalar_one()
     result = await session.execute(page_query)
     return ChoicesResponse(

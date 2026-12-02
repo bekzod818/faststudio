@@ -70,7 +70,7 @@ ADR-0011 "Public API at 0.2.0").
 | `faststudio.admin`, `faststudio.model_admin` | `Admin`, `ModelAdmin` |
 | `faststudio.auth.capabilities` | `BackendCapabilities` and the capability protocols and types |
 | `faststudio.auth.guard` | `AccountGuard`, `FlagAccountGuard`, `WriteIntent`, `WriteRefused`, ... |
-| `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `new_session_token` |
+| `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `current_admin`, `new_session_token` |
 | `faststudio.cli` | `main`, `CliIO` (a seam for tests; its methods are private) |
 | `faststudio.contrib.auth` (and its `models`, `backend`, `admins`) | `AuthModels`, `DatabaseAuthBackend`, the admin factories, `normalize_username`, the re-exported validators; in `models` also `MAX_USERNAME_LENGTH` and the mixins (for type hints only) |
 
@@ -96,8 +96,8 @@ Not yet public:
 - Field types resolve through an internal mapping (`introspection/_types.py`).
   v0.3 plans per-admin field adapters and built-in widget hints (ADR-0019),
   not a global registry, and no host JavaScript.
-- Row-level visibility is planned for v0.3 as a criterion hook,
-  `ModelAdmin.visible_rows` (ADR-0014); there is no public query hook today.
+- Row-level visibility is a criterion hook, `ModelAdmin.visible_rows`
+  (ADR-0014), not a query hook: hosts never replace FastStudio's statements.
 - The metadata payload carries `schema_version` so the SPA and backend can
   evolve independently; additive changes keep version `"1"`.
 

@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +19,9 @@ from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
 from faststudio.schemas.contract import MAX_SAFE_INTEGER, Row
+
+if TYPE_CHECKING:
+    from faststudio.api._scope import Scope
 
 MAX_UNSUPPORTED_LENGTH = 200
 MAX_LABEL_LENGTH = 200
@@ -147,12 +151,14 @@ async def relation_labels(
     rows: Sequence[object],
     fields: Sequence[str],
     *,
-    visible: frozenset[str] | None = None,
+    visible: frozenset[str],
+    scope: Scope,
 ) -> list[dict[str, str]]:
     """Display labels of foreign-key values, one query per relation field.
 
-    Targets outside `visible` (models the admin may not view; ``None``: all
-    may be viewed) are labelled with the key itself and never queried (A1).
+    Targets outside `visible` (models the admin may not view) are labelled with
+    the key itself and never queried (A1); so are target rows outside the
+    admin's visibility (ADR-0014).
     """
     labels: list[dict[str, str]] = [{} for _ in rows]
     for name in fields:
@@ -160,21 +166,25 @@ async def relation_labels(
         target = registry.target_of(spec.relation.target) if spec.relation else None
         if target is None:
             continue
-        if visible is not None and target.identity not in visible:
+        if target.identity not in visible:
             for index, row in enumerate(rows):
                 value = getattr(row, name)
                 if value is not None:
                     labels[index][name] = encode_pk(value)
             continue
         values = sorted({getattr(row, name) for row in rows} - {None}, key=repr)
+        criterion = await scope.criterion(target)
+        where = await scope.where(target)
         by_pk: dict[object, str] = {}
         for chunk in chunks(values):  # bounded IN lists (SQLite parameter limit)
-            result = await session.execute(label_statement(target, chunk))
+            result = await session.execute(label_statement(target, chunk, where))
             by_pk.update((pk, format_label(pk, label)) for pk, label in result.all())
         for index, row in enumerate(rows):
             value = getattr(row, name)
             if value in by_pk:
                 labels[index][name] = by_pk[value]
+            elif value is not None and criterion is not None:
+                labels[index][name] = encode_pk(value)  # outside the scope: the key (ADR-0014)
     return labels
 
 

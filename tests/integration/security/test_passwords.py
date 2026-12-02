@@ -388,6 +388,7 @@ async def test_set_password_follows_the_edit_hooks(
     app: FastAPI, db: AsyncEngine, secret_key: str
 ) -> None:
     """Setting a password is an edit: can_edit and object-level hooks apply."""
+    from sqlalchemy import ColumnElement  # noqa: PLC0415
     from starlette.requests import Request  # noqa: PLC0415
 
     class LockedAdmin(ModelAdmin, model=AdminUser):
@@ -415,8 +416,18 @@ async def test_set_password_follows_the_edit_hooks(
                 return False  # hidden from retrieve: hidden here too
             return await super().has_view_permission(request, obj)
 
-    cases = ((LockedAdmin, 403), (HiddenAdmin, 403), (InvisibleAdmin, 404))
-    for admin_class, expected in cases:  # object-level edit, model-level edit, object view
+    class ScopedAdmin(ModelAdmin, model=AdminUser):
+        list_display = ("id", "username")
+        exclude = ("password_hash",)
+
+        @classmethod
+        async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
+            del request
+            return AdminUser.username != "bob"  # outside the scope (ADR-0014): 404
+
+    cases = ((LockedAdmin, 403), (HiddenAdmin, 403), (InvisibleAdmin, 404), (ScopedAdmin, 404))
+    # object-level edit, model-level edit, object view, row-level visibility
+    for admin_class, expected in cases:
         sub = FastAPI()
         instance = Admin(
             sub,

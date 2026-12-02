@@ -339,8 +339,15 @@ class ArticleAdmin(ModelAdmin, model=Article):
   permissions were resolved once for the request, so it runs no query.
 - **Object-level checks** (`obj`) run on retrieve, edit and delete. A record
   `has_view_permission(request, obj)` refuses is a 404 for all three (and for
-  its link counts); an edit or delete refusal of a visible record is a 403. **They do not filter lists or choices**: do not rely on
-  them to hide rows (a list-query hook is planned for v0.3).
+  its link counts); an edit or delete refusal of a visible record is a 403.
+  **They do not filter lists or choices**: use `visible_rows` for that.
+- **`visible_rows(request)`** (async classmethod, ADR-0014) returns a SQL
+  criterion selecting the rows the admin may see, or `None` (default: every
+  row). It filters lists, counts, choices, labels, single records (404) and
+  relation keys in writes (422, like a missing key); a write that would leave
+  the record outside it is `403 out_of_scope`. Use
+  `faststudio.auth.permissions.current_admin(request)` for owner rules. See
+  [auth.md, "Row-level visibility"](auth.md#row-level-visibility).
 - **Related models:** an admin who may not view a model sees its keys instead
   of labels in other models' fields, cannot open its choices, and cannot set
   relations to it (the field is readonly for them).

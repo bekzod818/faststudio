@@ -4,13 +4,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Column, Select, literal, select
-from sqlalchemy.orm import Mapper, RelationshipDirection, with_parent
+from sqlalchemy import ColumnElement, Select, literal, select
+from sqlalchemy.orm import InstrumentedAttribute, Mapper, RelationshipDirection, with_parent
 
 
-def exists_statement(column: Column[Any], value: object) -> Select[Any]:
-    """`SELECT 1` if a row with `column == value` exists (the database FK's own check)."""
-    return select(literal(1)).where(column == value).limit(1)
+def exists_statement(
+    column: ColumnElement[Any] | InstrumentedAttribute[Any],
+    value: object,
+    criterion: ColumnElement[bool],
+    entity: type[Any] | None = None,
+) -> Select[Any]:
+    """`SELECT 1` if a row with `column == value` exists within `criterion`.
+
+    The database FK's own check, restricted to the rows the admin may see
+    (ADR-0014). `entity` is the registered target model: selecting from it
+    adds the joins of joined-table inheritance the criterion may need.
+    """
+    statement = select(literal(1))
+    if entity is not None:
+        statement = statement.select_from(entity)
+    return statement.where(column == value, criterion).limit(1)
 
 
 def _points_nowhere(mapper: Mapper[Any], relationship: Any, obj: object) -> bool:  # noqa: ANN401 - a RelationshipProperty

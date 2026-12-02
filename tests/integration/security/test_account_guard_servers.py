@@ -186,7 +186,7 @@ async def test_update_racing_a_delete_is_a_conflict(
         statement = delete(AdminUser).where(AdminUser.id == pk)
     check_relations = write_module._check_relations
 
-    async def delete_meanwhile(*args: Any) -> None:
+    async def delete_meanwhile(*args: Any, **kwargs: Any) -> None:
         if serializable_mysql:
             from sqlalchemy import text  # noqa: PLC0415
             from sqlalchemy.exc import OperationalError  # noqa: PLC0415
@@ -201,7 +201,7 @@ async def test_update_racing_a_delete_is_a_conflict(
         else:
             async with db.begin() as conn:  # another request deletes the row and commits
                 await conn.execute(statement)
-        await check_relations(*args)
+        await check_relations(*args, **kwargs)
 
     monkeypatch.setattr(write_module, "_check_relations", delete_meanwhile)
     response = await alice.patch(identity, pk, body)

@@ -3,6 +3,10 @@
 Statements select through the mapped entity (`select(Model)` or its
 instrumented attributes), never bare table columns, so SQLAlchemy adds the
 joins and discriminator criteria of joined and single-table inheritance.
+
+Every builder that reads rows of a registered model takes a required
+`criterion`: the model's row-level visibility (ADR-0014, `api/_scope.py`),
+`true()` when the admin sees every row.
 """
 
 from __future__ import annotations
@@ -52,7 +56,7 @@ def _conditions(registered: RegisteredModel, params: ListParams) -> list[ColumnE
 
 
 def list_statements(
-    registered: RegisteredModel, params: ListParams
+    registered: RegisteredModel, params: ListParams, criterion: ColumnElement[bool]
 ) -> tuple[Select[Any], Select[Any]]:
     """Return `(page query, count query)` for one list request.
 
@@ -60,7 +64,7 @@ def list_statements(
     or large columns are never fetched for lists.
     """
     pk = attribute(registered, registered.pk_field)
-    where = and_(true(), *_conditions(registered, params))
+    where = and_(criterion, *_conditions(registered, params))
     order = [
         attribute(registered, name).desc() if descending else attribute(registered, name).asc()
         for name, descending in params.ordering
@@ -80,15 +84,34 @@ def list_statements(
     return page, count
 
 
-def label_statement(target: RegisteredModel, values: Iterable[object]) -> Select[Any]:
-    """`(pk, label)` rows of `target` for the given primary keys."""
+def record_statement(
+    registered: RegisteredModel, key: object, criterion: ColumnElement[bool]
+) -> Select[Any]:
+    """Select the record of `registered` with primary key `key`, if within `criterion`."""
+    return select(registered.model).where(
+        attribute(registered, registered.pk_field) == key, criterion
+    )
+
+
+def keys_in_scope_statement(
+    registered: RegisteredModel, keys: Iterable[object], criterion: ColumnElement[bool]
+) -> Select[Any]:
+    """Which of `keys` are primary keys of `registered` rows within `criterion` (one chunk)."""
+    pk = attribute(registered, registered.pk_field)
+    return select(pk).where(pk.in_(list(keys)), criterion)
+
+
+def label_statement(
+    target: RegisteredModel, values: Iterable[object], criterion: ColumnElement[bool]
+) -> Select[Any]:
+    """`(pk, label)` rows of `target` for the given primary keys, within `criterion`."""
     pk = attribute(target, target.pk_field)
     label = attribute(target, label_field(target))
-    return select(pk, label).where(pk.in_(list(values)))
+    return select(pk, label).where(pk.in_(list(values)), criterion)
 
 
 def choices_statements(
-    target: RegisteredModel, q: str | None, page: int
+    target: RegisteredModel, q: str | None, page: int, criterion: ColumnElement[bool]
 ) -> tuple[Select[Any], Select[Any]]:
     """Return `(page query, count query)` of `(pk, label)` options for a relation."""
     pk = attribute(target, target.pk_field)
@@ -98,7 +121,7 @@ def choices_statements(
     if not names and target.field_specs[label_name].type in {"string", "text"}:
         names = [label_name]
     condition = search_condition((attribute(target, n) for n in names), q)
-    base = select(pk, label).where(condition if condition is not None else true())
+    base = select(pk, label).where(criterion, condition if condition is not None else true())
     count = select(func.count()).select_from(base.subquery())
     page_query = (
         base.order_by(label.asc(), pk.asc())

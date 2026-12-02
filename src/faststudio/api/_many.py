@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio.api._scope import Scope
 from faststudio.api._serialize import encode_pk, encode_value, format_label
 from faststudio.introspection._fields import JsonValue
 from faststudio.introspection._many import ManyToManyField
@@ -48,14 +49,17 @@ async def many_values(
     registry: Registry,
     registered: RegisteredModel,
     pk: object,
-    visible: frozenset[str] | None = None,
+    visible: frozenset[str],
+    *,
+    scope: Scope,
 ) -> ManyValues:
     """Load every many-to-many field of the record `pk`.
 
     Each field reads at most `max_items + 1` keys: one more than allowed marks
     the field as truncated (and only `max_items` keys are returned). Labels
     come from the target model when it is registered and in `visible` (the
-    models the admin may view; ``None``: all), else they are the keys (A1).
+    models the admin may view), else they are the keys (A1); so are the labels
+    of targets outside the admin's visibility (ADR-0014).
     """
     result = ManyValues()
     for name, many in registered.many_to_many.items():
@@ -66,9 +70,10 @@ async def many_values(
         result.keys[name] = [encode_value(many.link.value_type, key) for key in keys]
         labels = {encode_pk(key): encode_pk(key) for key in keys}
         target = registry.target_of(many.link.target_pk)
-        if target is not None and (visible is None or target.identity in visible):
+        if target is not None and target.identity in visible:
+            criterion = await scope.where(target)
             for chunk in chunks(keys):
-                rows = await session.execute(label_statement(target, chunk))
+                rows = await session.execute(label_statement(target, chunk, criterion))
                 for key, label in rows.all():
                     labels[encode_pk(key)] = format_label(key, label)
         result.labels[name] = labels

@@ -81,7 +81,7 @@ FROZEN_MODULES = {
         "prepare_dummy_hash",
         "verify_password_async",
     ],
-    "faststudio.auth.permissions": ["has_perm"],
+    "faststudio.auth.permissions": ["current_admin", "has_perm"],
     "faststudio.auth.session": ["new_session_token"],
     "faststudio.cli": ["CliIO", "main"],
     "faststudio.contrib.auth": [

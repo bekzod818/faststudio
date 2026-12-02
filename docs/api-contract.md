@@ -160,8 +160,15 @@ body is read:
   forbidden`, before the account guard. Removals are always allowed. The
   checks lock the rows they read, so two concurrent writes to related
   accounts or groups may deadlock; the loser gets `409 conflict`.
-- **Object-level hooks do not filter lists or choices** (v0.3 adds a
-  list-query hook).
+- **Row-level visibility** (`ModelAdmin.visible_rows`, ADR-0014): rows
+  outside the admin's scope are left out of lists, `total` and choices; as a
+  relation target they are labelled with their key; as a single record they
+  are `404 not_found`; as a key sent in a write they are `422` with
+  `type: "foreign_key"`, exactly like a missing key. Only keys a write adds
+  or changes are checked, and links to hidden targets survive a replace. A
+  create or update that would leave the row (or a linked target) outside the
+  scope is `403 out_of_scope` and changes nothing. Object-level hooks alone
+  (`has_view_permission(request, obj)`) do not filter lists or choices.
 
 ### Passwords
 
@@ -266,7 +273,9 @@ for create without view; see Authorization).
     Integers beyond ±(2^53 − 1) are *read* as strings (see Rows), so saving
     such a JSON value from the UI stores them as strings.
 - **Foreign keys:** a non-null value must reference an existing row, else
-  `422` with `type: "foreign_key"`.
+  `422` with `type: "foreign_key"`. When the target model has
+  `visible_rows`, a new or changed value must also be a row the admin may see
+  (same `422`); sending back the stored value is never refused for that.
 - **Delete:** refused with `409` while an ORM `relationship()` the delete
   would touch still has related rows: one-to-many, many-to-many, or
   many-to-one with a `delete` cascade. This keeps ORM cascades from changing
@@ -282,8 +291,10 @@ for create without view; see Authorization).
   not covered unless they implement the guard capability (public in v0.2).
 - **Many-to-many fields:** a write replaces the whole set with the sent list
   of keys (`[]` clears it), in the same transaction as the rest of the write.
-  It is refused with `422` when:
-  - a key does not exist (`type: "foreign_key"`);
+  Links to targets the admin may not see (`visible_rows`) are kept. It is
+  refused with `422` when:
+  - a key does not exist, or a key the write adds is outside the target's
+    `visible_rows` (`type: "foreign_key"`);
   - a key is repeated (`value_error`) or has the wrong type;
   - there are more than `max_items` keys (`too_long`);
   - the record already has more links than `max_items` (`truncated`);
@@ -387,6 +398,7 @@ characters, and at most 50 issues are returned.
 | 401 | `invalid_credentials` | login failed (always "Invalid username or password.") |
 | 403 | `csrf_failed` | missing/invalid CSRF token or cross-origin request |
 | 403 | `forbidden` | action disabled by `can_create` / `can_edit` / `can_delete`, refused by a permission hook, or an escalation rule (see Authorization) |
+| 403 | `out_of_scope` | the create or update would leave the record (or a linked target) outside what the admin may see (`visible_rows`); nothing was changed |
 | 404 | `not_found` | unknown model identity, field or primary key; any unknown `/api/*` path (never the SPA) |
 | 405 | `method_not_allowed` | wrong method on an API route, or a non-GET request to a UI path |
 | 409 | `conflict` | database integrity error or lost lock race with a concurrent write (no SQL in the message) |
