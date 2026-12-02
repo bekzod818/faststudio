@@ -9,6 +9,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
 ### Added
 
 - docs/auth.md: choosing an auth backend, setting up `contrib.auth`, what
@@ -20,6 +22,7 @@ listed under **Changed** or **Removed** with migration notes.
   `ModelUserBackend` to `contrib.auth`.
 - `examples/rbac`: a `contrib.auth` app with a view-only group and a custom
   `articles.publish` permission, tested end to end (API and Playwright).
+- README: a "Users and permissions" section pointing to the new guides.
 
 ### Fixed
 
@@ -376,7 +379,8 @@ listed under **Changed** or **Removed** with migration notes.
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.1.1
 [0.1.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.1.0
