@@ -22,6 +22,7 @@ listed under **Changed** or **Removed** with migration notes.
   `ModelUserBackend` to `contrib.auth`.
 - `examples/rbac`: a `contrib.auth` app with a view-only group and a custom
   `articles.publish` permission, tested end to end (API and Playwright).
+- README: a "Users and permissions" section pointing to the new guides.
 
 ### Fixed
 
