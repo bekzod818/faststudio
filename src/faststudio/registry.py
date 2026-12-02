@@ -429,9 +429,10 @@ class _Validator:
                 and bound.__self__ is self.cls
                 and inspect.iscoroutinefunction(bound)
             ):
+                returns = "ColumnElement[bool] | None" if hook == "visible_rows" else "bool"
                 raise self.fail(
                     f"{hook} must be an async classmethod: "
-                    f"`@classmethod async def {hook}(cls, request, ...) -> bool`."
+                    f"`@classmethod async def {hook}(cls, request, ...) -> {returns}`."
                 )
 
     def _extra_permissions(self, identity: str) -> Mapping[str, str]:

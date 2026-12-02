@@ -23,6 +23,7 @@ from faststudio.auth.cookies import (
     single_cookie,
 )
 from faststudio.auth.passwords import dummy_verify_async
+from faststudio.auth.permissions import remember_admin
 from faststudio.auth.session import SESSION_COOKIE
 from faststudio.schemas.contract import LoginRequest, UserMeta, UserResponse
 
@@ -81,6 +82,7 @@ async def current_user(request: Request) -> AuthenticatedUser:
                 secure=context.settings.secure_cookies,
             ),
         )
+    remember_admin(request, user)
     return user
 
 

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, ClassVar, cast
 
+from sqlalchemy import ColumnElement
 from starlette.requests import Request
 
 from faststudio.auth.permissions import model_permission
@@ -75,8 +76,23 @@ class ModelAdmin:
     can_delete: ClassVar[bool] = True
 
     # Permission hooks (ADR-0011 §4). Override them as async classmethods.
-    # Object-level checks (`obj`) run on retrieve, edit and delete only: they
-    # do NOT filter lists or choices, so never rely on them to hide rows.
+    # Object-level checks (`obj`) run on retrieve, edit and delete only; use
+    # `visible_rows` (ADR-0014) to hide rows from lists, choices and labels.
+
+    @classmethod
+    async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
+        """Return a SQL criterion selecting the rows this admin may see, or None (all).
+
+        Applied to every read of the model: lists and their counts, choices,
+        labels in other models, single records (404 otherwise) and relation
+        keys sent in writes (422, like a missing key). A create or update that
+        would leave the row outside the criterion is refused (403
+        ``out_of_scope``). Only this model's own tables may appear at the top
+        level; put rules about other tables in ``EXISTS`` or ``IN`` subqueries.
+        Use ``faststudio.auth.permissions.current_admin(request)`` for owner rules.
+        """
+        del request
+        return None
 
     @classmethod
     async def has_view_permission(cls, request: Request, obj: object | None = None) -> bool:
@@ -147,8 +163,9 @@ OPTION_NAMES: frozenset[str] = frozenset(
     }
 )
 
-#: Permission hooks: each must stay an async classmethod.
+#: Permission and visibility hooks: each must stay an async classmethod.
 PERMISSION_HOOKS: tuple[str, ...] = (
+    "visible_rows",
     "has_view_permission",
     "has_create_permission",
     "has_edit_permission",

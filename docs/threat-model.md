@@ -180,10 +180,24 @@ holds every permission (v0.1 behaviour, 0 extra queries).
 | **Escalation rules**, enforced by core on create, update and delete for admins who do not hold `ALL`, before the account guard (403): only `ALL` may change the superuser-like flag or edit or delete an account holding `ALL`; the codenames a write could give anyone (user and group grants, membership, reverse sides, renaming a permission) must be held by the actor. Computed from the write's intent with a conservative closed form (fixed number of queries), after the record lock and with the affected group and user rows locked `FOR UPDATE` in primary-key order. The target account is re-read under a lock before the flag and `ALL` checks; an account the backend does not report is treated as holding `ALL`. Registering another mapping of a declared user, group, permission or association table, or a writable many-to-many over an association table that the backend's `PermissionSchema` does not declare, fails at `register()`; a backend with permissions but no schema logs a warning (grants are then unchecked). | `tests/integration/security/test_escalation.py` (SQLite, PostgreSQL), `tests/unit/auth/test_permission_schema.py` |
 | `contrib.auth`: any active user may sign in, so the tables hold staff accounts only (documented). Usernames are unique in a normalized form (NFKC, case-folded) on every database, so look-alike accounts cannot be created. New users get an unusable password. `password_hash` and `session_token` are declared secret by the account guard: registering an admin for the user model fails unless both are excluded (subclasses of the default admins included). The last active superuser cannot be removed; every user/group/permission side is declared to the escalation rules. | `tests/integration/contrib/`, `tests/unit/test_contrib_auth_backend.py` |
 | Query budget: 0 extra queries without a permission backend or for superusers, exactly 1 otherwise, independent of the number of models and hooks; escalation checks add queries only on writes to users, groups and permissions. | `tests/integration/api/test_query_budget.py`, `tests/integration/security/test_authorization.py` |
+| **Row-level visibility (ADR-0014).** `ModelAdmin.visible_rows(request)` returns a SQL criterion; every row-reading statement builder takes it as a required argument (a structural test checks this, and that the API layer never uses `session.get`). It applies to lists and their counts, choices (the target's criterion), FK and M2M labels (a hidden target shows its key), single records (404 like a missing row on retrieve, links, update, delete and set-password) and FK/M2M keys sent in writes (`422 foreign_key`, identical to a missing key). Writes are checked by difference: unchanged FK values and already-linked keys are not re-checked, and links to hidden targets are kept when a field is replaced. After a create or update, the row and the targets of added or removed links are re-checked before the commit; a row that left the scope is `403 out_of_scope` and the write is rolled back (also for create without view; no check when the hook returns `None`). The hook runs once per request and model; anything but `None` or a criterion on the model's own tables at the top level is a 500 (fail closed). | `tests/integration/security/test_visibility.py` (SQLite, PostgreSQL, MySQL), `tests/unit/api/test_scope.py`, `tests/unit/test_visibility_structure.py` |
 
-**Object-level hooks do not filter lists or choices.** `has_view_permission(request, obj)`
-hides a record from retrieve only; rows still appear in lists and choices
-until a list-query hook exists (v0.3). Do not rely on it to hide rows.
+**Hide rows with `visible_rows`, not with object-level hooks.**
+`has_view_permission(request, obj)` hides a record from retrieve, edit and
+delete only; rows still appear in lists and choices. `visible_rows` (ADR-0014)
+filters every read.
+
+**Residual disclosure despite `visible_rows`** (documented, not prevented):
+- unique-constraint or primary-key conflicts: `409` on create or update when
+  keys are natural or supplied by the client;
+- the delete dependents check: `409` when hidden rows reference the record;
+- delete-confirmation link counts include links to hidden rows (models the
+  admin may not view are left out);
+- deleting a record removes all of its many-to-many links, also links to rows
+  the admin cannot see (ADR-0010), which a field edit never removes;
+- account-guard conflicts such as the last-superuser `409`;
+- timing: a costly criterion only runs when the key exists;
+- the B1 re-check itself lets a writer probe what the criterion reads.
 
 Model identities are not secret: a model the admin may not view answers 403,
 an unknown one 404. Deleting a record needs only the delete permission on its
@@ -221,7 +235,8 @@ request; they do not end sessions.
   which signs everyone out at once.
   Planned: a server-side session store with per-session revocation in v0.3.
 - Without a permission backend every admin can access every registered
-  model; object-level permission hooks do not filter lists or choices (T9).
+  model. Row-level rules need `visible_rows`; object-level permission hooks
+  alone do not filter lists or choices (T9).
 - The account-safety guard (ADR-0009) only covers writes through the admin
   API, with `ModelUserBackend` or a backend that provides the
   `account_guard` capability (for example `FlagAccountGuard`). Host code, direct database

@@ -9,6 +9,16 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- Row-level visibility (ADR-0014): `ModelAdmin.visible_rows(request)` returns a
+  SQL criterion (or `None`) selecting the rows an admin may see. It filters
+  lists, counts, choices, relation labels, single records (`404`) and relation
+  keys sent in writes (`422`, like a missing key); a create or update that
+  would leave the record outside it is refused with the new error code
+  `403 out_of_scope`. `faststudio.auth.permissions.current_admin(request)`
+  returns the signed-in admin for such rules.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

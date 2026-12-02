@@ -58,6 +58,7 @@ ErrorCode = Literal[
     "invalid_credentials",
     "csrf_failed",
     "forbidden",
+    "out_of_scope",
     "not_found",
     "method_not_allowed",
     "conflict",
