@@ -84,6 +84,23 @@ def list_statements(
     return page, count
 
 
+def record_statement(
+    registered: RegisteredModel, key: object, criterion: ColumnElement[bool]
+) -> Select[Any]:
+    """Select the record of `registered` with primary key `key`, if within `criterion`."""
+    return select(registered.model).where(
+        attribute(registered, registered.pk_field) == key, criterion
+    )
+
+
+def keys_in_scope_statement(
+    registered: RegisteredModel, keys: Iterable[object], criterion: ColumnElement[bool]
+) -> Select[Any]:
+    """Which of `keys` are primary keys of `registered` rows within `criterion` (one chunk)."""
+    pk = attribute(registered, registered.pk_field)
+    return select(pk).where(pk.in_(list(keys)), criterion)
+
+
 def label_statement(
     target: RegisteredModel, values: Iterable[object], criterion: ColumnElement[bool]
 ) -> Select[Any]:

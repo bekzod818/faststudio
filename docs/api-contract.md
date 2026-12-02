@@ -273,7 +273,9 @@ for create without view; see Authorization).
     Integers beyond ±(2^53 − 1) are *read* as strings (see Rows), so saving
     such a JSON value from the UI stores them as strings.
 - **Foreign keys:** a non-null value must reference an existing row, else
-  `422` with `type: "foreign_key"`.
+  `422` with `type: "foreign_key"`. When the target model has
+  `visible_rows`, a new or changed value must also be a row the admin may see
+  (same `422`); sending back the stored value is never refused for that.
 - **Delete:** refused with `409` while an ORM `relationship()` the delete
   would touch still has related rows: one-to-many, many-to-many, or
   many-to-one with a `delete` cascade. This keeps ORM cascades from changing
@@ -289,8 +291,10 @@ for create without view; see Authorization).
   not covered unless they implement the guard capability (public in v0.2).
 - **Many-to-many fields:** a write replaces the whole set with the sent list
   of keys (`[]` clears it), in the same transaction as the rest of the write.
-  It is refused with `422` when:
-  - a key does not exist (`type: "foreign_key"`);
+  Links to targets the admin may not see (`visible_rows`) are kept. It is
+  refused with `422` when:
+  - a key does not exist, or a key the write adds is outside the target's
+    `visible_rows` (`type: "foreign_key"`);
   - a key is repeated (`value_error`) or has the wrong type;
   - there are more than `max_items` keys (`too_long`);
   - the record already has more links than `max_items` (`truncated`);

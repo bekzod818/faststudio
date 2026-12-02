@@ -5,7 +5,10 @@ Scopes for every admin except the superuser "root":
 - folders: not "Notes";
 - badges: "draft", or linked to doc 4 (a criterion that depends on links).
 
-Runs on SQLite, and on PostgreSQL / MySQL when their throwaway URLs are set.
+The content models are local, with both sides of the docs-badges relationship
+opted in, so writes from either side are covered. Users and permissions come
+from `tests/factories/auth_models.py`. Runs on SQLite, and on PostgreSQL /
+MySQL when their throwaway URLs are set.
 """
 
 from __future__ import annotations
@@ -18,8 +21,21 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import ColumnElement, func, insert, or_, select, text
+from sqlalchemy import (
+    Column,
+    ColumnElement,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
@@ -29,11 +45,7 @@ from tests.factories.auth_models import (
     AuthBase,
     AuthPermission,
     AuthUser,
-    Badge,
-    Doc,
-    Folder,
     PermBackend,
-    doc_badges,
     user_permissions,
 )
 
@@ -43,6 +55,43 @@ PASSWORD = "a long test passphrase"
 HIDDEN_LEVEL = 5
 
 
+class VisBase(DeclarativeBase):
+    pass
+
+
+doc_badges = Table(
+    "v_doc_badges",
+    VisBase.metadata,
+    Column("doc_id", ForeignKey("v_docs.id"), primary_key=True),
+    Column("badge_id", ForeignKey("v_badges.id"), primary_key=True),
+)
+
+
+class Folder(VisBase):
+    __tablename__ = "v_folders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+
+
+class Badge(VisBase):
+    __tablename__ = "v_badges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    docs: Mapped[list[Doc]] = relationship(secondary=doc_badges, back_populates="badges")
+
+
+class Doc(VisBase):
+    __tablename__ = "v_docs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(80))
+    level: Mapped[int] = mapped_column(Integer, default=0)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("v_folders.id"), nullable=True)
+    badges: Mapped[list[Badge]] = relationship(secondary=doc_badges, back_populates="docs")
+
+
 def _unscoped(request: Request) -> bool:
     return current_admin(request).username == "root"
 
@@ -50,6 +99,7 @@ def _unscoped(request: Request) -> bool:
 class DocAdmin(ModelAdmin, model=Doc):
     identity = "docs"
     list_display = ("id", "title", "level", "folder_id")
+    search_fields = ("title",)
     many_to_many = ("badges",)
 
     @classmethod
@@ -69,6 +119,7 @@ class FolderAdmin(ModelAdmin, model=Folder):
 class BadgeAdmin(ModelAdmin, model=Badge):
     identity = "badges"
     list_display = ("id", "name")
+    many_to_many = ("docs",)
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -86,7 +137,7 @@ USERS: dict[str, tuple[str, ...]] = {
         "docs.create",
         "docs.delete",
         "folders.view",
-        "badges.view",
+        "badges.edit",
     ),
     "creator": ("docs.create",),  # create without view (A6)
 }
@@ -101,8 +152,9 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
     else:
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/visibility.db")
     async with engine.begin() as conn:
-        await conn.run_sync(AuthBase.metadata.drop_all)
-        await conn.run_sync(AuthBase.metadata.create_all)
+        for base in (VisBase, AuthBase):
+            await conn.run_sync(base.metadata.drop_all)
+            await conn.run_sync(base.metadata.create_all)
     password_hash = hash_password(PASSWORD)
     codenames = sorted({c for granted in USERS.values() for c in granted})
     async with AsyncSession(engine) as session:
@@ -143,7 +195,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
             ],
         )
         if request.param == "postgres":  # explicit ids do not advance sequences
-            for table in ("t_docs", "t_folders", "t_badges", "t_users", "t_permissions"):
+            for table in ("v_docs", "v_folders", "v_badges", "t_users", "t_permissions"):
                 await session.execute(
                     text(
                         f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
@@ -155,7 +207,8 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
         yield engine
     finally:
         async with engine.begin() as conn:
-            await conn.run_sync(AuthBase.metadata.drop_all)
+            for base in (VisBase, AuthBase):
+                await conn.run_sync(base.metadata.drop_all)
         await engine.dispose()
 
 
@@ -239,8 +292,10 @@ async def test_lists_and_counts_show_only_visible_rows(sign_in: SignIn) -> None:
     listed = (await editor.get("/models/docs/items")).json()
     assert [row["pk"] for row in listed["items"]] == ["1", "4"]
     assert listed["total"] == 2
-    searched = (await editor.get("/models/docs/items", q="e")).json()  # "open", "in notes"...
-    assert {row["pk"] for row in searched["items"]} <= {"1", "4"}
+    # Every title contains "e", hidden ones too: the scope must survive the search's OR.
+    searched = (await editor.get("/models/docs/items", q="e")).json()
+    assert {row["pk"] for row in searched["items"]} == {"1", "4"}
+    assert searched["total"] == 2
     everything = (await root.get("/models/docs/items")).json()
     assert everything["total"] == 4
 
@@ -427,3 +482,28 @@ async def test_targets_of_unregistered_models_are_not_scoped(
         assert (await editor.patch("/models/docs/items/1", {"folder_id": 2})).status_code == 200
         missing = await editor.patch("/models/docs/items/1", {"folder_id": 99})
         assert missing.status_code == 422
+
+
+async def test_new_hidden_keys_are_refused_on_update(sign_in: SignIn, db: AsyncEngine) -> None:
+    editor = await sign_in("editor")
+    response = await editor.patch("/models/docs/items/4", {"badges": [3, 2]})
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["type"] == "foreign_key"
+    assert await _badges_of(db, 4) == {3}
+
+
+async def test_the_reverse_side_refuses_hidden_keys(sign_in: SignIn, db: AsyncEngine) -> None:
+    editor = await sign_in("editor")
+    hidden = await editor.patch("/models/badges/items/1", {"docs": [1, 2]})
+    missing = await editor.patch("/models/badges/items/1", {"docs": [1, 99]})
+    assert hidden.status_code == 422
+    assert hidden.json() == missing.json()
+    assert await _badges_of(db, 2) == set()
+
+
+async def test_the_reverse_side_may_not_leave_the_scope(sign_in: SignIn, db: AsyncEngine) -> None:
+    """Badge 3 is visible only through doc 4: unlinking it from its own side is refused."""
+    editor = await sign_in("editor")
+    response = await editor.patch("/models/badges/items/3", {"docs": []})
+    assert (response.status_code, _code(response)) == (403, "out_of_scope")
+    assert await _badges_of(db, 4) == {3}  # rolled back

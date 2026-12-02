@@ -164,9 +164,13 @@ class ArticleAdmin(ModelAdmin, model=Article):
 - Only the model's own tables may appear at the top level of the criterion;
   rules about other tables go in `EXISTS` or `IN` subqueries. Anything else
   is a server error, never a guess. `current_admin(request).id` is a string:
-  convert it for typed columns.
+  convert it for typed columns. `current_admin` works only during an admin
+  API request (anywhere else it raises `ConfigurationError`).
 - The hook runs once per request and model. Keep the criterion on indexed
   columns: it is part of every list query.
+- When the criterion reads another model (for example "articles in folders I
+  own"), give that model its own `visible_rows` too: editing the folder is
+  not re-checked against the articles' scope.
 - Some things can still hint at hidden rows: unique-constraint conflicts,
   the "related records still reference this record" refusal, and link counts
   on the delete confirmation. See threat model T9.

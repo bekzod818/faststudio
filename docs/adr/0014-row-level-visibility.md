@@ -164,3 +164,33 @@ builders in `query/` and in `api/write.py`:
   - B1 for create, update, M2M from both sides, and actions;
   - result validation: wrong types and a foreign top-level table;
   - the structural test from point 3.
+
+## Implementation notes (M24, 2026-12-02)
+
+- **v0.2 behaviour is unchanged without a hook.** Every sent FK value and
+  M2M key is still checked for existence, as in v0.2. The target's
+  criterion is added only for new or changed values. Links to hidden targets
+  are kept, and the account guard's `WriteIntent.changes` lists the keys the
+  field will hold, kept links included. Without a criterion, the write path
+  runs the same queries as before.
+- **The hook's result must be a boolean expression.** A non-boolean column
+  such as `Doc.level` is refused like any other wrong type, because SQLite
+  would treat it as a truthy filter.
+- **Statement builders.** `record_statement` and `keys_in_scope_statement`
+  (`query/_list.py`) build the scoped single-record load and the B1
+  re-check. A structural test (`tests/unit/test_visibility_structure.py`)
+  pins three things: the builders' `criterion` parameter, the absence of
+  identity-map loads in `api/`, and the list of API modules allowed to build
+  inline selects (internal reads only).
+- **Known limits, documented in T9:**
+  - plain-value foreign keys (non-primary-key or composite targets) are not
+    checked or scoped;
+  - edits to a model that another model's criterion reads are not
+    re-checked against that other model.
+- **Accepted edge cases (low impact, fail closed or stale-only):**
+  - The "unchanged FK value" comparison uses the record as loaded before the
+    write lock. A concurrent change of that FK can let a stale PATCH put back
+    the previous value.
+  - The B1 re-check compares primary keys as Python values. A database that
+    returns a key in another form (for example a case-insensitive collation)
+    refuses the write with `403 out_of_scope` rather than allowing it.

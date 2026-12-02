@@ -10,12 +10,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import ColumnElement, select, true
+from sqlalchemy import Boolean, ColumnElement, select, true
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.types import NullType
 
 from faststudio.api.errors import ApiError
-from faststudio.query._list import attribute
+from faststudio.query._list import keys_in_scope_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel
 
@@ -34,10 +35,14 @@ def validated_criterion(registered: RegisteredModel, result: object) -> ColumnEl
     """
     if result is None:
         return None
-    if isinstance(result, bool) or not isinstance(result, ColumnElement):
+    if (
+        isinstance(result, bool)
+        or not isinstance(result, ColumnElement)
+        or not isinstance(result.type, (Boolean, NullType))
+    ):
         msg = (
             f"{registered.admin_class.__name__}.visible_rows() must return a SQLAlchemy "
-            f"criterion or None, not {type(result).__name__}."
+            f"criterion (a boolean expression) or None, not {type(result).__name__}."
         )
         raise TypeError(msg)
     mapper = sa_inspect(registered.model)
@@ -92,11 +97,10 @@ class Scope:
         criterion = await self.criterion(registered)
         if criterion is None or not keys:
             return
-        pk = attribute(registered, registered.pk_field)
         wanted = set(keys)
         found: set[object] = set()
         for chunk in chunks(sorted(wanted, key=repr)):
-            rows = await session.scalars(select(pk).where(pk.in_(list(chunk)), criterion))
+            rows = await session.scalars(keys_in_scope_statement(registered, chunk, criterion))
             found.update(rows.all())
         if found != wanted:
             raise ApiError(403, "out_of_scope")

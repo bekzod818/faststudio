@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._many import many_values
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import parse_pk, relation_labels, to_row
 from faststudio.api.errors import ApiError
-from faststudio.query._list import attribute
+from faststudio.query._list import record_statement
 from faststudio.registry import RegisteredModel, Registry
 from faststudio.schemas.contract import Row
 
@@ -24,9 +24,7 @@ async def load_or_404(
     key = parse_pk(registered, pk)
     if key is None:
         raise ApiError(404, "not_found")
-    statement = select(registered.model).where(
-        attribute(registered, registered.pk_field) == key, criterion
-    )
+    statement = record_statement(registered, key, criterion)
     obj: object | None = (await session.scalars(statement)).first()
     if obj is None:
         raise ApiError(404, "not_found")

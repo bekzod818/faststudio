@@ -56,35 +56,83 @@ def test_every_statement_builder_takes_the_criterion_or_is_listed() -> None:
     assert unlisted == [], f"take `criterion` or list them in UNSCOPED_BUILDERS: {unlisted}"
     stale = sorted(set(UNSCOPED_BUILDERS) - set(builders))
     assert stale == [], f"remove stale entries: {stale}"
-    for name in ("list_statements", "label_statement", "choices_statements", "exists_statement"):
+    for name in (
+        "list_statements",
+        "label_statement",
+        "choices_statements",
+        "record_statement",
+        "keys_in_scope_statement",
+        "exists_statement",
+    ):
         assert "criterion" in builders[name], name
     assert "criterion" in builders["existing_keys_statement"]
 
 
-def test_the_api_layer_never_loads_records_with_session_get() -> None:
-    offenders = []
-    for path in sorted((PACKAGE / "api").glob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "session"
-            ):
-                offenders.append(f"{path.name}:{node.lineno}")
+def _loads_by_identity(tree: ast.AST) -> list[int]:
+    """Lines calling `<x>.get(<y>.model, ...)` or `<a session variable>.get(...)`.
+
+    An identity-map load (`AsyncSession.get`) bypasses the visibility scope.
+    Matched: any `.get` whose first argument is a `.model` attribute, and any
+    `.get` on a variable whose name contains "session". Not matched: a session
+    under another name loading a bare class name (keep sessions named
+    `session` in the API layer).
+    """
+    lines = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+        ):
+            continue
+        first = node.args[0]
+        model_attr = isinstance(first, ast.Attribute) and first.attr == "model"
+        session_var = isinstance(node.func.value, ast.Name) and "session" in node.func.value.id
+        if model_attr or session_var:
+            lines.append(node.lineno)
+    return lines
+
+
+def test_the_api_layer_never_loads_records_by_identity() -> None:
+    offenders = [
+        f"{path.name}:{line}"
+        for path in sorted((PACKAGE / "api").glob("*.py"))
+        for line in _loads_by_identity(ast.parse(path.read_text(encoding="utf-8")))
+    ]
     assert offenders == [], offenders
+
+
+#: API modules allowed to build `select(...)` inline, and why.
+INLINE_SELECTS: dict[str, str] = {
+    "_escalation.py": "internal read: escalation rules (ADR-0014 point 7)",
+    "_permission_sync.py": "internal read: permission sync (ADR-0014 point 7)",
+    "_scope.py": "validates a criterion's FROM list; executes nothing",
+    "write.py": "locks the record already loaded in scope (`_lock_record`)",
+}
+
+
+def test_inline_selects_in_the_api_layer_are_listed() -> None:
+    """Row reads belong in `query/` builders, which take the criterion."""
+    found = {
+        path.name
+        for path in (PACKAGE / "api").glob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "select"
+    }
+    assert found <= set(INLINE_SELECTS), sorted(found - set(INLINE_SELECTS))
+    assert set(INLINE_SELECTS) <= found, sorted(set(INLINE_SELECTS) - found)  # no stale entries
 
 
 def test_the_structure_checks_would_catch_a_regression() -> None:
     """Self-check: the scanners find what they look for."""
-    tree = ast.parse("async def f(session):\n    await session.get(Model, 1)\n")
-    calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-    ]
-    assert len(calls) == 1
+    tree = ast.parse(
+        "async def f(session, db, registered, headers):\n"
+        "    await session.get(Model, 1)\n"
+        "    await db.get(registered.model, 1)\n"
+        "    headers.get('origin')\n"
+    )
+    assert _loads_by_identity(tree) == [2, 3]
     assert "count_links_statement" in _builders()

@@ -48,9 +48,12 @@ def test_joined_inheritance_may_use_every_table_of_the_mapper() -> None:
     assert validated_criterion(_registered(EngineerAdmin), criterion) is criterion
 
 
-@pytest.mark.parametrize("answer", [True, False, "name = 'core'", 1, object()])
-def test_anything_but_a_criterion_is_a_type_error(answer: object) -> None:
-    with pytest.raises(TypeError, match=r"must return a SQLAlchemy criterion or None"):
+@pytest.mark.parametrize(
+    "answer", [True, False, "name = 'core'", 1, object(), Team.id, Team.name + "x"]
+)
+def test_anything_but_a_boolean_criterion_is_a_type_error(answer: object) -> None:
+    """Non-boolean columns are refused: SQLite would treat them as truthy filters."""
+    with pytest.raises(TypeError, match=r"must return a SQLAlchemy criterion"):
         validated_criterion(_registered(TeamAdmin), answer)
 
 

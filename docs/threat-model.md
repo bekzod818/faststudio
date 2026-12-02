@@ -197,7 +197,15 @@ filters every read.
   the admin cannot see (ADR-0010), which a field edit never removes;
 - account-guard conflicts such as the last-superuser `409`;
 - timing: a costly criterion only runs when the key exists;
-- the B1 re-check itself lets a writer probe what the criterion reads.
+- the B1 re-check itself lets a writer probe what the criterion reads;
+- plain-value foreign keys (to a non-primary-key or composite column) are
+  not relations to FastStudio: the API neither checks nor scopes them, so the
+  database's own foreign-key error (`409`) can reveal whether a hidden row
+  with that value exists;
+- the re-check covers the written row and the targets of its changed links
+  only: a criterion that reads another model's columns (for example the
+  folder's owner) changes when that other row is edited, which can move rows
+  out of an admin's scope indirectly. Scope the other model too.
 
 Model identities are not secret: a model the admin may not view answers 403,
 an unknown one 404. Deleting a record needs only the delete permission on its

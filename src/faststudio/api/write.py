@@ -150,26 +150,27 @@ async def _check_relations(
     scope: Scope,
     obj: object | None = None,
 ) -> None:
-    """Every new foreign-key value must exist among the target rows the admin may see.
+    """Every foreign-key value must exist; a new one also among rows the admin may see.
 
-    Checked by difference (ADR-0014): on an update, a value equal to the stored
-    one is not re-checked, so an edit never fails because its target has since
-    left the admin's visibility. A target outside it is 422 `foreign_key`, the
-    same answer as a missing one.
+    Existence is checked for every sent value, as in v0.2. The target's
+    visibility (ADR-0014) applies only to a value that changes: on an update,
+    sending back the stored value never fails because its target has since
+    left the admin's scope. A new value outside the scope is 422 `foreign_key`,
+    the same answer as a missing one.
     """
     issues: list[ValidationIssue] = []
     for name, value in values.items():
         relation = registered.field_specs[name].relation
         if relation is None or value is None:
             continue
-        if obj is not None and getattr(obj, name) == value:
-            continue
         target = registry.target_of(relation.target)
+        changed = obj is None or getattr(obj, name) != value
         if target is None:
             statement = exists_statement(relation.target, value, true())
         else:
             pk = attribute(target, target.pk_field)
-            statement = exists_statement(pk, value, await scope.where(target), target.model)
+            criterion = await scope.where(target) if changed else true()
+            statement = exists_statement(pk, value, criterion, target.model)
         if (await session.execute(statement)).first() is None:
             issues.append(
                 ValidationIssue(
@@ -196,9 +197,9 @@ async def _visible_keys(
     name: str,
     keys: list[Any],
     *,
-    scope: Scope,
+    scope: Scope | None,
 ) -> set[object]:
-    """Which of `keys` exist among the field's target rows the admin may see."""
+    """Which of `keys` exist as targets of the field (only rows in `scope`, when given)."""
     link = registered.many_to_many[name].link
     target = registry.target_of(link.target_pk)
     column: ColumnElement[Any] | InstrumentedAttribute[Any]
@@ -207,7 +208,7 @@ async def _visible_keys(
         column, criterion = link.target_pk, true()
     else:
         column = attribute(target, target.pk_field)
-        criterion = await scope.where(target)
+        criterion = true() if scope is None else await scope.where(target)
     found: set[object] = set()
     for chunk in chunks(keys):
         rows = await session.scalars(
@@ -222,21 +223,22 @@ async def _check_many(
     session: AsyncSession,
     registry: Registry,
     registered: RegisteredModel,
-    added: dict[str, list[Any]],
+    many: dict[str, list[Any]],
     *,
-    scope: Scope,
+    scope: Scope | None,
 ) -> None:
-    """Every added key must exist among the target rows the admin may see.
+    """Every key must exist as a target (within `scope` when given): 422 `foreign_key`.
 
-    Only keys a field gains are checked (ADR-0014): keys already linked are
-    sent back unchanged, also when their target has since left the admin's
-    visibility. A key outside it is 422 `foreign_key`, like a missing one.
+    Called with `scope=None` for every sent key (the v0.2 existence check), and
+    with the admin's scope for the keys a write adds (ADR-0014): keys already
+    linked are sent back unchanged, also when their target has since left the
+    admin's visibility. A key outside the scope is 422, like a missing one.
     With SQLite's `PRAGMA foreign_keys` off this is the only guard against links
     to missing rows; inserts racing a concurrent delete still fail with 409 where
     the database enforces foreign keys.
     """
     issues: list[ValidationIssue] = []
-    for name, keys in added.items():
+    for name, keys in many.items():
         found = await _visible_keys(session, registry, registered, name, keys, scope=scope)
         if any(key not in found for key in keys):
             issues.append(
@@ -324,6 +326,18 @@ def _added(many: dict[str, list[Any]], current: dict[str, set[object]]) -> dict[
         name: [key for key in keys if key not in current.get(name, set())]
         for name, keys in many.items()
     }
+
+
+async def _scoped_fields(
+    registry: Registry, registered: RegisteredModel, many: dict[str, list[Any]], scope: Scope
+) -> dict[str, list[Any]]:
+    """Return the fields of `many` whose target has a visibility criterion (with keys)."""
+    scoped: dict[str, list[Any]] = {}
+    for name, keys in many.items():
+        target = registry.target_of(registered.many_to_many[name].link.target_pk)
+        if keys and target is not None and await scope.criterion(target) is not None:
+            scoped[name] = keys
+    return scoped
 
 
 async def _hidden_links(
@@ -516,7 +530,7 @@ async def create_item(
     _refuse_hidden_targets(registry, registered, sent, visible)
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope)
-    await _check_many(session, registry, registered, many, scope=scope)
+    await _check_many(session, registry, registered, many, scope=scope)  # every key is added
     obj = registered.model(**values)
     async with writing(session, registered.identity, "create"):
         intent = WriteIntent(model=registered.model, obj=obj, action="create", changes=sent)
@@ -552,16 +566,27 @@ async def update_item(
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope, obj=obj)
     pk_value = getattr(obj, registered.pk_field)
+    await _check_many(session, registry, registered, many, scope=None)  # existence, as in v0.2
     if sent:
         async with writing(session, registered.identity, "update"):
             # Lock and read the links first: the escalation rules need what is added,
             # and only added keys are checked (ADR-0014).
             current = await _current_links(session, registered, pk_value, many)
             added = _added(many, current)
-            await _check_many(session, registry, registered, added, scope=scope)
+            scoped_added = await _scoped_fields(registry, registered, added, scope)
+            await _check_many(session, registry, registered, scoped_added, scope=scope)
             keep = await _hidden_links(session, registry, registered, current, scope)
-            # The guard sees many-to-many fields too, as lists of keys (ADR-0010 §5).
-            intent = WriteIntent(model=registered.model, obj=obj, action="update", changes=sent)
+            # The guard sees many-to-many fields too, as lists of keys (ADR-0010 §5):
+            # the keys the field will hold, kept hidden links included.
+            changes = {
+                **sent,
+                **{
+                    name: [*keys, *sorted(keep[name], key=repr)]
+                    for name, keys in many.items()
+                    if keep.get(name)
+                },
+            }
+            intent = WriteIntent(model=registered.model, obj=obj, action="update", changes=changes)
             await _check_escalation(request, session, registered, intent, added)
             check = await _guard(request, session, user, intent)
             for name, value in values.items():
