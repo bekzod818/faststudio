@@ -93,10 +93,11 @@ Public (frozen at 0.2.0):
 
 Not yet public:
 
-- Field types resolve through an internal registry (`introspection/_types.py`);
-  a public registry for custom types and widgets is on the ROADMAP (v0.3).
-- `ModelAdmin` query hooks (`_get_list_query`) stay private until an ADR
-  promotes them (a list-query hook for row-level visibility is planned).
+- Field types resolve through an internal mapping (`introspection/_types.py`).
+  v0.3 plans per-admin field adapters and built-in widget hints (ADR-0019),
+  not a global registry, and no host JavaScript.
+- Row-level visibility is planned for v0.3 as a criterion hook,
+  `ModelAdmin.visible_rows` (ADR-0014); there is no public query hook today.
 - The metadata payload carries `schema_version` so the SPA and backend can
   evolve independently; additive changes keep version `"1"`.
 

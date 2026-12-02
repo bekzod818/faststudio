@@ -43,17 +43,22 @@ a type that renders but cannot be edited safely (or vice versa).
 - The contract's field type in `src/faststudio/schemas/contract.py` must reuse
   `introspection._types.FieldType` (single source of truth); never redeclare it.
 - `src/faststudio/schemas/_dynamic.py`: map to the Pydantic input type
-  (strict where possible) and to the serializer for the wire format.
+  (strict where possible); the wire format is produced by `encode_value` in
+  `src/faststudio/api/_serialize.py`.
 - Run the `api-contract-sync` skill.
 
 ## 4. Frontend
-- `frontend/src/components/fields/`: form widget (labelled, accessible,
-  keyboard operable) and table cell renderer; register both in the field
-  registry keyed by `FieldType`.
-- Zod schema builder: add the case so client-side validation mirrors the
-  server (server remains authoritative).
+There is no field registry: the SPA dispatches on `FieldType` with `switch`
+statements (TypeScript's exhaustiveness check flags each one that misses the
+new value). Add a case to each:
+- `frontend/src/features/form/FieldInput.tsx`: the form widget (labelled,
+  accessible, keyboard operable).
+- `frontend/src/features/form/codec.ts`: `parsePresent`, `toFormValue` and
+  `isEditable`, so client-side checks mirror the server (the server stays
+  authoritative; the codec is hand-written, not Zod).
+- `frontend/src/features/list/cells.tsx`: the list cell (text only, never
+  HTML); `features/list/fields.ts` if it should be right-aligned.
 - Vitest: widget renders, edits, shows validation error; cell formats value.
-  TypeScript exhaustiveness check on `FieldType` must compile.
 
 ## 5. Finish
 - Add the column to `examples/basic` models so E2E exercises it.
