@@ -186,7 +186,7 @@ from faststudio import ModelAdmin
 from faststudio.actions import ActionRefused, action
 
 
-@action(label="Publish", permission="publish", confirm="Publish the selected articles?")
+@action(label="Publish", permission="publish", confirm="Publish now? Readers will see it.")
 async def publish(request, session, objects):
     if any(not article.body for article in objects):
         raise ActionRefused("Empty articles cannot be published.")
@@ -211,6 +211,13 @@ class ArticleAdmin(ModelAdmin, model=Article):
   runs: put per-record rules in the function and refuse with
   `ActionRefused`, which rolls everything back (`409 action_refused`).
 - Messages are shown as plain text (at most 500 characters).
+- In the admin UI, actions placed `"bulk"` or `"both"` appear in a menu
+  above the list once its rows can be selected (the current page only, up to
+  `max_action_keys` rows); `"row"` and `"both"` appear as buttons on a
+  record's page. Destructive actions, and actions with a `confirm` text, ask
+  before they run (the same `confirm` text for both placements, so word it
+  for one record or many); a row action also asks when the page has unsaved
+  changes, which it discards. The result is shown in a notification.
 - `"delete_selected"` deletes each record exactly like the Delete button,
   including the account guard and the escalation rules. Custom actions are
   refused on the admin account, group and permission models.

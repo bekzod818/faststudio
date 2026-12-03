@@ -339,6 +339,8 @@ for create without view; see Authorization).
 // MetaResponse
 {
   "schema_version": "1", "version": "0.1.0", "title": "FastStudio", "show_powered_by": true,
+  // The most records one action may run on: the SPA limits its selection to it.
+  "max_action_keys": 100,
   "user": { "id": "1", "username": "admin" },
   "models": [{
     "identity": "users", "name": "User", "name_plural": "Users", "icon": "users",
@@ -348,6 +350,9 @@ for create without view; see Authorization).
     "ordering": ["-created_at"], "sortable_fields": ["id", "email", "created_at"],
     "page_size": 25,
     "permissions": { "view": true, "create": true, "edit": true, "delete": false },
+    // Actions this admin may run (ADR-0015); placement "bulk", "row" or "both".
+    "actions": [{ "name": "publish", "label": "Publish", "placement": "both",
+                  "confirm": "Publish them?", "destructive": false }],
     "fields": [FieldMeta],
     // Only on the model that holds the admins' accounts (ADR-0009), else null.
     // On the record whose pk equals user.id these fields are read-only and the

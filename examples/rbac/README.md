@@ -47,6 +47,10 @@ Signed in as the superuser:
 4. Give a group `articles.edit` instead: its members can edit drafts, but a
    published article also needs `articles.publish`
    (`ArticleAdmin.has_edit_permission` in `app.py`).
+5. **Articles**: tick some rows, choose **Publish** in the action menu and
+   confirm. Only admins with `articles.publish` see that action; it refuses
+   articles without a body. **Delete selected** needs `articles.delete`. An
+   article's page has a **Publish** button too.
 
 ## What to look at
 
@@ -54,6 +58,7 @@ Signed in as the superuser:
   tables on the app's own `Base`.
 - `app.py`: `DatabaseAuthBackend(auth)` signs admins in from those tables and
   registers their admin pages; `ArticleAdmin` adds the custom
-  `articles.publish` permission and checks it with `has_perm`.
-- `tests/integration/test_rbac_example.py` and `frontend/e2e/rbac.spec.ts`
-  run this example end to end.
+  `articles.publish` permission and checks it with `has_perm`; `publish` is
+  an action (`faststudio.actions`) granted by that same codename.
+- `tests/integration/test_rbac_example.py`, `frontend/e2e/rbac.spec.ts` and
+  `frontend/e2e/actions.spec.ts` run this example end to end.

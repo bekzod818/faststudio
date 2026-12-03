@@ -232,6 +232,9 @@ class MetaResponse(_Contract):
     user: UserMeta
     models: list[ModelMeta]
     capabilities: CapabilitiesMeta
+    #: Most records one action may run on (`Admin(max_action_keys=...)`): the
+    #: SPA limits its selection to this many rows.
+    max_action_keys: int = Field(ge=1)
 
 
 class Row(_Contract):

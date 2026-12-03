@@ -157,3 +157,43 @@ async def test_published_articles_need_the_publish_permission(app: FastAPI) -> N
             headers=_headers(editor),
         )
         assert allowed.status_code == 200, allowed.text
+
+
+async def test_publish_action_needs_the_publish_permission(app: FastAPI) -> None:
+    async with app.router.lifespan_context(app), _client(app) as admin, _client(app) as editor:
+        await _sign_in(admin, *SUPERUSER)
+        await _staff_member(admin, "editor", EDITOR_PASSWORD, ["articles.view", "articles.edit"])
+        await _sign_in(editor, "editor", EDITOR_PASSWORD)
+        draft = 2  # DEMO_ARTICLES order: the only unpublished one
+        editor_meta = (await editor.get(f"{API}/meta")).json()
+        articles = next(m for m in editor_meta["models"] if m["identity"] == "articles")
+        assert articles["actions"] == []  # neither "articles.publish" nor "articles.delete"
+        refused = await editor.post(
+            f"{API}/models/articles/actions/publish",
+            json={"pks": [str(draft)]},
+            headers=_headers(editor),
+        )
+        assert refused.status_code == 403
+
+        meta = (await admin.get(f"{API}/meta")).json()
+        actions = next(m for m in meta["models"] if m["identity"] == "articles")["actions"]
+        assert [a["name"] for a in actions] == ["publish", "delete_selected"]
+        response = await admin.post(
+            f"{API}/models/articles/actions/publish",
+            json={"pks": [str(draft)]},
+            headers=_headers(admin),
+        )
+        assert response.json() == {"count": 1, "message": "1 article published."}
+        item = (await admin.get(f"{API}/models/articles/items/{draft}")).json()
+        assert item["data"]["published"] is True
+
+        empty = await admin.post(
+            f"{API}/models/articles/items", json={"title": "Empty"}, headers=_headers(admin)
+        )
+        refused = await admin.post(
+            f"{API}/models/articles/actions/publish",
+            json={"pks": [empty.json()["pk"]]},
+            headers=_headers(admin),
+        )
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "action_refused"

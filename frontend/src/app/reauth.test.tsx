@@ -174,6 +174,7 @@ const META: MetaResponse = {
   version: "0",
   title: "Admin",
   show_powered_by: true,
+  max_action_keys: 100,
   user: ME.user,
   capabilities: { change_password: false, sign_out_everywhere: false },
   models: [testModel()],

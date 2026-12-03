@@ -226,6 +226,7 @@ export interface LoginRequest {
  */
 export interface MetaResponse {
   capabilities: CapabilitiesMeta;
+  max_action_keys: number;
   models: ModelMeta[];
   schema_version: "1";
   show_powered_by: boolean;

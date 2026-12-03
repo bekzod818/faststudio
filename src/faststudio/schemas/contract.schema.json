@@ -561,6 +561,10 @@
         "capabilities": {
           "$ref": "#/$defs/CapabilitiesMeta"
         },
+        "max_action_keys": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "models": {
           "items": {
             "$ref": "#/$defs/ModelMeta"
@@ -591,7 +595,8 @@
         "show_powered_by",
         "user",
         "models",
-        "capabilities"
+        "capabilities",
+        "max_action_keys"
       ],
       "type": "object"
     },

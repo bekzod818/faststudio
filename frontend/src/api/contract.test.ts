@@ -63,6 +63,7 @@ const meta: MetaResponse = {
   version: "0.1.0",
   title: "FastStudio",
   show_powered_by: true,
+  max_action_keys: 100,
   user: { id: "1", username: "admin" },
   capabilities: { change_password: false, sign_out_everywhere: false },
   models: [
