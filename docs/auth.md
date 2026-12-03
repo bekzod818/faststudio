@@ -241,6 +241,65 @@ class ArticleAdmin(ModelAdmin, model=Article):
   `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on
   PostgreSQL (unset by default).
 
+## Audit log
+
+The audit log records who changed what, when, and from what (ADR-0016).
+`contrib.audit` stores events in your database and shows them in a
+read-only "Audit log" page:
+
+```python
+from faststudio.contrib.audit import AuditModels, DatabaseAuditSink, audit_admin
+
+audit = AuditModels(Base)  # table faststudio_audit_event; create it with your migrations
+admin = Admin(app, engine=engine, auth_backend=backend, audit_log=DatabaseAuditSink(audit))
+admin.register(audit_admin(audit))
+
+
+class PatientAdmin(ModelAdmin, model=Patient):
+    audit_redact = ("ssn", "diagnosis")  # recorded as "[redacted]"
+```
+
+- **Recorded:** creates, updates and deletes (`{field: [old, new]}`,
+  many-to-many fields as `{"added": [...], "removed": [...]}`), each record
+  an action ran on (`action:<name>`), password changes, sign-ins, failed
+  sign-ins, sign-outs, "sign out everywhere", and the CLI commands that
+  change accounts or permissions (`cli:<command>`, with the OS user and the
+  hostname, which are claimed values). Reads are never recorded.
+- **Values:** only the fields the admin exposes, in their API form.
+  Excluded fields are never recorded; the auth backend's secret fields and
+  `audit_redact` fields are `"[redacted]"`. One event's `changes` are cut to
+  64 KiB (the largest values become `"[truncated]"`). Columns decrypted by a
+  type decorator would be recorded in plain text: list them in
+  `audit_redact`.
+- **Fails closed for data:** the event is written in the change's own
+  transaction. While the sink fails, every admin data change, and the CLI
+  commands that record events, fail (`500`, rolled back). Monitor the
+  `faststudio.audit` logger. To recover, fix the audit table first, or run
+  the CLI with an app that does not set `audit_log`.
+- **Fails open for sign-ins:** sign-in, failed sign-in, sign-out and "sign
+  out everywhere" events use their own transaction; if the sink fails the
+  error is logged and the request completes, so an audit outage never keeps
+  sessions alive or locks admins out.
+- **Failed sign-ins** name the targeted account as the subject, never as
+  the actor. The username typed for an unknown account is stored only with
+  `DatabaseAuditSink(audit, record_unknown_usernames=True)`: people often
+  type a password into the username field.
+- **Who sees what:** the audit page needs every permission or
+  `faststudio_audit_event.view`. A viewer sees only events of models they
+  may view and, where `visible_rows` limits them, events of rows in their
+  scope today (integer and string keys; events of scoped models with other
+  key types are hidden). This shows a row's whole history, also from before
+  it entered the viewer's scope. Failed sign-ins and events without a model
+  need every permission. Without a permission backend every admin sees
+  every event. Events cannot be created, edited or deleted in the admin;
+  database administrators can still change them.
+- **Not attributed:** changes an action makes to records it was not run
+  on, and changes made with Core statements (`update()`, `delete()`). Call
+  the sink yourself for those.
+- **Retention:** values are personal data. Delete old events with
+  `faststudio pruneaudit --older-than DAYS`; it asks first (`--yes` skips
+  the question) and records its own event.
+
 ## Passwords
 
 Passwords are hashed with argon2id. New passwords set through FastStudio
@@ -305,6 +364,7 @@ Details: [configuration.md, "Sessions"](configuration.md#sessions).
 | `faststudio changepassword USERNAME --app main:admin` | sets a new password and signs the account out everywhere |
 | `faststudio syncpermissions --app main:admin [--dry-run] [--prune]` | creates missing permissions; `--prune` deletes stale ones after confirmation |
 | `faststudio checkusers --app main:admin [--fix]` | `contrib.auth`: finds usernames whose normalized form drifted, and collisions |
+| `faststudio pruneaudit --app main:admin --older-than DAYS` | deletes audit events older than DAYS days, after confirmation |
 
 Exit codes: 0 success, 1 refused or failed (nothing changed), 2 usage
 error, 130 interrupted. Full reference:

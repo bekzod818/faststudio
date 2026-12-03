@@ -214,6 +214,22 @@ model, also when it removes many-to-many links that other models' fields hold
 (removals never escalate). Permission changes take effect on the next
 request; they do not end sessions.
 
+### T10. Audit log (ADR-0016)
+
+Attackers: an admin who wants to change data unrecorded, or to read data
+through the audit log that they cannot read in its model; anyone who can
+make the log store secrets; an outsider who floods it.
+
+| Control | Tests |
+|---|---|
+| **Allowlist and redaction.** Events hold only the model's registered fields, in their API form: excluded, deferred and unsupported columns never appear; the backend's secret fields and `ModelAdmin.audit_redact` fields are `"[redacted]"`. `changes` are capped at 64 KiB after redaction. Password values never appear in events or logs. | `tests/integration/security/test_audit.py`, `tests/unit/api/test_audit_changes.py` |
+| **Fail closed for data.** Every admin data write (create, update, delete, each object of an action, set and change password) records its event in its own transaction after the post-write checks; a sink failure, including a database error of the sink's own rows, is a `500` and rolls the change back, logged without values. The CLI's recording commands fail the same way. | `tests/integration/security/test_audit.py`, `tests/integration/cli/test_cli_audit.py` |
+| **Fail open for sessions.** Sign-in, failed sign-in, sign-out and "sign out everywhere" events use a fresh transaction; a sink failure is logged and never blocks ending a session or signing in (writes still fail closed while the sink is down). | `tests/integration/security/test_audit.py` |
+| **Attribution.** A failed sign-in has an anonymous actor and names the targeted account as the subject. Unknown usernames are stored only when the sink opts in. CLI events carry the OS user and hostname, which are claimed values. Snapshots are taken before changes, so autoflush in action code cannot hide old values; changes outside an action's selection and Core statements are not attributed (documented). | `tests/integration/security/test_audit.py`, `tests/integration/cli/test_cli_audit.py` |
+| **Confidentiality (B2).** The audit admin's `visible_rows` is `faststudio.audit.visible_events`: events of models the viewer may view and, for models scoped by `visible_rows`, only of rows in scope today, keys compared byte for byte (case- and pad-sensitive; `CAST(... AS BINARY)` on MySQL, `COLLATE BINARY` on SQLite). Scoped models with keys other than integer or string have all their events hidden. Events without a model (failed sign-ins) need `ALL`. Hidden events answer `404`. | `tests/integration/security/test_audit.py` (SQLite, PostgreSQL, MySQL), `tests/unit/test_contrib_audit.py` |
+| **Tampering.** The audit admin refuses create, edit and delete and has no actions; events change only through the database (database administrators) and `pruneaudit`, which records itself. | `tests/integration/security/test_audit.py`, `tests/integration/cli/test_cli_audit.py` |
+| **Availability.** A broken audit table stops admin data writes (by design). Failed sign-ins add at most the login rate limiters' budget of rows per client (30 per 15 minutes); `pruneaudit` removes old events. | `tests/integration/security/test_audit.py` |
+
 ## Known limitations (v0.1.0)
 
 - A repeated session or CSRF cookie is refused (T3). Besides a sibling
@@ -257,7 +273,9 @@ request; they do not end sessions.
   row. If that read fails (the row was deleted right after the commit, or a
   SQLite writer holds the lock past the busy timeout), the client gets an
   error although the write was saved.
-- No audit log.
+- The audit log (ADR-0016, `Admin(audit_log=...)`) is off by default; it
+  does not attribute Core statements or an action's changes outside its
+  selection, and database administrators can edit its rows (T10).
 - The foreign-key existence check on writes queries the referenced table even
   when its model is not registered, so an admin can learn whether a given key
   exists there (the database constraint would reveal the same via 409).
