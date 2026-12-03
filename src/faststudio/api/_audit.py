@@ -9,8 +9,10 @@ whole `changes` capped at `MAX_CHANGES_BYTES`.
 
 from __future__ import annotations
 
+import getpass
 import json
 import logging
+import socket
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -28,7 +30,8 @@ if TYPE_CHECKING:
 
     from faststudio.api._context import AdminContext
     from faststudio.auth.backend import AuthenticatedUser
-    from faststudio.registry import RegisteredModel
+    from faststudio.auth.guard import AccountGuard
+    from faststudio.registry import RegisteredModel, Registry
 
 logger = logging.getLogger("faststudio.audit")
 
@@ -251,14 +254,72 @@ async def record_auth_event(context: AdminContext, event: AuditEvent) -> None:
 
 
 def account_identity(context: AdminContext) -> str | None:
-    """Identity of the registered model holding the admins' accounts, if any."""
-    guard = context.capabilities.account_guard
+    """Return the identity of the registered model holding the admins' accounts, if any."""
+    return account_identity_in(context.capabilities.account_guard, context.registry)
+
+
+def account_identity_in(guard: AccountGuard | None, registry: Registry) -> str | None:
+    """Return the identity of the registered model `guard` guards, if any."""
     if guard is None:
         return None
-    for registered in context.registry:
+    for registered in registry:
         if guard.guards(registered.model):
             return registered.identity
     return None
+
+
+def _os_user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return "unknown"
+
+
+def cli_event(
+    command: str,
+    *,
+    effect: Effect | None = None,
+    model: str | None = None,
+    key: object = None,
+    subject_id: str | None = None,
+    subject_label: str | None = None,
+    changes: Mapping[str, object] | None = None,
+) -> AuditEvent:
+    """Return an event of a `faststudio` command (B7): the OS user is a claimed value."""
+    return AuditEvent(
+        occurred_at=datetime.now(UTC),
+        source="cli",
+        actor_id=None,
+        actor_label=_os_user(),
+        client=socket.gethostname(),
+        action=f"cli:{command}",
+        effect=effect,
+        subject_id=subject_id,
+        subject_label=subject_label,
+        model=model,
+        key=None if key is None else encode_pk(key),
+        changes=capped(changes or {}),
+    )
+
+
+class AuditFailedError(Exception):
+    """The sink could not record a CLI event; the command's change is rolled back."""
+
+
+async def record_cli_event(
+    session: AsyncSession, sink: AuditSink | None, event: AuditEvent
+) -> None:
+    """Record a CLI event in the command's transaction; any failure fails the command."""
+    if sink is None:
+        return
+    try:
+        await sink.record(session, event)
+        await session.flush()
+    except Exception as exc:
+        logger.error(
+            "Audit sink %s failed on %s: %s", type(sink).__name__, event.action, type(exc).__name__
+        )
+        raise AuditFailedError(type(exc).__name__) from None
 
 
 def unknown_usernames_allowed(sink: AuditSink) -> bool:

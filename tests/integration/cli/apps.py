@@ -14,9 +14,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend
+from faststudio.contrib.audit import DatabaseAuditSink
 from faststudio.contrib.auth import DatabaseAuthBackend
 from tests._stubs import StubAuthBackend
-from tests.factories.contrib_models import AUTH, Note
+from tests.factories.contrib_models import AUDIT, AUTH, Note
 
 DATABASE_URL = ""
 SECRET = secrets.token_urlsafe(48)
@@ -64,6 +65,39 @@ def contrib() -> Admin:
     )
     admin.register(NoteAdmin)
     return admin
+
+
+class BrokenSink:
+    """An audit sink that always fails: CLI commands that record events must fail too."""
+
+    async def record(self, session: object, event: object) -> None:
+        del session, event
+        msg = "audit table is gone"
+        raise RuntimeError(msg)
+
+
+def audited() -> Admin:
+    """contrib.auth plus the contrib.audit sink."""
+    admin = Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        audit_log=DatabaseAuditSink(AUDIT),
+    )
+    admin.register(NoteAdmin)
+    return admin
+
+
+def audit_broken() -> Admin:
+    """contrib.auth with an audit sink that always fails."""
+    return Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        audit_log=BrokenSink(),
+    )
 
 
 def no_accounts() -> Admin:

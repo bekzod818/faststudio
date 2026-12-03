@@ -82,6 +82,7 @@ FROZEN_MODULES = {
         "verify_password_async",
     ],
     "faststudio.actions": ["ActionRefused", "action"],
+    "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.auth.permissions": ["current_admin", "has_perm"],
     "faststudio.auth.session": ["new_session_token"],
     "faststudio.cli": ["CliIO", "main"],
@@ -99,6 +100,10 @@ FROZEN_MODULES = {
         "permission_admin",
         "user_admin",
     ],
+    "faststudio.contrib.audit": ["AuditModels", "DatabaseAuditSink", "audit_admin"],
+    "faststudio.contrib.audit.admins": ["audit_admin"],
+    "faststudio.contrib.audit.models": ["AuditEventMixin", "AuditModels"],
+    "faststudio.contrib.audit.sink": ["DatabaseAuditSink"],
     "faststudio.contrib.auth.admins": ["group_admin", "permission_admin", "user_admin"],
     "faststudio.contrib.auth.backend": ["DatabaseAuthBackend"],
     "faststudio.contrib.auth.models": [
