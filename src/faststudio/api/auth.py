@@ -15,7 +15,7 @@ from faststudio.api import _audit
 from faststudio.api._context import AdminContext
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._session_refresh import offer_refresh
-from faststudio.api._session_state import Resolved, forget, resolve, start_store_session
+from faststudio.api._session_state import forget, resolve, start_store_session
 from faststudio.api.errors import ApiError
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.cookies import (
@@ -332,17 +332,6 @@ async def _record_failed_login(
     await _audit.record_auth_event(context, event)
 
 
-async def _resolve_for_logout(request: Request) -> Resolved | None:
-    """Resolve the session to revoke; an outage still clears the browser's cookies."""
-    try:
-        return await resolve(request.scope, get_context(request))
-    except StoreUnavailable:
-        logger.error("Session store unavailable on logout; the session was not revoked")
-        raise ApiError(
-            503, "service_unavailable", set_cookies=ended_session_cookies(request)
-        ) from None
-
-
 @public_router.post("/auth/logout", status_code=204)
 async def logout(request: Request) -> Response:
     """End the session (cookie cleared) and issue a fresh anonymous CSRF token.
@@ -357,7 +346,9 @@ async def logout(request: Request) -> Response:
     if store is None:
         user: AuthenticatedUser | None = await current_user(request)
     else:
-        session = await _resolve_for_logout(request)
+        # Already resolved by the CSRF layer, which answers an outage itself
+        # (503, the browser's cookies cleared).
+        session = await resolve(request.scope, context)
         user = None
         if session is not None:
             user = await context.auth_backend.get_user(request, session.user_id)

@@ -69,6 +69,7 @@ def _parser() -> argparse.ArgumentParser:
     prune = command("pruneaudit", "Delete audit events older than a number of days.")
     prune.add_argument("--older-than", type=int, required=True, metavar="DAYS")
     prune.add_argument("--yes", action="store_true", help="do not ask before deleting")
+    command("clearsessions", "Delete expired server-side sessions (contrib.sessions).")
     return parser
 
 

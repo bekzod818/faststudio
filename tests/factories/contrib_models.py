@@ -7,6 +7,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio.contrib.audit import AuditModels
 from faststudio.contrib.auth import AuthModels
+from faststudio.contrib.sessions import SessionModels
 
 
 class ContribBase(DeclarativeBase):
@@ -15,6 +16,7 @@ class ContribBase(DeclarativeBase):
 
 AUTH = AuthModels(ContribBase)
 AUDIT = AuditModels(ContribBase)
+SESSIONS = SessionModels(ContribBase)
 
 
 class Note(ContribBase):

@@ -23,6 +23,7 @@ from faststudio.auth.capabilities import AccountManager, UsernameAudit
 from faststudio.auth.validators import validate_password
 from faststudio.cli._io import CliError, CliIO
 from faststudio.schemas.contract import MAX_USERNAME_LENGTH, USERNAME_PATTERN
+from faststudio.sessions import StoreUnavailable
 
 _USERNAME = re.compile(USERNAME_PATTERN)
 #: `pruneaudit --older-than` upper bound (100 years; larger values overflow dates).
@@ -298,6 +299,30 @@ async def prune_audit(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
     return 0
 
 
+async def clear_sessions(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
+    """``clearsessions``: delete expired server-side sessions through the store."""
+    del args
+    store = admin._session_store
+    clear = getattr(store, "clear_expired", None)
+    if store is None or not inspect.iscoroutinefunction(clear):
+        msg = (
+            "The configured session_store has no `clear_expired()` method "
+            "(faststudio.contrib.sessions.DatabaseSessionStore has one)."
+        )
+        raise CliError(msg, code=2)
+    try:
+        deleted: int = await clear()
+    except StoreUnavailable:
+        msg = "The session store is unavailable; nothing was changed."
+        raise CliError(msg) from None
+    # Expired sessions are gone either way; the event is recorded afterwards,
+    # in the admin's own transaction (the store has its own).
+    async with admin._session_maker() as session, session.begin():
+        await _record(admin, session, "clearsessions", changes={"deleted": deleted})
+    io.write(f"Deleted {deleted} expired session(s).")
+    return 0
+
+
 def _group(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
     grouped: defaultdict[str, list[str]] = defaultdict(list)
     for key, value in pairs:
@@ -311,4 +336,5 @@ COMMANDS: Mapping[str, Callable[[Admin, argparse.Namespace, CliIO], Coroutine[An
     "syncpermissions": sync_permissions,
     "checkusers": check_users,
     "pruneaudit": prune_audit,
+    "clearsessions": clear_sessions,
 }

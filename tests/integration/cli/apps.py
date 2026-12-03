@@ -10,14 +10,16 @@ from typing import ClassVar
 
 from fastapi import FastAPI
 from sqlalchemy import String
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend
 from faststudio.contrib.audit import DatabaseAuditSink
 from faststudio.contrib.auth import DatabaseAuthBackend
+from faststudio.contrib.sessions import DatabaseSessionStore
+from faststudio.sessions import InMemorySessionStore, StoreUnavailable
 from tests._stubs import StubAuthBackend
-from tests.factories.contrib_models import AUDIT, AUTH, Note
+from tests.factories.contrib_models import AUDIT, AUTH, SESSIONS, Note
 
 DATABASE_URL = ""
 SECRET = secrets.token_urlsafe(48)
@@ -106,6 +108,47 @@ def audit_prune_broken() -> Admin:
         auth_backend=DatabaseAuthBackend(AUTH),
         secret_key=SECRET,
         audit_log=PruneThenFailSink(AUDIT),
+    )
+
+
+def with_sessions() -> Admin:
+    """contrib.auth with contrib.sessions and the audit log."""
+    engine = create_async_engine(DATABASE_URL)
+    return Admin(
+        FastAPI(),
+        engine=engine,
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        audit_log=DatabaseAuditSink(AUDIT),
+        session_store=DatabaseSessionStore(SESSIONS, async_sessionmaker(engine)),
+    )
+
+
+class DownSessionStore(InMemorySessionStore):
+    async def clear_expired(self) -> int:
+        msg = "store is down"
+        raise StoreUnavailable(msg)
+
+
+def sessions_down() -> Admin:
+    """A store whose clear_expired() cannot reach its backend."""
+    return Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        session_store=DownSessionStore(),
+    )
+
+
+def memory_sessions() -> Admin:
+    """A store without `clear_expired()`."""
+    return Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        session_store=InMemorySessionStore(),
     )
 
 

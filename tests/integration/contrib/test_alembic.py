@@ -26,6 +26,7 @@ AUTH_TABLES = {
     "faststudio_user_permissions",
     "faststudio_group_permissions",
     "faststudio_audit_event",
+    "faststudio_session",
 }
 
 

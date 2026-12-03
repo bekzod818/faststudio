@@ -42,6 +42,7 @@ SQLAlchemy expressions); host app configuration (trusted, validated at startup).
 | Cookie flags: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path` = browser-visible admin root (proxy prefix + `base_url`), `Max-Age` = `session_max_age` (on a sliding refresh: the remaining absolute lifetime). | `tests/integration/security/test_auth.py`, `tests/integration/security/test_session_idle.py` |
 | Optional idle timeout (`session_idle_timeout`, ADR-0013): the cookie then carries a signed last-seen time; `now - seen > timeout` ⇒ 401, and a `seen` before the issue time or beyond the skew limit is refused. Active sessions slide at most every `min(timeout / 4, 5 min)`, keeping the session id (CSRF binding) and the issue time (absolute expiry unchanged). A refresh is never added to a 401 or to a response that sets the session cookie itself (login, logout, password changes, sign out everywhere). Responses carrying it are `Cache-Control: no-store` like every admin response. The SPA does not poll, so only real use slides a session. Off, the cookie is byte-identical to 0.1.x. Because any response may renew the cookie, the SPA cancels its query retries, aborts and awaits every request in flight, and sends nothing else until the logout, sign out everywhere or password change has settled, so a late refresh cannot bring a signed-out session back (a request from another open tab still can: use "sign out everywhere" on shared computers). **The idle timeout bounds abandoned cookies only; an attacker actively using a stolen cookie keeps it alive until the absolute `session_max_age` or "sign out everywhere".** | `tests/unit/auth/test_session_idle.py`, `tests/integration/security/test_session_idle.py`, `frontend/src/app/query.test.ts`, `frontend/src/app/App.test.tsx`, `frontend/src/api/client.test.ts` |
 | "Sign out everywhere" (`POST /auth/sign-out-everywhere`, `session_revocation` capability): rotates a random per-account token that is part of `auth_version`, so every session of the account ends; needs a session and CSRF; clears this browser's cookie like logout. `contrib.auth` provides it; `ModelUserBackend` only with `session_token_field` (validated string column ≥ 43 characters, a secret field). `404` without the capability. | `tests/integration/security/test_sign_out_everywhere.py`, `tests/integration/contrib/test_contrib_auth.py` |
+| **Server-side sessions (ADR-0017, opt-in `session_store`).** The cookie holds a signed random 256-bit token (own salt: neither cookie format parses as the other); the store keeps its SHA-256. Core re-checks absolute and idle expiry and `auth_version` on every request and revokes on mismatch. Logout, sign out everywhere, own and admin password changes revoke on the server, so a copied cookie stops working. Login always issues a new token and revokes the presented one (fixation, B8). The session is resolved once per request and never for assets or the SPA's HTML; the CSRF cookie is re-issued only where the session was resolved. An unreachable store answers `503` (logout still clears the cookies). Without a store the cookie is byte-identical to 0.2. | `tests/integration/security/test_session_store.py`, `tests/unit/test_session_stores.py`, `tests/integration/cli/test_cli_audit.py` |
 | The shipped package contains no hook that shifts session time or bypasses checks (no environment variable, flag or route); tests inject a clock through `SessionManager(clock=...)` from outside the package. | `tests/unit/test_no_test_hooks.py` |
 
 ### T2. Credential attacks and user enumeration
@@ -244,7 +245,10 @@ make the log store secrets; an outsider who floods it.
   not readable from there). If the host serves untrusted or user-generated
   content, mount the admin on its own subdomain.
 
-- **Logout only clears the browser's cookie.** Sessions are stateless signed
+- **Without a session store, logout only clears the browser's cookie.** With
+  `session_store` (ADR-0017) logout and the other revocation triggers end
+  copies of a cookie too; the rest of this item is about the default
+  stateless cookies. Sessions are stateless signed
   cookies (ADR-0004): the server keeps no session list, so signing out cannot
   invalidate a copy of the cookie. A copied or stolen session cookie stays
   valid until `session_max_age` after sign-in (default 8 hours; absolute)
@@ -258,7 +262,6 @@ make the log store secrets; an outsider who floods it.
   out everywhere" (backends with `session_revocation`), changing the
   password after a suspected leak, and rotating `FASTSTUDIO_SECRET_KEY`,
   which signs everyone out at once.
-  Planned: a server-side session store with per-session revocation in v0.3.
 - Without a permission backend every admin can access every registered
   model. Row-level rules need `visible_rows`; object-level permission hooks
   alone do not filter lists or choices (T9).
