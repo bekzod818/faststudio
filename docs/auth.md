@@ -376,6 +376,56 @@ and could reset any other admin's password.
 
 Details: [configuration.md, "Sessions"](configuration.md#sessions).
 
+### Server-side sessions
+
+By default the session lives only in its signed cookie, so logout clears
+the browser's copy but cannot end a copy taken from it. A session store
+keeps sessions on the server (ADR-0017):
+
+```python
+from faststudio.contrib.sessions import DatabaseSessionStore, SessionModels
+
+sessions = SessionModels(Base)  # table faststudio_session; create it with your migrations
+admin = Admin(
+    app,
+    session_maker=session_maker,
+    auth_backend=backend,
+    session_store=DatabaseSessionStore(sessions, session_maker),
+)
+```
+
+- **The cookie** then holds only a random 256-bit token, signed; the store
+  keeps the token's SHA-256, so a leaked table or backup holds no usable
+  cookie.
+- **Ended on the server:** logout ends that session (also its copies),
+  "sign out everywhere" every session of the account, a password change
+  the account's other sessions (this browser gets a new session), and an
+  admin setting another account's password every session of that account.
+  Deactivation, CLI `changepassword` and other changes end sessions on
+  their next request, as before. Signing in always starts a new session and
+  ends the one the browser presented (no session fixation).
+- **Stores:** `faststudio.sessions.InMemorySessionStore()` keeps sessions in
+  one process: use it for development or a single worker only (FastStudio
+  warns when it detects `uvicorn --workers`; pre-fork servers such as
+  gunicorn are not detected). It caps sessions per account (20) and in all
+  (10 000). `DatabaseSessionStore` is shared by every worker; run
+  `faststudio clearsessions` now and then to delete expired rows.
+- **Outages:** while the store cannot be reached, signed-in requests and
+  sign-ins answer `503`. Logout still clears the browser's cookies, and
+  answers `503` because the session could not be ended on the server.
+  "Sign out everywhere" and password changes that were saved before the
+  store failed still succeed: the account's sessions then end at their next
+  request (its `auth_version` changed) instead of at once.
+- **Settings:** a lower `session_max_age` or `session_idle_timeout` (or an
+  idle timeout turned on) also applies to sessions that already exist.
+- `DatabaseSessionStore` needs account ids and `auth_version` values of at
+  most 255 characters.
+- **Turning a store on signs everyone out once.** Turning it off makes old
+  stateless cookies valid again until they expire: rotate
+  `FASTSTUDIO_SECRET_KEY` when you do.
+- Your own store implements `faststudio.sessions.SessionStore` and raises
+  `StoreUnavailable` when its backend is unreachable.
+
 ## Command line
 
 | Command | Does |
@@ -385,6 +435,7 @@ Details: [configuration.md, "Sessions"](configuration.md#sessions).
 | `faststudio syncpermissions --app main:admin [--dry-run] [--prune]` | creates missing permissions; `--prune` deletes stale ones after confirmation |
 | `faststudio checkusers --app main:admin [--fix]` | `contrib.auth`: finds usernames whose normalized form drifted, and collisions |
 | `faststudio pruneaudit --app main:admin --older-than DAYS` | deletes audit events older than DAYS days, after confirmation |
+| `faststudio clearsessions --app main:admin` | deletes expired server-side sessions (`contrib.sessions`) |
 
 Exit codes: 0 success, 1 refused or failed (nothing changed), 2 usage
 error, 130 interrupted. Full reference:

@@ -12,7 +12,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from faststudio import hash_password
-from tests.factories.contrib_models import AUDIT, AUTH
+from tests.factories.contrib_models import AUDIT, AUTH, SESSIONS
 from tests.integration.cli.conftest import FakeTerminal
 from tests.integration.cli.test_cli import APP, GOOD, _query, _run, cli, db, url
 
@@ -196,3 +196,47 @@ def test_events_survive_a_missing_hostname_and_os_user(
     assert cli(terminal, *argv) == 0, terminal.text
     (event,) = _events(db)
     assert (event.actor_label, event.client) == ("unknown", "unknown")
+
+
+def test_clearsessions_deletes_expired_sessions_and_records_itself(
+    terminal: FakeTerminal, db: str
+) -> None:
+    now = int(datetime.now(UTC).timestamp())
+
+    async def seed() -> None:
+        engine = create_async_engine(db)
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                insert(SESSIONS.session),
+                [
+                    {
+                        "token_hash": name * 64,
+                        "session_id": name,
+                        "account_id": "1",
+                        "auth_version": "v",
+                        "created_at": now - 7200,
+                        "seen": now - 7200,
+                        "expires_at": expires,
+                        "idle_timeout": None,
+                    }
+                    for name, expires in (("a", now - 3600), ("b", now + 3600))
+                ],
+            )
+            await session.commit()
+        await engine.dispose()
+
+    _run(seed())
+    assert cli(terminal, "clearsessions", "--app", f"{APP}:with_sessions") == 0, terminal.text
+    assert "Deleted 1 expired session(s)." in terminal.text
+    left = _run(_query(db, select(SESSIONS.session.token_hash)))
+    assert left == [("b" * 64,)]
+    (event,) = _events(db)
+    assert (event.action, event.changes) == ("cli:clearsessions", {"deleted": 1})
+    for app in ("memory_sessions", "contrib"):
+        assert cli(terminal, "clearsessions", "--app", f"{APP}:{app}") == 2
+        assert "has no `clear_expired()`" in terminal.text
+
+
+def test_clearsessions_during_an_outage(terminal: FakeTerminal, db: str) -> None:
+    assert cli(terminal, "clearsessions", "--app", f"{APP}:sessions_down") == 1
+    assert "unavailable; nothing was changed" in terminal.text

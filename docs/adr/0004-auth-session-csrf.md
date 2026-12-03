@@ -7,6 +7,9 @@
 - Amended (v0.1.1): the logout limitation is spelled out in docs/threat-model.md
   (Known limitations) and pinned by `test_logout_does_not_revoke_a_copied_cookie`;
   v0.2 adds an idle timeout and "sign out everywhere", v0.3 a server-side store.
+- Amended (v0.3, ADR-0017): an optional `session_store` keeps sessions on the server;
+  the cookie then carries only a signed random token and logout revokes copies of it.
+  Without a store the cookie described here is unchanged.
 
 ## Context
 

@@ -2,3 +2,4 @@
 
 API_PREFIX = "/api/v1"
 LOGIN_PATH = f"{API_PREFIX}/auth/login"
+LOGOUT_PATH = f"{API_PREFIX}/auth/logout"

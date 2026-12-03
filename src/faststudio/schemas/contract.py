@@ -72,6 +72,7 @@ ErrorCode = Literal[
     "payload_too_large",
     "rate_limited",
     "internal_error",
+    "service_unavailable",
 ]
 
 

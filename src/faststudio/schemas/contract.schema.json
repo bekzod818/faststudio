@@ -236,7 +236,8 @@
         "validation_error",
         "payload_too_large",
         "rate_limited",
-        "internal_error"
+        "internal_error",
+        "service_unavailable"
       ],
       "type": "string"
     },

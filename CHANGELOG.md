@@ -47,6 +47,16 @@ listed under **Changed** or **Removed** with migration notes.
   `DatabaseAuditSink` and a read-only `audit_admin` that shows each admin only
   events of models and rows they may see (`faststudio.audit.visible_events`).
   New command: `faststudio pruneaudit --older-than DAYS`.
+- Server-side sessions (ADR-0017): `Admin(session_store=store)` keeps sessions
+  on the server; the cookie holds only a signed random token, stored by its
+  SHA-256. Logout, "sign out everywhere" and password changes end copies of a
+  cookie too; signing in always starts a new session. New public module
+  `faststudio.sessions` (`SessionStore`, `StoredSession`, `StoreUnavailable`,
+  `InMemorySessionStore`) and `faststudio.contrib.sessions`
+  (`SessionModels`, `DatabaseSessionStore`); new command
+  `faststudio clearsessions`; new error code `503 service_unavailable` while
+  the store is unreachable. Without a store nothing changes. Turning a store
+  on signs everyone out once.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.
 

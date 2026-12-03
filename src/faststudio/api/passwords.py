@@ -25,6 +25,7 @@ from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import load_or_404
 from faststudio.api._scope import Scope
+from faststudio.api._session_state import resolved_now, revoke_after_commit
 from faststudio.api.auth import (
     CurrentUser,
     check_rate_limits,
@@ -32,6 +33,7 @@ from faststudio.api.auth import (
     cookie_path,
     current_user,
     get_context,
+    issue_session,
     rate_limit_keys,
     reset_rate_limits,
 )
@@ -113,7 +115,10 @@ async def change_password(
     renewed = await context.auth_backend.get_user(request, user.id)
     if renewed is None:  # deactivated meanwhile
         raise ApiError(401, "not_authenticated")
-    value, data = context.sessions.issue(user_id=renewed.id, auth_version=renewed.auth_version)
+    # Other sessions end on the server; this one gets a new token (B8).
+    current = resolved_now(request.scope)
+    await revoke_after_commit(context, user.id, keep=current.token_hash if current else None)
+    value, session_id = await issue_session(request, renewed)
     path, secure = cookie_path(request), context.settings.secure_cookies
     response = Response(status_code=204)
     response.headers.append(
@@ -122,7 +127,7 @@ async def change_password(
     )
     response.headers.append(
         "set-cookie",
-        csrf_cookie(context.csrf.issue(session_id=data.session_id), path=path, secure=secure),
+        csrf_cookie(context.csrf.issue(session_id=session_id), path=path, secure=secure),
     )
     return response
 
@@ -169,4 +174,6 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
                 request, user, "set_password", model=registered.identity, key=account_id
             )
             await _audit.record_change(session, sink, event)
+    # Its sessions end now, not only at their next request.
+    await revoke_after_commit(get_context(request), account_id)
     return Response(status_code=204)

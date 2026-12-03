@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
 from faststudio.schemas.contract import ErrorBody, ErrorCode, ErrorResponse, ValidationIssue
+from faststudio.sessions import StoreUnavailable
 
 if TYPE_CHECKING:
     from faststudio._spa import SpaSite
@@ -37,6 +38,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     "payload_too_large": "Request body too large.",
     "rate_limited": "Too many requests.",
     "internal_error": "Internal server error.",
+    "service_unavailable": "The session store is unavailable. Try again shortly.",
 }
 _STATUS_CODES: dict[int, ErrorCode] = {
     400: "invalid_query",
@@ -184,6 +186,12 @@ def install_error_handlers(app: FastAPI, site: SpaSite) -> None:
             logger.error("Unhandled error in %s %r", request.method, request.url.path, exc_info=exc)
         return error_response(500, "internal_error")
 
+    async def on_store_unavailable(request: Request, exc: Exception) -> Response:
+        del exc  # its message may name the backend's address
+        logger.error("Session store unavailable in %s %r", request.method, request.url.path)
+        return error_response(503, "service_unavailable")
+
+    app.add_exception_handler(StoreUnavailable, on_store_unavailable)
     app.add_exception_handler(ApiError, on_api_error)
     app.add_exception_handler(StarletteHTTPException, on_http_error)
     app.add_exception_handler(RequestValidationError, on_validation_error)
