@@ -1,0 +1,49 @@
+"""The lazily imported `redis` package (the `redis` extra)."""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+from types import ModuleType
+
+from faststudio.exceptions import ConfigurationError
+
+
+def redis_exceptions() -> tuple[type[BaseException], ...]:
+    """Return the errors meaning "Redis is not available now".
+
+    Connection, timeout and socket errors, and the failover and cluster states
+    (a demoted master, a cluster that is down or resharding). Other errors,
+    such as a wrong key type or out of memory, are bugs or misconfiguration
+    and stay errors (500).
+    """
+    exceptions = _import("redis.exceptions")
+    return (
+        exceptions.ConnectionError,
+        exceptions.TimeoutError,
+        exceptions.ReadOnlyError,
+        exceptions.ClusterDownError,
+        exceptions.MasterDownError,
+        exceptions.TryAgainError,
+        OSError,
+    )
+
+
+def require_async_client(client: object, owner: str) -> None:
+    """Refuse a synchronous client up front (it would fail at the first login)."""
+    if not inspect.iscoroutinefunction(getattr(client, "execute_command", None)):
+        msg = f"{owner}: pass a redis.asyncio.Redis client, not a synchronous one."
+        raise ConfigurationError(msg)
+
+
+def _import(name: str) -> ModuleType:
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        msg = 'faststudio.contrib.redis needs the redis package: pip install "faststudio[redis]".'
+        raise ConfigurationError(msg) from None
+
+
+def text(value: object) -> str:
+    """Decode a Redis reply (bytes unless the client decodes responses)."""
+    return value.decode() if isinstance(value, bytes) else str(value)

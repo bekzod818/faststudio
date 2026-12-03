@@ -9,7 +9,12 @@ from faststudio.auth.passwords import hash_password
 from faststudio.auth.permissions import has_perm
 from faststudio.exceptions import ConfigurationError, FastStudioError
 from faststudio.model_admin import ModelAdmin
-from faststudio.security.rate_limit import InMemoryRateLimiter, RateLimitDecision, RateLimiter
+from faststudio.security.rate_limit import (
+    InMemoryRateLimiter,
+    RateLimitDecision,
+    RateLimiter,
+    RateLimiterUnavailable,
+)
 
 __version__ = "0.2.1"
 
@@ -27,6 +32,7 @@ __all__ = [
     "ModelUserBackend",
     "RateLimitDecision",
     "RateLimiter",
+    "RateLimiterUnavailable",
     "__version__",
     "has_perm",
     "hash_password",

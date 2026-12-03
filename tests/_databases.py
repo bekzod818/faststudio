@@ -7,7 +7,11 @@ throwaway database whose name ends in ``_test`` (tables there are dropped):
 - ``FASTSTUDIO_TEST_MYSQL_URL``, e.g. ``mysql+aiomysql://u:p@localhost/faststudio_test``
   (MySQL 8.4; the driver is ``aiomysql[rsa]``, see CONTRIBUTING.md)
 
-The CI jobs select them with ``-m postgres`` / ``-m mysql`` and fail on skips.
+- ``FASTSTUDIO_TEST_REDIS_URL``, e.g. ``redis://localhost:6379/15``: a
+  throwaway database number other than 0 (it is flushed).
+
+The CI jobs select them with ``-m postgres`` / ``-m mysql`` / ``-m redis`` and
+fail on skips.
 """
 
 from __future__ import annotations
@@ -20,6 +24,13 @@ from sqlalchemy.engine import make_url
 
 POSTGRES_URL = os.environ.get("FASTSTUDIO_TEST_POSTGRES_URL", "")
 MYSQL_URL = os.environ.get("FASTSTUDIO_TEST_MYSQL_URL", "")
+REDIS_URL = os.environ.get("FASTSTUDIO_TEST_REDIS_URL", "")
+
+#: Marks for tests that need Redis or Valkey.
+redis_marks = [
+    pytest.mark.redis,
+    pytest.mark.skipif(not REDIS_URL, reason="set FASTSTUDIO_TEST_REDIS_URL"),
+]
 
 
 def postgres_param(value: str) -> Any:

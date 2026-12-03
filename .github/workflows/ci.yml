@@ -134,6 +134,54 @@ jobs:
         shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
         run: uv run pytest -m mysql -q | tee pytest.log && ! grep -q "skipped" pytest.log
 
+  test-redis:
+    # faststudio.contrib.redis (ADR-0018) on Redis and on Valkey (API-compatible).
+    name: Test (${{ matrix.server.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        server:
+          - name: Redis 7.4
+            image: redis:7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+            client: ""
+          - name: Valkey 8.1
+            image: valkey/valkey:8.1@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7
+            client: ""
+          - name: Redis 7.4, redis-py 5.0 (the extra's floor)
+            image: redis:7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+            client: "redis==5.0.*"
+    services:
+      redis:
+        image: ${{ matrix.server.image }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping || valkey-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      FASTSTUDIO_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - name: Redis tests (must run, not skip)
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+        env:
+          CLIENT: ${{ matrix.server.client }}
+        run: |
+          if [ -n "$CLIENT" ]; then extra=(--with "$CLIENT"); else extra=(); fi
+          uv run "${extra[@]}" pytest -q tests/unit/test_redis_extra.py tests/integration/contrib/test_redis.py | tee pytest.log
+          uv run "${extra[@]}" pytest -m redis -q | tee -a pytest.log
+          ! grep -q "skipped" pytest.log
+
   test-lowest:
     # The declared minimum versions must work: users may have them installed.
     name: Test (lowest dependencies, Python 3.11)
