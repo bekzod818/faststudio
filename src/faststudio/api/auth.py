@@ -15,6 +15,7 @@ from faststudio.api import _audit
 from faststudio.api._context import AdminContext
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._session_refresh import offer_refresh
+from faststudio.api._session_state import Resolved, forget, resolve, start_store_session
 from faststudio.api.errors import ApiError
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.cookies import (
@@ -27,6 +28,7 @@ from faststudio.auth.passwords import dummy_verify_async
 from faststudio.auth.permissions import remember_admin
 from faststudio.auth.session import SESSION_COOKIE
 from faststudio.schemas.contract import LoginRequest, UserMeta, UserResponse
+from faststudio.sessions import StoreUnavailable
 
 logger = logging.getLogger("faststudio.auth")
 
@@ -57,29 +59,43 @@ def ended_session_cookies(request: Request) -> list[str]:
 
 
 async def current_user(request: Request) -> AuthenticatedUser:
-    """Require a valid session whose user may still sign in (401 otherwise)."""
+    """Require a valid session whose user may still sign in (401 otherwise).
+
+    With a session store, an `auth_version` that changed since sign-in (a new
+    password, deactivation, a rotated session token) also revokes the stored
+    session; the store's `StoreUnavailable` answers 503.
+    """
     context = get_context(request)
     raw = single_cookie(request.scope, SESSION_COOKIE)
-    session = context.sessions.load(raw)
+    session = await resolve(request.scope, context)
     user = await context.auth_backend.get_user(request, session.user_id) if session else None
     if (
         session is None
         or user is None
         or not hmac.compare_digest(user.auth_version.encode(), session.auth_version.encode())
     ):
+        if session is not None and session.token_hash is not None and context.session_store:
+            await context.session_store.revoke(session.token_hash)
+            forget(request.scope)
         # Clear the dead session and its session-bound CSRF token together.
         cookies = ended_session_cookies(request) if raw is not None else []
         raise ApiError(401, "not_authenticated", set_cookies=cookies)
     sessions = context.sessions
-    if sessions.refresh_due(session):
+    if session.stored is not None and session.token_hash is not None:
+        # Store mode: the cookie never changes; activity is recorded in the
+        # store at most once per refresh window (ADR-0017 §5).
+        store = context.session_store
+        if store is not None and sessions.refresh_due_since(session.stored.seen):
+            await store.touch(session.token_hash, sessions.now())
+    elif session.data is not None and sessions.refresh_due(session.data):
         # Sliding idle timeout: same session id (CSRF stays bound) and issue
         # time, so the absolute expiry is unchanged; Max-Age is what is left.
         offer_refresh(
             request.scope,
             session_cookie(
-                sessions.refresh(session),
+                sessions.refresh(session.data),
                 path=cookie_path(request),
-                max_age=sessions.remaining(session),
+                max_age=sessions.remaining(session.data),
                 secure=context.settings.secure_cookies,
             ),
         )
@@ -257,7 +273,7 @@ async def login(body: LoginRequest, request: Request) -> Response:
             request, user, "login", model=_audit.account_identity(context), key=user.id
         ),
     )
-    value, session = context.sessions.issue(user_id=user.id, auth_version=user.auth_version)
+    value, session_id = await issue_session(request, user)
     secure = context.settings.secure_cookies
     path = cookie_path(request)
     response = JSONResponse(_user_response(user).model_dump(mode="json"))
@@ -267,9 +283,24 @@ async def login(body: LoginRequest, request: Request) -> Response:
     )
     response.headers.append(
         "set-cookie",
-        csrf_cookie(context.csrf.issue(session_id=session.session_id), path=path, secure=secure),
+        csrf_cookie(context.csrf.issue(session_id=session_id), path=path, secure=secure),
     )
     return response
+
+
+async def issue_session(request: Request, user: AuthenticatedUser) -> tuple[str, str]:
+    """Start a session for `user`: return (cookie value, session id for the CSRF token).
+
+    Stateless cookies without a store; otherwise a new store session (B8:
+    never the token the request presented).
+    """
+    context = get_context(request)
+    if context.session_store is None:
+        value, data = context.sessions.issue(user_id=user.id, auth_version=user.auth_version)
+        return value, data.session_id
+    return await start_store_session(
+        context, request.scope, account_id=user.id, auth_version=user.auth_version
+    )
 
 
 @protected_router.get("/auth/me", response_model=UserResponse)
@@ -301,16 +332,51 @@ async def _record_failed_login(
     await _audit.record_auth_event(context, event)
 
 
-@protected_router.post("/auth/logout", status_code=204)
-async def logout(request: Request, user: CurrentUser) -> Response:
-    """End the session (cookie cleared) and issue a fresh anonymous CSRF token."""
+async def _resolve_for_logout(request: Request) -> Resolved | None:
+    """Resolve the session to revoke; an outage still clears the browser's cookies."""
+    try:
+        return await resolve(request.scope, get_context(request))
+    except StoreUnavailable:
+        logger.error("Session store unavailable on logout; the session was not revoked")
+        raise ApiError(
+            503, "service_unavailable", set_cookies=ended_session_cookies(request)
+        ) from None
+
+
+@public_router.post("/auth/logout", status_code=204)
+async def logout(request: Request) -> Response:
+    """End the session (cookie cleared) and issue a fresh anonymous CSRF token.
+
+    Without a store a valid session is required (401 otherwise, as in 0.2).
+    With a store the stored session is revoked first: if the store cannot be
+    reached the answer is 503, still clearing the browser's cookies, so the
+    UI never claims a revocation that did not happen (ADR-0017 §10).
+    """
     context = get_context(request)
-    await _audit.record_auth_event(
-        context,
-        _audit.http_event(
-            request, user, "logout", model=_audit.account_identity(context), key=user.id
-        ),
-    )
+    store = context.session_store
+    if store is None:
+        user: AuthenticatedUser | None = await current_user(request)
+    else:
+        session = await _resolve_for_logout(request)
+        user = None
+        if session is not None:
+            user = await context.auth_backend.get_user(request, session.user_id)
+            try:
+                if session.token_hash is not None:
+                    await store.revoke(session.token_hash)
+            except StoreUnavailable:
+                logger.error("Session store unavailable on logout; the session was not revoked")
+                raise ApiError(
+                    503, "service_unavailable", set_cookies=ended_session_cookies(request)
+                ) from None
+            forget(request.scope)
+    if user is not None:
+        await _audit.record_auth_event(
+            context,
+            _audit.http_event(
+                request, user, "logout", model=_audit.account_identity(context), key=user.id
+            ),
+        )
     response = Response(status_code=204)
     for cookie in ended_session_cookies(request):
         response.headers.append("set-cookie", cookie)

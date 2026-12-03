@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import multiprocessing
 from datetime import timedelta
 from pathlib import Path
 from typing import TypeVar, cast, overload
@@ -29,7 +30,7 @@ from faststudio.auth.capabilities import (
 )
 from faststudio.auth.csrf import CsrfTokens
 from faststudio.auth.guard import AccountGuard
-from faststudio.auth.session import SessionManager
+from faststudio.auth.session import SessionManager, StoreTokens
 from faststudio.auth.validators import PasswordValidator
 from faststudio.config import DEFAULT_MAX_LIST_OFFSET, Settings, resolve_settings
 from faststudio.exceptions import ConfigurationError
@@ -42,6 +43,7 @@ from faststudio.security.rate_limit import (
     InMemoryRateLimiter,
     RateLimiter,
 )
+from faststudio.sessions import InMemorySessionStore, SessionStore
 
 __all__ = ["Admin"]
 
@@ -116,6 +118,7 @@ class Admin:
         sync_permissions_on_startup: bool = False,
         max_action_keys: int | None = None,
         audit_log: AuditSink | None = None,
+        session_store: SessionStore | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -160,6 +163,12 @@ class Admin:
                 ``faststudio.contrib.audit.DatabaseAuditSink``. Data changes
                 fail (``500``, rolled back) while the sink fails. ``None``
                 (the default) records nothing.
+            session_store: Keep sessions on the server (ADR-0017), e.g.
+                ``faststudio.sessions.InMemorySessionStore()`` for one
+                process or ``faststudio.contrib.sessions.DatabaseSessionStore``.
+                Logout and password changes then end copies of a cookie too.
+                Turning it on signs everyone out once. ``None`` (the default)
+                keeps stateless signed cookies.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -212,7 +221,11 @@ class Admin:
                 max_attempts=CLIENT_MAX_ATTEMPTS, window_seconds=CLIENT_WINDOW_SECONDS
             ),
             audit_log=_validate_audit_log(audit_log),
+            session_store=(store := _validate_session_store(session_store)),
+            store_tokens=None if store is None else StoreTokens(self._settings.secret_key),
         )
+        #: Read by the CLI (`clearsessions`).
+        self._session_store = store
         #: Read by the CLI (`pruneaudit` and the commands' own events).
         self._audit_log = context.audit_log
         self._sub_app = create_admin_app(context)
@@ -489,6 +502,38 @@ def _validate_rate_limiter(limiter: RateLimiter | None) -> RateLimiter:
         msg = "rate_limiter must implement RateLimiter (async hit() and reset())."
         raise ConfigurationError(msg)
     return limiter
+
+
+_STORE_METHODS = ("create", "get", "touch", "revoke", "revoke_account")
+
+
+def _validate_session_store(store: SessionStore | None) -> SessionStore | None:
+    if store is None:
+        return None
+    candidate = cast("object", store)
+    if (
+        isinstance(candidate, type)
+        or not isinstance(candidate, SessionStore)
+        or not all(inspect.iscoroutinefunction(getattr(store, m)) for m in _STORE_METHODS)
+    ):
+        methods = ", ".join(f"async {m}()" for m in _STORE_METHODS)
+        msg = f"session_store must implement faststudio.sessions.SessionStore ({methods})."
+        raise ConfigurationError(msg)
+    if isinstance(store, InMemorySessionStore) and _several_workers():
+        logger.warning(
+            "InMemorySessionStore keeps sessions in one process, but several workers "
+            "seem to run: admins will be signed out at random. Use a "
+            "shared store such as faststudio.contrib.sessions.DatabaseSessionStore."
+        )
+    return store
+
+
+def _several_workers() -> bool:
+    """Best effort: a worker started by a process manager (uvicorn --workers).
+
+    Pre-fork servers (gunicorn) are not detected; the docs say so.
+    """
+    return multiprocessing.parent_process() is not None
 
 
 def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:

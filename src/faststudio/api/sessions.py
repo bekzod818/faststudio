@@ -43,6 +43,8 @@ async def sign_out_everywhere(request: Request, user: CurrentUser, session: DbSe
             ) from None
         await session.flush()
     logger.info("Account %s signed out everywhere", user.id)
+    if context.session_store is not None:
+        await context.session_store.revoke_account(user.id)
     # Fails open, after the commit: an audit outage never keeps sessions alive (B5).
     await _audit.record_auth_event(
         context,

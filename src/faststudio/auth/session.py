@@ -135,8 +135,58 @@ class SessionManager:
             SessionData(data.user_id, data.auth_version, data.session_id, data.issued_at, now)
         )
 
+    def now(self) -> int:
+        """Return the current time in epoch seconds (this manager's clock)."""
+        return int(self._clock())
+
+    def refresh_due_since(self, seen: int) -> bool:
+        """Return True if activity last recorded at `seen` should be recorded again."""
+        if self.idle_timeout is None:
+            return False
+        interval = min(self.idle_timeout / 4, _MAX_REFRESH_INTERVAL)
+        return self._clock() - seen >= interval
+
     def remaining(self, data: SessionData) -> int:
         """Return the seconds left before the absolute expiry (the cookie's Max-Age)."""
         # Capped: an issue time slightly in the future (clock skew) must not
         # make the browser keep the cookie longer than max_age.
         return min(self.max_age, max(0, int(self.max_age - (self._clock() - data.issued_at))))
+
+
+_STORE_SALT = "faststudio.session.store"
+_TOKEN_LENGTH = 43  # secrets.token_urlsafe(32)
+
+
+def token_hash(token: str) -> str:
+    """Return the hex SHA-256 under which a store keeps a session (ADR-0017 §5)."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class StoreTokens:
+    """Session cookies in store mode: a signed random token, nothing else.
+
+    Signed with their own salt, so a stateless cookie never parses as a
+    store cookie, nor the reverse.
+    """
+
+    def __init__(self, secret_key: str) -> None:
+        """Create the signer."""
+        self._serializer = URLSafeSerializer(
+            secret_key, salt=_STORE_SALT, signer_kwargs={"digest_method": hashlib.sha256}
+        )
+
+    def new(self) -> tuple[str, str]:
+        """Return a new (cookie value, token): 256 random bits."""
+        token = secrets.token_urlsafe(32)
+        value: str = self._serializer.dumps(token)
+        return value, token
+
+    def load(self, value: str | None) -> str | None:
+        """Return the token of an authentic store cookie, else None."""
+        if not value:
+            return None
+        try:
+            token = self._serializer.loads(value)
+        except BadData:
+            return None
+        return token if isinstance(token, str) and len(token) == _TOKEN_LENGTH else None

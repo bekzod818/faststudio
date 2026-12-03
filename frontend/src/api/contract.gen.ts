@@ -25,7 +25,8 @@ export type ErrorCode =
   | "validation_error"
   | "payload_too_large"
   | "rate_limited"
-  | "internal_error";
+  | "internal_error"
+  | "service_unavailable";
 /**
  * This interface was referenced by `FastStudioContract`'s JSON-Schema
  * via the `definition` "JsonValue".

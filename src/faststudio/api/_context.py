@@ -12,10 +12,11 @@ from faststudio.audit import AuditSink
 from faststudio.auth.backend import AuthBackend
 from faststudio.auth.capabilities import BackendCapabilities
 from faststudio.auth.csrf import CsrfTokens
-from faststudio.auth.session import SessionManager
+from faststudio.auth.session import SessionManager, StoreTokens
 from faststudio.config import Settings
 from faststudio.registry import Registry
 from faststudio.security.rate_limit import RateLimiter
+from faststudio.sessions import SessionStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,3 +39,7 @@ class AdminContext:
     client_rate_limiter: RateLimiter
     #: `Admin(audit_log=...)` (ADR-0016); None keeps the audit log off.
     audit_log: AuditSink | None = None
+    #: `Admin(session_store=...)` (ADR-0017); None keeps stateless cookies.
+    session_store: SessionStore | None = None
+    #: Store-mode cookie signer; set exactly when `session_store` is.
+    store_tokens: StoreTokens | None = None
