@@ -1,12 +1,12 @@
 import { tableFeatures, useTable, type ColumnDef } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
 import { isForbidden } from "@/api/errors";
 import type { FieldMeta, ModelMeta, Row } from "@/api/contract.gen";
-import { useList } from "@/api/hooks";
+import { useList, useMeta } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -20,6 +20,9 @@ import {
 } from "@/components/ui/table";
 import { useConfig } from "@/lib/config-context";
 import { cn } from "@/lib/utils";
+import { ActionBar } from "@/features/actions/ActionBar";
+import { bulkActions } from "@/features/actions/actions";
+import { useActionRunner } from "@/features/actions/useActionRunner";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, routes } from "@/features/model/routes";
 import { NoAccessPage } from "@/pages/NoAccessPage";
@@ -61,6 +64,19 @@ export function ListPage({ model }: { model: ModelMeta }) {
   );
   const params = useMemo(() => toApiParams(query), [query]);
   const list = useList(model.identity, params);
+  const actions = useMemo(() => bulkActions(model), [model]);
+  const actionLimit = useMeta().data?.max_action_keys ?? 0;
+  // Selection belongs to one view (query, page): any change starts it afresh.
+  const view = JSON.stringify(params);
+  const [selection, setSelection] = useState<{ view: string; pks: ReadonlySet<string> }>({
+    view,
+    pks: new Set(),
+  });
+  if (selection.view !== view) setSelection({ view, pks: new Set() });
+  const clearSelection = () => {
+    setSelection({ view, pks: new Set() });
+  };
+  const runner = useActionRunner(model, clearSelection);
   const plural = inSentence(model.name_plural);
   // The server serves pages while (page - 1) * page_size < max_list_offset.
   const pageSize = list.data?.page_size ?? model.page_size;
@@ -109,6 +125,23 @@ export function ListPage({ model }: { model: ModelMeta }) {
   });
 
   const fieldByName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
+  const selectable = actions.length > 0 && actionLimit > 0;
+  // Only rows shown on this page can be selected (ADR-0015), in page order.
+  const pagePks = list.isPlaceholderData ? [] : (list.data?.items.map((item) => item.pk) ?? []);
+  const selected = selection.view === view ? pagePks.filter((pk) => selection.pks.has(pk)) : [];
+  const selectableCount = Math.min(pagePks.length, actionLimit);
+  const toggleRow = (pk: string, checked: boolean) => {
+    const next = new Set(selected);
+    if (checked) next.add(pk);
+    else next.delete(pk);
+    setSelection({ view, pks: next });
+  };
+  const togglePage = () => {
+    setSelection({
+      view,
+      pks: new Set(selected.length > 0 ? [] : pagePks.slice(0, actionLimit)),
+    });
+  };
   const [sortKey] = effectiveOrdering(query.ordering, model);
   const filtered = query.q !== "" || Object.keys(query.filters).length > 0;
 
@@ -178,6 +211,18 @@ export function ListPage({ model }: { model: ModelMeta }) {
         })}
       </div>
 
+      {selectable && (
+        <ActionBar
+          model={model}
+          actions={actions}
+          selected={selected}
+          limit={actionLimit}
+          runner={runner}
+          onClear={clearSelection}
+        />
+      )}
+      {runner.dialog}
+
       {list.isPending ? (
         <p role="status" className="text-muted-foreground">
           Loading {plural}…
@@ -244,6 +289,24 @@ export function ListPage({ model }: { model: ModelMeta }) {
             <TableHeader>
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id}>
+                  {selectable && (
+                    <TableHead className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${plural} on this page`}
+                        className="size-4 align-middle accent-primary"
+                        checked={selected.length > 0 && selected.length === selectableCount}
+                        ref={(element) => {
+                          if (element !== null) {
+                            element.indeterminate =
+                              selected.length > 0 && selected.length < selectableCount;
+                          }
+                        }}
+                        disabled={selectableCount === 0 || runner.running}
+                        onChange={togglePage}
+                      />
+                    </TableHead>
+                  )}
                   {group.headers.map((header) => {
                     const field = fieldByName.get(header.column.id);
                     const sortable = model.sortable_fields.includes(header.column.id);
@@ -289,6 +352,24 @@ export function ListPage({ model }: { model: ModelMeta }) {
             <TableBody>
               {table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id}>
+                  {selectable && (
+                    <TableCell className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${inSentence(model.name)} ${row.id}`}
+                        className="size-4 align-middle accent-primary"
+                        checked={selected.includes(row.id)}
+                        disabled={
+                          runner.running ||
+                          list.isPlaceholderData ||
+                          (!selected.includes(row.id) && selected.length >= actionLimit)
+                        }
+                        onChange={(event) => {
+                          toggleRow(row.id, event.target.checked);
+                        }}
+                      />
+                    </TableCell>
+                  )}
                   {row.getAllCells().map((cell) => {
                     const field = fieldByName.get(cell.column.id);
                     return (

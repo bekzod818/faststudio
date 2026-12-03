@@ -17,6 +17,7 @@ async def test_meta_describes_registered_models(api: httpx.AsyncClient) -> None:
     assert meta.version == faststudio.__version__
     assert meta.title == "FastStudio"
     assert meta.show_powered_by is True
+    assert meta.max_action_keys == 100
     assert meta.user.username == "admin"
     assert [m.identity for m in meta.models][:3] == ["teams", "users", "gauges"]
 

@@ -1,5 +1,5 @@
-import { ArrowLeft, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Play, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
@@ -16,12 +16,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SetPasswordButton } from "@/features/account/SetPasswordDialog";
+import { rowActions } from "@/features/actions/actions";
+import { useActionRunner } from "@/features/actions/useActionRunner";
 import { RecordForm } from "@/features/form/RecordForm";
 import { isOwnAccount, withProtectedFields } from "@/features/record/account";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, routes } from "@/features/model/routes";
 import { toast } from "@/lib/toast";
-import { SKIP_GUARD } from "@/lib/unsaved";
+import { hasUnsavedChanges, SKIP_GUARD } from "@/lib/unsaved";
 import { NoAccessPage } from "@/pages/NoAccessPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
@@ -143,6 +145,18 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   // Always asked: the server knows every field a delete affects (inheritance included).
   const links = useLinkCounts(model.identity, pk, confirming);
   const title = `${model.name} ${pk}`;
+  const actions = useMemo(() => rowActions(model), [model]);
+  // After an action ran, the form restarts once the record has been refetched
+  // (the action may have changed it): `refreshing` holds the data's age then.
+  const [formVersion, setFormVersion] = useState(0);
+  const [refreshing, setRefreshing] = useState<number | null>(null);
+  const runner = useActionRunner(model, () => {
+    setRefreshing(item.dataUpdatedAt);
+  });
+  if (refreshing !== null && item.dataUpdatedAt > refreshing) {
+    setRefreshing(null);
+    setFormVersion((version) => version + 1);
+  }
 
   if (item.isPending) return <p role="status">Loading…</p>;
   if (item.isError) {
@@ -191,7 +205,32 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
         </p>
       )}
       {ownHint !== null && <p className="text-sm text-muted-foreground">{ownHint}</p>}
+      {actions.length > 0 && (
+        <div role="toolbar" aria-label="Actions" className="flex flex-wrap gap-2">
+          {actions.map((action) => (
+            <Button
+              key={action.name}
+              variant="outline"
+              size="sm"
+              className={action.destructive ? "text-destructive" : undefined}
+              disabled={runner.running}
+              onClick={() => {
+                runner.request(
+                  action,
+                  [pk],
+                  hasUnsavedChanges() ? "Your unsaved changes on this page will be lost." : null,
+                );
+              }}
+            >
+              <Play aria-hidden className="size-4" />
+              {action.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      {runner.dialog}
       <RecordForm
+        key={formVersion}
         model={own ? withProtectedFields(model) : model}
         mode="edit"
         row={item.data}

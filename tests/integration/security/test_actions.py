@@ -482,6 +482,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
     }
     assert by_name["archive"]["placement"] == "row"
     assert by_name["delete_selected"]["destructive"] is True
+    assert meta["max_action_keys"] == 5  # the SPA caps its selection to this
 
 
 # --------------------------------------------------------------------------- running

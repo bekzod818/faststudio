@@ -16,6 +16,7 @@ const META: MetaResponse = {
   version: "0.0.0",
   title: "Admin",
   show_powered_by: true,
+  max_action_keys: 100,
   user: { id: "1", username: "admin" },
   capabilities: { change_password: false, sign_out_everywhere: false },
   models: [model],

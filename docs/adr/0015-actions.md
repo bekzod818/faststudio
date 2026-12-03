@@ -1,7 +1,8 @@
 # ADR-0015: Bulk and row actions
 
 - Status: Accepted (2026-12-02, maintainer approval of PR #37, with
-  amendments B1–B10 and the M23 review changes)
+  amendments B1–B10 and the M23 review changes); amended 2026-12-03 (M26,
+  maintainer approval): `MetaResponse.max_action_keys`
 - Date: 2026-12-02
 - Builds on: ADR-0009, ADR-0011, ADR-0014. Plan: docs/plans/v0.3.md
 
@@ -147,6 +148,9 @@ single writes: permission, visibility, the account guard and transactions.
       destructive}]` lists only the actions the admin may run at model
       level. The SPA ignores unknown `placement` values.
     - `ActionRequest` and `ActionResponse` are new.
+    - `MetaResponse.max_action_keys` (amendment, M26) carries
+      `Admin(max_action_keys=...)`, so the SPA can limit its selection to
+      it (§11).
     - `ErrorCode` gains `action_refused`.
 11. **UI.**
     - **Selection:** row selection appears in the list only when the model

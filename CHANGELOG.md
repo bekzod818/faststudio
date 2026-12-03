@@ -27,8 +27,16 @@ listed under **Changed** or **Removed** with migration notes.
   within `visible_rows` and locked in primary-key order, the object hooks on
   every record, one transaction and a visibility re-check. `ActionRefused`
   answers `409 action_refused` with a plain-text message. `/meta` lists the
-  actions each admin may run (`ModelMeta.actions`). Custom actions are refused
-  on admin account, group and permission models.
+  actions each admin may run (`ModelMeta.actions`) and the per-run limit
+  (`MetaResponse.max_action_keys`). Custom actions are refused on admin
+  account, group and permission models.
+- Actions in the admin UI (ADR-0015): when a model has bulk actions, list rows
+  can be selected (the current page, up to `max_action_keys`) and an action
+  menu runs the chosen action on them; row actions appear on a record's page.
+  Destructive actions and actions with a `confirm` text ask first; results
+  and refusals are shown as plain-text notifications.
+- examples/rbac: a "Publish" action (needs `articles.publish`) and
+  "Delete selected" on articles.
 
 ## [0.2.1] - 2026-12-02
 

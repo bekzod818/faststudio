@@ -17,6 +17,8 @@ import {
 } from "./client";
 
 import type {
+  ActionRequest,
+  ActionResponse,
   ChangePasswordRequest,
   ChoicesResponse,
   JsonValue,
@@ -114,6 +116,30 @@ export function useDeleteItem(identity: string, pk: string) {
     queryClient.removeQueries({ queryKey: queryKeys.links(identity, pk) });
   }, [queryClient, identity, pk]);
   return { ...mutation, forget };
+}
+
+/** Path of a model action; identity and name are always URL-encoded. */
+export function actionPath(identity: string, name: string): string {
+  return `/models/${encodeURIComponent(identity)}/actions/${encodeURIComponent(name)}`;
+}
+
+/**
+ * Runs an action on the given records (ADR-0015). Lists, choices and links
+ * are refreshed as after any write; the records it ran on are refetched too
+ * (an action may change or delete the record whose page is open).
+ */
+export function useRunAction(identity: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, pks }: { name: string; pks: ActionRequest["pks"] }) =>
+      api.post<ActionResponse>(actionPath(identity, name), { pks } satisfies ActionRequest),
+    onSuccess: (_result, { pks }) => {
+      invalidateAfterWrite(queryClient);
+      for (const pk of pks)
+        void queryClient.invalidateQueries({ queryKey: queryKeys.item(identity, pk) });
+    },
+  });
 }
 
 /** Options for a foreign-key field (first page, 20 items, searchable). */

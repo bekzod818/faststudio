@@ -14,18 +14,24 @@ real application creates them with its migrations (docs/auth.md).
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, ClassVar
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from starlette.requests import Request
 
 from examples.rbac.models import Article, Base, auth
 from faststudio import Admin, ModelAdmin, has_perm
+from faststudio.actions import ActionRefused, action
 from faststudio.auth.passwords import hash_password_async
 from faststudio.contrib.auth import DatabaseAuthBackend
 
@@ -37,6 +43,17 @@ DEMO_ARTICLES = (
 )
 
 
+@action(label="Publish", permission="publish", confirm="Publish the selected articles?")
+async def publish(_request: Request, _session: AsyncSession, objects: Sequence[Article]) -> str:
+    """Publish articles; needs "articles.publish" (the codename is the grant)."""
+    if any(not article.body.strip() for article in objects):
+        raise ActionRefused("Articles without a body cannot be published.")
+    for article in objects:
+        article.published = True
+    count = len(objects)
+    return f"{count} article published." if count == 1 else f"{count} articles published."
+
+
 class ArticleAdmin(ModelAdmin, model=Article):
     list_display = ("id", "title", "published", "created_at")
     search_fields = ("title",)
@@ -44,6 +61,8 @@ class ArticleAdmin(ModelAdmin, model=Article):
     readonly_fields = ("created_at",)
     #: A custom codename, "articles.publish", next to view/create/edit/delete.
     extra_permissions: ClassVar[dict[str, str]] = {"publish": "Publish articles"}
+    #: Bulk actions on selected rows (and row actions on a record's page).
+    actions = (publish, "delete_selected")
 
     @classmethod
     async def has_edit_permission(cls, request: Request, obj: Any = None) -> bool:  # noqa: ANN401

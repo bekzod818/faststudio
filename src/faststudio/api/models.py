@@ -70,6 +70,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
         version=__version__,
         title=context.settings.title,
         show_powered_by=context.settings.show_powered_by,
+        max_action_keys=context.settings.max_action_keys,
         user=UserMeta(id=user.id, username=user.username),
         models=build_models_meta(
             context.registry,

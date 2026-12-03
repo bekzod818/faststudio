@@ -136,6 +136,7 @@ def test_meta_response_requires_version_one() -> None:
         "user": {"id": "1", "username": "a"},
         "models": [],
         "capabilities": {"change_password": False, "sign_out_everywhere": False},
+        "max_action_keys": 100,
     }
     with pytest.raises(ValidationError):
         MetaResponse.model_validate(data)
