@@ -15,7 +15,12 @@ from faststudio.api import _audit
 from faststudio.api._context import AdminContext
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._session_refresh import offer_refresh
-from faststudio.api._session_state import forget, resolve, start_store_session
+from faststudio.api._session_state import (
+    effective_idle,
+    forget,
+    resolve,
+    start_store_session,
+)
 from faststudio.api.errors import ApiError
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.cookies import (
@@ -85,7 +90,8 @@ async def current_user(request: Request) -> AuthenticatedUser:
         # Store mode: the cookie never changes; activity is recorded in the
         # store at most once per refresh window (ADR-0017 §5).
         store = context.session_store
-        if store is not None and sessions.refresh_due_since(session.stored.seen):
+        idle = effective_idle(session.stored.idle_timeout, sessions.idle_timeout)
+        if store is not None and sessions.refresh_due_since(session.stored.seen, idle):
             await store.touch(session.token_hash, sessions.now())
     elif session.data is not None and sessions.refresh_due(session.data):
         # Sliding idle timeout: same session id (CSRF stays bound) and issue
@@ -332,6 +338,17 @@ async def _record_failed_login(
     await _audit.record_auth_event(context, event)
 
 
+async def _logout_actor(request: Request, user_id: str) -> AuthenticatedUser | None:
+    """Return the admin for the logout's audit event; never fails the logout."""
+    if get_context(request).audit_log is None:
+        return None
+    try:
+        return await get_context(request).auth_backend.get_user(request, user_id)
+    except Exception as exc:
+        logger.error("Could not look up the admin on logout: %s", type(exc).__name__)
+        return None
+
+
 @public_router.post("/auth/logout", status_code=204)
 async def logout(request: Request) -> Response:
     """End the session (cookie cleared) and issue a fresh anonymous CSRF token.
@@ -351,7 +368,6 @@ async def logout(request: Request) -> Response:
         session = await resolve(request.scope, context)
         user = None
         if session is not None:
-            user = await context.auth_backend.get_user(request, session.user_id)
             try:
                 if session.token_hash is not None:
                     await store.revoke(session.token_hash)
@@ -361,6 +377,7 @@ async def logout(request: Request) -> Response:
                     503, "service_unavailable", set_cookies=ended_session_cookies(request)
                 ) from None
             forget(request.scope)
+            user = await _logout_actor(request, session.user_id)
     if user is not None:
         await _audit.record_auth_event(
             context,

@@ -12,18 +12,22 @@ need the session (assets, the SPA's HTML) make none.
 
 from __future__ import annotations
 
+import logging
 import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from faststudio.auth.cookies import single_cookie
 from faststudio.auth.session import SESSION_COOKIE, SessionData, token_hash
+from faststudio.sessions import StoreUnavailable
 
 if TYPE_CHECKING:
     from starlette.types import Scope
 
     from faststudio.api._context import AdminContext
     from faststudio.sessions import StoredSession
+
+logger = logging.getLogger("faststudio.auth")
 
 #: Scope key memoizing the resolved session (a `Resolved` or None).
 SCOPE_KEY = "faststudio.session"
@@ -92,8 +96,14 @@ async def _lookup(raw: str | None, context: AdminContext) -> Resolved | None:
     if stored is None:
         return None
     now = context.sessions.now()
-    idle = stored.idle_timeout
-    if now >= stored.expires_at or (idle is not None and now - stored.seen > idle):
+    idle = effective_idle(stored.idle_timeout, context.sessions.idle_timeout)
+    expired = (
+        now >= stored.expires_at
+        # A lowered session_max_age applies to existing sessions too.
+        or now - stored.created_at >= context.sessions.max_age
+        or (idle is not None and now - stored.seen > idle)
+    )
+    if expired:
         await store.revoke(hashed)  # the store may not expire it itself
         return None
     return Resolved(
@@ -103,6 +113,37 @@ async def _lookup(raw: str | None, context: AdminContext) -> Resolved | None:
         token_hash=hashed,
         stored=stored,
     )
+
+
+def effective_idle(stored: int | None, configured: int | None) -> int | None:
+    """Return the stricter of the idle timeout stored at sign-in and the configured one.
+
+    Tightening the configuration (or turning an idle timeout on) then covers
+    existing sessions at once, as it does for stateless cookies.
+    """
+    limits = [limit for limit in (stored, configured) if limit is not None]
+    return min(limits) if limits else None
+
+
+async def revoke_after_commit(
+    context: AdminContext, account_id: str, *, keep: str | None = None
+) -> None:
+    """End an account's sessions after a committed change; an outage is only logged.
+
+    The change (a new password, a rotated session token) already changed the
+    account's `auth_version`, so its sessions are refused at their next
+    request even when the store cannot be reached now.
+    """
+    store = context.session_store
+    if store is None:
+        return
+    try:
+        await store.revoke_account(account_id, keep=keep)
+    except StoreUnavailable:
+        logger.error(
+            "Session store unavailable after a committed change: the account's sessions "
+            "end at their next request instead"
+        )
 
 
 async def start_store_session(

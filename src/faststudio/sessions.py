@@ -27,6 +27,8 @@ from typing import Protocol, runtime_checkable
 __all__ = ["InMemorySessionStore", "SessionStore", "StoreUnavailable", "StoredSession"]
 
 logger = logging.getLogger("faststudio.auth")
+#: Seconds between sweeps of expired sessions when the store is full.
+_SWEEP_INTERVAL = 60
 
 
 class StoreUnavailable(Exception):  # noqa: N818 - names the condition, like ActionRefused
@@ -116,9 +118,13 @@ class InMemorySessionStore:
             if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
                 msg = f"InMemorySessionStore: {name} must be a positive int."
                 raise ValueError(msg)
+        if max_sessions < max_sessions_per_account:
+            msg = "InMemorySessionStore: max_sessions must be at least max_sessions_per_account."
+            raise ValueError(msg)
         self.max_sessions = max_sessions
         self.max_sessions_per_account = max_sessions_per_account
         self._clock = clock
+        self._swept = float("-inf")
         self._lock = threading.Lock()
         #: token hash -> entry, least recently used first.
         self._sessions: OrderedDict[str, _Entry] = OrderedDict()
@@ -175,8 +181,10 @@ class InMemorySessionStore:
             while len(hashes) >= self.max_sessions_per_account:
                 self._drop(next(iter(hashes)))
                 hashes = self._accounts.setdefault(account_id, OrderedDict())
-            if len(self._sessions) >= self.max_sessions:
-                self._sweep(self._clock())
+            now = self._clock()
+            if len(self._sessions) >= self.max_sessions and now - self._swept >= _SWEEP_INTERVAL:
+                self._sweep(now)  # at most once a minute: a full store of live sessions
+                self._swept = now
             while len(self._sessions) >= self.max_sessions:
                 self._drop(next(iter(self._sessions)))
                 logger.warning("InMemorySessionStore is full: ended the least used session")

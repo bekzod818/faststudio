@@ -17,6 +17,7 @@ from fastapi.responses import Response
 from faststudio.api import _audit
 from faststudio.api._deps import DbSession
 from faststudio.api._paths import API_PREFIX
+from faststudio.api._session_state import revoke_after_commit
 from faststudio.api.auth import CurrentUser, current_user, ended_session_cookies, get_context
 from faststudio.api.errors import ApiError
 from faststudio.api.write import writing
@@ -43,8 +44,7 @@ async def sign_out_everywhere(request: Request, user: CurrentUser, session: DbSe
             ) from None
         await session.flush()
     logger.info("Account %s signed out everywhere", user.id)
-    if context.session_store is not None:
-        await context.session_store.revoke_account(user.id)
+    await revoke_after_commit(context, user.id)
     # Fails open, after the commit: an audit outage never keeps sessions alive (B5).
     await _audit.record_auth_event(
         context,

@@ -509,3 +509,118 @@ def test_an_in_memory_store_warns_under_several_workers(
         session_store=InMemorySessionStore(),
     )
     assert "several workers" in caplog.text
+
+
+async def test_tightened_limits_apply_to_existing_sessions(
+    app: FastAPI, engine: AsyncEngine, secret_key: str, clients: Clients
+) -> None:
+    clock = Clock()
+    store = InMemorySessionStore(clock=clock)
+    admin = _store_admin(app, engine, secret_key, store, clock)
+    sessions = admin._sub_app.state.faststudio.sessions
+    ann = await clients.login("ann")
+    sessions.max_age = 1800  # lowered after sign-in (a restart with a new setting)
+    clock.now += 1800
+    assert await _me(ann) == 401
+    bob = await clients.login("bob")
+    sessions.idle_timeout = 60  # tighter than the 600 s stored at sign-in
+    clock.now += 61
+    assert await _me(bob) == 401
+
+
+class RevokeDown(CountingStore):
+    async def revoke_account(self, account_id: str, *, keep: str | None = None) -> None:
+        msg = "store is down"
+        raise StoreUnavailable(msg)
+
+
+async def test_changes_committed_before_a_store_outage_still_end_sessions(
+    mount: Mount, clients: Clients
+) -> None:
+    mount(RevokeDown())
+    ann, other = await clients.login("ann"), await clients.login("ann")
+    response = await ann.post(f"{API}/auth/sign-out-everywhere", headers=_headers(ann))
+    assert response.status_code == 204  # the rotation was committed
+    assert any(
+        c.startswith("faststudio_session=;") for c in response.headers.get_list("set-cookie")
+    )
+    assert await _me(other) == 401  # through auth_version
+    bob = await clients.login("bob")
+    admin = await clients.login("ann")
+    response = await admin.post(
+        f"{API}/models/staff/items/2/password",
+        json={"new_password": NEW_PASSWORD},
+        headers=_headers(admin),
+    )
+    assert response.status_code == 204
+    assert await _me(bob) == 401
+
+
+async def test_logout_never_depends_on_the_user_backend(
+    mount: Mount, clients: Clients, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = CountingStore()
+    mount(store)
+    ann = await clients.login("ann")
+    thief = await _copy(clients, ann)
+
+    async def broken(self: object, request: object, user_id: str) -> None:
+        msg = "user database down"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(ModelUserBackend, "get_user", broken)
+    response = await ann.post(f"{API}/auth/logout", headers=_headers(ann))
+    assert response.status_code == 204
+    monkeypatch.undo()
+    assert await _me(thief) == 401  # revoked
+
+
+async def test_csrf_tokens_must_be_bound_to_this_session(
+    mount: Mount, clients: Clients, secret_key: str
+) -> None:
+    from faststudio.auth.csrf import CsrfTokens  # noqa: PLC0415
+
+    mount()
+    ann, other = await clients.login("ann"), await clients.login("ann")
+    csrf = CsrfTokens(secret_key)
+    for token in (csrf.issue(session_id=None), other.cookies["faststudio_csrftoken"]):
+        ann.cookies.set("faststudio_csrftoken", token, domain="testserver.local", path="/admin")
+        response = await ann.patch(
+            f"{API}/models/staff/items/2",
+            json={"username": "x"},
+            headers={"x-faststudio-csrf": token, "origin": ORIGIN},
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "csrf_failed"
+
+
+async def test_copied_cookies_fail_on_every_kind_of_route_after_logout(
+    mount: Mount, clients: Clients
+) -> None:
+    mount()
+    ann = await clients.login("ann")
+    thief = await _copy(clients, ann)
+    assert (await ann.post(f"{API}/auth/logout", headers=_headers(ann))).status_code == 204
+    statuses = [
+        (await thief.get(f"{API}/meta")).status_code,
+        (await thief.get(f"{API}/models/staff/items")).status_code,
+        (
+            await thief.post(
+                f"{API}/auth/password",
+                json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+                headers=_headers(thief),
+            )
+        ).status_code,
+        (await thief.post(f"{API}/auth/sign-out-everywhere", headers=_headers(thief))).status_code,
+    ]
+    assert statuses == [401, 401, 401, 401]
+
+
+async def test_a_store_cookie_is_refused_without_a_store(
+    app: FastAPI, engine: AsyncEngine, secret_key: str, clients: Clients
+) -> None:
+    Admin(app, engine=engine, auth_backend=ModelUserBackend(Staff), secret_key=secret_key)
+    value, _token = StoreTokens(secret_key).new()
+    http = await clients.new()
+    http.cookies.set("faststudio_session", value, domain="testserver.local", path="/admin")
+    assert await _me(http) == 401

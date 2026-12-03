@@ -413,6 +413,13 @@ admin = Admin(
 - **Outages:** while the store cannot be reached, signed-in requests and
   sign-ins answer `503`. Logout still clears the browser's cookies, and
   answers `503` because the session could not be ended on the server.
+  "Sign out everywhere" and password changes that were saved before the
+  store failed still succeed: the account's sessions then end at their next
+  request (its `auth_version` changed) instead of at once.
+- **Settings:** a lower `session_max_age` or `session_idle_timeout` (or an
+  idle timeout turned on) also applies to sessions that already exist.
+- `DatabaseSessionStore` needs account ids and `auth_version` values of at
+  most 255 characters.
 - **Turning a store on signs everyone out once.** Turning it off makes old
   stateless cookies valid again until they expire: rotate
   `FASTSTUDIO_SECRET_KEY` when you do.

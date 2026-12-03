@@ -139,11 +139,11 @@ class SessionManager:
         """Return the current time in epoch seconds (this manager's clock)."""
         return int(self._clock())
 
-    def refresh_due_since(self, seen: int) -> bool:
+    def refresh_due_since(self, seen: int, idle_timeout: int | None) -> bool:
         """Return True if activity last recorded at `seen` should be recorded again."""
-        if self.idle_timeout is None:
+        if idle_timeout is None:
             return False
-        interval = min(self.idle_timeout / 4, _MAX_REFRESH_INTERVAL)
+        interval = min(idle_timeout / 4, _MAX_REFRESH_INTERVAL)
         return self._clock() - seen >= interval
 
     def remaining(self, data: SessionData) -> int:

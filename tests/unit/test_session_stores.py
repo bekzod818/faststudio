@@ -43,6 +43,8 @@ def test_in_memory_store_is_a_session_store() -> None:
             InMemorySessionStore(max_sessions=value)
         with pytest.raises(ValueError, match="positive int"):
             InMemorySessionStore(max_sessions_per_account=value)
+    with pytest.raises(ValueError, match="at least max_sessions_per_account"):
+        InMemorySessionStore(max_sessions=5, max_sessions_per_account=6)
 
 
 async def test_one_account_cannot_push_other_accounts_out() -> None:
@@ -59,7 +61,7 @@ async def test_one_account_cannot_push_other_accounts_out() -> None:
 
 async def test_the_global_cap_ends_the_least_recently_used_session() -> None:
     clock = Clock()
-    store = InMemorySessionStore(max_sessions=2, clock=clock)
+    store = InMemorySessionStore(max_sessions=2, max_sessions_per_account=1, clock=clock)
     now = int(clock.now)
     await _add(store, "old", "ann", now=now)
     await _add(store, "used", "bob", now=now)
@@ -70,7 +72,7 @@ async def test_the_global_cap_ends_the_least_recently_used_session() -> None:
 
 async def test_expired_sessions_are_dropped_on_access_and_when_full() -> None:
     clock = Clock()
-    store = InMemorySessionStore(max_sessions=2, clock=clock)
+    store = InMemorySessionStore(max_sessions=2, max_sessions_per_account=1, clock=clock)
     now = int(clock.now)
     await _add(store, "idle", "ann", now=now, idle=60)
     await _add(store, "live", "bob", now=now)
@@ -179,6 +181,21 @@ async def test_database_store_outages_are_store_unavailable() -> None:
     store._maker = raising(invalidated=False)
     with pytest.raises(DBAPIError):
         await store.get("x")
+
+    def socket_error() -> Any:
+        raise ConnectionRefusedError(111, "Connection refused")  # what asyncpg raises
+
+    store._maker = socket_error  # type: ignore[assignment]
+    with pytest.raises(StoreUnavailable):
+        await store.get("x")
+
+
+async def test_a_missing_table_is_a_bug_not_an_outage() -> None:
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    store = DatabaseSessionStore(MODELS, async_sessionmaker(engine))  # no create_all
+    with pytest.raises(OperationalError, match="no such table"):
+        await store.get("x")
+    await engine.dispose()
 
 
 def test_database_store_and_models_validate_their_arguments() -> None:

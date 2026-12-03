@@ -21,12 +21,19 @@ if TYPE_CHECKING:
 __all__ = ["DatabaseSessionStore"]
 
 
+def _missing_table(exc: OperationalError) -> bool:
+    """SQLite reports a missing table as an OperationalError (others: ProgrammingError)."""
+    return str(exc.orig).startswith("no such table")
+
+
 class DatabaseSessionStore:
     """Keep admin sessions in the `SessionModels` table; shared by every worker.
 
     Each call runs in its own short transaction from `session_maker`, never in
     a request's transaction. Connection failures (the database is down or the
-    pool is exhausted) raise `StoreUnavailable`, so the admin answers ``503``.
+    pool is exhausted) raise `StoreUnavailable`, so the admin answers ``503``;
+    other errors, such as a missing table, are bugs (``500``). Account ids and
+    `auth_version` values must fit 255 characters.
 
     Args:
         models: The `SessionModels` declared on your `Base`.
@@ -55,12 +62,20 @@ class DatabaseSessionStore:
         try:
             async with self._maker() as session, session.begin():
                 yield session
-        except (OperationalError, InterfaceError, PoolTimeoutError) as exc:
+        except OperationalError as exc:
+            if _missing_table(exc):
+                raise  # a missing migration is a bug, not an outage
+            raise StoreUnavailable(type(exc).__name__) from None
+        except (InterfaceError, PoolTimeoutError) as exc:
             raise StoreUnavailable(type(exc).__name__) from None
         except DBAPIError as exc:
             if exc.connection_invalidated:
                 raise StoreUnavailable(type(exc).__name__) from None
             raise
+        except (OSError, TimeoutError) as exc:
+            # Some drivers (asyncpg) raise the socket error itself when the
+            # database cannot be reached.
+            raise StoreUnavailable(type(exc).__name__) from None
 
     async def create(
         self,
