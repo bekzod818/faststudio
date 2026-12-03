@@ -280,8 +280,8 @@ class PatientAdmin(ModelAdmin, model=Patient):
   out everywhere" events use their own transaction; if the sink fails the
   error is logged and the request completes, so an audit outage never keeps
   sessions alive or locks admins out.
-- **Failed sign-ins** name the targeted account as the subject, never as
-  the actor. The username typed for an unknown account is stored only with
+- **Failed sign-ins** name the targeted account (its id, and the
+  username as typed) as the subject, never as the actor. The username typed for an unknown account is stored only with
   `DatabaseAuditSink(audit, record_unknown_usernames=True)`: people often
   type a password into the username field.
 - **Who sees what:** the audit page needs every permission or
@@ -293,9 +293,23 @@ class PatientAdmin(ModelAdmin, model=Patient):
   need every permission. Without a permission backend every admin sees
   every event. Events cannot be created, edited or deleted in the admin;
   database administrators can still change them.
+  - Object-level `has_view_permission(request, obj)` is not applied to the
+    audit log: hide rows with `visible_rows`, which it follows.
+  - Record keys longer than 255 characters are stored empty, never cut (a
+    cut key could match another record); only admins whom `visible_rows`
+    does not limit see such events.
+  - On MySQL, keys are compared as bytes: a key column in a character set
+    other than `utf8mb4` can compare equal to a different key. Use
+    `utf8mb4` key columns on scoped models.
+  - Register one audit model per admin: two models whose `visible_rows`
+    both use `visible_events` refer to each other and fail (`500`).
 - **Not attributed:** changes an action makes to records it was not run
   on, and changes made with Core statements (`update()`, `delete()`). Call
   the sink yourself for those.
+- **Your own sink** records into the session it is given: it must not
+  commit or roll back (refused with `500`), and its rows must not use
+  deferred constraints, which would fail at commit as a `409`. Sign-in
+  events wait at most 5 seconds for the sink.
 - **Retention:** values are personal data. Delete old events with
   `faststudio pruneaudit --older-than DAYS`; it asks first (`--yes` skips
   the question) and records its own event.

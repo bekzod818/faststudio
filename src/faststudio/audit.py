@@ -23,7 +23,7 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from sqlalchemy import ColumnElement, String, and_, cast, false, or_, select
+from sqlalchemy import ColumnElement, Enum, String, and_, cast, false, or_, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.ext.compiler import compiles
@@ -138,6 +138,8 @@ def _binary_sqlite(element: _BinaryKey, compiler: SQLCompiler, **kw: Any) -> str
 def _wire_key(column: Any) -> _ColumnElement[str] | None:  # noqa: ANN401 - a mapped column
     """Return the primary key in its URL form, or None for types without a defined cast."""
     column_type = column.type
+    if isinstance(column_type, Enum):
+        return None  # stored as member names, while keys use their values
     if isinstance(column_type, Integer):
         return cast(column, String)
     if isinstance(column_type, String):

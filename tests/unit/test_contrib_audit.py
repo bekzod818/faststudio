@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import Integer, String, column, select
+from sqlalchemy import Enum, Integer, String, column, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, MappedAsDataclass
@@ -75,3 +75,18 @@ def test_only_integer_and_string_keys_have_a_wire_form() -> None:
     assert _wire_key(column("k", String)) is not None
     uuid_type: Any = postgresql.UUID()
     assert _wire_key(column("k", uuid_type)) is None
+    # Enums store member names, while keys are their values: never compared.
+    assert _wire_key(column("k", Enum("a", "b", name="kind"))) is None
+
+
+def test_redacted_many_to_many_fields_record_no_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from faststudio.api import _audit  # noqa: PLC0415
+
+    context = SimpleNamespace(capabilities=SimpleNamespace(account_guard=None))
+    monkeypatch.setattr(_audit, "_context", lambda request: context)
+    registered: Any = SimpleNamespace(audit_redact=frozenset({"tags"}), many_to_many={})
+    request: Any = None
+    changes = _audit.link_changes(request, registered, {"tags": [1]}, {"tags": [2]})
+    assert changes == {"tags": "[redacted]"}

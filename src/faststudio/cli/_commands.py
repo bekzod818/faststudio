@@ -19,13 +19,14 @@ from faststudio.api._permission_sync import (
     apply_sync,
     plan_sync,
 )
-from faststudio.audit import AuditEvent
 from faststudio.auth.capabilities import AccountManager, UsernameAudit
 from faststudio.auth.validators import validate_password
 from faststudio.cli._io import CliError, CliIO
 from faststudio.schemas.contract import MAX_USERNAME_LENGTH, USERNAME_PATTERN
 
 _USERNAME = re.compile(USERNAME_PATTERN)
+#: `pruneaudit --older-than` upper bound (100 years; larger values overflow dates).
+MAX_PRUNE_DAYS = 36_500
 
 
 def _accounts(admin: Admin) -> AccountManager:
@@ -39,10 +40,15 @@ def _accounts(admin: Admin) -> AccountManager:
     return accounts
 
 
-async def _record(admin: Admin, session: Any, event: AuditEvent) -> None:  # noqa: ANN401
-    """Record the command's event in its transaction; fail the command if that fails."""
+async def _record(admin: Admin, session: Any, command: str, **details: Any) -> None:  # noqa: ANN401
+    """Record the command's event in its transaction; fail the command if that fails.
+
+    Nothing is built (OS user, hostname) while the audit log is off.
+    """
+    if admin._audit_log is None:
+        return
     try:
-        await record_cli_event(session, admin._audit_log, event)
+        await record_cli_event(session, admin._audit_log, cli_event(command, **details))
     except AuditFailedError as exc:
         msg = (
             f"The audit log could not record this command ({exc}); nothing was changed. "
@@ -117,14 +123,12 @@ async def create_admin(admin: Admin, args: argparse.Namespace, io: CliIO) -> int
         await _record(
             admin,
             session,
-            cli_event(
-                "createadmin",
-                effect="created",
-                model=_accounts_model(admin),
-                key=account_id,
-                subject_id=account_id,
-                subject_label=username,
-            ),
+            "createadmin",
+            effect="created",
+            model=_accounts_model(admin),
+            key=account_id,
+            subject_id=account_id,
+            subject_label=username,
         )
         await session.commit()
     io.write(f"Created admin {username!r} (id {account_id}).")
@@ -149,13 +153,11 @@ async def change_password(admin: Admin, args: argparse.Namespace, io: CliIO) -> 
         await _record(
             admin,
             session,
-            cli_event(
-                "changepassword",
-                model=_accounts_model(admin),
-                key=account_id,
-                subject_id=account_id,
-                subject_label=args.username,
-            ),
+            "changepassword",
+            model=_accounts_model(admin),
+            key=account_id,
+            subject_id=account_id,
+            subject_label=args.username,
         )
         await session.commit()
     io.write(f"Password changed for {args.username!r}; their sessions are signed out.")
@@ -208,7 +210,8 @@ async def sync_permissions(admin: Admin, args: argparse.Namespace, io: CliIO) ->
             await _record(
                 admin,
                 session,
-                cli_event("syncpermissions", changes={"deleted": list(plan.stale)}),
+                "syncpermissions",
+                changes={"deleted": list(plan.stale)},
             )
     io.write(
         f"Created {len(plan.missing)}, renamed {len(plan.renamed)}"
@@ -251,7 +254,7 @@ async def check_users(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
                 return 1
             await audit.fix(session, fixable)
             fixed = len(fixable)
-            await _record(admin, session, cli_event("checkusers", changes={"repaired": fixable}))
+            await _record(admin, session, "checkusers", changes={"repaired": fixable})
     remaining = len(colliding) + len(drifted) - fixed - len(colliding & set(drifted))
     if fixed:
         io.write(f"Repaired {fixed} account(s).")
@@ -273,8 +276,8 @@ async def prune_audit(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
         )
         raise CliError(msg, code=2)
     days: int = args.older_than
-    if days < 1:
-        msg = "--older-than must be at least 1 day."
+    if not 1 <= days <= MAX_PRUNE_DAYS:
+        msg = f"--older-than must be between 1 and {MAX_PRUNE_DAYS} days."
         raise CliError(msg, code=2)
     cutoff = datetime.now(UTC) - timedelta(days=days)
     if not io.confirm(
@@ -288,7 +291,8 @@ async def prune_audit(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
         await _record(
             admin,
             session,
-            cli_event("pruneaudit", changes={"older_than": cutoff.isoformat(), "deleted": deleted}),
+            "pruneaudit",
+            changes={"older_than": cutoff.isoformat(), "deleted": deleted},
         )
     io.write(f"Deleted {deleted} audit event(s).")
     return 0

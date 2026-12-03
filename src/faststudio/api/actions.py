@@ -37,7 +37,7 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import parse_pk
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
-from faststudio.api.write import _read_body, delete_record, writing
+from faststudio.api.write import _read_body, audit_links, delete_record, writing
 from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
@@ -414,6 +414,9 @@ async def run_action(
                 (
                     getattr(o, registered.pk_field),
                     await _audit.snapshot(session, request, registered, o),
+                    await audit_links(
+                        session, request, registered, getattr(o, registered.pk_field)
+                    ),
                 )
                 for o in objects
             ]
@@ -451,20 +454,30 @@ async def _record_objects(  # noqa: PLR0917 - one call site
     registered: RegisteredModel,
     found: ResolvedAction,
     objects: list[object],
-    before: list[tuple[object, _audit.Snapshot]],
+    before: list[tuple[object, _audit.Snapshot, dict[str, list[object]]]],
     user: Any,  # noqa: ANN401 - AuthenticatedUser
 ) -> None:
     """One event per selected object, from snapshots taken before the action (B6).
 
     Changes the action made to other objects are not attributed (ADR-0016 §5).
     """
-    for obj, (key, old) in zip(objects, before, strict=True):
+    for obj, (key, old, old_links) in zip(objects, before, strict=True):
         state = sa_inspect(obj)
         effect: Effect | None
         if state.deleted or state.was_deleted:
-            effect, changes = "deleted", _audit.deleted(old)
+            changes = {
+                **_audit.deleted(old),
+                **_audit.link_changes(request, registered, {}, old_links),
+            }
+            effect = "deleted"
         else:
-            changes = _audit.diff(old, await _audit.snapshot(session, request, registered, obj))
+            added, removed = _audit.link_delta(
+                old_links, await audit_links(session, request, registered, key)
+            )
+            changes = {
+                **_audit.diff(old, await _audit.snapshot(session, request, registered, obj)),
+                **_audit.link_changes(request, registered, added, removed),
+            }
             effect = "updated" if changes else None
         event = _audit.http_event(
             request,

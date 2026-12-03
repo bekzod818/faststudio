@@ -31,9 +31,10 @@ class DatabaseAuditSink:
             sign-in when it matches no account. Off by default: people often
             type their password into the username field.
 
-    Text longer than its column (255 characters) is cut. A cut record key
-    no longer matches its record, so admins limited by ``visible_rows`` do
-    not see that event (it is never shown to the wrong admin).
+    Labels longer than their column (255 characters) are cut. A record key
+    longer than 255 characters is stored as empty (NULL), never cut: a cut
+    key could equal another record's key. Such events are shown only to
+    admins whom ``visible_rows`` does not limit on that model.
 
     """
 
@@ -61,7 +62,7 @@ class DatabaseAuditSink:
                 subject_label=_cut(event.subject_label, LABEL_LENGTH),
                 submitted_username=_cut(event.submitted_username, LABEL_LENGTH),
                 model=_cut(event.model, LABEL_LENGTH),
-                key=_cut(event.key, KEY_LENGTH),
+                key=event.key if event.key is None or len(event.key) <= KEY_LENGTH else None,
                 changes=dict(event.changes),
             )
         )

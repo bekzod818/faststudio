@@ -6,6 +6,7 @@ Runs on SQLite, and on PostgreSQL / MySQL when their throwaway URLs are set.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -18,12 +19,14 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import Column, ColumnElement, ForeignKey, String, Table, Text, insert, select, text
+from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
 from faststudio.actions import action
+from faststudio.api import _audit as audit_module
 from faststudio.audit import AuditEvent
 from faststudio.auth.permissions import current_admin
 from faststudio.contrib.audit import AuditModels, DatabaseAuditSink, audit_admin
@@ -72,7 +75,12 @@ class Code(AuBase):
 
     __tablename__ = "au_codes"
 
-    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    #: Case-sensitive keys on MySQL too ("abc" and "ABC" are two rows); utf8mb4_bin
+    #: still pads, which the audit comparison must not.
+    code: Mapped[str] = mapped_column(
+        String(20).with_variant(mysql.VARCHAR(20, collation="utf8mb4_bin"), "mysql"),
+        primary_key=True,
+    )
     owner: Mapped[str] = mapped_column(String(40))
 
 
@@ -129,12 +137,22 @@ class AccountAdmin(ModelAdmin, model=AuthUser):
     exclude = ("password_hash",)
 
 
+@action(label="Tag", permission="edit")
+async def tag_it(request: Request, session: AsyncSession, objects: Sequence[Note]) -> None:
+    """Adds tag 2 and removes tag 1 through the ORM (B6: links are recorded too)."""
+    del request
+    tag = await session.get(Tag, 2)
+    for note in objects:
+        await session.refresh(note, ["tags"])
+        note.tags = [t for t in note.tags if t.id != 1] + ([tag] if tag else [])
+
+
 class NoteAdmin(ModelAdmin, model=Note):
     identity = "notes"
     exclude = ("internal",)
     many_to_many = ("tags",)
     audit_redact = ("ssn",)
-    actions = (touch, flushy, "delete_selected")
+    actions = (touch, flushy, tag_it, "delete_selected")
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -143,6 +161,10 @@ class NoteAdmin(ModelAdmin, model=Note):
 
 class TagAdmin(ModelAdmin, model=Tag):
     identity = "tags"
+
+    @classmethod
+    async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
+        return None if current_admin(request).username == "root" else Tag.id != 2
 
 
 class CodeAdmin(ModelAdmin, model=Code):
@@ -190,6 +212,22 @@ class BadRowSink(DatabaseAuditSink):
         session.add(Tag(id=1, name="duplicate key"))
 
 
+class SlowSink(DatabaseAuditSink):
+    async def record(self, session: AsyncSession, event: AuditEvent) -> None:
+        await asyncio.sleep(10)
+
+
+class CommittingSink(DatabaseAuditSink):
+    async def record(self, session: AsyncSession, event: AuditEvent) -> None:
+        await super().record(session, event)
+        await session.commit()
+
+
+class RollingBackSink(DatabaseAuditSink):
+    async def record(self, session: AsyncSession, event: AuditEvent) -> None:
+        await session.rollback()
+
+
 class ListSink:
     def __init__(self) -> None:
         self.events: list[AuditEvent] = []
@@ -220,7 +258,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
             AuthUser(id=i, username=name, password_hash=password_hash, is_superuser=name == "root")
             for i, name in enumerate(USERS, 1)
         )
-        session.add_all([Tag(id=1, name="news"), Tag(id=2, name="tech")])
+        session.add_all([Tag(id=1, name="news"), Tag(id=2, name="tech"), Tag(id=3, name="misc")])
         session.add_all(
             [
                 Note(id=1, title="mine", ssn="123-45", owner="alice"),
@@ -358,7 +396,7 @@ async def test_create_update_delete_record_who_what_and_values(
     assert created.status_code == 201, created.text
     pk = created.json()["pk"]
     updated = await editor.send(
-        "PATCH", f"/models/notes/items/{pk}", {"title": "renamed", "tags": [2]}
+        "PATCH", f"/models/notes/items/{pk}", {"title": "renamed", "tags": [3]}
     )
     assert updated.status_code == 200, updated.text
     assert (await editor.send("DELETE", f"/models/notes/items/{pk}")).status_code == 204
@@ -379,7 +417,7 @@ async def test_create_update_delete_record_who_what_and_values(
     assert (update.action, update.effect) == ("update", "updated")
     assert update.changes == {
         "title": ["new", "renamed"],
-        "tags": {"added": [2], "removed": [1]},
+        "tags": {"added": [3], "removed": [1]},
     }
     assert (delete.action, delete.effect, delete.key) == ("delete", "deleted", pk)
     assert delete.changes["title"] == ["renamed", None]
@@ -670,3 +708,109 @@ def test_audit_redact_names_admin_fields(app: FastAPI, secret_key: str, tmp_path
 
         with pytest.raises(ConfigurationError, match="audit_redact"):
             admin.register(Bad)
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+async def test_changes_to_redacted_fields_are_recorded_without_values(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    make_admin()
+    root = await sign_in("root")
+    assert (await root.send("PATCH", "/models/notes/items/1", {"ssn": "000-00"})).status_code == 200
+    assert (await root.send("PATCH", "/models/notes/items/1", {"ssn": "000-00"})).status_code == 200
+    changed, unchanged = await _data_events(db)
+    assert changed.changes == {"ssn": ["[redacted]", "[redacted]"]}
+    assert unchanged.changes == {}
+    assert "000-00" not in str(changed.changes)
+
+
+async def test_link_changes_of_actions_and_deletes_are_recorded(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    make_admin()
+    root = await sign_in("root")
+    assert (await root.send("PATCH", "/models/notes/items/1", {"tags": [1]})).status_code == 200
+    response = await root.send("POST", "/models/notes/actions/tag_it", {"pks": ["1"]})
+    assert response.status_code == 200, response.text
+    assert (await root.send("DELETE", "/models/notes/items/1")).status_code == 204
+    _, tagged, deleted = await _data_events(db)
+    assert tagged.changes == {"tags": {"added": [2], "removed": [1]}}
+    assert deleted.changes["tags"] == {"added": [], "removed": [2]}
+
+
+async def test_deletes_list_only_links_the_actor_may_see(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    make_admin()
+    root = await sign_in("root")
+    assert (await root.send("PATCH", "/models/notes/items/3", {"tags": [1, 2]})).status_code == 200
+    editor = await sign_in("editor")  # tag 2 is outside the editor's scope
+    response = await editor.send("POST", "/models/notes/actions/delete_selected", {"pks": ["3"]})
+    assert response.status_code == 200, response.text
+    deleted = (await _data_events(db))[-1]
+    assert deleted.changes["tags"] == {"added": [], "removed": [1]}
+
+
+async def test_the_change_cap_applies_to_http_writes(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    make_admin()
+    async with AsyncSession(db) as session, session.begin():
+        note = await session.get(Note, 1)
+        assert note is not None
+        note.body = "o" * 40_000
+    root = await sign_in("root")
+    new = "n" * 40_000 + "!"  # old and new together exceed 64 KiB
+    response = await root.send("PATCH", "/models/notes/items/1", {"body": new, "title": "t"})
+    assert response.status_code == 200, response.text
+    (event,) = await _data_events(db)
+    assert event.changes == {"title": ["mine", "t"], "body": ["o" * 40_000, "[truncated]"]}
+
+
+async def test_long_keys_are_never_cut_into_another_records_key(db: AsyncEngine) -> None:
+    sink = DatabaseAuditSink(audit)
+    async with AsyncSession(db) as session, session.begin():
+        for key in ("A" * 255 + "Z", "A" * 255):
+            await sink.record(
+                session,
+                AuditEvent(
+                    occurred_at=datetime.now(UTC),
+                    source="http",
+                    actor_id="1",
+                    actor_label="root",
+                    client=None,
+                    action="update",
+                    model="codes",
+                    key=key,
+                ),
+            )
+    assert [e.key for e in await _events(db)] == [None, "A" * 255]
+
+
+async def test_a_slow_sink_never_blocks_signing_in_or_out(
+    make_admin: Factory,
+    sign_in: SignIn,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(audit_module, "AUTH_EVENT_TIMEOUT", 0.05)
+    make_admin(SlowSink(audit), revoking=True)
+    root = await asyncio.wait_for(sign_in("root"), 2)
+    response = await asyncio.wait_for(root.send("POST", "/auth/sign-out-everywhere"), 2)
+    assert response.status_code == 204
+    other = await asyncio.wait_for(sign_in("editor"), 2)
+    assert (await asyncio.wait_for(other.send("POST", "/auth/logout"), 2)).status_code == 204
+    assert "TimeoutError" in caplog.text
+
+
+@pytest.mark.parametrize("sink_class", [CommittingSink, RollingBackSink])
+async def test_a_sink_may_not_end_the_changes_transaction(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine, sink_class: type[DatabaseAuditSink]
+) -> None:
+    make_admin(sink_class(audit))
+    root = await sign_in("root")
+    response = await root.send("PATCH", "/models/notes/items/1", {"title": "changed"})
+    assert response.status_code == 500
+    assert (await _titles(db))[1] == "mine"

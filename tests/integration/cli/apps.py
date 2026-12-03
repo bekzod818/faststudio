@@ -89,6 +89,26 @@ def audited() -> Admin:
     return admin
 
 
+class PruneThenFailSink(DatabaseAuditSink):
+    """Prunes, then cannot record `cli:pruneaudit`: the prune must be rolled back."""
+
+    async def record(self, session: object, event: object) -> None:
+        del session, event
+        msg = "audit table is read-only"
+        raise RuntimeError(msg)
+
+
+def audit_prune_broken() -> Admin:
+    """contrib.auth with a sink that prunes but fails to record."""
+    return Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH),
+        secret_key=SECRET,
+        audit_log=PruneThenFailSink(AUDIT),
+    )
+
+
 def audit_broken() -> Admin:
     """contrib.auth with an audit sink that always fails."""
     return Admin(

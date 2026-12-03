@@ -9,14 +9,19 @@ whole `changes` capped at `MAX_CHANGES_BYTES`.
 
 from __future__ import annotations
 
+import asyncio
 import getpass
+import hashlib
 import json
 import logging
 import socket
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,10 +42,31 @@ logger = logging.getLogger("faststudio.audit")
 
 #: Largest `changes` of one event, measured as compact JSON (UTF-8 bytes).
 MAX_CHANGES_BYTES = 64 * 1024
+#: Longest wait for a sign-in or sign-out event's sink (B5: never block a session).
+AUTH_EVENT_TIMEOUT = 5.0
 ANONYMOUS = "[anonymous]"
 UNKNOWN = "[unknown]"
 
 Snapshot = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _Hidden:
+    """A redacted value in a snapshot: its digest, compared in memory, never emitted.
+
+    Changes to redacted fields are still recorded, as `["[redacted]", "[redacted]"]`.
+    """
+
+    digest: str
+
+
+def _hidden(value: object) -> _Hidden:
+    text = json.dumps(value, separators=(",", ":"), sort_keys=True, default=str)
+    return _Hidden(hashlib.sha256(text.encode()).hexdigest())
+
+
+def _public(value: object) -> object:
+    return REDACTED if isinstance(value, _Hidden) else value
 
 
 def _context(request: Request) -> AdminContext:
@@ -74,10 +100,8 @@ def _recorded_fields(registered: RegisteredModel) -> list[str]:
 def _snapshot_sync(registered: RegisteredModel, redact: frozenset[str], obj: object) -> Snapshot:
     values: Snapshot = {}
     for name in _recorded_fields(registered):
-        if name in redact:
-            values[name] = REDACTED
-        else:
-            values[name] = encode_field(registered.field_specs[name], getattr(obj, name))
+        value = encode_field(registered.field_specs[name], getattr(obj, name))
+        values[name] = _hidden(value) if name in redact else value
     return values
 
 
@@ -100,7 +124,7 @@ async def snapshot(
 def diff(before: Snapshot, after: Snapshot) -> dict[str, object]:
     """`{field: [old, new]}` for the fields whose value changed."""
     return {
-        name: [before.get(name), value]
+        name: [_public(before.get(name)), _public(value)]
         for name, value in after.items()
         if before.get(name) != value
     }
@@ -108,12 +132,12 @@ def diff(before: Snapshot, after: Snapshot) -> dict[str, object]:
 
 def created(after: Snapshot) -> dict[str, object]:
     """`{field: [None, new]}` for every recorded field of a new record."""
-    return {name: [None, value] for name, value in after.items()}
+    return {name: [None, _public(value)] for name, value in after.items()}
 
 
 def deleted(before: Snapshot) -> dict[str, object]:
     """`{field: [old, None]}` for every recorded field of a deleted record."""
-    return {name: [value, None] for name, value in before.items()}
+    return {name: [_public(value), None] for name, value in before.items()}
 
 
 def link_changes(
@@ -138,6 +162,19 @@ def link_changes(
             "removed": [encode_value(value_type, key) for key in minus],
         }
     return changes
+
+
+def link_delta(
+    before: Mapping[str, Iterable[object]], after: Mapping[str, Iterable[object]]
+) -> tuple[dict[str, list[object]], dict[str, list[object]]]:
+    """Keys each field gained and lost between two `audit_links` reads."""
+    added: dict[str, list[object]] = {}
+    removed: dict[str, list[object]] = {}
+    for name in dict.fromkeys([*before, *after]):
+        old, new = list(before.get(name, ())), list(after.get(name, ()))
+        added[name] = [key for key in new if key not in old]
+        removed[name] = [key for key in old if key not in new]
+    return added, removed
 
 
 def _size(value: object) -> int:
@@ -222,8 +259,13 @@ async def record_change(session: AsyncSession, sink: AuditSink, event: AuditEven
     The sink's rows are flushed here, so its database errors are never
     mistaken for the change's own (409 or 422). Nothing is logged with values.
     """
+    transaction = session.sync_session.get_transaction()
     try:
-        await sink.record(session, event)
+        with _no_commit(session):
+            await sink.record(session, event)
+        if session.sync_session.get_transaction() is not transaction:
+            msg = "the sink ended the change's transaction"
+            raise RuntimeError(msg)
         await session.flush()
     except Exception as exc:
         logger.error(
@@ -242,8 +284,9 @@ async def record_auth_event(context: AdminContext, event: AuditEvent) -> None:
     if sink is None:
         return
     try:
-        async with context.session_maker() as session, session.begin():
-            await sink.record(session, event)
+        async with asyncio.timeout(AUTH_EVENT_TIMEOUT):
+            async with context.session_maker() as session, session.begin():
+                await sink.record(session, event)
     except Exception as exc:
         logger.error(
             "Audit sink %s failed on %s: %s; the event was not recorded.",
@@ -251,6 +294,22 @@ async def record_auth_event(context: AdminContext, event: AuditEvent) -> None:
             event.action,
             type(exc).__name__,
         )
+
+
+@contextmanager
+def _no_commit(session: AsyncSession) -> Iterator[None]:
+    """Refuse commits by a sink: it records into the caller's transaction."""
+
+    def refuse(_: object) -> None:
+        msg = "an audit sink may not commit"
+        raise RuntimeError(msg)
+
+    sync = session.sync_session
+    event.listen(sync, "before_commit", refuse)
+    try:
+        yield
+    finally:
+        event.remove(sync, "before_commit", refuse)
 
 
 def account_identity(context: AdminContext) -> str | None:
@@ -266,6 +325,13 @@ def account_identity_in(guard: AccountGuard | None, registry: Registry) -> str |
         if guard.guards(registered.model):
             return registered.identity
     return None
+
+
+def _hostname() -> str:
+    try:
+        return socket.gethostname()
+    except OSError:
+        return "unknown"
 
 
 def _os_user() -> str:
@@ -291,7 +357,7 @@ def cli_event(
         source="cli",
         actor_id=None,
         actor_label=_os_user(),
-        client=socket.gethostname(),
+        client=_hostname(),
         action=f"cli:{command}",
         effect=effect,
         subject_id=subject_id,
@@ -312,8 +378,13 @@ async def record_cli_event(
     """Record a CLI event in the command's transaction; any failure fails the command."""
     if sink is None:
         return
+    transaction = session.sync_session.get_transaction()
     try:
-        await sink.record(session, event)
+        with _no_commit(session):
+            await sink.record(session, event)
+        if session.sync_session.get_transaction() is not transaction:
+            msg = "the sink ended the command's transaction"
+            raise RuntimeError(msg)
         await session.flush()
     except Exception as exc:
         logger.error(
