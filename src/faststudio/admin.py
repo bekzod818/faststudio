@@ -114,6 +114,7 @@ class Admin:
         max_page_size: int = 100,
         max_list_offset: int = DEFAULT_MAX_LIST_OFFSET,
         rate_limiter: RateLimiter | None = None,
+        client_rate_limiter: RateLimiter | None = None,
         show_powered_by: bool = True,
         sync_permissions_on_startup: bool = False,
         max_action_keys: int | None = None,
@@ -152,6 +153,11 @@ class Admin:
                 (5 attempts per 15 minutes per client IP and username, and per
                 client IP and matched account, per process). Keys are opaque
                 strings.
+            client_rate_limiter: The per-client budget across all usernames;
+                defaults to `InMemoryRateLimiter(max_attempts=30,
+                window_seconds=900)` (per process). Pass a shared limiter
+                (``faststudio.contrib.redis.RedisRateLimiter``) with several
+                workers or servers.
             sync_permissions_on_startup: Create missing permissions (as
                 ``faststudio syncpermissions`` does, never deleting) on the
                 first admin request. Needs a backend with a permission
@@ -216,9 +222,13 @@ class Admin:
                 idle_timeout=_seconds(self._settings.session_idle_timeout),
             ),
             csrf=CsrfTokens(self._settings.secret_key),
-            rate_limiter=_validate_rate_limiter(rate_limiter),
-            client_rate_limiter=InMemoryRateLimiter(
-                max_attempts=CLIENT_MAX_ATTEMPTS, window_seconds=CLIENT_WINDOW_SECONDS
+            rate_limiter=_validate_rate_limiter(rate_limiter, "rate_limiter"),
+            client_rate_limiter=(
+                InMemoryRateLimiter(
+                    max_attempts=CLIENT_MAX_ATTEMPTS, window_seconds=CLIENT_WINDOW_SECONDS
+                )
+                if client_rate_limiter is None
+                else _validate_rate_limiter(client_rate_limiter, "client_rate_limiter")
             ),
             audit_log=_validate_audit_log(audit_log),
             session_store=(store := _validate_session_store(session_store)),
@@ -490,7 +500,7 @@ def _check_protocol(
         raise ConfigurationError(msg)
 
 
-def _validate_rate_limiter(limiter: RateLimiter | None) -> RateLimiter:
+def _validate_rate_limiter(limiter: RateLimiter | None, name: str) -> RateLimiter:
     if limiter is None:
         return InMemoryRateLimiter()
     candidate = cast("object", limiter)
@@ -499,7 +509,7 @@ def _validate_rate_limiter(limiter: RateLimiter | None) -> RateLimiter:
         or not isinstance(candidate, RateLimiter)
         or not all(inspect.iscoroutinefunction(getattr(limiter, m)) for m in ("hit", "reset"))
     ):
-        msg = "rate_limiter must implement RateLimiter (async hit() and reset())."
+        msg = f"{name} must implement RateLimiter (async hit() and reset())."
         raise ConfigurationError(msg)
     return limiter
 

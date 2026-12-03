@@ -57,6 +57,13 @@ listed under **Changed** or **Removed** with migration notes.
   `faststudio clearsessions`; new error code `503 service_unavailable` while
   the store is unreachable. Without a store nothing changes. Turning a store
   on signs everyone out once.
+- Shared rate limiting and the `redis` extra (ADR-0018):
+  `Admin(client_rate_limiter=...)` makes the per-client budget configurable;
+  `faststudio.RateLimiterUnavailable` makes sign-in and the password routes
+  answer `503` instead of running unlimited; `pip install "faststudio[redis]"`
+  adds `faststudio.contrib.redis` with `RedisRateLimiter` (atomic sliding
+  window, HMAC-hashed keys) and `RedisSessionStore`. Tested on Redis 7.4 and
+  Valkey 8.1. The base install's dependencies are unchanged.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.
 

@@ -23,6 +23,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
+| `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
 | `sync_permissions_on_startup` | `bool` | `False` | – | Create missing permissions on the first admin request, as `faststudio syncpermissions` does without `--prune`; needs a permission schema (e.g. `contrib.auth`). A failure is logged and retried. |
 
@@ -161,10 +162,50 @@ Custom backends implement `faststudio.AuthBackend` (async `authenticate()` and
 `get_user()`, returning `faststudio.AuthenticatedUser`); FastStudio provides
 cookies, CSRF protection, expiry and rate limiting around them.
 
-For several workers, pass a shared `rate_limiter` implementing
-`faststudio.RateLimiter` (async `hit(key) -> RateLimitDecision` and
-`reset(key)`), e.g. backed by Redis. Treat keys as opaque strings: their
-format is not part of the public API.
+For several workers, pass shared limiters as `rate_limiter` and
+`client_rate_limiter`. They implement `faststudio.RateLimiter` (async
+`hit(key) -> RateLimitDecision` and `reset(key)`). Treat keys as opaque
+strings: their format is not part of the public API. A limiter whose backend
+cannot be reached raises `faststudio.RateLimiterUnavailable`; sign-in and the
+password routes then answer `503`, never running without a limit.
+
+### Redis and Valkey
+
+`pip install "faststudio[redis]"` adds `faststudio.contrib.redis` (ADR-0018):
+
+```python
+import hashlib
+import hmac
+
+from redis.asyncio import Redis
+
+from faststudio.contrib.redis import RedisRateLimiter, RedisSessionStore
+
+redis = Redis.from_url("redis://localhost:6379/0")
+# A key for this purpose only, derived from your secret key (never the key itself).
+key_secret = hmac.new(SECRET_KEY.encode(), b"faststudio.rate-limit", hashlib.sha256).digest()
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=backend,
+    rate_limiter=RedisRateLimiter(redis, max_attempts=5, window_seconds=900, key_secret=key_secret),
+    client_rate_limiter=RedisRateLimiter(
+        redis, max_attempts=30, window_seconds=900, key_secret=key_secret, prefix="faststudio:rlc:"
+    ),
+    session_store=RedisSessionStore(redis),
+)
+```
+
+- `RedisRateLimiter` keeps a sliding window per key in one atomic Lua script,
+  timed by the Redis server's clock, so every app server agrees. Refused
+  attempts are not counted. Keys are HMAC-SHA256 hashed with `key_secret`
+  (at least 32 bytes): client addresses and usernames never reach Redis.
+  Give the two limiters different prefixes.
+- `RedisSessionStore` keeps each session until its absolute expiry (a Redis
+  TTL) and a set of session keys per account for "sign out everywhere".
+- Both raise `RateLimiterUnavailable` or `StoreUnavailable` when Redis cannot
+  be reached (`503`). Valkey works the same way; CI tests Redis 7.4 and
+  Valkey 8.1.
 
 ## Databases
 

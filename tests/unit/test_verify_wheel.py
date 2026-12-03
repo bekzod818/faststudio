@@ -18,11 +18,18 @@ def verify_wheel() -> ModuleType:
     return module
 
 
-def _make_wheel(tmp_path: Path, names: list[str]) -> Path:
+METADATA = (
+    "Metadata-Version: 2.4\nName: faststudio\nProvides-Extra: redis\n"
+    "Requires-Dist: redis>=5; extra == 'redis'\n"
+)
+
+
+def _make_wheel(tmp_path: Path, names: list[str], metadata: str = METADATA) -> Path:
     wheel = tmp_path / "faststudio-0.0.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as zf:
         for name in names:
             zf.writestr(name, "x")
+        zf.writestr("faststudio-0.0.0.dist-info/METADATA", metadata)
     return wheel
 
 
@@ -56,3 +63,12 @@ def test_wheel_without_spa_fails(tmp_path: Path, verify_wheel: ModuleType) -> No
 
 def test_usage(verify_wheel: ModuleType) -> None:
     assert verify_wheel.main([]) == 2
+
+
+def test_the_redis_extra_must_stay_optional(tmp_path: Path, verify_wheel: ModuleType) -> None:
+    missing = verify_wheel.verify(_make_wheel(tmp_path, [], metadata="Name: faststudio\n"))
+    assert "the wheel metadata does not list the redis extra" in missing
+    required = verify_wheel.verify(
+        _make_wheel(tmp_path, [], metadata="Provides-Extra: redis\nRequires-Dist: redis>=5\n")
+    )
+    assert "redis must be required only by the redis extra" in required

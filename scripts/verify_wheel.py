@@ -22,12 +22,21 @@ def verify(wheel: Path) -> list[str]:
     """Return a list of problems found in ``wheel`` (empty when valid)."""
     with zipfile.ZipFile(wheel) as zf:
         names = set(zf.namelist())
+        metadata = next(
+            (zf.read(n).decode() for n in names if n.endswith(".dist-info/METADATA")), ""
+        )
     problems = [f"missing {name}" for name in REQUIRED if name not in names]
     assets = [n for n in names if n.startswith("faststudio/static/assets/")]
     if not any(n.endswith(".js") for n in assets):
         problems.append("no JavaScript bundle under faststudio/static/assets/")
     if not any(n.endswith("/licenses/THIRD_PARTY_NOTICES") for n in names):
         problems.append("missing THIRD_PARTY_NOTICES in the wheel metadata")
+    # The redis extra (ADR-0018): optional, never a base requirement.
+    if "Provides-Extra: redis" not in metadata:
+        problems.append("the wheel metadata does not list the redis extra")
+    requires = [line for line in metadata.splitlines() if line.startswith("Requires-Dist: redis")]
+    if not requires or any("extra == " not in line for line in requires):
+        problems.append("redis must be required only by the redis extra")
     if any(n.endswith(".map") for n in names):
         problems.append("source maps must not ship in the wheel")
     # Only the package and its metadata: never tests, examples or E2E launchers.

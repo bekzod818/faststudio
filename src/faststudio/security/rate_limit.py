@@ -16,6 +16,14 @@ CLIENT_MAX_ATTEMPTS = 30
 CLIENT_WINDOW_SECONDS = 900
 
 
+class RateLimiterUnavailable(Exception):  # noqa: N818 - names the condition
+    """A shared limiter's backend cannot be reached (ADR-0018).
+
+    The admin then answers ``503`` on login and the password routes: they
+    never run without a limit.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class RateLimitDecision:
     """Result of one login attempt.
@@ -36,6 +44,7 @@ class RateLimiter(Protocol):
     """Counts login and password-change attempts per opaque key.
 
     Implement this protocol to share limits across processes (e.g. Redis).
+    Raise `RateLimiterUnavailable` when the backend cannot be reached.
     """
 
     async def hit(self, key: str) -> RateLimitDecision:
