@@ -186,7 +186,7 @@ from faststudio import ModelAdmin
 from faststudio.actions import ActionRefused, action
 
 
-@action(label="Publish", permission="publish", confirm="Publish the selected articles?")
+@action(label="Publish", permission="publish", confirm="Publish now? Readers will see it.")
 async def publish(request, session, objects):
     if any(not article.body for article in objects):
         raise ActionRefused("Empty articles cannot be published.")

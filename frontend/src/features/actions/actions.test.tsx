@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ApiError, type ApiClient } from "@/api/client";
@@ -61,7 +61,7 @@ function setup(
     maxActionKeys?: number;
     items?: Row[];
     post?: ReturnType<typeof vi.fn>;
-    record?: () => Row;
+    record?: () => Row | Promise<Row>;
   } = {},
 ) {
   const model: ModelMeta = testModel({ actions });
@@ -237,7 +237,10 @@ describe("list selection", () => {
     const { post } = setup("/models/users");
     await userEvent.click(await screen.findByRole("checkbox", { name: "Select user 1" }));
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Action" }), "Activate");
-    await userEvent.dblClick(screen.getByRole("button", { name: "Run" }));
+    // Two clicks in the same tick, before any re-render can disable the button.
+    const run = screen.getByRole("button", { name: "Run" });
+    fireEvent.click(run);
+    fireEvent.click(run);
     await waitFor(() => {
       expect(getToasts().length).toBeGreaterThan(0);
     });
@@ -329,10 +332,11 @@ describe("row actions", () => {
   });
 
   it("restarts the form from the record as refetched after the action", async () => {
-    // A save lands between the click and the action's answer: the form must
-    // still end on the refetched record, not on the saved one.
-    let published = "before@example.com";
+    // A save lands between the click and the action's answer, and the refetch
+    // answers late: the form must end on the refetched record.
     let answer: (value: unknown) => void = () => undefined;
+    let release: (row: Row) => void = () => undefined;
+    let refetching = false;
     const post = vi.fn(
       () =>
         new Promise((resolve) => {
@@ -341,13 +345,25 @@ describe("row actions", () => {
     );
     const { queryClient } = setup("/models/users/items/1", {
       post,
-      record: () => row(1, published),
+      record: () =>
+        refetching
+          ? new Promise<Row>((resolve) => {
+              release = resolve;
+            })
+          : row(1, "before@example.com"),
     });
     expect(await screen.findByLabelText(/Email/)).toHaveValue("before@example.com");
     await userEvent.click(screen.getByRole("button", { name: "Archive" }));
-    queryClient.setQueryData(["item", "users", "1"], row(1, "saved@example.com"));
-    published = "after@example.com";
-    answer({ count: 1, message: null });
+    await flush(async () => {
+      queryClient.setQueryData(["item", "users", "1"], row(1, "saved@example.com"));
+      refetching = true;
+      answer({ count: 1, message: null });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await flush(async () => {
+      release(row(1, "after@example.com"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     await waitFor(() => {
       expect(screen.getByLabelText(/Email/)).toHaveValue("after@example.com");
     });
