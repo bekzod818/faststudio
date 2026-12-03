@@ -89,12 +89,13 @@ class _Failing:
     "name", ["ReadOnlyError", "ClusterDownError", "MasterDownError", "TryAgainError"]
 )
 async def test_failover_states_are_unavailable(name: str) -> None:
-    import redis.exceptions  # noqa: PLC0415
+    # Needs the extra; the Redis CI jobs install it (and fail on any skip).
+    exceptions = pytest.importorskip("redis.exceptions")
 
     from faststudio import RateLimiterUnavailable  # noqa: PLC0415
     from faststudio.sessions import StoreUnavailable  # noqa: PLC0415
 
-    client = _Failing(getattr(redis.exceptions, name)("failover"))
+    client = _Failing(getattr(exceptions, name)("failover"))
     limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
     with pytest.raises(RateLimiterUnavailable):
         await limiter.hit("k")
@@ -103,9 +104,9 @@ async def test_failover_states_are_unavailable(name: str) -> None:
 
 
 async def test_other_errors_stay_errors() -> None:
-    import redis.exceptions  # noqa: PLC0415
+    exceptions = pytest.importorskip("redis.exceptions")
 
-    client = _Failing(redis.exceptions.ResponseError("WRONGTYPE"))
+    client = _Failing(exceptions.ResponseError("WRONGTYPE"))
     limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
-    with pytest.raises(redis.exceptions.ResponseError):
+    with pytest.raises(exceptions.ResponseError):
         await limiter.hit("k")
