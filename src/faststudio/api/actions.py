@@ -454,7 +454,7 @@ async def _record_objects(  # noqa: PLR0917 - one call site
     registered: RegisteredModel,
     found: ResolvedAction,
     objects: list[object],
-    before: list[tuple[object, _audit.Snapshot, dict[str, list[object]]]],
+    before: list[tuple[object, _audit.Snapshot, dict[str, list[object] | None]]],
     user: Any,  # noqa: ANN401 - AuthenticatedUser
 ) -> None:
     """One event per selected object, from snapshots taken before the action (B6).

@@ -728,18 +728,22 @@ async def delete_item(
 
 async def audit_links(
     session: AsyncSession, request: Request, registered: RegisteredModel, pk: object
-) -> dict[str, list[object]]:
+) -> dict[str, list[object] | None]:
     """Return the record's links of each opted-in many-to-many field, for the audit log.
 
-    Only keys the acting admin may see (ADR-0014); at most `max_items` + 1 per
-    field. Read in the change's transaction, before and after it.
+    Only keys the acting admin may see (ADR-0014). A field with more than
+    `max_items` links is `None`: listed in part, it would name wrong keys.
+    Read in the change's transaction, before and after it.
     """
     registry, scope = get_context(request).registry, Scope(request)
     bind = bind_to(registered.model)
-    links: dict[str, list[object]] = {}
+    links: dict[str, list[object] | None] = {}
     for name, field in registered.many_to_many.items():
         statement = linked_keys_statement(field.link, pk, field.max_items + 1)
         keys = list((await session.scalars(statement, bind_arguments=bind)).all())
+        if len(keys) > field.max_items:
+            links[name] = None
+            continue
         target = registry.target_of(field.link.target_pk)
         if keys and target is not None and await scope.criterion(target) is not None:
             visible = await _visible_keys(session, registry, registered, name, keys, scope=scope)

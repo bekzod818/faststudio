@@ -151,6 +151,7 @@ class NoteAdmin(ModelAdmin, model=Note):
     identity = "notes"
     exclude = ("internal",)
     many_to_many = ("tags",)
+    many_to_many_limits = {"tags": 3}  # noqa: RUF012 - a ModelAdmin option
     audit_redact = ("ssn",)
     actions = (touch, flushy, tag_it, "delete_selected")
 
@@ -814,3 +815,23 @@ async def test_a_sink_may_not_end_the_changes_transaction(
     response = await root.send("PATCH", "/models/notes/items/1", {"title": "changed"})
     assert response.status_code == 500
     assert (await _titles(db))[1] == "mine"
+
+
+async def test_fields_with_more_links_than_max_items_are_marked_truncated(
+    make_admin: Factory, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    async with AsyncSession(db) as session, session.begin():
+        session.add_all(Tag(id=i, name=f"t{i}") for i in range(4, 8))
+        await session.flush()
+        await session.execute(
+            insert(note_tags), [{"note_id": 1, "tag_id": i} for i in (1, 4, 5, 6, 7)]
+        )
+    make_admin()
+    root = await sign_in("root")
+    response = await root.send("POST", "/models/notes/actions/tag_it", {"pks": ["1"]})
+    assert response.status_code == 200, response.text
+    assert (await root.send("DELETE", "/models/notes/items/1")).status_code == 204
+    tagged, deleted = await _data_events(db)
+    # A partial list (max_items + 1 keys) would name wrong keys: never recorded.
+    assert tagged.changes == {"tags": "[truncated]"}
+    assert deleted.changes["tags"] == "[truncated]"

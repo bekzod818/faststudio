@@ -140,21 +140,30 @@ def deleted(before: Snapshot) -> dict[str, object]:
     return {name: [_public(value), None] for name, value in before.items()}
 
 
+#: Links of one many-to-many field, or None when there are too many to list.
+Links = Mapping[str, Iterable[object] | None]
+
+
 def link_changes(
-    request: Request,
-    registered: RegisteredModel,
-    added: Mapping[str, Iterable[object]],
-    removed: Mapping[str, Iterable[object]],
+    request: Request, registered: RegisteredModel, added: Links, removed: Links
 ) -> dict[str, object]:
-    """`{field: {"added": [...], "removed": [...]}}` for many-to-many fields that changed."""
+    """`{field: {"added": [...], "removed": [...]}}` for many-to-many fields that changed.
+
+    A field read only in part (`None`: more than `max_items` links) is
+    recorded as "[truncated]": a partial list would name wrong keys.
+    """
     redact = redacted_fields(_context(request), registered)
     changes: dict[str, object] = {}
     for name in dict.fromkeys([*added, *removed]):
-        plus, minus = list(added.get(name, ())), list(removed.get(name, ()))
-        if not plus and not minus:
-            continue
-        if name in redact:
+        plus, minus = added.get(name, ()), removed.get(name, ())
+        if name in redact and (plus is None or minus is None or [*plus, *minus]):
             changes[name] = REDACTED
+            continue
+        if plus is None or minus is None:
+            changes[name] = TRUNCATED
+            continue
+        plus, minus = list(plus), list(minus)
+        if not plus and not minus:
             continue
         value_type = registered.many_to_many[name].link.value_type
         changes[name] = {
@@ -165,13 +174,21 @@ def link_changes(
 
 
 def link_delta(
-    before: Mapping[str, Iterable[object]], after: Mapping[str, Iterable[object]]
-) -> tuple[dict[str, list[object]], dict[str, list[object]]]:
-    """Keys each field gained and lost between two `audit_links` reads."""
-    added: dict[str, list[object]] = {}
-    removed: dict[str, list[object]] = {}
+    before: Links, after: Links
+) -> tuple[dict[str, list[object] | None], dict[str, list[object] | None]]:
+    """Keys each field gained and lost between two `audit_links` reads.
+
+    A field read only in part, before or after, has no reliable delta: `None`
+    (recorded as "[truncated]" when the field's links may have changed).
+    """
+    added: dict[str, list[object] | None] = {}
+    removed: dict[str, list[object] | None] = {}
     for name in dict.fromkeys([*before, *after]):
-        old, new = list(before.get(name, ())), list(after.get(name, ()))
+        old, new = before.get(name, ()), after.get(name, ())
+        if old is None or new is None:
+            added[name] = removed[name] = None
+            continue
+        old, new = list(old), list(new)
         added[name] = [key for key in new if key not in old]
         removed[name] = [key for key in old if key not in new]
     return added, removed

@@ -268,7 +268,9 @@ class PatientAdmin(ModelAdmin, model=Patient):
 - **Values:** only the fields the admin exposes, in their API form.
   Excluded fields are never recorded; the auth backend's secret fields and
   `audit_redact` fields are `"[redacted]"`. One event's `changes` are cut to
-  64 KiB (the largest values become `"[truncated]"`). Columns decrypted by a
+  64 KiB (the largest values become `"[truncated]"`). A many-to-many field
+  with more links than its `max_items` is recorded as `"[truncated]"` by
+  actions and deletes, since a partial list would name wrong keys. Columns decrypted by a
   type decorator would be recorded in plain text: list them in
   `audit_redact`.
 - **Fails closed for data:** the event is written in the change's own
@@ -295,6 +297,10 @@ class PatientAdmin(ModelAdmin, model=Patient):
   database administrators can still change them.
   - Object-level `has_view_permission(request, obj)` is not applied to the
     audit log: hide rows with `visible_rows`, which it follows.
+  - Many-to-many keys in an event are those the acting admin could see. A
+    viewer with a narrower scope on the target model can therefore see
+    target keys (never their values or labels) that the record's own page
+    hides from them, as with foreign-key values.
   - Record keys longer than 255 characters are stored empty, never cut (a
     cut key could match another record); only admins whom `visible_rows`
     does not limit see such events.
