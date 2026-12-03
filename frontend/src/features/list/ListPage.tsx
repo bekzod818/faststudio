@@ -211,16 +211,6 @@ export function ListPage({ model }: { model: ModelMeta }) {
         })}
       </div>
 
-      {selectable && (
-        <ActionBar
-          model={model}
-          actions={actions}
-          selected={selected}
-          limit={actionLimit}
-          runner={runner}
-          onClear={clearSelection}
-        />
-      )}
       {runner.dialog}
 
       {list.isPending ? (
@@ -270,6 +260,16 @@ export function ListPage({ model }: { model: ModelMeta }) {
         </div>
       ) : (
         <>
+          {selectable && (
+            <ActionBar
+              model={model}
+              actions={actions}
+              selected={selected}
+              limit={actionLimit}
+              runner={runner}
+              onClear={clearSelection}
+            />
+          )}
           {list.isError && (
             <div
               role="alert"
@@ -293,7 +293,11 @@ export function ListPage({ model }: { model: ModelMeta }) {
                     <TableHead className="w-10">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${plural} on this page`}
+                        aria-label={
+                          selectableCount < pagePks.length
+                            ? `Select the first ${String(selectableCount)} ${plural} on this page`
+                            : `Select ${plural} on this page`
+                        }
                         className="size-4 align-middle accent-primary"
                         checked={selected.length > 0 && selected.length === selectableCount}
                         ref={(element) => {

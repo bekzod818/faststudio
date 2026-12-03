@@ -215,7 +215,9 @@ class ArticleAdmin(ModelAdmin, model=Article):
   above the list once its rows can be selected (the current page only, up to
   `max_action_keys` rows); `"row"` and `"both"` appear as buttons on a
   record's page. Destructive actions, and actions with a `confirm` text, ask
-  before they run; the result is shown in a notification.
+  before they run (the same `confirm` text for both placements, so word it
+  for one record or many); a row action also asks when the page has unsaved
+  changes, which it discards. The result is shown in a notification.
 - `"delete_selected"` deletes each record exactly like the Delete button,
   including the account guard and the escalation rules. Custom actions are
   refused on the admin account, group and permission models.

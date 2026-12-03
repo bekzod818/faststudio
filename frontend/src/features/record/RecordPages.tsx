@@ -1,5 +1,6 @@
 import { ArrowLeft, Play, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
@@ -10,6 +11,7 @@ import {
   useDeleteItem,
   useItem,
   useLinkCounts,
+  queryKeys,
   useMeta,
   useUpdateItem,
 } from "@/api/hooks";
@@ -146,17 +148,23 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const links = useLinkCounts(model.identity, pk, confirming);
   const title = `${model.name} ${pk}`;
   const actions = useMemo(() => rowActions(model), [model]);
-  // After an action ran, the form restarts once the record has been refetched
-  // (the action may have changed it): `refreshing` holds the data's age then.
+  // After an action ran, the form restarts from the record as refetched (the
+  // action may have changed it), never from an older copy such as a save that
+  // landed meanwhile.
   const [formVersion, setFormVersion] = useState(0);
-  const [refreshing, setRefreshing] = useState<number | null>(null);
+  const queryClient = useQueryClient();
   const runner = useActionRunner(model, () => {
-    setRefreshing(item.dataUpdatedAt);
+    void queryClient
+      .refetchQueries(
+        { queryKey: queryKeys.item(model.identity, pk), exact: true },
+        {
+          cancelRefetch: false, // join the refetch the action already started
+        },
+      )
+      .then(() => {
+        setFormVersion((version) => version + 1);
+      });
   });
-  if (refreshing !== null && item.dataUpdatedAt > refreshing) {
-    setRefreshing(null);
-    setFormVersion((version) => version + 1);
-  }
 
   if (item.isPending) return <p role="status">Loading…</p>;
   if (item.isError) {
@@ -213,7 +221,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
               variant="outline"
               size="sm"
               className={action.destructive ? "text-destructive" : undefined}
-              disabled={runner.running}
+              disabled={runner.running || update.isPending}
               onClick={() => {
                 runner.request(
                   action,

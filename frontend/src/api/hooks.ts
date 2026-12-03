@@ -128,16 +128,27 @@ export function actionPath(identity: string, name: string): string {
  * are refreshed as after any write; the records it ran on are refetched too
  * (an action may change or delete the record whose page is open).
  */
-export function useRunAction(identity: string) {
+export function useRunAction<V extends { name: string; pks: ActionRequest["pks"] }>(
+  identity: string,
+  /** Hook-level callbacks: unlike `mutate()` ones they run even after an unmount. */
+  handlers: {
+    onSuccess?: (result: ActionResponse, variables: V) => void;
+    onError?: (error: unknown, variables: V) => void;
+  } = {},
+) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, pks }: { name: string; pks: ActionRequest["pks"] }) =>
+    mutationFn: ({ name, pks }: V) =>
       api.post<ActionResponse>(actionPath(identity, name), { pks } satisfies ActionRequest),
-    onSuccess: (_result, { pks }) => {
+    onSuccess: (result, variables) => {
       invalidateAfterWrite(queryClient);
-      for (const pk of pks)
+      for (const pk of variables.pks)
         void queryClient.invalidateQueries({ queryKey: queryKeys.item(identity, pk) });
+      handlers.onSuccess?.(result, variables);
+    },
+    onError: (error, variables) => {
+      handlers.onError?.(error, variables);
     },
   });
 }

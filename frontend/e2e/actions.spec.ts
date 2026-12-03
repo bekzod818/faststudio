@@ -48,7 +48,7 @@ test("publish selected articles from the list", async ({ page }) => {
   await page.getByRole("combobox", { name: "Action" }).selectOption("Publish");
   await page.getByRole("button", { name: "Run" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Publish the selected articles?");
+  await expect(dialog).toContainText("Publish now? Readers will see it.");
   await dialog.getByRole("button", { name: "Publish" }).click();
 
   await expect(toastText(page, "2 articles published.")).toBeVisible();

@@ -165,7 +165,8 @@ async def test_publish_action_needs_the_publish_permission(app: FastAPI) -> None
         await _staff_member(admin, "editor", EDITOR_PASSWORD, ["articles.view", "articles.edit"])
         await _sign_in(editor, "editor", EDITOR_PASSWORD)
         draft = 2  # DEMO_ARTICLES order: the only unpublished one
-        articles = next(m for m in (await editor.get(f"{API}/meta")).json()["models"])
+        editor_meta = (await editor.get(f"{API}/meta")).json()
+        articles = next(m for m in editor_meta["models"] if m["identity"] == "articles")
         assert articles["actions"] == []  # neither "articles.publish" nor "articles.delete"
         refused = await editor.post(
             f"{API}/models/articles/actions/publish",

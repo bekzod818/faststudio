@@ -33,7 +33,8 @@ listed under **Changed** or **Removed** with migration notes.
 - Actions in the admin UI (ADR-0015): when a model has bulk actions, list rows
   can be selected (the current page, up to `max_action_keys`) and an action
   menu runs the chosen action on them; row actions appear on a record's page.
-  Destructive actions and actions with a `confirm` text ask first; results
+  Destructive actions and actions with a `confirm` text ask first (row
+  actions also when the page has unsaved changes); results
   and refusals are shown as plain-text notifications.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "@/api/client";
 import type { ActionMeta, ActionResponse, ModelMeta } from "@/api/contract.gen";
@@ -40,21 +40,31 @@ export function useActionRunner(
   model: ModelMeta,
   onDone?: (action: ActionMeta, result: ActionResponse) => void,
 ): ActionRunner {
-  const run = useRunAction(model.identity);
+  // Toasts are hook-level: they still show when the page was left meanwhile.
+  const run = useRunAction<{ name: string; pks: Keys; action: ActionMeta }>(model.identity, {
+    onSuccess: (result, { action }) => {
+      toast.success(result.message ?? `${action.label}: ${countText(result.count, model)}.`);
+    },
+    onError: (error) => {
+      toast.error(failureText(error));
+    },
+  });
   const [pending, setPending] = useState<Pending | null>(null);
+  // Set at once (isPending arrives with a later render): no double submit.
+  const inFlight = useRef(false);
 
   const execute = (action: ActionMeta, pks: Keys) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     run.mutate(
-      { name: action.name, pks },
+      { name: action.name, pks, action },
       {
         onSuccess: (result) => {
-          setPending(null);
-          toast.success(result.message ?? `${action.label}: ${countText(result.count, model)}.`);
           onDone?.(action, result);
         },
-        onError: (error) => {
+        onSettled: () => {
+          inFlight.current = false;
           setPending(null);
-          toast.error(failureText(error));
         },
       },
     );
@@ -62,7 +72,7 @@ export function useActionRunner(
 
   const request: ActionRunner["request"] = (action, pks, warning = null) => {
     const [first, ...rest] = pks;
-    if (first === undefined || run.isPending) return;
+    if (first === undefined || inFlight.current) return;
     const keys: Keys = [first, ...rest];
     if (needsConfirmation(action) || warning !== null) {
       setPending({ action, pks: keys, warning });

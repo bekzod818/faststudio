@@ -87,7 +87,7 @@ function setup(
       };
       return Promise.resolve(list);
     }
-    if (url.startsWith("/models/users/items/")) return Promise.resolve(record());
+    if (url.startsWith("/models/users/items/")) return Promise.resolve().then(record);
     return Promise.reject(new ApiError(404, "not_found", "Not found."));
   });
   const client = fakeClient({
@@ -202,7 +202,7 @@ describe("list selection", () => {
   it("never selects more than max_action_keys rows", async () => {
     setup("/models/users", { maxActionKeys: 1 });
     await userEvent.click(
-      await screen.findByRole("checkbox", { name: "Select users on this page" }),
+      await screen.findByRole("checkbox", { name: "Select the first 1 users on this page" }),
     );
     expect(screen.getByRole("checkbox", { name: "Select user 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select user 2" })).not.toBeChecked();
@@ -218,6 +218,30 @@ describe("list selection", () => {
     expect(screen.getByText("Select rows to run an action.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /previous/i }));
     expect(await screen.findByRole("checkbox", { name: "Select user 1" })).not.toBeChecked();
+  });
+
+  it("starts a new selection after a search", async () => {
+    setup("/models/users");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select user 1" }));
+    await userEvent.type(screen.getByRole("searchbox"), "user");
+    await waitFor(
+      () => {
+        expect(screen.getByText("Select rows to run an action.")).toBeVisible();
+      },
+      { timeout: 2000 },
+    );
+    expect(await screen.findByRole("checkbox", { name: "Select user 1" })).not.toBeChecked();
+  });
+
+  it("sends one request for a double click", async () => {
+    const { post } = setup("/models/users");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select user 1" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Action" }), "Activate");
+    await userEvent.dblClick(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => {
+      expect(getToasts().length).toBeGreaterThan(0);
+    });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("confirms destructive actions and can be cancelled", async () => {
@@ -302,6 +326,48 @@ describe("row actions", () => {
       expect(screen.getByLabelText(/Email/)).toHaveValue("after@example.com");
     });
     expect(getToasts().map((t) => t.message)).toContain("Archived.");
+  });
+
+  it("restarts the form from the record as refetched after the action", async () => {
+    // A save lands between the click and the action's answer: the form must
+    // still end on the refetched record, not on the saved one.
+    let published = "before@example.com";
+    let answer: (value: unknown) => void = () => undefined;
+    const post = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { queryClient } = setup("/models/users/items/1", {
+      post,
+      record: () => row(1, published),
+    });
+    expect(await screen.findByLabelText(/Email/)).toHaveValue("before@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Archive" }));
+    queryClient.setQueryData(["item", "users", "1"], row(1, "saved@example.com"));
+    published = "after@example.com";
+    answer({ count: 1, message: null });
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Email/)).toHaveValue("after@example.com");
+    });
+  });
+
+  it("shows not found when the action deleted the record", async () => {
+    let gone = false;
+    const post = vi.fn(() => {
+      gone = true;
+      return Promise.resolve({ count: 1, message: "Gone." });
+    });
+    setup("/models/users/items/1", {
+      post,
+      record: () => {
+        if (gone) throw new ApiError(404, "not_found", "Not found.");
+        return row(1);
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Archive" }));
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
   });
 
   it("warns that unsaved changes will be lost", async () => {

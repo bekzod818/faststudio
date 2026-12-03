@@ -43,7 +43,7 @@ DEMO_ARTICLES = (
 )
 
 
-@action(label="Publish", permission="publish", confirm="Publish the selected articles?")
+@action(label="Publish", permission="publish", confirm="Publish now? Readers will see it.")
 async def publish(_request: Request, _session: AsyncSession, objects: Sequence[Article]) -> str:
     """Publish articles; needs "articles.publish" (the codename is the grant)."""
     if any(not article.body.strip() for article in objects):
