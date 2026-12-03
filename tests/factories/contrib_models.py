@@ -1,10 +1,11 @@
-"""Models for the contrib.auth tests: the auth tables plus one content model."""
+"""Models for the contrib tests: the auth and audit tables plus one content model."""
 
 from __future__ import annotations
 
 from sqlalchemy import String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from faststudio.contrib.audit import AuditModels
 from faststudio.contrib.auth import AuthModels
 
 
@@ -13,6 +14,7 @@ class ContribBase(DeclarativeBase):
 
 
 AUTH = AuthModels(ContribBase)
+AUDIT = AuditModels(ContribBase)
 
 
 class Note(ContribBase):

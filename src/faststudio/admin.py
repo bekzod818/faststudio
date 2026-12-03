@@ -18,6 +18,7 @@ from faststudio.api._app import create_admin_app, wrap_admin_app
 from faststudio.api._context import AdminContext
 from faststudio.api._escalation import EscalationRules
 from faststudio.api._startup_sync import StartupPermissionSync
+from faststudio.audit import AuditSink
 from faststudio.auth.backend import AuthBackend
 from faststudio.auth.capabilities import (
     AccountManager,
@@ -114,6 +115,7 @@ class Admin:
         show_powered_by: bool = True,
         sync_permissions_on_startup: bool = False,
         max_action_keys: int | None = None,
+        audit_log: AuditSink | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -154,6 +156,10 @@ class Admin:
             show_powered_by: Show the "Powered by FastStudio" footer.
             max_action_keys: Most records one action may select (ADR-0015).
                 Default ``min(100, max_page_size)``; at most ``max_page_size``.
+            audit_log: Records who changed what (ADR-0016), e.g.
+                ``faststudio.contrib.audit.DatabaseAuditSink``. Data changes
+                fail (``500``, rolled back) while the sink fails. ``None``
+                (the default) records nothing.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -205,7 +211,10 @@ class Admin:
             client_rate_limiter=InMemoryRateLimiter(
                 max_attempts=CLIENT_MAX_ATTEMPTS, window_seconds=CLIENT_WINDOW_SECONDS
             ),
+            audit_log=_validate_audit_log(audit_log),
         )
+        #: Read by the CLI (`pruneaudit` and the commands' own events).
+        self._audit_log = context.audit_log
         self._sub_app = create_admin_app(context)
         base_url = self._settings.base_url
         app.router.routes.append(
@@ -480,6 +489,20 @@ def _validate_rate_limiter(limiter: RateLimiter | None) -> RateLimiter:
         msg = "rate_limiter must implement RateLimiter (async hit() and reset())."
         raise ConfigurationError(msg)
     return limiter
+
+
+def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:
+    if sink is None:
+        return None
+    candidate = cast("object", sink)
+    if (
+        isinstance(candidate, type)
+        or not isinstance(candidate, AuditSink)
+        or not inspect.iscoroutinefunction(sink.record)
+    ):
+        msg = "audit_log must implement faststudio.audit.AuditSink (async record())."
+        raise ConfigurationError(msg)
+    return sink
 
 
 def _resolve_session_maker(

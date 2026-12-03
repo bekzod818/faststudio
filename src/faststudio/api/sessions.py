@@ -14,6 +14,7 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from faststudio.api import _audit
 from faststudio.api._deps import DbSession
 from faststudio.api._paths import API_PREFIX
 from faststudio.api.auth import CurrentUser, current_user, ended_session_cookies, get_context
@@ -42,6 +43,17 @@ async def sign_out_everywhere(request: Request, user: CurrentUser, session: DbSe
             ) from None
         await session.flush()
     logger.info("Account %s signed out everywhere", user.id)
+    # Fails open, after the commit: an audit outage never keeps sessions alive (B5).
+    await _audit.record_auth_event(
+        context,
+        _audit.http_event(
+            request,
+            user,
+            "sign_out_everywhere",
+            model=_audit.account_identity(context),
+            key=user.id,
+        ),
+    )
     response = Response(status_code=204)
     for cookie in ended_session_cookies(request):
         response.headers.append("set-cookie", cookie)

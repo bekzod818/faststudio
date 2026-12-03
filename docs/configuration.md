@@ -20,6 +20,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `max_page_size` | `int` | `100` | – | Hard cap for list requests and `ModelAdmin.page_size`; 1–1000. |
 | `max_list_offset` | `int` | `10_000` | – | Lists and relation pickers never skip this many rows or more; see [Deep pagination](#deep-pagination). 1–10 000 000. |
 | `max_action_keys` | `int \| None` | `min(100, max_page_size)` | – | Most records one action may select (ADR-0015); 1 to `max_page_size`. |
+| `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
 | `sync_permissions_on_startup` | `bool` | `False` | – | Create missing permissions on the first admin request, as `faststudio syncpermissions` does without `--prune`; needs a permission schema (e.g. `contrib.auth`). A failure is logged and retried. |
@@ -436,6 +437,7 @@ never runs, and the CLI never creates tables: run your migrations first.
 | `faststudio changepassword USERNAME --app main:admin` | Sets a new password; the account is signed out everywhere. |
 | `faststudio syncpermissions --app main:admin [--dry-run] [--prune [--yes]]` | Creates a permission for every `<identity>.<action>` and `extra_permissions` entry, updates names, and lists stale codenames (no registered model produces them, e.g. after renaming an `identity`) and orphaned ones (stale but still granted). One transaction; idempotent. Deletes stale permissions and their grants only with `--prune`, after confirmation or `--yes`. |
 | `faststudio checkusers --app main:admin [--fix [--yes]]` | `contrib.auth`: reports usernames whose normalized form drifted and case-insensitive collisions; `--fix` repairs drift that does not collide, after confirmation or `--yes`. |
+| `faststudio pruneaudit --app main:admin --older-than DAYS [--yes]` | deletes audit events older than DAYS days (at least 1) through the sink's `prune()` (`contrib.audit`), after confirmation or `--yes`, and records a `cli:pruneaudit` event. Exit code 2 when the sink has no `prune`. |
 
 - **Passwords** are only asked interactively, twice, and checked by the
   backend's validators. They are never read from arguments or environment
@@ -662,6 +664,7 @@ read-only (see `docs/api-contract.md`).
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
 | `extra_permissions` | `{}` | custom permissions as `{key: description}`; codename `"<identity>.<key>"`, key `[a-z][a-z0-9_]{0,40}`, not an action, codename ≤ 100 characters (see [Permissions](#permissions)) |
 | `actions` | `()` | bulk and row actions: `@faststudio.actions.action` functions, and `"delete_selected"` for the built-in bulk delete; not allowed (except `"delete_selected"`) on admin account, group or permission models (ADR-0015; see [auth.md, "Actions"](auth.md#actions)) |
+| `audit_redact` | `()` | fields the audit log records as `"[redacted]"` (ADR-0016); the auth backend's secret fields are always redacted, excluded fields never recorded |
 | `can_create` / `can_edit` / `can_delete` | `True` | static switches per model (`bool`); with a permission backend, the admin also needs the permission |
 
 List options must be lists or tuples: `search_fields = "email"` is an error

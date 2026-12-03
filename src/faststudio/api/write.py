@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
+from faststudio.api import _audit
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -44,6 +45,7 @@ from faststudio.query._many import (
     delete_links_to_statement,
     existing_keys_statement,
     insert_links_statement,
+    linked_keys_statement,
     locked_keys_statement,
     touch_record_statement,
 )
@@ -575,6 +577,22 @@ async def create_item(
             await check()
         # Also without view: the new row must be one the admin could see (B1).
         await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+        if (sink := _audit.sink_of(request)) is not None:
+            after = await _audit.snapshot(session, request, registered, obj)
+            changes = {
+                **_audit.created(after),
+                **_audit.link_changes(request, registered, many, {}),
+            }
+            event = _audit.http_event(
+                request,
+                user,
+                "create",
+                effect="created",
+                model=registered.identity,
+                key=pk_value,
+                changes=changes,
+            )
+            await _audit.record_change(session, sink, event)
     await session.refresh(obj)
     if registered.identity not in visible:
         return _minimal_row(registered, obj, values, many)
@@ -602,11 +620,16 @@ async def update_item(
     scoped = await _scoped_fields(registry, registered, many, scope)
     plain = {name: keys for name, keys in many.items() if name not in scoped}
     await _check_many(session, registry, registered, plain, scope=None)
+    sink = _audit.sink_of(request)
     if sent:
         async with writing(session, registered.identity, "update"):
             # Lock and read the links first: the escalation rules need what is added,
             # and only added keys must be visible (ADR-0014).
             current = await _current_links(session, registered, pk_value, many)
+            # Taken before any change (B6): autoflush cannot hide what was there.
+            before = (
+                None if sink is None else await _audit.snapshot(session, request, registered, obj)
+            )
             added = _added(many, current)
             await _check_scoped_keys(
                 session, registry, registered, scoped, current=current, scope=scope
@@ -632,6 +655,27 @@ async def update_item(
             if check is not None:
                 await check()
             await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+            if sink is not None and before is not None:
+                after = await _audit.snapshot(session, request, registered, obj)
+                removed = {
+                    name: sorted(
+                        current.get(name, set()) - set(keys) - keep.get(name, set()), key=repr
+                    )
+                    for name, keys in many.items()
+                }
+                event = _audit.http_event(
+                    request,
+                    user,
+                    "update",
+                    effect="updated",
+                    model=registered.identity,
+                    key=pk_value,
+                    changes={
+                        **_audit.diff(before, after),
+                        **_audit.link_changes(request, registered, added, removed),
+                    },
+                )
+                await _audit.record_change(session, sink, event)
         await session.refresh(obj)
     # Edit implies view (ADR-0011 §2), so the full record is returned.
     return await detail_row(session, registry, registered, obj, visible, scope=scope)
@@ -656,12 +700,56 @@ async def delete_item(
     obj = await load_or_404(session, registered, pk, await Scope(request).where(registered))
     await _require_visible(request, registered, obj)
     await require(request, registered, "delete", obj)
+    sink = _audit.sink_of(request)
     async with writing(session, registered.identity, "delete"):
+        key = getattr(obj, registered.pk_field)
+        before = None if sink is None else await _audit.snapshot(session, request, registered, obj)
+        links = {} if sink is None else await audit_links(session, request, registered, key)
         check = await delete_record(request, session, registered, obj, user)
         await session.flush()
         if check is not None:
             await check()
+        if sink is not None and before is not None:
+            event = _audit.http_event(
+                request,
+                user,
+                "delete",
+                effect="deleted",
+                model=registered.identity,
+                key=key,
+                changes={
+                    **_audit.deleted(before),
+                    **_audit.link_changes(request, registered, {}, links),
+                },
+            )
+            await _audit.record_change(session, sink, event)
     return Response(status_code=204)
+
+
+async def audit_links(
+    session: AsyncSession, request: Request, registered: RegisteredModel, pk: object
+) -> dict[str, list[object] | None]:
+    """Return the record's links of each opted-in many-to-many field, for the audit log.
+
+    Only keys the acting admin may see (ADR-0014). A field with more than
+    `max_items` links is `None`: listed in part, it would name wrong keys.
+    Read in the change's transaction, before and after it.
+    """
+    registry, scope = get_context(request).registry, Scope(request)
+    bind = bind_to(registered.model)
+    links: dict[str, list[object] | None] = {}
+    for name, field in registered.many_to_many.items():
+        statement = linked_keys_statement(field.link, pk, field.max_items + 1)
+        keys = list((await session.scalars(statement, bind_arguments=bind)).all())
+        if len(keys) > field.max_items:
+            links[name] = None
+            continue
+        target = registry.target_of(field.link.target_pk)
+        if keys and target is not None and await scope.criterion(target) is not None:
+            visible = await _visible_keys(session, registry, registered, name, keys, scope=scope)
+            keys = [key for key in keys if key in visible]
+        links[name] = keys
+    return links
 
 
 async def delete_record(

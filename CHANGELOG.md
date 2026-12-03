@@ -36,6 +36,17 @@ listed under **Changed** or **Removed** with migration notes.
   Destructive actions and actions with a `confirm` text ask first (row
   actions also when the page has unsaved changes); results
   and refusals are shown as plain-text notifications.
+- Audit log (ADR-0016): `Admin(audit_log=sink)` records creates, updates,
+  deletes, actions (one event per record), password changes, sign-ins,
+  failed sign-ins, sign-outs, "sign out everywhere" and the account and
+  permission CLI commands, as `faststudio.audit.AuditEvent`s with
+  `{field: [old, new]}` changes. Only exposed fields are recorded; secret
+  fields and the new `ModelAdmin.audit_redact` are redacted, and changes are
+  capped at 64 KiB. Data events fail closed (`500`, rolled back); session
+  events fail open. `faststudio.contrib.audit` adds `AuditModels`,
+  `DatabaseAuditSink` and a read-only `audit_admin` that shows each admin only
+  events of models and rows they may see (`faststudio.audit.visible_events`).
+  New command: `faststudio pruneaudit --older-than DAYS`.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.
 

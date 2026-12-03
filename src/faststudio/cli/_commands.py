@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import re
 from collections import defaultdict
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from faststudio.admin import Admin
+from faststudio.api._audit import AuditFailedError, cli_event, record_cli_event
+from faststudio.api._audit import account_identity_in as _account_identity_in
 from faststudio.api._permission_sync import (
     MAX_CODENAMES,
     PermissionSyncError,
@@ -21,6 +25,8 @@ from faststudio.cli._io import CliError, CliIO
 from faststudio.schemas.contract import MAX_USERNAME_LENGTH, USERNAME_PATTERN
 
 _USERNAME = re.compile(USERNAME_PATTERN)
+#: `pruneaudit --older-than` upper bound (100 years; larger values overflow dates).
+MAX_PRUNE_DAYS = 36_500
 
 
 def _accounts(admin: Admin) -> AccountManager:
@@ -32,6 +38,27 @@ def _accounts(admin: Admin) -> AccountManager:
         )
         raise CliError(msg)
     return accounts
+
+
+async def _record(admin: Admin, session: Any, command: str, **details: Any) -> None:  # noqa: ANN401
+    """Record the command's event in its transaction; fail the command if that fails.
+
+    Nothing is built (OS user, hostname) while the audit log is off.
+    """
+    if admin._audit_log is None:
+        return
+    try:
+        await record_cli_event(session, admin._audit_log, cli_event(command, **details))
+    except AuditFailedError as exc:
+        msg = (
+            f"The audit log could not record this command ({exc}); nothing was changed. "
+            'Fix the audit table first (see docs/auth.md, "Audit log").'
+        )
+        raise CliError(msg) from None
+
+
+def _accounts_model(admin: Admin) -> str | None:
+    return _account_identity_in(admin._capabilities.account_guard, admin._registry)
 
 
 def _check_username(username: str) -> str:
@@ -93,6 +120,16 @@ async def create_admin(admin: Admin, args: argparse.Namespace, io: CliIO) -> int
             )
         except ValueError as exc:
             raise CliError(str(exc)) from None
+        await _record(
+            admin,
+            session,
+            "createadmin",
+            effect="created",
+            model=_accounts_model(admin),
+            key=account_id,
+            subject_id=account_id,
+            subject_label=username,
+        )
         await session.commit()
     io.write(f"Created admin {username!r} (id {account_id}).")
     return 0
@@ -113,6 +150,15 @@ async def change_password(admin: Admin, args: argparse.Namespace, io: CliIO) -> 
         except LookupError:
             msg = f"No account named {args.username!r}."
             raise CliError(msg) from None
+        await _record(
+            admin,
+            session,
+            "changepassword",
+            model=_accounts_model(admin),
+            key=account_id,
+            subject_id=account_id,
+            subject_label=args.username,
+        )
         await session.commit()
     io.write(f"Password changed for {args.username!r}; their sessions are signed out.")
     return 0
@@ -160,6 +206,13 @@ async def sync_permissions(admin: Admin, args: argparse.Namespace, io: CliIO) ->
             await apply_sync(session, rules, plan, prune=prune)
         except PermissionSyncError as exc:  # rolled back by session.begin()
             raise CliError(f"{exc} Nothing was changed.") from None
+        if prune:  # deleting permissions removes grants: recorded (B7)
+            await _record(
+                admin,
+                session,
+                "syncpermissions",
+                changes={"deleted": list(plan.stale)},
+            )
     io.write(
         f"Created {len(plan.missing)}, renamed {len(plan.renamed)}"
         + (f", deleted {len(plan.stale)} stale" if prune else "")
@@ -201,6 +254,7 @@ async def check_users(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
                 return 1
             await audit.fix(session, fixable)
             fixed = len(fixable)
+            await _record(admin, session, "checkusers", changes={"repaired": fixable})
     remaining = len(colliding) + len(drifted) - fixed - len(colliding & set(drifted))
     if fixed:
         io.write(f"Repaired {fixed} account(s).")
@@ -208,6 +262,39 @@ async def check_users(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
         io.error(f"{remaining} account(s) still need attention.")
         return 1
     io.write("All usernames are consistent.")
+    return 0
+
+
+async def prune_audit(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
+    """``pruneaudit --older-than DAYS``: delete old audit events through the sink."""
+    sink = admin._audit_log
+    prune = getattr(sink, "prune", None)
+    if sink is None or not inspect.iscoroutinefunction(prune):
+        msg = (
+            "The configured audit_log has no `prune(session, older_than)` method "
+            "(faststudio.contrib.audit.DatabaseAuditSink has one)."
+        )
+        raise CliError(msg, code=2)
+    days: int = args.older_than
+    if not 1 <= days <= MAX_PRUNE_DAYS:
+        msg = f"--older-than must be between 1 and {MAX_PRUNE_DAYS} days."
+        raise CliError(msg, code=2)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    if not io.confirm(
+        f"Delete audit events older than {days} day(s) (before {cutoff.isoformat()})?",
+        yes=args.yes,
+    ):
+        io.error("Aborted: nothing was changed.")
+        return 1
+    async with admin._session_maker() as session, session.begin():
+        deleted = await prune(session, cutoff)
+        await _record(
+            admin,
+            session,
+            "pruneaudit",
+            changes={"older_than": cutoff.isoformat(), "deleted": deleted},
+        )
+    io.write(f"Deleted {deleted} audit event(s).")
     return 0
 
 
@@ -223,4 +310,5 @@ COMMANDS: Mapping[str, Callable[[Admin, argparse.Namespace, CliIO], Coroutine[An
     "changepassword": change_password,
     "syncpermissions": sync_permissions,
     "checkusers": check_users,
+    "pruneaudit": prune_audit,
 }

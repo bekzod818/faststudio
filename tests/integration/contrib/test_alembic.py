@@ -1,4 +1,5 @@
-"""Alembic autogenerate sees the contrib.auth tables, and nothing after create_all."""
+"""Alembic autogenerate sees the contrib.auth and contrib.audit tables, and nothing
+after create_all."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ AUTH_TABLES = {
     "faststudio_user_groups",
     "faststudio_user_permissions",
     "faststudio_group_permissions",
+    "faststudio_audit_event",
 }
 
 

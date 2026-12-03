@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
 from faststudio._spa import admin_cookie_path
+from faststudio.api import _audit
 from faststudio.api._context import AdminContext
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._session_refresh import offer_refresh
@@ -246,9 +247,16 @@ async def login(body: LoginRequest, request: Request) -> Response:
     user = await context.auth_backend.authenticate(request, body.username, body.password)
     if user is None:
         logger.info("Failed login attempt from client %s", client)
+        await _record_failed_login(request, context, body.username, account_id)
         raise ApiError(401, "invalid_credentials")
     # Only this account's buckets: the typed spelling, its own username, itself.
     await reset_rate_limits(context, [*keys, *rate_limit_keys(client, user.username, user.id)])
+    await _audit.record_auth_event(
+        context,
+        _audit.http_event(
+            request, user, "login", model=_audit.account_identity(context), key=user.id
+        ),
+    )
     value, session = context.sessions.issue(user_id=user.id, auth_version=user.auth_version)
     secure = context.settings.secure_cookies
     path = cookie_path(request)
@@ -270,9 +278,39 @@ async def me(user: CurrentUser) -> UserResponse:
     return _user_response(user)
 
 
+async def _record_failed_login(
+    request: Request, context: AdminContext, username: str, account_id: str | None
+) -> None:
+    """Record a failed sign-in about the targeted account, never as its actor (ADR-0016 §7).
+
+    An unknown username is stored only when the sink opts in: people often
+    type a password into the username field.
+    """
+    sink = context.audit_log
+    if sink is None:
+        return
+    unknown = account_id is None
+    event = _audit.http_event(
+        request,
+        None,
+        "login_failed",
+        subject_id=account_id,
+        subject_label=_audit.UNKNOWN if unknown else username,
+        submitted_username=username if unknown and _audit.unknown_usernames_allowed(sink) else None,
+    )
+    await _audit.record_auth_event(context, event)
+
+
 @protected_router.post("/auth/logout", status_code=204)
-async def logout(request: Request) -> Response:
+async def logout(request: Request, user: CurrentUser) -> Response:
     """End the session (cookie cleared) and issue a fresh anonymous CSRF token."""
+    context = get_context(request)
+    await _audit.record_auth_event(
+        context,
+        _audit.http_event(
+            request, user, "logout", model=_audit.account_identity(context), key=user.id
+        ),
+    )
     response = Response(status_code=204)
     for cookie in ended_session_cookies(request):
         response.headers.append("set-cookie", cookie)

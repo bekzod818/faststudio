@@ -74,6 +74,9 @@ class ModelAdmin:
     #: Bulk and row actions (ADR-0015): ``@faststudio.actions.action`` functions,
     #: and ``"delete_selected"`` for the built-in bulk delete.
     actions: ClassVar[Sequence[object]] = ()
+    #: Fields the audit log records as ``"[redacted]"`` (ADR-0016), e.g.
+    #: ``("ssn",)``. The auth backend's secret fields are always redacted.
+    audit_redact: ClassVar[Sequence[str]] = ()
     can_create: ClassVar[bool] = True
     can_edit: ClassVar[bool] = True
     can_delete: ClassVar[bool] = True
@@ -161,6 +164,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "many_to_many_limits",
         "extra_permissions",
         "actions",
+        "audit_redact",
         "can_create",
         "can_edit",
         "can_delete",

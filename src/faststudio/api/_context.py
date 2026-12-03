@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from faststudio.api._escalation import EscalationRules
+from faststudio.audit import AuditSink
 from faststudio.auth.backend import AuthBackend
 from faststudio.auth.capabilities import BackendCapabilities
 from faststudio.auth.csrf import CsrfTokens
@@ -35,3 +36,5 @@ class AdminContext:
     rate_limiter: RateLimiter
     #: Per-client budget across all usernames (in-process; see api/auth.py).
     client_rate_limiter: RateLimiter
+    #: `Admin(audit_log=...)` (ADR-0016); None keeps the audit log off.
+    audit_log: AuditSink | None = None

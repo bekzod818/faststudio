@@ -1,7 +1,9 @@
 # ADR-0016: Audit log
 
 - Status: Accepted (2026-12-02, maintainer approval of PR #37, with
-  amendments B1–B10 and the M23 review changes)
+  amendments B1–B10 and the M23 review changes); amended 2026-12-03 (M27,
+  maintainer approval): `visible_events` is async, and the read-only admin
+  factory is `faststudio.contrib.audit.audit_admin`
 - Date: 2026-12-02
 - Builds on: ADR-0011, ADR-0012, ADR-0014, ADR-0015. Plan: docs/plans/v0.3.md
 
@@ -164,8 +166,9 @@ The record has three constraints:
     False, and which has no actions. Core does not special-case it.
     Viewing needs `ALL` (superuser) or `faststudio_audit_event.view`.
 11. **Confidentiality (B2).** Core provides the public helper
-    `faststudio.audit.visible_events(request, *, model_column, key_column)
-    -> ColumnElement[bool]`. The audit admin's `visible_rows` (ADR-0014)
+    `async faststudio.audit.visible_events(request, *, model_column,
+    key_column) -> ColumnElement[bool]` (async: it awaits the view checks
+    and `visible_rows` hooks; amendment, M27). The audit admin's `visible_rows` (ADR-0014)
     returns its criterion, which shows a viewer:
     - only events whose `model` the viewer may view, at model level;
     - for a model that `visible_rows` scopes for the viewer, only events
@@ -225,7 +228,8 @@ The record has three constraints:
   - `faststudio.audit`: `AuditSink`, `AuditEvent`, `visible_events`;
   - `Admin(audit_log=…)`;
   - `ModelAdmin.audit_redact`;
-  - `faststudio.contrib.audit`: `AuditModels`, `DatabaseAuditSink`;
+  - `faststudio.contrib.audit`: `AuditModels`, `DatabaseAuditSink`,
+    `audit_admin` (amendment, M27);
   - the `pruneaudit` command.
 - **Availability.** With the audit log on, a broken audit table stops all
   admin data writes and the CLI's recording commands. This is documented,
