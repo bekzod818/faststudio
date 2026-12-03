@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Column, ColumnElement, ForeignKey, String, Table, insert, select, text
+from sqlalchemy import Column, ColumnElement, ForeignKey, String, Table, Text, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
@@ -60,7 +60,7 @@ class Note(AuBase):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(120))
-    body: Mapped[str] = mapped_column(String(70_000), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
     owner: Mapped[str] = mapped_column(String(40), default="alice")
     ssn: Mapped[str] = mapped_column(String(20), default="")
     internal: Mapped[str] = mapped_column(String(40), default="never shown")
