@@ -26,6 +26,7 @@ from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio.actions import ActionRefused
+from faststudio.api import _audit
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -37,6 +38,7 @@ from faststudio.api._serialize import parse_pk
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
 from faststudio.api.write import _read_body, delete_record, writing
+from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
 from faststudio.exceptions import ConfigurationError
@@ -404,6 +406,18 @@ async def run_action(
         if len(objects) != len(keys):
             raise ApiError(404, "not_found")  # missing or outside the admin's visibility
         await _authorize_rows(request, registered, found, objects)
+        sink = _audit.sink_of(request)
+        before = (
+            []
+            if sink is None
+            else [
+                (
+                    getattr(o, registered.pk_field),
+                    await _audit.snapshot(session, request, registered, o),
+                )
+                for o in objects
+            ]
+        )
         if found.function is None:
             message: str | None = await _delete_selected(
                 request, session, registered, objects, user
@@ -425,4 +439,40 @@ async def run_action(
                 refused=refused,
                 scope=scope,
             )
+        if sink is not None:
+            await _record_objects(request, session, sink, registered, found, objects, before, user)
     return ActionResponse(message=message, count=len(objects))
+
+
+async def _record_objects(  # noqa: PLR0917 - one call site
+    request: Request,
+    session: AsyncSession,
+    sink: AuditSink,
+    registered: RegisteredModel,
+    found: ResolvedAction,
+    objects: list[object],
+    before: list[tuple[object, _audit.Snapshot]],
+    user: Any,  # noqa: ANN401 - AuthenticatedUser
+) -> None:
+    """One event per selected object, from snapshots taken before the action (B6).
+
+    Changes the action made to other objects are not attributed (ADR-0016 §5).
+    """
+    for obj, (key, old) in zip(objects, before, strict=True):
+        state = sa_inspect(obj)
+        effect: Effect | None
+        if state.deleted or state.was_deleted:
+            effect, changes = "deleted", _audit.deleted(old)
+        else:
+            changes = _audit.diff(old, await _audit.snapshot(session, request, registered, obj))
+            effect = "updated" if changes else None
+        event = _audit.http_event(
+            request,
+            user,
+            f"action:{found.name}",
+            effect=effect,
+            model=registered.identity,
+            key=key,
+            changes=changes,
+        )
+        await _audit.record_change(session, sink, event)

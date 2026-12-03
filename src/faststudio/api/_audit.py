@@ -1,0 +1,266 @@
+"""Building and recording audit events (ADR-0016; private).
+
+Data events are recorded in the change's session and fail closed
+(`record_change`); authentication events use a fresh session and fail open
+(`record_auth_event`). Values come from the model's registered fields only,
+in their API form, with secret and `audit_redact` fields redacted and the
+whole `changes` capped at `MAX_CHANGES_BYTES`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from faststudio.api._serialize import encode_field, encode_pk, encode_value
+from faststudio.api.errors import ApiError
+from faststudio.audit import REDACTED, TRUNCATED, AuditEvent, AuditSink, Effect
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+    from starlette.requests import Request
+
+    from faststudio.api._context import AdminContext
+    from faststudio.auth.backend import AuthenticatedUser
+    from faststudio.registry import RegisteredModel
+
+logger = logging.getLogger("faststudio.audit")
+
+#: Largest `changes` of one event, measured as compact JSON (UTF-8 bytes).
+MAX_CHANGES_BYTES = 64 * 1024
+ANONYMOUS = "[anonymous]"
+UNKNOWN = "[unknown]"
+
+Snapshot = dict[str, Any]
+
+
+def _context(request: Request) -> AdminContext:
+    from faststudio.api.auth import get_context  # noqa: PLC0415 - avoids an import cycle
+
+    return get_context(request)
+
+
+def sink_of(request: Request) -> AuditSink | None:
+    """Return the configured sink, or None when the audit log is off."""
+    return _context(request).audit_log
+
+
+def redacted_fields(context: AdminContext, registered: RegisteredModel) -> frozenset[str]:
+    """Fields recorded as "[redacted]": the backend's secrets and `audit_redact`."""
+    guard = context.capabilities.account_guard
+    secret = set(guard.secret_fields(registered.model)) if guard is not None else set()
+    return frozenset(secret | set(registered.audit_redact))
+
+
+def _recorded_fields(registered: RegisteredModel) -> list[str]:
+    """Return the registered column fields, minus deferred columns and unsupported types."""
+    props = sa_inspect(registered.model).column_attrs
+    return [
+        name
+        for name, spec in registered.field_specs.items()
+        if spec.type != "unsupported" and not (name in props and props[name].deferred)
+    ]
+
+
+def _snapshot_sync(registered: RegisteredModel, redact: frozenset[str], obj: object) -> Snapshot:
+    values: Snapshot = {}
+    for name in _recorded_fields(registered):
+        if name in redact:
+            values[name] = REDACTED
+        else:
+            values[name] = encode_field(registered.field_specs[name], getattr(obj, name))
+    return values
+
+
+async def snapshot(
+    session: AsyncSession, request: Request, registered: RegisteredModel, obj: object
+) -> Snapshot:
+    """Return the object's recorded field values now, in wire form.
+
+    Runs synchronously inside the session, so expired attributes (server
+    defaults after a flush) are loaded instead of failing.
+    """
+    redact = redacted_fields(_context(request), registered)
+
+    def take(_: Session) -> Snapshot:
+        return _snapshot_sync(registered, redact, obj)
+
+    return await session.run_sync(take)
+
+
+def diff(before: Snapshot, after: Snapshot) -> dict[str, object]:
+    """`{field: [old, new]}` for the fields whose value changed."""
+    return {
+        name: [before.get(name), value]
+        for name, value in after.items()
+        if before.get(name) != value
+    }
+
+
+def created(after: Snapshot) -> dict[str, object]:
+    """`{field: [None, new]}` for every recorded field of a new record."""
+    return {name: [None, value] for name, value in after.items()}
+
+
+def deleted(before: Snapshot) -> dict[str, object]:
+    """`{field: [old, None]}` for every recorded field of a deleted record."""
+    return {name: [value, None] for name, value in before.items()}
+
+
+def link_changes(
+    request: Request,
+    registered: RegisteredModel,
+    added: Mapping[str, Iterable[object]],
+    removed: Mapping[str, Iterable[object]],
+) -> dict[str, object]:
+    """`{field: {"added": [...], "removed": [...]}}` for many-to-many fields that changed."""
+    redact = redacted_fields(_context(request), registered)
+    changes: dict[str, object] = {}
+    for name in dict.fromkeys([*added, *removed]):
+        plus, minus = list(added.get(name, ())), list(removed.get(name, ()))
+        if not plus and not minus:
+            continue
+        if name in redact:
+            changes[name] = REDACTED
+            continue
+        value_type = registered.many_to_many[name].link.value_type
+        changes[name] = {
+            "added": [encode_value(value_type, key) for key in plus],
+            "removed": [encode_value(value_type, key) for key in minus],
+        }
+    return changes
+
+
+def _size(value: object) -> int:
+    return len(json.dumps(value, separators=(",", ":"), default=str).encode())
+
+
+def capped(changes: Mapping[str, object]) -> dict[str, object]:
+    """Cut the largest values to "[truncated]" until `changes` fits the cap.
+
+    Applied after redaction, so a redacted value is never cut back into view.
+    Each `[old, new]` side and each many-to-many entry is cut on its own.
+    """
+    result: dict[str, object] = {name: _copy(value) for name, value in changes.items()}
+    while _size(result) > MAX_CHANGES_BYTES:
+        parts = list(_parts(result))
+        if not parts:
+            break
+        size, container, slot = max(parts, key=lambda part: part[0])
+        if size <= _size(TRUNCATED):
+            break  # nothing left to cut: only field names remain
+        container[slot] = TRUNCATED
+    return result
+
+
+def _copy(value: object) -> object:
+    if isinstance(value, list):
+        return [*value]
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    return value
+
+
+def _parts(changes: dict[str, object]) -> Iterable[tuple[int, Any, Any]]:
+    """(size, container, slot) of every value that may be cut."""
+    for name, value in changes.items():
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                yield _size(item), value, index
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                yield _size(item), value, key
+        else:
+            yield _size(value), changes, name
+
+
+def http_event(
+    request: Request,
+    user: AuthenticatedUser | None,
+    action: str,
+    *,
+    effect: Effect | None = None,
+    model: str | None = None,
+    key: object = None,
+    changes: Mapping[str, object] | None = None,
+    subject_id: str | None = None,
+    subject_label: str | None = None,
+    submitted_username: str | None = None,
+) -> AuditEvent:
+    """Return an event caused by an admin request."""
+    from faststudio.api.auth import client_address  # noqa: PLC0415 - avoids an import cycle
+
+    return AuditEvent(
+        occurred_at=datetime.now(UTC),
+        source="http",
+        actor_id=None if user is None else user.id,
+        actor_label=ANONYMOUS if user is None else user.username,
+        client=client_address(request),
+        action=action,
+        effect=effect,
+        subject_id=subject_id,
+        subject_label=subject_label,
+        submitted_username=submitted_username,
+        model=model,
+        key=None if key is None else encode_pk(key),
+        changes=capped(changes or {}),
+    )
+
+
+async def record_change(session: AsyncSession, sink: AuditSink, event: AuditEvent) -> None:
+    """Record a data event in the change's transaction; any failure is a 500.
+
+    The sink's rows are flushed here, so its database errors are never
+    mistaken for the change's own (409 or 422). Nothing is logged with values.
+    """
+    try:
+        await sink.record(session, event)
+        await session.flush()
+    except Exception as exc:
+        logger.error(
+            "Audit sink %s failed on %s %s: %s; the change was rolled back.",
+            type(sink).__name__,
+            event.action,
+            event.model or "",
+            type(exc).__name__,
+        )
+        raise ApiError(500, "internal_error") from None
+
+
+async def record_auth_event(context: AdminContext, event: AuditEvent) -> None:
+    """Record an authentication event in its own transaction; failures are only logged."""
+    sink = context.audit_log
+    if sink is None:
+        return
+    try:
+        async with context.session_maker() as session, session.begin():
+            await sink.record(session, event)
+    except Exception as exc:
+        logger.error(
+            "Audit sink %s failed on %s: %s; the event was not recorded.",
+            type(sink).__name__,
+            event.action,
+            type(exc).__name__,
+        )
+
+
+def account_identity(context: AdminContext) -> str | None:
+    """Identity of the registered model holding the admins' accounts, if any."""
+    guard = context.capabilities.account_guard
+    if guard is None:
+        return None
+    for registered in context.registry:
+        if guard.guards(registered.model):
+            return registered.identity
+    return None
+
+
+def unknown_usernames_allowed(sink: AuditSink) -> bool:
+    """Whether the sink opted in to storing unknown usernames (ADR-0016 §7)."""
+    return getattr(sink, "record_unknown_usernames", False) is True

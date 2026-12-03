@@ -157,6 +157,8 @@ class RegisteredModel:
     actions: Mapping[str, ResolvedAction] = dataclasses.field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: `ModelAdmin.audit_redact`: fields the audit log redacts (ADR-0016).
+    audit_redact: frozenset[str] = frozenset()
 
 
 class Registry:
@@ -338,6 +340,7 @@ class _Validator:
             page_size=self._page_size(),
             extra_permissions=(extra := self._extra_permissions(identity)),
             actions=self._actions(extra),
+            audit_redact=self._audit_redact(visible, many_to_many),
             can_create=can_create,
             can_edit=self._flag("can_edit"),
             can_delete=self._flag("can_delete"),
@@ -504,6 +507,20 @@ class _Validator:
                     f"{hook} must be an async classmethod: "
                     f"`@classmethod async def {hook}(cls, request, ...) -> {returns}`."
                 )
+
+    def _audit_redact(
+        self, visible: Mapping[str, object], many_to_many: Mapping[str, object]
+    ) -> frozenset[str]:
+        value: object = self.cls.audit_redact
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            raise self.fail("audit_redact must be a list or tuple of field names.")
+        for name in value:
+            if not isinstance(name, str) or (name not in visible and name not in many_to_many):
+                raise self.fail(
+                    f"audit_redact: {name!r} is not a field of the admin (excluded fields "
+                    "are never recorded)."
+                )
+        return frozenset(value)
 
     def _extra_permissions(self, identity: str) -> Mapping[str, str]:
         value: object = self.cls.extra_permissions

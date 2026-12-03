@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
+from faststudio.api import _audit
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -575,6 +576,22 @@ async def create_item(
             await check()
         # Also without view: the new row must be one the admin could see (B1).
         await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+        if (sink := _audit.sink_of(request)) is not None:
+            after = await _audit.snapshot(session, request, registered, obj)
+            changes = {
+                **_audit.created(after),
+                **_audit.link_changes(request, registered, many, {}),
+            }
+            event = _audit.http_event(
+                request,
+                user,
+                "create",
+                effect="created",
+                model=registered.identity,
+                key=pk_value,
+                changes=changes,
+            )
+            await _audit.record_change(session, sink, event)
     await session.refresh(obj)
     if registered.identity not in visible:
         return _minimal_row(registered, obj, values, many)
@@ -602,6 +619,9 @@ async def update_item(
     scoped = await _scoped_fields(registry, registered, many, scope)
     plain = {name: keys for name, keys in many.items() if name not in scoped}
     await _check_many(session, registry, registered, plain, scope=None)
+    sink = _audit.sink_of(request)
+    # Taken before any change (B6): autoflush cannot hide what was there.
+    before = None if sink is None else await _audit.snapshot(session, request, registered, obj)
     if sent:
         async with writing(session, registered.identity, "update"):
             # Lock and read the links first: the escalation rules need what is added,
@@ -632,6 +652,27 @@ async def update_item(
             if check is not None:
                 await check()
             await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+            if sink is not None and before is not None:
+                after = await _audit.snapshot(session, request, registered, obj)
+                removed = {
+                    name: sorted(
+                        current.get(name, set()) - set(keys) - keep.get(name, set()), key=repr
+                    )
+                    for name, keys in many.items()
+                }
+                event = _audit.http_event(
+                    request,
+                    user,
+                    "update",
+                    effect="updated",
+                    model=registered.identity,
+                    key=pk_value,
+                    changes={
+                        **_audit.diff(before, after),
+                        **_audit.link_changes(request, registered, added, removed),
+                    },
+                )
+                await _audit.record_change(session, sink, event)
         await session.refresh(obj)
     # Edit implies view (ADR-0011 §2), so the full record is returned.
     return await detail_row(session, registry, registered, obj, visible, scope=scope)
@@ -656,11 +697,25 @@ async def delete_item(
     obj = await load_or_404(session, registered, pk, await Scope(request).where(registered))
     await _require_visible(request, registered, obj)
     await require(request, registered, "delete", obj)
+    sink = _audit.sink_of(request)
+    before = None if sink is None else await _audit.snapshot(session, request, registered, obj)
     async with writing(session, registered.identity, "delete"):
+        key = getattr(obj, registered.pk_field)
         check = await delete_record(request, session, registered, obj, user)
         await session.flush()
         if check is not None:
             await check()
+        if sink is not None and before is not None:
+            event = _audit.http_event(
+                request,
+                user,
+                "delete",
+                effect="deleted",
+                model=registered.identity,
+                key=key,
+                changes=_audit.deleted(before),
+            )
+            await _audit.record_change(session, sink, event)
     return Response(status_code=204)
 
 

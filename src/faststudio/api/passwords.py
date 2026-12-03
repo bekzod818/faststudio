@@ -19,6 +19,7 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from faststudio.api import _audit
 from faststudio.api._authz import allowed, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
@@ -97,6 +98,15 @@ async def change_password(
         except LookupError:  # deleted meanwhile
             raise ApiError(404, "not_found") from None
         await session.flush()
+        if (sink := _audit.sink_of(request)) is not None:
+            event = _audit.http_event(
+                request,
+                user,
+                "change_password",
+                model=_audit.account_identity(context),
+                key=user.id,
+            )
+            await _audit.record_change(session, sink, event)
     await reset_rate_limits(context, keys)
     # Every session of this account is now stale (new hash, new auth_version):
     # issue a fresh one, and a CSRF token bound to it.
@@ -154,4 +164,9 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
         except LookupError:
             raise ApiError(404, "not_found") from None
         await session.flush()
+        if (sink := _audit.sink_of(request)) is not None:
+            event = _audit.http_event(
+                request, user, "set_password", model=registered.identity, key=account_id
+            )
+            await _audit.record_change(session, sink, event)
     return Response(status_code=204)
