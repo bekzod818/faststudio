@@ -62,8 +62,9 @@ listed under **Changed** or **Removed** with migration notes.
   `faststudio.RateLimiterUnavailable` makes sign-in and the password routes
   answer `503` instead of running unlimited; `pip install "faststudio[redis]"`
   adds `faststudio.contrib.redis` with `RedisRateLimiter` (atomic sliding
-  window, HMAC-hashed keys) and `RedisSessionStore`. Tested on Redis 7.4 and
-  Valkey 8.1. The base install's dependencies are unchanged.
+  window, HMAC-hashed keys) and `RedisSessionStore`. Needs Redis 7.0+ or
+  Valkey 7.2+ and redis-py 5+; tested on Redis 7.4 and Valkey 8.1, and with
+  redis-py 5.0. The base install's dependencies are unchanged.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.
 

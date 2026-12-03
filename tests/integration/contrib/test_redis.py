@@ -86,6 +86,27 @@ async def test_concurrent_attempts_never_exceed_the_limit(redis: Any) -> None:
     assert await redis.zcard(window) == 5
 
 
+async def test_attempts_at_one_frozen_instant_stay_distinct(redis: Any) -> None:
+    """The server clock is frozen: the counter alone keeps members distinct (ADR-0018 §4)."""
+    from faststudio.contrib.redis import _limiter  # noqa: PLC0415
+
+    limiter = _limiter_with_script(
+        redis, _limiter._WINDOW.replace("redis.call('TIME')", "{'1796299615','408721'}")
+    )
+    decisions = await asyncio.gather(*(limiter.hit("frozen") for _ in range(50)))
+    assert sum(d.allowed for d in decisions) == 5
+    (window,) = [k for k in await redis.keys("faststudio:rl:*") if not k.endswith(b":n")]
+    assert await redis.zcard(window) == 5
+    members = await redis.zrange(window, 0, -1)
+    assert all(m.startswith(b"1796299615.408721:") for m in members)
+
+
+def _limiter_with_script(redis: Any, script: str) -> RedisRateLimiter:
+    limiter = _limiter(redis, max_attempts=5)
+    limiter._script = redis.register_script(script)  # test-only: freeze the server clock
+    return limiter
+
+
 async def test_keys_are_hmac_hashed_and_bounded(redis: Any) -> None:
     limiter = _limiter(redis)
     await limiter.hit("203.0.113.9|alice" + "x" * 5000)

@@ -59,3 +59,53 @@ def test_a_missing_extra_names_it(monkeypatch: pytest.MonkeyPatch) -> None:
         RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
     with pytest.raises(ConfigurationError, match="faststudio"):
         RedisSessionStore(client)
+
+
+class _Failing:
+    """An async client in a failover state: every call raises `error`."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def register_script(self, script: str) -> Any:
+        del script
+
+        async def run(**kwargs: Any) -> Any:
+            raise self.error
+
+        return run
+
+    async def execute_command(self, *args: Any) -> Any:
+        raise self.error
+
+    async def delete(self, *keys: str) -> int:
+        raise self.error
+
+    async def hgetall(self, key: str) -> dict[bytes, bytes]:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "name", ["ReadOnlyError", "ClusterDownError", "MasterDownError", "TryAgainError"]
+)
+async def test_failover_states_are_unavailable(name: str) -> None:
+    import redis.exceptions  # noqa: PLC0415
+
+    from faststudio import RateLimiterUnavailable  # noqa: PLC0415
+    from faststudio.sessions import StoreUnavailable  # noqa: PLC0415
+
+    client = _Failing(getattr(redis.exceptions, name)("failover"))
+    limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
+    with pytest.raises(RateLimiterUnavailable):
+        await limiter.hit("k")
+    with pytest.raises(StoreUnavailable):
+        await RedisSessionStore(client).get("x")
+
+
+async def test_other_errors_stay_errors() -> None:
+    import redis.exceptions  # noqa: PLC0415
+
+    client = _Failing(redis.exceptions.ResponseError("WRONGTYPE"))
+    limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
+    with pytest.raises(redis.exceptions.ResponseError):
+        await limiter.hit("k")

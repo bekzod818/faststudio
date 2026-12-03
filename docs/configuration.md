@@ -198,14 +198,24 @@ admin = Admin(
 
 - `RedisRateLimiter` keeps a sliding window per key in one atomic Lua script,
   timed by the Redis server's clock, so every app server agrees. Refused
-  attempts are not counted. Keys are HMAC-SHA256 hashed with `key_secret`
-  (at least 32 bytes): client addresses and usernames never reach Redis.
-  Give the two limiters different prefixes.
+  attempts are not counted. Limiter keys are HMAC-SHA256 hashed with
+  `key_secret` (at least 32 bytes): client addresses and usernames never
+  reach Redis through the limiters. Give the two limiters different prefixes.
 - `RedisSessionStore` keeps each session until its absolute expiry (a Redis
   TTL) and a set of session keys per account for "sign out everywhere".
+  The session store keeps account ids as they are (in keys and values).
 - Both raise `RateLimiterUnavailable` or `StoreUnavailable` when Redis cannot
-  be reached (`503`). Valkey works the same way; CI tests Redis 7.4 and
-  Valkey 8.1.
+  be reached or is failing over (`503`).
+- **Requirements:** Redis 7.0 or later, or Valkey 7.2 or later, and
+  redis-py 5 or later with an async client (`redis.asyncio`). CI tests
+  Redis 7.4 and Valkey 8.1.
+- **Memory:** use a Redis instance (or database) of its own with
+  `maxmemory-policy noeviction` and enough memory. Each client address and
+  username pair adds keys. Under an eviction policy, an attacker spraying
+  usernames from many addresses can push other keys out: that resets login
+  limits and signs admins out. With `noeviction`, a full Redis refuses
+  writes and sign-ins fail instead (`500`), which is safe but needs
+  monitoring.
 
 ## Databases
 

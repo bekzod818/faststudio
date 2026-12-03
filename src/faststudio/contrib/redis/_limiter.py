@@ -7,7 +7,7 @@ import hmac
 from typing import Any
 
 from faststudio import RateLimitDecision, RateLimiterUnavailable
-from faststudio.contrib.redis._client import redis_exceptions
+from faststudio.contrib.redis._client import redis_exceptions, require_async_client
 from faststudio.exceptions import ConfigurationError
 
 __all__ = ["RedisRateLimiter"]
@@ -26,7 +26,9 @@ local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
 redis.call('ZREMRANGEBYSCORE', window, '-inf', now - span)
 if redis.call('ZCARD', window) < limit then
   local n = redis.call('INCR', counter)
-  redis.call('ZADD', window, now, tostring(now) .. ':' .. tostring(n))
+  -- The member is the exact time plus a counter: attempts in the same
+  -- microsecond stay distinct (tostring(now) would round it).
+  redis.call('ZADD', window, now, t[1] .. '.' .. t[2] .. ':' .. tostring(n))
   local ttl = math.ceil(span / 1000)
   redis.call('PEXPIRE', window, ttl)
   redis.call('PEXPIRE', counter, ttl)
@@ -68,6 +70,7 @@ class RedisRateLimiter:
     ) -> None:
         """Validate the settings and register the script."""
         self._unavailable = redis_exceptions()  # ConfigurationError without the extra
+        require_async_client(redis, "RedisRateLimiter")
         for name, value in (("max_attempts", max_attempts), ("window_seconds", window_seconds)):
             raw: object = value  # untyped callers
             if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
