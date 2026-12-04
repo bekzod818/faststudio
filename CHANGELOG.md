@@ -65,6 +65,14 @@ listed under **Changed** or **Removed** with migration notes.
   window, HMAC-hashed keys) and `RedisSessionStore`. Needs Redis 7.0+ or
   Valkey 7.2+ and redis-py 5+; tested on Redis 7.4 and Valkey 8.1, and with
   redis-py 5.0. The base install's dependencies are unchanged.
+- Field adapters and widgets (ADR-0019): `faststudio.fields.FieldAdapter` and
+  `Admin(field_adapters=...)` make other column types (encrypted strings,
+  money types) editable as built-in field types; never key columns.
+  `fields.TIME` opts naive `Time` columns into the new `time` field type
+  (read-only without it, as before). `ModelAdmin.widgets` picks built-in
+  widgets (`textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`),
+  published as `FieldMeta.widget`; links and colour swatches render only for
+  safe values.
 - examples/rbac: a "Publish" action (needs `articles.publish`) and
   "Delete selected" on articles.
 

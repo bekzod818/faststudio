@@ -4,3 +4,5 @@ export const PORT = "4173";
 export const IDLE_PORT = "4174";
 /** Port of examples/rbac (contrib.auth users, groups and permissions). */
 export const RBAC_PORT = "4175";
+/** Port of tests/e2e/widgets_server.py (widget hints and the TIME adapter). */
+export const WIDGETS_PORT = "4176";

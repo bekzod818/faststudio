@@ -93,9 +93,11 @@ Public (frozen at 0.2.0):
 
 Not yet public:
 
-- Field types resolve through an internal mapping (`introspection/_types.py`).
-  v0.3 plans per-admin field adapters and built-in widget hints (ADR-0019),
-  not a global registry, and no host JavaScript.
+- Field types resolve through an internal mapping (`introspection/_types.py`);
+  hosts extend it per admin with `faststudio.fields.FieldAdapter`
+  (`Admin(field_adapters=...)`) and pick built-in widgets with
+  `ModelAdmin.widgets` (ADR-0019). There is no global registry and no host
+  JavaScript.
 - Row-level visibility is a criterion hook, `ModelAdmin.visible_rows`
   (ADR-0014), not a query hook: hosts never replace FastStudio's statements.
 - The metadata payload carries `schema_version` so the SPA and backend can

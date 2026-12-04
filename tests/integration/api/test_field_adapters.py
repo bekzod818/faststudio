@@ -46,6 +46,13 @@ class Cents(TypeDecorator[int]):
     cache_ok = True
 
 
+class YesNo(TypeDecorator[str]):
+    """A flag stored as "Y" or "N"."""
+
+    impl = String(1)
+    cache_ok = True
+
+
 class Mood(enum.Enum):
     HAPPY = "happy"
     SAD = "sad"
@@ -83,6 +90,7 @@ class Item(_Base):
     site: Mapped[str | None] = mapped_column(String(200))
     shelf_code: Mapped[str | None] = mapped_column(ForeignKey("fa_shelves.code"))
     kind: Mapped[Mood | None] = mapped_column(Enum(Mood))
+    flag: Mapped[str | None] = mapped_column(YesNo)
 
 
 def _unseal_wire(value: str) -> str:
@@ -209,6 +217,7 @@ async def test_adapted_fields_round_trip(
         "site": ("string", False),  # String(200): MOODS' accepts refuses it
         "shelf_code": ("foreign_key", False),  # a key column: never adapted
         "kind": ("enum", False),
+        "flag": ("string", False),  # YesNo converts nothing: its base type
     }
     assert fields["secret"]["max_length"] == 50
     assert [c["value"] for c in fields["mood"]["choices"]] == ["happy", "sad"]
@@ -402,3 +411,51 @@ def test_two_adapters_for_one_type_are_refused(mount: Mount) -> None:
     for adapters in bad:
         with pytest.raises(ConfigurationError, match="field_adapters"):
             mount(adapters=adapters)
+
+
+YESNO = FieldAdapter(
+    match=YesNo,
+    field_type="boolean",
+    to_python=lambda flag: "Y" if flag else "N",
+    to_wire=lambda stored: stored == "Y",
+    supports=frozenset({"filter"}),
+)
+
+
+def _picky(value: str) -> str:
+    if value == "sad":
+        msg = "not today"
+        raise ValueError(msg)
+    return value
+
+
+async def test_adapted_boolean_filters_and_refused_filter_values(
+    mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    async with AsyncSession(engine) as session:
+        session.add_all([Item(id=1, flag="Y", mood="happy"), Item(id=2, flag="N", mood="sad")])
+        await session.commit()
+    picky = FieldAdapter(
+        match=String,
+        field_type="enum",
+        to_python=_picky,
+        to_wire=lambda value: value,
+        choices=(("happy", "Happy"), ("sad", "Sad")),
+        supports=frozenset({"filter"}),
+        accepts=lambda column_type: getattr(column_type, "length", None) == 10,
+    )
+
+    class FlagAdmin(ModelAdmin, model=Item):
+        identity = "flags"
+        list_display = ("id", "flag", "mood")
+        list_filter = ("flag", "mood")
+
+    mount(FlagAdmin, adapters=(YESNO, picky))
+    await _sign_in(api)
+    response = await api.get(f"{API}/models/flags/items", params={"filter[flag]": "true"})
+    assert [row["pk"] for row in response.json()["items"]] == ["1"]
+    assert response.json()["items"][0]["data"]["flag"] is True
+    refused = await api.get(f"{API}/models/flags/items", params={"filter[mood]": "sad"})
+    assert refused.status_code == 400
+    unknown = await api.get(f"{API}/models/flags/items", params={"filter[flag]": "maybe"})
+    assert unknown.status_code == 400

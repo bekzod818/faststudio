@@ -7,7 +7,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -60,8 +60,6 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         number = value if isinstance(value, Decimal) else Decimal(str(value))
         return str(number) if number.is_finite() else None
     if field_type in {"date", "datetime"} and isinstance(value, date | datetime):
-        return value.isoformat()
-    if field_type == "time" and isinstance(value, time):
         return value.isoformat()
     if field_type == "enum":
         return value.name if isinstance(value, enum.Enum) else str(value)

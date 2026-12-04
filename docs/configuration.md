@@ -218,6 +218,61 @@ admin = Admin(
   writes and sign-ins fail instead (`500`), which is safe but needs
   monitoring.
 
+## Field adapters and widgets
+
+Columns FastStudio cannot map (a value-converting `TypeDecorator` such as an
+encrypted string or a money type, or SQLAlchemy `Time`) are read-only
+(`unsupported`). A field adapter maps such a type to a built-in field type
+(ADR-0019):
+
+```python
+from decimal import Decimal
+
+from faststudio.fields import TIME, FieldAdapter
+
+MONEY = FieldAdapter(
+    match=Cents,  # your TypeDecorator class
+    field_type="decimal",
+    to_python=lambda value: int(value * 100),  # validated Decimal -> stored cents
+    to_wire=lambda cents: str(Decimal(cents) / 100),
+    supports=frozenset({"order"}),
+)
+admin = Admin(app, engine=engine, auth_backend=backend, field_adapters=[MONEY, TIME])
+```
+
+- `to_python` receives the value already validated as `field_type` (lengths,
+  ranges and strictness apply first) and returns what the column stores;
+  raising `ValueError` or `TypeError` answers `422` for that field (the
+  value is not echoed). `to_wire` returns the API form, a JSON value. Any
+  other failure is a `500`, logged without the value.
+- The most specific matching adapter wins (nearest in the type's MRO); two
+  adapters for one type are refused. `accepts` can refuse single columns.
+  Adapters never apply to primary-key or foreign-key columns.
+- An adapted field is searched, filtered or sorted only when
+  `supports` says so: `search` (string/text), `filter` (boolean, or with
+  `choices`; filter values go through `to_python`) and `order`.
+- `fields.TIME` makes naive `Time` columns editable as the `time` type
+  (`HH:MM[:SS[.ffffff]]`); `Time(timezone=True)` columns stay read-only.
+  Without it, `Time` columns stay read-only, as before.
+- An adapter that decrypts values puts plain text in the audit log: list
+  such fields in `ModelAdmin.audit_redact`.
+
+`ModelAdmin.widgets` picks a built-in widget per field; widgets are UI
+hints and change no validation:
+
+| Widget | Field types | In the UI |
+|---|---|---|
+| `textarea` | string | multi-line input |
+| `email` | string | e-mail input; a `mailto:` link for a strict address |
+| `url` | string | URL input; a link only for an absolute `http`/`https` URL |
+| `tel` | string | phone input |
+| `color` | string | colour picker; a swatch only for `#rrggbb` |
+| `radio` | enum, boolean | radio buttons |
+| `code` | text, json | monospace editor |
+
+Anything a link or swatch rule refuses (for example `javascript:` URLs) is
+shown as plain text.
+
 ## Databases
 
 FastStudio uses SQLAlchemy's async engines and is tested in CI on:

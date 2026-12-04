@@ -22,6 +22,8 @@ function widgetFor(type: FieldType): string {
       return "date";
     case "datetime":
       return "datetime";
+    case "time":
+      return "time";
     case "enum":
       return "select";
     case "many_to_many":

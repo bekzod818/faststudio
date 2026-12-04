@@ -437,7 +437,8 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Enum` (Python enum or strings) | `enum` | member name (string enums: the string) | one of names | select | badge |
 | `JSON`, `JSONB` | `json` | any JSON | JSON value | JSON editor | code |
 | `Uuid`, `postgresql.UUID` | `uuid` | string | UUID | text | monospace |
-| `Time`, `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
+| `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
+| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
 
 Custom `TypeDecorator`s (and direct subclasses of built-in types) are
 classified by their base type **only if they do not convert values**: no
@@ -448,6 +449,14 @@ converting decorators (e.g. JSON stored in a VARCHAR, encrypted columns) are
 SQLAlchemy's emulated types (`Interval`, `PickleType`) are `unsupported` too.
 A foreign key whose own column type is `unsupported` is `unsupported` (no
 relation).
+
+**Field adapters** (`Admin(field_adapters=...)`, ADR-0019) are consulted
+first, for every column that is not a primary or foreign key: a matching
+adapter gives the column one of the types above (its `field_type`), with
+the adapter's `max_length`, `min_value`, `max_value` and `choices`, and no
+published `default`. `FieldMeta.widget` names a `ModelAdmin.widgets` hint
+(`textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`) or is null;
+clients render unknown values with the type's default widget.
 
 ### Field flags
 
