@@ -11,6 +11,7 @@ from sqlalchemy import Enum
 
 from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
+from faststudio.introspection._fields import FieldSpec
 from faststudio.registry import RegisteredModel
 
 MAX_QUERY_LENGTH = 200
@@ -118,6 +119,8 @@ def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
     spec = registered.field_specs[name]
     if raw == "null" and spec.nullable:
         return None
+    if spec.adapter is not None:
+        return _adapted_filter_value(spec, raw)
     if spec.type == "boolean":
         if raw in {"true", "false"}:
             return raw == "true"
@@ -128,6 +131,24 @@ def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
         return raw
     msg = "A filter value is not one of the allowed choices."
     raise _invalid(msg)
+
+
+def _adapted_filter_value(spec: FieldSpec, raw: str) -> object:
+    """Return the filter value of an adapted field, converted like a write (ADR-0019 §5)."""
+    adapter = spec.adapter
+    value: object
+    if spec.type == "boolean" and raw in {"true", "false"}:
+        value = raw == "true"
+    elif spec.choices is not None and raw in {c.value for c in spec.choices}:
+        value = raw
+    else:
+        msg = "A filter value is not one of the allowed choices."
+        raise _invalid(msg)
+    try:
+        return adapter.to_python(value) if adapter is not None else value
+    except (ValueError, TypeError):
+        msg = "A filter value is not one of the allowed choices."
+        raise _invalid(msg) from None
 
 
 def parse_list_params(

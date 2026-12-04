@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import enum
+import logging
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, is_plain_json
 from faststudio.introspection._types import FieldType
 from faststudio.query._list import label_statement
@@ -20,8 +22,11 @@ from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
 from faststudio.schemas.contract import MAX_SAFE_INTEGER, Row
 
+logger = logging.getLogger("faststudio.api")
+
 if TYPE_CHECKING:
     from faststudio.api._scope import Scope
+    from faststudio.fields import FieldAdapter
 
 MAX_UNSUPPORTED_LENGTH = 200
 MAX_LABEL_LENGTH = 200
@@ -56,6 +61,8 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         return str(number) if number.is_finite() else None
     if field_type in {"date", "datetime"} and isinstance(value, date | datetime):
         return value.isoformat()
+    if field_type == "time" and isinstance(value, time):
+        return value.isoformat()
     if field_type == "enum":
         return value.name if isinstance(value, enum.Enum) else str(value)
     if field_type == "json":
@@ -70,9 +77,41 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
 
 
 def encode_field(spec: FieldSpec, value: object) -> JsonValue:
-    """Encode a value of `spec`'s field (foreign keys use their own column type)."""
+    """Encode a value of `spec`'s field (foreign keys use their own column type).
+
+    An adapted field goes through its adapter's `to_wire` (ADR-0019); any
+    failure there, or a result JSON cannot carry, is a 500 logged with the
+    model, field and exception type, never the value.
+    """
+    if spec.adapter is not None:
+        return _adapted_wire(spec, spec.adapter, value)
     field_type = spec.relation.value_type if spec.relation is not None else spec.type
     return encode_value(field_type, value)
+
+
+def _adapted_wire(spec: FieldSpec, adapter: FieldAdapter, value: object) -> JsonValue:
+    if value is None:
+        return None
+    model = getattr(spec.column, "table", None)
+    try:
+        wire: object = adapter.to_wire(value)
+    except Exception as exc:
+        logger.error(
+            "Field adapter to_wire failed on %s.%s: %s",
+            getattr(model, "name", "?"),
+            spec.name,
+            type(exc).__name__,
+        )
+        raise ApiError(500, "internal_error") from None
+    if not is_plain_json(wire):
+        logger.error(
+            "Field adapter to_wire returned %s on %s.%s, not a JSON value",
+            type(wire).__name__,
+            getattr(model, "name", "?"),
+            spec.name,
+        )
+        raise ApiError(500, "internal_error")
+    return _safe_json(wire)
 
 
 def encode_pk(value: object) -> str:

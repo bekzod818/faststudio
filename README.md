@@ -129,6 +129,7 @@ app covering every field type:
 | `max_action_keys` | – | `min(100, max_page_size)` | Most records one bulk action may select. |
 | `audit_log` | – | `None` | Audit log sink, e.g. `faststudio.contrib.audit.DatabaseAuditSink`. |
 | `session_store` | – | `None` | Server-side sessions, e.g. `faststudio.contrib.sessions.DatabaseSessionStore` (logout revokes copies of a cookie). |
+| `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |

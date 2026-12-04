@@ -28,6 +28,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import Sequence as DbSequence
 
+from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._types import FieldType, foreign_key_target, value_type
 
@@ -91,6 +92,10 @@ class FieldSpec:
     scale: int | None
     help_text: str | None
     column: Column[Any] = field(repr=False, compare=False)
+    #: The `faststudio.fields.FieldAdapter` that maps this column (ADR-0019), if any.
+    adapter: FieldAdapter | None = field(default=None, repr=False, compare=False)
+    #: `ModelAdmin.widgets` choice, validated against `type`; None is the default.
+    widget: str | None = None
 
 
 def build_field_spec(
@@ -101,6 +106,7 @@ def build_field_spec(
     readonly: bool,
     siblings: Sequence[Column[Any]] = (),
     managed: bool = False,
+    adapters: Sequence[FieldAdapter] = (),
 ) -> FieldSpec:
     """Describe ``column`` mapped at attribute ``key``.
 
@@ -114,6 +120,7 @@ def build_field_spec(
             foreign key is not a relation).
         managed: The mapper maintains the value (polymorphic discriminator,
             ``version_id_col``).
+        adapters: `Admin(field_adapters=...)`; never applied to key columns.
 
     """
     for fk in column.foreign_keys:
@@ -122,6 +129,17 @@ def build_field_spec(
         _ = fk.column
     all_columns = [column, *siblings]
     generated = managed or is_generated(all_columns)
+    adapter = matching_adapter(column, adapters)
+    if adapter is not None:
+        return _adapted_spec(
+            key,
+            column,
+            adapter,
+            label=label,
+            readonly=readonly or generated,
+            siblings=siblings,
+            managed=managed,
+        )
     own_type = value_type(column)
     target = foreign_key_target(column) if own_type != "unsupported" else None
     if target is not None and any(target is c for c in all_columns):
@@ -159,6 +177,65 @@ def build_field_spec(
         scale=type_.scale if own_type == "decimal" and isinstance(type_, Numeric) else None,
         help_text=column.comment or None,
         column=column,
+    )
+
+
+def matching_adapter(column: Column[Any], adapters: Sequence[FieldAdapter]) -> FieldAdapter | None:
+    """Return the most specific adapter for the column's type, or None (ADR-0019 §3-4).
+
+    Key columns (primary or foreign) always keep the built-in mapping: keys
+    flow through URLs, labels and link tables that an adapter cannot reach.
+    An adapter whose `accepts` refuses the column is skipped, and a less
+    specific one may still apply.
+    """
+    if not adapters or column.primary_key or column.foreign_keys:
+        return None
+    by_class = {adapter.match: adapter for adapter in adapters}
+    for cls in type(column.type).__mro__:
+        found = by_class.get(cls)
+        if found is not None and found.applies_to(column.type):
+            return found
+    return None
+
+
+def _adapted_spec(
+    key: str,
+    column: Column[Any],
+    adapter: FieldAdapter,
+    *,
+    label: str | None,
+    readonly: bool,
+    siblings: Sequence[Column[Any]],
+    managed: bool,
+) -> FieldSpec:
+    """Describe a column mapped by an adapter: never a key, so never a relation."""
+    choices = (
+        tuple(Choice(value, text) for value, text in adapter.choices)
+        if adapter.choices is not None
+        else None
+    )
+    return FieldSpec(
+        name=key,
+        label=label or humanize(key),
+        type=adapter.field_type,
+        nullable=bool(column.nullable),
+        required=is_required_column(column, siblings, managed=managed) and not readonly,
+        readonly=readonly,
+        create_only=False,
+        primary_key=False,
+        default=None,  # a Python default would need to_wire; the server applies it
+        has_default=column.default is not None or column.server_default is not None,
+        max_length=adapter.max_length,
+        min_value=adapter.min_value,
+        max_value=adapter.max_value,
+        choices=choices,
+        relation=None,
+        timezone=None,
+        precision=None,
+        scale=None,
+        help_text=column.comment or None,
+        column=column,
+        adapter=adapter,
     )
 
 

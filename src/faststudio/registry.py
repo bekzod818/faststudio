@@ -26,6 +26,7 @@ from sqlalchemy.orm import Mapper
 from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
 from faststudio.exceptions import ConfigurationError
+from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import (
     canonical_column,
     is_filterable,
@@ -38,6 +39,7 @@ from faststudio.introspection._fields import (
     humanize,
     is_required_column,
     looks_sensitive,
+    matching_adapter,
 )
 from faststudio.introspection._many import (
     DEFAULT_MAX_RELATED_ITEMS,
@@ -236,9 +238,14 @@ class _Validator:
     """Resolves one ModelAdmin subclass; every error names the class and option."""
 
     def __init__(
-        self, admin_class: type[ModelAdmin], mapper: Mapper[Any], max_page_size: int
+        self,
+        admin_class: type[ModelAdmin],
+        mapper: Mapper[Any],
+        max_page_size: int,
+        adapters: Sequence[FieldAdapter] = (),
     ) -> None:
         self.cls = admin_class
+        self.adapters = tuple(adapters)
         self.label = admin_class.__name__
         self.mapper = mapper
         self.max_page_size = max_page_size
@@ -269,16 +276,33 @@ class _Validator:
         list_display = self._fields("list_display", visible_only=True) or self._default_list(
             pk_field, visible
         )
+        adapted = {
+            key: found
+            for key, column in visible.items()
+            if (found := matching_adapter(column, self.adapters)) is not None
+        }
         search_fields = self._fields("search_fields", visible_only=True)
         for field in search_fields:
-            if not is_text(visible[field]):
+            if field in adapted:
+                if "search" not in adapted[field].supports:
+                    raise self.fail(
+                        f"search_fields: {field!r} uses a field adapter that does not "
+                        "support search (FieldAdapter.supports)."
+                    )
+            elif not is_text(visible[field]):
                 raise self.fail(
                     f"search_fields: {field!r} is not a string/text column; "
                     "only text columns can be searched."
                 )
         list_filter = self._fields("list_filter", visible_only=True)
         for field in list_filter:
-            if not is_filterable(visible[field]):
+            if field in adapted:
+                if "filter" not in adapted[field].supports:
+                    raise self.fail(
+                        f"list_filter: {field!r} uses a field adapter that does not "
+                        "support filters (FieldAdapter.supports)."
+                    )
+            elif not is_filterable(visible[field]):
                 raise self.fail(
                     f"list_filter: {field!r} must be a boolean or enum column in this version."
                 )
@@ -301,6 +325,7 @@ class _Validator:
             key: self._field_spec(key, column, column_labels.get(key), key in readonly_fields)
             for key, column in visible.items()
         }
+        field_specs = self._with_widgets(field_specs)
         can_create = self._flag("can_create")
         if can_create:
             self._warn_create_blocked(field_specs)
@@ -308,6 +333,13 @@ class _Validator:
         name = self._name()
         identity = self._identity()
         ordering = self._ordering()
+        for field, _descending in ordering:
+            found = adapted.get(field)
+            if found is not None and "order" not in found.supports:
+                raise self.fail(
+                    f"ordering: {field!r} uses a field adapter that does not support "
+                    "ordering (FieldAdapter.supports)."
+                )
         writable_many = [
             ManyKeys(
                 name=field.name,
@@ -437,6 +469,7 @@ class _Validator:
                 readonly=readonly,
                 siblings=siblings,
                 managed=self._is_managed(column, siblings),
+                adapters=self.adapters,
             )
         except NoReferenceError as exc:
             raise self.fail(
@@ -696,6 +729,27 @@ class _Validator:
         others = [key for key in visible if key != pk_field]
         return [pk_field, *others[:_DEFAULT_LIST_COLUMNS]]
 
+    def _with_widgets(self, specs: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
+        """Apply `ModelAdmin.widgets`, each checked against its field's type (ADR-0019 §9)."""
+        value: object = self.cls.widgets
+        if not isinstance(value, Mapping):
+            raise self.fail("widgets must be a mapping of field name to widget.")
+        result = dict(specs)
+        for name, widget in value.items():
+            if not isinstance(name, str) or name not in specs:
+                raise self.fail(f"widgets: {name!r} is not a visible column field.")
+            if widget not in WIDGET_TYPES:
+                raise self.fail(f"widgets: {widget!r} is not one of {sorted(WIDGET_TYPES)}.")
+            spec = specs[name]
+            if spec.type not in WIDGET_TYPES[widget]:
+                allowed = ", ".join(sorted(WIDGET_TYPES[widget]))
+                raise self.fail(
+                    f"widgets: {widget!r} needs a field of type {allowed}; "
+                    f"{name!r} is {spec.type!r}."
+                )
+            result[name] = dataclasses.replace(spec, widget=widget)
+        return result
+
     def _ordering(self) -> tuple[tuple[str, bool], ...]:
         result: list[tuple[str, bool]] = []
         seen: set[str] = set()
@@ -781,7 +835,9 @@ class _Validator:
         return value
 
 
-def resolve_model_admin(admin_class: object, *, max_page_size: int) -> RegisteredModel:
+def resolve_model_admin(
+    admin_class: object, *, max_page_size: int, adapters: Sequence[FieldAdapter] = ()
+) -> RegisteredModel:
     """Validate ``admin_class`` and return its resolved configuration."""
     if (
         not isinstance(admin_class, type)
@@ -799,11 +855,25 @@ def resolve_model_admin(admin_class: object, *, max_page_size: int) -> Registere
     if not isinstance(mapper, Mapper):
         msg = f"{label}: {model!r} is not a mapped SQLAlchemy class."
         raise ConfigurationError(msg)
-    return _Validator(admin_class, mapper, max_page_size).resolve()
+    return _Validator(admin_class, mapper, max_page_size, adapters).resolve()
 
 
 # Values the database cannot order meaningfully (or portably).
 _UNSORTABLE: frozenset[FieldType] = frozenset({"json", "unsupported"})
+
+
+#: `ModelAdmin.widgets` choices and the field types each one fits (ADR-0019 §9).
+WIDGET_TYPES: Mapping[str, frozenset[FieldType]] = MappingProxyType(
+    {
+        "textarea": frozenset({"string"}),
+        "email": frozenset({"string"}),
+        "url": frozenset({"string"}),
+        "tel": frozenset({"string"}),
+        "color": frozenset({"string"}),
+        "radio": frozenset({"enum", "boolean"}),
+        "code": frozenset({"text", "json"}),
+    }
+)
 
 
 def _sortable(
@@ -813,7 +883,10 @@ def _sortable(
 ) -> tuple[str, ...]:
     result: list[str] = []
     for field in (*list_display, *(f for f, _ in ordering)):
-        if field not in result and field_specs[field].type not in _UNSORTABLE:
+        spec = field_specs[field]
+        if spec.adapter is not None and "order" not in spec.adapter.supports:
+            continue  # adapted values may not sort as stored (B4)
+        if field not in result and spec.type not in _UNSORTABLE:
             result.append(field)
     return tuple(result)
 

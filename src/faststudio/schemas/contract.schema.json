@@ -390,6 +390,17 @@
         },
         "type": {
           "$ref": "#/$defs/FieldType"
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -428,6 +439,7 @@
         "boolean",
         "date",
         "datetime",
+        "time",
         "enum",
         "json",
         "uuid",
