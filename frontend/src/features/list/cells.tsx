@@ -65,7 +65,11 @@ export function WidgetText({ widget, text }: { widget: string | null; text: stri
     const href = safeMailto(text);
     if (href !== null) {
       return (
-        <a href={href} className="text-primary underline-offset-4 hover:underline">
+        <a
+          href={href}
+          rel="noopener noreferrer"
+          className="text-primary underline-offset-4 hover:underline"
+        >
           {text}
         </a>
       );

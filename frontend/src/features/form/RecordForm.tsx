@@ -18,6 +18,7 @@ import {
   type Mode,
 } from "./codec";
 import { FieldInput } from "./FieldInput";
+import { widgetOf } from "@/features/fields/safe";
 
 export interface RecordFormProps {
   model: ModelMeta;
@@ -229,13 +230,15 @@ function FieldRow({
   const truncatedId = truncated ? `${id}-truncated` : undefined;
   const errorId = fieldState.error !== undefined ? `${id}-error` : undefined;
   const describedBy = [helpId, truncatedId, errorId].filter(Boolean).join(" ") || undefined;
-  const inline = field.type === "boolean" && !field.nullable;
+  // A checkbox sits beside its label; a radio group (widget) stays below it.
+  const inline = field.type === "boolean" && !field.nullable && widgetOf(field) !== "radio";
 
   return (
     <div
       className={inline ? "flex flex-wrap items-center gap-x-3 gap-y-1" : "flex flex-col gap-1.5"}
     >
-      <Label htmlFor={id} className={inline ? "order-2" : undefined}>
+      {/* The id names radio groups (aria-labelledby): a <label> cannot label a group. */}
+      <Label id={`${id}-label`} htmlFor={id} className={inline ? "order-2" : undefined}>
         {field.label}
         {field.required && !disabled && (
           <span aria-hidden className="ml-0.5 text-destructive">

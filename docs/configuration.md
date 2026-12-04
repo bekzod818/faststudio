@@ -230,10 +230,19 @@ from decimal import Decimal
 
 from faststudio.fields import TIME, FieldAdapter
 
+
+def to_cents(value: Decimal) -> int:
+    """Validated Decimal -> stored cents; sub-cent amounts are refused (422)."""
+    cents = value * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("at most two decimal places")
+    return int(cents)
+
+
 MONEY = FieldAdapter(
     match=Cents,  # your TypeDecorator class
     field_type="decimal",
-    to_python=lambda value: int(value * 100),  # validated Decimal -> stored cents
+    to_python=to_cents,
     to_wire=lambda cents: str(Decimal(cents) / 100),
     supports=frozenset({"order"}),
 )
@@ -245,12 +254,24 @@ admin = Admin(app, engine=engine, auth_backend=backend, field_adapters=[MONEY, T
   raising `ValueError` or `TypeError` answers `422` for that field (the
   value is not echoed). `to_wire` returns the API form, a JSON value. Any
   other failure is a `500`, logged without the value.
-- The most specific matching adapter wins (nearest in the type's MRO); two
-  adapters for one type are refused. `accepts` can refuse single columns.
-  Adapters never apply to primary-key or foreign-key columns.
+- `None` (SQL `NULL`) never reaches `to_python` or `to_wire`.
+- `to_wire` must return its type's wire form (a string for `string`,
+  `decimal`, `date` and the like, a number for `integer`/`float`, a bool,
+  one of the choices for `enum`); anything else is a `500`.
+- The nearest matching adapter in the type's MRO decides; if its `accepts`
+  refuses the column, the column keeps its built-in mapping. Two adapters
+  for one type are refused. Adapters never apply to primary-key or
+  foreign-key columns. `max_length` fits string and text only,
+  `min_value`/`max_value` integer only, `choices` enum, string and text.
+- SQLAlchemy's `Enum` (and `Text`, `Unicode`) are subclasses of `String`: a
+  broad `match=String` adapter takes them too unless its `accepts` excludes
+  them, for example `accepts=lambda t: not isinstance(t, sqlalchemy.Enum)`.
+- Adapted fields are never used as record labels in relations.
 - An adapted field is searched, filtered or sorted only when
   `supports` says so: `search` (string/text), `filter` (boolean, or with
-  `choices`; filter values go through `to_python`) and `order`.
+  `choices`; filter values go through `to_python`) and `order`. Search and
+  sorting compare the **stored** values: an encrypted column cannot be
+  searched meaningfully.
 - `fields.TIME` makes naive `Time` columns editable as the `time` type
   (`HH:MM[:SS[.ffffff]]`); `Time(timezone=True)` columns stay read-only.
   Without it, `Time` columns stay read-only, as before.

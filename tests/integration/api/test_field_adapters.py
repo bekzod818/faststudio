@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 from collections.abc import AsyncIterator, Callable
 from datetime import time
@@ -310,7 +311,7 @@ async def test_other_to_python_errors(
     assert "xyz" not in response.text
     assert "xyz" not in caplog.text
     if status == 500:
-        assert "to_python failed on items.secret: RuntimeError" in caplog.text
+        assert "to_python failed on fa_items.secret: RuntimeError" in caplog.text
 
 
 @pytest.mark.parametrize("to_wire", [lambda v: 1 / 0, lambda v: object()])
@@ -459,3 +460,213 @@ async def test_adapted_boolean_filters_and_refused_filter_values(
     assert refused.status_code == 400
     unknown = await api.get(f"{API}/models/flags/items", params={"filter[flag]": "maybe"})
     assert unknown.status_code == 400
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+class Board(_Base):
+    """A key the mapper declares; the table does not flag it (e.g. a view)."""
+
+    __tablename__ = "fa_boards"
+    __mapper_args__ = {"primary_key": ["code"]}  # noqa: RUF012
+
+    code: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str | None] = mapped_column(String(10))
+
+
+def test_a_key_declared_on_the_mapper_is_never_adapted(mount: Mount) -> None:
+    class BoardAdmin(ModelAdmin, model=Board):
+        identity = "boards"
+
+    broad = FieldAdapter(match=String, field_type="string", to_python=str, to_wire=str)
+    admin = mount(BoardAdmin, adapters=(broad,))
+    specs = admin._registry.get("boards").field_specs
+    assert specs["code"].adapter is None
+    assert specs["title"].adapter is broad
+    assert specs["title"].max_length == 10  # the column's own length still applies
+
+
+@pytest.mark.parametrize(
+    ("field_type", "wire", "extra"),
+    [
+        ("integer", {"evil": [1]}, {}),
+        ("integer", True, {}),
+        ("boolean", "javascript:alert(1)", {}),
+        ("string", 5, {}),
+        ("float", "1.5", {}),
+        ("enum", "angry", {"choices": (("happy", "Happy"),)}),
+    ],
+)
+async def test_to_wire_must_fit_the_field_type(  # noqa: PLR0917 - fixtures
+    mount: Mount,
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    field_type: str,
+    wire: object,
+    extra: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with AsyncSession(engine) as session:
+        session.add(Item(id=1, secret="classified"))
+        await session.commit()
+    adapter = FieldAdapter(
+        match=Sealed,
+        field_type=field_type,  # type: ignore[arg-type]
+        to_python=str,
+        to_wire=lambda value: wire,
+        **extra,
+    )
+    mount(adapters=(adapter, MOODS))
+    await _sign_in(api)
+    response = await api.get(f"{API}/models/items/items/1")
+    assert response.status_code == 500
+    assert "classified" not in caplog.text
+    assert "javascript" not in caplog.text
+
+
+async def test_filter_adapter_failures_are_500_without_the_value(
+    mount: Mount, api: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    def explode(value: str) -> str:
+        raise RuntimeError("leak " + value)
+
+    broken = FieldAdapter(
+        match=String,
+        field_type="enum",
+        to_python=explode,
+        to_wire=lambda value: value,
+        choices=(("happy", "Happy"), ("sad", "Sad")),
+        supports=frozenset({"filter"}),
+        accepts=lambda column_type: getattr(column_type, "length", None) == 10,
+    )
+    mount(adapters=(broken,))
+    await _sign_in(api)
+    response = await api.get(f"{API}/models/items/items", params={"filter[mood]": "sad"})
+    assert response.status_code == 500
+    assert "leak" not in caplog.text
+
+
+async def test_times_must_use_the_iso_wire_form(mount: Mount, api: httpx.AsyncClient) -> None:
+    mount()
+    headers = await _sign_in(api)
+    for value in ("09:30:00,5", "09:30:00.1234567", "09:30:5"):
+        response = await api.post(
+            f"{API}/models/items/items", json={"opens": value}, headers=headers
+        )
+        assert response.status_code == 422, value
+    ok = await api.post(f"{API}/models/items/items", json={"opens": "09:30:00.5"}, headers=headers)
+    assert ok.status_code == 201
+    assert ok.json()["data"]["opens"] == "09:30:00.500000"
+
+
+def test_widget_values_must_be_names(mount: Mount) -> None:
+    admin = mount(ShelfAdmin)
+    with pytest.raises(ConfigurationError, match="is not one of"):
+        admin.register(_admin_class(widgets={"site": ["url"]}))
+
+
+BROAD = FieldAdapter(match=String, field_type="string", to_python=str, to_wire=str)
+
+
+def test_a_broad_adapter_never_takes_key_columns(mount: Mount) -> None:
+    """No `accepts`: only the key guard keeps the PK and FK on their built-in mapping."""
+
+    class LooseItemAdmin(ModelAdmin, model=Item):
+        identity = "loose"
+
+    admin = mount(ShelfAdmin, LooseItemAdmin, adapters=(BROAD,))
+    shelf = admin._registry.get("shelves").field_specs["code"]
+    item = admin._registry.get("loose").field_specs
+    assert (shelf.type, shelf.adapter) == ("string", None)
+    assert (item["shelf_code"].type, item["shelf_code"].adapter) == ("foreign_key", None)
+    assert item["site"].adapter is BROAD
+    # Enum subclasses String in SQLAlchemy: a broad adapter takes enums too unless
+    # its `accepts` excludes them (documented in configuration.md).
+    assert item["kind"].adapter is BROAD
+
+
+def test_adapted_fields_are_never_record_labels(mount: Mount) -> None:
+    from faststudio.registry import label_field  # noqa: PLC0415
+
+    admin = mount()
+    registered = admin._registry.get("items")
+    assert registered.field_specs["secret"].adapter is SEALED
+    assert label_field(registered) != "secret"
+
+
+async def test_search_compares_stored_values_without_converting_the_pattern(
+    mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    async with AsyncSession(engine) as session:
+        session.add(Item(id=1, secret="abc"))  # stored as "sealed:cba"
+        await session.commit()
+    searchable = FieldAdapter(
+        match=Sealed,
+        field_type="string",
+        to_python=str,
+        to_wire=str,
+        supports=frozenset({"search"}),
+    )
+
+    class SearchAdmin(ModelAdmin, model=Item):
+        identity = "searchable"
+        search_fields = ("secret",)
+
+    mount(SearchAdmin, adapters=(searchable,))
+    await _sign_in(api)
+    stored = await api.get(f"{API}/models/searchable/items", params={"q": "sealed:cb"})
+    assert [row["pk"] for row in stored.json()["items"]] == ["1"]
+    plain = await api.get(f"{API}/models/searchable/items", params={"q": "abc"})
+    assert plain.json()["items"] == []  # the pattern is never run through the decorator
+
+
+async def test_redacted_adapted_fields_never_go_through_to_wire_in_the_audit_log(
+    mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    from faststudio.audit import AuditEvent  # noqa: PLC0415
+
+    events: list[AuditEvent] = []
+
+    class Sink:
+        async def record(self, session: AsyncSession, event: AuditEvent) -> None:
+            del session
+            events.append(event)
+
+    def no_wire(value: str) -> str:
+        raise RuntimeError
+
+    hidden = FieldAdapter(match=Sealed, field_type="string", to_python=str, to_wire=no_wire)
+
+    class RedactedAdmin(ModelAdmin, model=Item):
+        identity = "redacted"
+        list_display = ("id", "price")
+        exclude = ("secret",)
+        audit_redact = ("price",)
+
+    async with AsyncSession(engine) as session:
+        session.add(Item(id=1, price=100))
+        await session.commit()
+    admin = mount(RedactedAdmin, adapters=(hidden, MONEY))
+    admin._sub_app.state.faststudio = dataclasses.replace(
+        admin._sub_app.state.faststudio, audit_log=Sink()
+    )
+    headers = await _sign_in(api)
+    response = await api.patch(
+        f"{API}/models/redacted/items/1", json={"price": "2.00"}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert events[-1].changes == {"price": ["[redacted]", "[redacted]"]}
+
+
+def test_every_widget_registers_on_its_types(mount: Mount) -> None:
+    admin = mount(ShelfAdmin, adapters=(MOODS,))
+    admin.register(
+        _admin_class(widgets={"site": "textarea", "mood": "radio", "kind": "radio", "flag": "tel"})
+    )
+    specs = admin._registry.get("bad").field_specs
+    assert (specs["site"].widget, specs["mood"].widget, specs["kind"].widget) == (
+        "textarea",
+        "radio",
+        "radio",
+    )

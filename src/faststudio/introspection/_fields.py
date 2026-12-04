@@ -27,7 +27,9 @@ from sqlalchemy import (
     String,
 )
 from sqlalchemy import Sequence as DbSequence
+from sqlalchemy.types import TypeDecorator
 
+from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._types import FieldType, foreign_key_target, value_type
@@ -181,21 +183,36 @@ def build_field_spec(
 
 
 def matching_adapter(column: Column[Any], adapters: Sequence[FieldAdapter]) -> FieldAdapter | None:
-    """Return the most specific adapter for the column's type, or None (ADR-0019 §3-4).
+    """Return the adapter for the column's type, or None (ADR-0019 §1, §3-4).
 
-    Key columns (primary or foreign) always keep the built-in mapping: keys
-    flow through URLs, labels and link tables that an adapter cannot reach.
-    An adapter whose `accepts` refuses the column is skipped, and a less
-    specific one may still apply.
+    The nearest `match` in the type's MRO decides. If its `accepts` refuses
+    the column, the column keeps its built-in mapping (no less specific
+    adapter is tried). Key columns (primary or foreign) always keep the
+    built-in mapping: keys flow through URLs, labels and link tables that an
+    adapter cannot reach.
     """
     if not adapters or column.primary_key or column.foreign_keys:
         return None
     by_class = {adapter.match: adapter for adapter in adapters}
     for cls in type(column.type).__mro__:
         found = by_class.get(cls)
-        if found is not None and found.applies_to(column.type):
-            return found
+        if found is not None:
+            return found if _accepts(found, column) else None
     return None
+
+
+def _accepts(adapter: FieldAdapter, column: Column[Any]) -> bool:
+    if adapter.accepts is None:
+        return True
+    try:
+        answer: object = adapter.accepts(column.type)
+    except Exception as exc:
+        msg = f"FieldAdapter.accepts failed on column {column.name!r}: {type(exc).__name__}."
+        raise ConfigurationError(msg) from exc
+    if not isinstance(answer, bool):
+        msg = f"FieldAdapter.accepts must return a bool (column {column.name!r})."
+        raise ConfigurationError(msg)
+    return answer
 
 
 def _adapted_spec(
@@ -225,18 +242,31 @@ def _adapted_spec(
         primary_key=False,
         default=None,  # a Python default would need to_wire; the server applies it
         has_default=column.default is not None or column.server_default is not None,
-        max_length=adapter.max_length,
+        max_length=_adapted_length(column, adapter),
         min_value=adapter.min_value,
         max_value=adapter.max_value,
         choices=choices,
         relation=None,
-        timezone=None,
+        # Adapted datetimes are naive on the wire (the strict validator refuses offsets).
+        timezone=False if adapter.field_type == "datetime" else None,
         precision=None,
         scale=None,
         help_text=column.comment or None,
         column=column,
         adapter=adapter,
     )
+
+
+def _adapted_length(column: Column[Any], adapter: FieldAdapter) -> int | None:
+    """Return the stricter of the adapter's and the column's own length (string, text)."""
+    if adapter.field_type not in {"string", "text"}:
+        return adapter.max_length
+    storage: object = column.type
+    while isinstance(storage, TypeDecorator):  # the stored type, also under a converting one
+        storage = storage.impl_instance
+    own = getattr(storage, "length", None)
+    limits = [n for n in (adapter.max_length, own) if isinstance(n, int)]
+    return min(limits) if limits else None
 
 
 def is_generated(columns: Sequence[Column[Any]]) -> bool:

@@ -5,7 +5,9 @@
  * The normalized `href` of an absolute http(s) URL, or null. Parsed by the
  * WHATWG URL parser without a base: relative and protocol-relative values,
  * `javascript:`, `data:` and any other scheme (whatever its case, controls
- * or whitespace) are refused.
+ * or whitespace) are refused. URLs with credentials are refused too: in
+ * `https://trusted.example@evil.example/` the text names a host the link
+ * does not go to.
  */
 export function safeHttpUrl(value: string): string | null {
   let url: URL;
@@ -14,7 +16,8 @@ export function safeHttpUrl(value: string): string | null {
   } catch {
     return null;
   }
-  return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  return url.username === "" && url.password === "" ? url.href : null;
 }
 
 // Exactly one "@", nothing that could start another header or URL part.

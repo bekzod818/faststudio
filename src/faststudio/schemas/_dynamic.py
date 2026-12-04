@@ -113,11 +113,9 @@ def _naive_only(value: datetime) -> datetime:
     return value
 
 
-def _naive_time(value: time) -> time:
-    if value.tzinfo is not None:
-        msg = "times are stored without a timezone"
-        raise ValueError(msg)
-    return value
+#: ISO `HH:MM[:SS[.ffffff]]` without a timezone (ADR-0019 §8): no comma, no offset,
+#: at most 6 fraction digits.
+_TIME_PATTERN = r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$"
 
 
 def _assume_utc(value: datetime) -> datetime:
@@ -170,7 +168,9 @@ _SIMPLE: Mapping[FieldType, _Annotation] = {
     # Strict dates/UUIDs accept only their JSON string forms (no numbers).
     "date": Annotated[date, Strict()],
     # ISO HH:MM[:SS[.ffffff]] without a timezone (ADR-0019 §8).
-    "time": Annotated[time, Strict(), AfterValidator(_naive_time)],
+    "time": Annotated[
+        str, Strict(), Field(pattern=_TIME_PATTERN), AfterValidator(time.fromisoformat)
+    ],
     "uuid": Annotated[uuid.UUID, BeforeValidator(_canonical_uuid)],
     "json": Annotated[JsonValue, AfterValidator(_json_value)],
 }

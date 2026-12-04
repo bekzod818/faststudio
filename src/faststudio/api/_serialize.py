@@ -87,6 +87,25 @@ def encode_field(spec: FieldSpec, value: object) -> JsonValue:
     return encode_value(field_type, value)
 
 
+_STRING_TYPES = frozenset({"string", "text", "uuid", "date", "datetime", "time", "decimal"})
+
+
+def _fits(spec: FieldSpec, wire: object) -> bool:
+    """Whether an adapter's output has its field type's wire shape (the SPA relies on it)."""
+    field_type = spec.type
+    if field_type in _STRING_TYPES:
+        return isinstance(wire, str)
+    if field_type == "integer":
+        return isinstance(wire, int) and not isinstance(wire, bool)
+    if field_type == "float":
+        return isinstance(wire, int | float) and not isinstance(wire, bool)
+    if field_type == "boolean":
+        return isinstance(wire, bool)
+    if field_type == "enum":
+        return isinstance(wire, str) and any(c.value == wire for c in spec.choices or ())
+    return True  # json: any JSON value
+
+
 def _adapted_wire(spec: FieldSpec, adapter: FieldAdapter, value: object) -> JsonValue:
     if value is None:
         return None
@@ -101,12 +120,13 @@ def _adapted_wire(spec: FieldSpec, adapter: FieldAdapter, value: object) -> Json
             type(exc).__name__,
         )
         raise ApiError(500, "internal_error") from None
-    if not is_plain_json(wire):
+    if not is_plain_json(wire) or not _fits(spec, wire):
         logger.error(
-            "Field adapter to_wire returned %s on %s.%s, not a JSON value",
+            "Field adapter to_wire returned %s on %s.%s, not a %s wire value",
             type(wire).__name__,
             getattr(model, "name", "?"),
             spec.name,
+            spec.type,
         )
         raise ApiError(500, "internal_error")
     return _safe_json(wire)

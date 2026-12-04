@@ -116,6 +116,7 @@ class FieldAdapter:
             elif value is not None and (not isinstance(value, int) or isinstance(value, bool)):
                 msg = f"FieldAdapter: {name} must be an int or None."
                 raise ConfigurationError(msg)
+        _check_applicable(self)
         object.__setattr__(self, "choices", _checked_choices(self.choices, self.field_type))
         supports: object = self.supports
         if not isinstance(supports, frozenset | set) or not supports <= _OPERATIONS:
@@ -129,11 +130,19 @@ class FieldAdapter:
             msg = "FieldAdapter: filter needs field_type 'boolean' or choices."
             raise ConfigurationError(msg)
 
-    def applies_to(self, column_type: TypeEngine[Any]) -> bool:
-        """Return whether this adapter takes a column of `column_type` (internal)."""
-        return isinstance(column_type, self.match) and (
-            self.accepts is None or self.accepts(column_type) is True
-        )
+
+def _check_applicable(adapter: FieldAdapter) -> None:
+    """Refuse options the field type would publish but never enforce."""
+    kind = adapter.field_type
+    if adapter.max_length is not None and kind not in {"string", "text"}:
+        msg = "FieldAdapter: max_length applies to string and text only."
+        raise ConfigurationError(msg)
+    if (adapter.min_value is not None or adapter.max_value is not None) and kind != "integer":
+        msg = "FieldAdapter: min_value and max_value apply to integer only."
+        raise ConfigurationError(msg)
+    if adapter.choices is not None and kind not in {"enum", "string", "text"}:
+        msg = "FieldAdapter: choices apply to enum, string and text only."
+        raise ConfigurationError(msg)
 
 
 def _checked_choices(choices: object, field_type: str) -> tuple[tuple[str, str], ...] | None:

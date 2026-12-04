@@ -372,7 +372,8 @@ for create without view; see Authorization).
   "max_length": null, "min_value": -2147483648, "max_value": 2147483647,
   "choices": null,
   "relation": { "target_identity": "teams", "target_field": "id", "value_type": "integer" },
-  "timezone": null, "precision": null, "scale": null, "help_text": null
+  "timezone": null, "precision": null, "scale": null, "help_text": null,
+  "widget": null
   // max_items: many_to_many fields only (the key limit), null otherwise
 }
 ```
@@ -469,12 +470,13 @@ clients render unknown values with the type's default widget.
 | `readonly` | in `readonly_fields` ∨ maintained by the database or SQLAlchemy (autoincrement, `Identity`, `Computed`, `Sequence`, `FetchedValue` server default, `onupdate`/`server_onupdate`, joined-inheritance subclass PK, polymorphic discriminator, `version_id_col`) ∨ `unsupported` ∨ a primary key that is not `create_only` |
 | `create_only` | natural primary keys only: a PK with no default that is not generated (e.g. `code: String(2)`). Accepted on create, never on update. A PK with a default (`uuid4`) is `readonly`: clients never choose it. |
 | `required` | not nullable ∧ no default ∧ not generated/managed ∧ not readonly |
-| `min_value`, `max_value` | `integer` fields: portable ranges for `SmallInteger` (16-bit), `Integer` (32-bit), `BigInteger` (64-bit). The same ranges bound integer keys in URLs, so a plain `Integer` primary key above 2^31 − 1 (possible on SQLite) is not addressable: declare it `BigInteger` |
-| `max_length` | `String(n)` length, else `null` |
-| `choices` | enums only: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress") |
+| `min_value`, `max_value` | `integer` fields (adapted fields: the adapter's values): portable ranges for `SmallInteger` (16-bit), `Integer` (32-bit), `BigInteger` (64-bit). The same ranges bound integer keys in URLs, so a plain `Integer` primary key above 2^31 − 1 (possible on SQLite) is not addressable: declare it `BigInteger` |
+| `max_length` | `String(n)` length, else `null`; adapted string/text fields: the smaller of the adapter's and the stored column's length |
+| `choices` | enums: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress"); adapted fields: the adapter's `(value, label)` pairs |
 | `relation` | single-column many-to-one foreign keys **to the target table's single-column primary key** only: `{target_identity, target_field, value_type}`; `target_identity` is `null` when the target model is not registered. Composite foreign keys and foreign keys to non-key columns are plain values. A foreign key to a table missing from the metadata is a `ConfigurationError`. |
-| `timezone` | `DateTime(timezone=True)` → `true`; other datetimes `false`; non-datetimes `null` |
+| `timezone` | `DateTime(timezone=True)` → `true`; other datetimes (adapted ones included) `false`; non-datetimes `null` |
 | `precision`, `scale` | `decimal` fields only |
 | `help_text` | the column `comment`, **published to the browser** |
+| `widget` | `ModelAdmin.widgets` hint (ADR-0019): `textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`, or `null` for the type's default; clients treat unknown values as `null` |
 
 `exclude`d fields never appear in metadata, responses or accepted input.

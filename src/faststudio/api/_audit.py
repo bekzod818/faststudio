@@ -100,8 +100,13 @@ def _recorded_fields(registered: RegisteredModel) -> list[str]:
 def _snapshot_sync(registered: RegisteredModel, redact: frozenset[str], obj: object) -> Snapshot:
     values: Snapshot = {}
     for name in _recorded_fields(registered):
-        value = encode_field(registered.field_specs[name], getattr(obj, name))
-        values[name] = _hidden(value) if name in redact else value
+        raw = getattr(obj, name)
+        if name in redact:
+            # Never through to_wire: the value is hidden anyway, and a failing
+            # adapter must not turn the write into a 500.
+            values[name] = _hidden(repr(raw))
+        else:
+            values[name] = encode_field(registered.field_specs[name], raw)
     return values
 
 

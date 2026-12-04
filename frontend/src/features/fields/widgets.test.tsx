@@ -12,6 +12,8 @@ const HOSTILE_URLS = [
   "\u0001javascript:alert(1)",
   " javascript:alert(1)",
   "java\tscript:alert(1)",
+  "java\nscript:alert(1)",
+  "https://trusted.example@evil.example/",
   "data:text/html,<b>x</b>",
   "vbscript:msgbox(1)",
   "&#106;avascript:alert(1)",
@@ -79,6 +81,42 @@ describe("url widget (B3)", () => {
   });
 });
 
+describe("url widget: normalization and the read-only detail view", () => {
+  it("links https:\\host with its normalized href, never the raw text", () => {
+    cell(url, "https:\\example.com\\a");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/a");
+  });
+
+  it("applies the same rules to a disabled (read-only) detail input", () => {
+    const view = (value: string) =>
+      render(
+        <FieldInput
+          id="f"
+          field={url}
+          identity="items"
+          value={value}
+          relationLabel={undefined}
+          manyLabels={undefined}
+          disabled
+          allowEmpty
+          invalid={false}
+          describedBy={undefined}
+          onChange={vi.fn()}
+          onBlur={vi.fn()}
+          inputRef={vi.fn()}
+        />,
+      );
+    const safe = view("https://example.com/");
+    expect(safe.getByRole("link", { name: "Open link" })).toHaveAttribute("target", "_blank");
+    safe.unmount();
+    for (const value of HOSTILE_URLS) {
+      const hostile = view(value);
+      expect(hostile.container.querySelector("a")).toBeNull();
+      hostile.unmount();
+    }
+  });
+});
+
 describe("email widget (B3)", () => {
   it("links a strict address", () => {
     cell(email, "ann@example.com");
@@ -133,7 +171,7 @@ describe("other widgets", () => {
     expect(screen.getByRole("radio", { name: "Happy" })).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "Sad" }));
     expect(onChange).toHaveBeenCalledWith("sad");
-    expect(screen.getByRole("radio", { name: "—" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "No value" })).toBeInTheDocument();
     unmount();
     const flag = testField({ name: "ok", type: "boolean", widget: "radio" });
     const toggled = vi.fn();
@@ -182,5 +220,48 @@ describe("time fields", () => {
   it("is text in list cells", () => {
     cell(time, "09:30:00");
     expect(screen.getByText("09:30:00")).toBeInTheDocument();
+  });
+});
+
+describe("radio groups in a record form", () => {
+  it("are named by the field label and marked required", async () => {
+    const { RecordForm } = await import("@/features/form/RecordForm");
+    const { testModel } = await import("@/test/fixtures");
+    const { fakeClient, renderRoutes } = await import("@/test/render");
+    const model = testModel({
+      fields: [
+        testField({ name: "id", label: "ID", type: "integer", primary_key: true, readonly: true }),
+        testField({
+          name: "mood",
+          label: "Mood",
+          type: "enum",
+          required: true,
+          widget: "radio",
+          choices: [
+            { value: "happy", label: "Happy" },
+            { value: "sad", label: "Sad" },
+          ],
+        }),
+      ],
+    });
+    renderRoutes(
+      [
+        {
+          path: "/",
+          element: (
+            <RecordForm
+              model={model}
+              mode="create"
+              submitLabel="Create"
+              onSubmit={vi.fn()}
+              onSaved={vi.fn()}
+            />
+          ),
+        },
+      ],
+      { client: fakeClient() },
+    );
+    const group = await screen.findByRole("radiogroup", { name: /Mood/ });
+    expect(group).toHaveAttribute("aria-required", "true");
   });
 });

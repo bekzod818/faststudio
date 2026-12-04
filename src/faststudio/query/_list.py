@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true
+from sqlalchemy import ColumnElement, Select, String, and_, func, literal, or_, select, true
 from sqlalchemy.orm import InstrumentedAttribute, load_only
 
 from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
@@ -39,7 +39,9 @@ def search_condition(
     targets = list(columns)
     if not q or not targets:
         return None
-    pattern = f"%{escape_like(q)}%"
+    # Bound as a plain string: an adapted column's TypeDecorator must never
+    # convert the pattern (ADR-0019): search compares stored values.
+    pattern = literal(f"%{escape_like(q)}%", String())
     return or_(*(column.ilike(pattern, escape="\\") for column in targets))
 
 

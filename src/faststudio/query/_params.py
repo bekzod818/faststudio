@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -13,6 +14,8 @@ from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
 from faststudio.registry import RegisteredModel
+
+logger = logging.getLogger("faststudio.api")
 
 MAX_QUERY_LENGTH = 200
 MAX_ORDERING_FIELDS = 5
@@ -149,6 +152,11 @@ def _adapted_filter_value(spec: FieldSpec, raw: str) -> object:
     except (ValueError, TypeError):
         msg = "A filter value is not one of the allowed choices."
         raise _invalid(msg) from None
+    except Exception as exc:
+        logger.error(
+            "Field adapter to_python failed on a filter of %s: %s", spec.name, type(exc).__name__
+        )
+        raise ApiError(500, "internal_error") from None
 
 
 def parse_list_params(

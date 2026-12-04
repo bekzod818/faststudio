@@ -46,6 +46,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `config.py` | validated `Settings`, `base_url` normalization (private) |
 | `exceptions.py` | `FastStudioError` hierarchy (`ConfigurationError`, ...) |
 | `model_admin.py` | `ModelAdmin` declarative options |
+| `actions.py`, `audit.py`, `sessions.py`, `fields.py` | v0.3 public building blocks: `@action` (ADR-0015), audit events and sinks (ADR-0016), session stores (ADR-0017), field adapters (ADR-0019) |
 | `registry.py` | validates `ModelAdmin` classes into frozen `RegisteredModel`s; identity → model (private) |
 | `introspection/` | SQLAlchemy column → `FieldSpec` (`_types.py` type mapping, `_fields.py` flags; see `api-contract.md`) |
 | `schemas/` | Pydantic API contract `contract.py` (exported to JSON Schema / TypeScript) and `_meta.py` (registered model → `ModelMeta`) |
@@ -53,6 +54,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list, retrieve, choices, link counts) and `write.py` (create, update, delete), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
 | `cli/` | the `faststudio` command (`argparse`): createadmin, changepassword, syncpermissions, checkusers |
 | `contrib/auth/` | optional: `AuthModels`, `DatabaseAuthBackend`, default admins. Core never imports it, and it uses only the public API (a test checks both) |
+| `contrib/audit/`, `contrib/sessions/`, `contrib/redis/` | optional: the audit table and read-only admin, the database session store, and Redis rate limiting and sessions (the `redis` extra, imported lazily); the same import rules |
 | `auth/` | `AuthBackend` protocol, `ModelUserBackend`, passwords, session, CSRF; backend capabilities (`capabilities.py`), the account guard (`guard.py`, ADR-0009/0011) and `has_perm` (`permissions.py`) |
 | `security/` | security headers, same-origin API guard, secret validation, rate limiting |
 | `_spa.py` | index.html rendering, runtime config injection, history fallback |
@@ -73,6 +75,11 @@ ADR-0011 "Public API at 0.2.0").
 | `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `current_admin`, `new_session_token` |
 | `faststudio.cli` | `main`, `CliIO` (a seam for tests; its methods are private) |
 | `faststudio.contrib.auth` (and its `models`, `backend`, `admins`) | `AuthModels`, `DatabaseAuthBackend`, the admin factories, `normalize_username`, the re-exported validators; in `models` also `MAX_USERNAME_LENGTH` and the mixins (for type hints only) |
+| `faststudio.actions` | `action`, `ActionRefused` (ADR-0015) |
+| `faststudio.audit` | `AuditEvent`, `AuditSink`, `visible_events` (ADR-0016) |
+| `faststudio.sessions` | `SessionStore`, `StoredSession`, `StoreUnavailable`, `InMemorySessionStore` (ADR-0017) |
+| `faststudio.fields` | `FieldAdapter`, `TIME` (ADR-0019) |
+| `faststudio.contrib.audit`, `.contrib.sessions`, `.contrib.redis` (and their modules) | `AuditModels`, `DatabaseAuditSink`, `audit_admin`; `SessionModels`, `DatabaseSessionStore`; `RedisRateLimiter`, `RedisSessionStore` |
 
 The HTTP API is public as documented in `api-contract.md`; the Python module
 `faststudio.schemas.contract` that defines it is not. `faststudio.api` is
@@ -90,14 +97,16 @@ Public (frozen at 0.2.0):
 - `ModelAdmin` permission hooks (`has_view_permission` and friends) and
   `extra_permissions`; `has_perm` in your own code.
 - `PasswordValidator`, `RateLimiter`, `AccountGuard`.
+- v0.3: `ModelAdmin.visible_rows` (ADR-0014), `@action` (ADR-0015),
+  `AuditSink` (ADR-0016), `SessionStore` (ADR-0017), shared `RateLimiter`s
+  and `RateLimiterUnavailable` (ADR-0018), and `FieldAdapter` with
+  `ModelAdmin.widgets` (ADR-0019).
 
-Not yet public:
+Not public:
 
-- Field types resolve through an internal mapping (`introspection/_types.py`);
-  hosts extend it per admin with `faststudio.fields.FieldAdapter`
-  (`Admin(field_adapters=...)`) and pick built-in widgets with
-  `ModelAdmin.widgets` (ADR-0019). There is no global registry and no host
-  JavaScript.
+- The built-in type mapping (`introspection/_types.py`): hosts extend it per
+  admin with field adapters, never through a global registry, and the SPA
+  loads no host JavaScript.
 - Row-level visibility is a criterion hook, `ModelAdmin.visible_rows`
   (ADR-0014), not a query hook: hosts never replace FastStudio's statements.
 - The metadata payload carries `schema_version` so the SPA and backend can

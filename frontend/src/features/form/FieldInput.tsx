@@ -232,6 +232,8 @@ function renderWidget(
         {href !== null && (
           <a
             href={href}
+            // A new tab: following the link never leaves a form with unsaved edits.
+            target="_blank"
             rel="noopener noreferrer"
             className="self-start text-xs text-primary underline-offset-4 hover:underline"
           >
@@ -272,8 +274,10 @@ function renderWidget(
       <div
         role="radiogroup"
         id={common.id}
+        aria-labelledby={`${common.id}-label`}
         aria-describedby={common["aria-describedby"]}
         aria-invalid={common["aria-invalid"]}
+        aria-required={common["aria-required"]}
         className="flex flex-wrap gap-4"
       >
         {props.allowEmpty && (
@@ -281,6 +285,7 @@ function renderWidget(
             name={common.id}
             value=""
             label="—"
+            ariaLabel="No value"
             checked={current === ""}
             disabled={common.disabled}
             onChange={() => {
@@ -330,6 +335,7 @@ function RadioOption({
   checked,
   disabled,
   attach,
+  ariaLabel,
   onChange,
 }: {
   name: string;
@@ -339,6 +345,7 @@ function RadioOption({
   disabled: boolean;
   /** Lets the form focus the group (first option). */
   attach?: ((element: HTMLElement | null) => void) | undefined;
+  ariaLabel?: string;
   onChange: () => void;
 }) {
   return (
@@ -346,6 +353,7 @@ function RadioOption({
       <input
         ref={attach}
         type="radio"
+        aria-label={ariaLabel}
         name={name}
         value={value}
         checked={checked}

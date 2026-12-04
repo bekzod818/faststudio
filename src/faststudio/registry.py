@@ -279,8 +279,8 @@ class _Validator:
         adapted = {
             key: found
             for key, column in visible.items()
-            if (found := matching_adapter(column, self.adapters)) is not None
-        }
+            if (found := matching_adapter(column, self._adapters_for(column))) is not None
+        }  # the same function the field specs use: one source of truth
         search_fields = self._fields("search_fields", visible_only=True)
         for field in search_fields:
             if field in adapted:
@@ -469,7 +469,7 @@ class _Validator:
                 readonly=readonly,
                 siblings=siblings,
                 managed=self._is_managed(column, siblings),
-                adapters=self.adapters,
+                adapters=self._adapters_for(column),
             )
         except NoReferenceError as exc:
             raise self.fail(
@@ -729,6 +729,16 @@ class _Validator:
         others = [key for key in visible if key != pk_field]
         return [pk_field, *others[:_DEFAULT_LIST_COLUMNS]]
 
+    def _adapters_for(self, column: Column[Any]) -> tuple[FieldAdapter, ...]:
+        """Adapters for `column`: none for the mapper's key columns (ADR-0019 §3).
+
+        The mapper may declare a primary key the table does not flag
+        (`__mapper_args__["primary_key"]`), so the column's own flag is not enough.
+        """
+        if any(column is key for key in self.mapper.primary_key):
+            return ()
+        return self.adapters
+
     def _with_widgets(self, specs: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
         """Apply `ModelAdmin.widgets`, each checked against its field's type (ADR-0019 §9)."""
         value: object = self.cls.widgets
@@ -738,7 +748,7 @@ class _Validator:
         for name, widget in value.items():
             if not isinstance(name, str) or name not in specs:
                 raise self.fail(f"widgets: {name!r} is not a visible column field.")
-            if widget not in WIDGET_TYPES:
+            if not isinstance(widget, str) or widget not in WIDGET_TYPES:
                 raise self.fail(f"widgets: {widget!r} is not one of {sorted(WIDGET_TYPES)}.")
             spec = specs[name]
             if spec.type not in WIDGET_TYPES[widget]:
@@ -896,11 +906,12 @@ def label_field(registered: RegisteredModel) -> str:
 
     The first visible string/text field of `list_display` (then of all
     fields), falling back to the primary key. A model's `__str__` is never
-    used: it could include excluded columns.
+    used: it could include excluded columns. Adapted fields are never labels
+    (ADR-0019 B4): labels are searched, sorted and shown as stored values.
     """
     for name in (*registered.list_display, *registered.fields):
         spec = registered.field_specs[name]
-        if name != registered.pk_field and spec.type in {"string", "text"}:
+        if name != registered.pk_field and spec.type in {"string", "text"} and spec.adapter is None:
             return name
     return registered.pk_field
 

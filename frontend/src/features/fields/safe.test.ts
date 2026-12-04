@@ -25,6 +25,9 @@ describe("safeHttpUrl (B3)", () => {
     "example.com",
     "ftp://example.com",
     "mailto:a@b.c",
+    "https://trusted.example@evil.example/",
+    "https://user:pass@example.com/",
+    "http://javascript:alert(1)@x/",
     "",
   ])("never links %j", (value) => {
     expect(safeHttpUrl(value)).toBeNull();

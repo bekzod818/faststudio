@@ -120,7 +120,7 @@ def _to_python(registered: RegisteredModel, sent: dict[str, Any]) -> dict[str, A
         except Exception as exc:
             logger.error(
                 "Field adapter to_python failed on %s.%s: %s",
-                registered.identity,
+                getattr(spec.column.table, "name", registered.identity),
                 name,
                 type(exc).__name__,
             )
