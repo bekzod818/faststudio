@@ -77,6 +77,10 @@ class ModelAdmin:
     #: Fields the audit log records as ``"[redacted]"`` (ADR-0016), e.g.
     #: ``("ssn",)``. The auth backend's secret fields are always redacted.
     audit_redact: ClassVar[Sequence[str]] = ()
+    #: Built-in widgets per field (ADR-0019), e.g. ``{"bio": "textarea", "site": "url"}``:
+    #: ``textarea``, ``email``, ``url``, ``tel``, ``color`` (string fields), ``radio``
+    #: (enum, boolean), ``code`` (text, json). UI hints only: validation is per type.
+    widgets: ClassVar[Mapping[str, str]] = MappingProxyType({})
     can_create: ClassVar[bool] = True
     can_edit: ClassVar[bool] = True
     can_delete: ClassVar[bool] = True
@@ -165,6 +169,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "extra_permissions",
         "actions",
         "audit_redact",
+        "widgets",
         "can_create",
         "can_edit",
         "can_delete",

@@ -19,7 +19,7 @@ import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal, TypeAlias, cast
 
@@ -113,6 +113,11 @@ def _naive_only(value: datetime) -> datetime:
     return value
 
 
+#: ISO `HH:MM[:SS[.ffffff]]` without a timezone (ADR-0019 §8): no comma, no offset,
+#: at most 6 fraction digits.
+_TIME_PATTERN = r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$"
+
+
 def _assume_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
@@ -142,7 +147,8 @@ def _decimal(spec: FieldSpec) -> _Annotation:
 def _enum(spec: FieldSpec) -> _Annotation:
     names = tuple(choice.value for choice in spec.choices or ())
     type_ = base_type(spec.column.type)
-    enum_class = type_.enum_class if isinstance(type_, Enum) else None
+    # An adapter's to_python receives the choice value itself (ADR-0019 §1).
+    enum_class = type_.enum_class if isinstance(type_, Enum) and spec.adapter is None else None
     convert: Callable[[str], object] = (
         (lambda name: enum_class[name]) if enum_class is not None else (lambda name: name)
     )
@@ -161,6 +167,10 @@ _SIMPLE: Mapping[FieldType, _Annotation] = {
     "boolean": Annotated[bool, Strict()],
     # Strict dates/UUIDs accept only their JSON string forms (no numbers).
     "date": Annotated[date, Strict()],
+    # ISO HH:MM[:SS[.ffffff]] without a timezone (ADR-0019 §8).
+    "time": Annotated[
+        str, Strict(), Field(pattern=_TIME_PATTERN), AfterValidator(time.fromisoformat)
+    ],
     "uuid": Annotated[uuid.UUID, BeforeValidator(_canonical_uuid)],
     "json": Annotated[JsonValue, AfterValidator(_json_value)],
 }

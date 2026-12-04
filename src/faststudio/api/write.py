@@ -100,6 +100,36 @@ async def _validated(request: Request, schema: type[WriteSchema]) -> dict[str, A
     return model.submitted()
 
 
+def _to_python(registered: RegisteredModel, sent: dict[str, Any]) -> dict[str, Any]:
+    """Convert adapted fields with their adapter's `to_python` (ADR-0019 §6).
+
+    `ValueError` and `TypeError` refuse the value (422 with the field in
+    `loc`, the value not echoed); anything else is a 500. Logs name the
+    model, field and exception type, never the value.
+    """
+    issues: list[ValidationIssue] = []
+    result = dict(sent)
+    for name, value in sent.items():
+        spec = registered.field_specs.get(name)
+        if spec is None or spec.adapter is None or value is None:
+            continue
+        try:
+            result[name] = spec.adapter.to_python(value)
+        except (ValueError, TypeError):
+            issues.append(ValidationIssue(loc=[name], msg="Invalid value.", type="value_error"))
+        except Exception as exc:
+            logger.error(
+                "Field adapter to_python failed on %s.%s: %s",
+                getattr(spec.column.table, "name", registered.identity),
+                name,
+                type(exc).__name__,
+            )
+            raise ApiError(500, "internal_error") from None
+    if issues:
+        raise _invalid(issues)
+    return result
+
+
 def _refuse_hidden_targets(
     registry: Registry, registered: RegisteredModel, sent: dict[str, Any], visible: frozenset[str]
 ) -> None:
@@ -559,7 +589,7 @@ async def create_item(
     await require(request, registered, "create")
     registry, visible = get_context(request).registry, await viewable(request)
     scope = Scope(request)
-    sent = await _validated(request, registered.create_schema)
+    sent = _to_python(registered, await _validated(request, registered.create_schema))
     _refuse_hidden_targets(registry, registered, sent, visible)
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope)
@@ -610,7 +640,7 @@ async def update_item(
     await _require_visible(request, registered, obj)
     await require(request, registered, "edit", obj)
     registry, visible = get_context(request).registry, await viewable(request)
-    sent = await _validated(request, registered.update_schema)
+    sent = _to_python(registered, await _validated(request, registered.update_schema))
     _refuse_hidden_targets(registry, registered, sent, visible)
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope, obj=obj)

@@ -22,6 +22,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `max_action_keys` | `int \| None` | `min(100, max_page_size)` | – | Most records one action may select (ADR-0015); 1 to `max_page_size`. |
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
+| `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -216,6 +217,82 @@ admin = Admin(
   limits and signs admins out. With `noeviction`, a full Redis refuses
   writes and sign-ins fail instead (`500`), which is safe but needs
   monitoring.
+
+## Field adapters and widgets
+
+Columns FastStudio cannot map (a value-converting `TypeDecorator` such as an
+encrypted string or a money type, or SQLAlchemy `Time`) are read-only
+(`unsupported`). A field adapter maps such a type to a built-in field type
+(ADR-0019):
+
+```python
+from decimal import Decimal
+
+from faststudio.fields import TIME, FieldAdapter
+
+
+def to_cents(value: Decimal) -> int:
+    """Validated Decimal -> stored cents; sub-cent amounts are refused (422)."""
+    cents = value * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("at most two decimal places")
+    return int(cents)
+
+
+MONEY = FieldAdapter(
+    match=Cents,  # your TypeDecorator class
+    field_type="decimal",
+    to_python=to_cents,
+    to_wire=lambda cents: str(Decimal(cents) / 100),
+    supports=frozenset({"order"}),
+)
+admin = Admin(app, engine=engine, auth_backend=backend, field_adapters=[MONEY, TIME])
+```
+
+- `to_python` receives the value already validated as `field_type` (lengths,
+  ranges and strictness apply first) and returns what the column stores;
+  raising `ValueError` or `TypeError` answers `422` for that field (the
+  value is not echoed). `to_wire` returns the API form, a JSON value. Any
+  other failure is a `500`, logged without the value.
+- `None` (SQL `NULL`) never reaches `to_python` or `to_wire`.
+- `to_wire` must return its type's wire form (a string for `string`,
+  `decimal`, `date` and the like, a number for `integer`/`float`, a bool,
+  one of the choices for `enum`); anything else is a `500`.
+- The nearest matching adapter in the type's MRO decides; if its `accepts`
+  refuses the column, the column keeps its built-in mapping. Two adapters
+  for one type are refused. Adapters never apply to primary-key or
+  foreign-key columns. `max_length` fits string and text only,
+  `min_value`/`max_value` integer only, `choices` enum, string and text.
+- SQLAlchemy's `Enum` (and `Text`, `Unicode`) are subclasses of `String`: a
+  broad `match=String` adapter takes them too unless its `accepts` excludes
+  them, for example `accepts=lambda t: not isinstance(t, sqlalchemy.Enum)`.
+- Adapted fields are never used as record labels in relations.
+- An adapted field is searched, filtered or sorted only when
+  `supports` says so: `search` (string/text), `filter` (boolean, or with
+  `choices`; filter values go through `to_python`) and `order`. Search and
+  sorting compare the **stored** values: an encrypted column cannot be
+  searched meaningfully.
+- `fields.TIME` makes naive `Time` columns editable as the `time` type
+  (`HH:MM[:SS[.ffffff]]`); `Time(timezone=True)` columns stay read-only.
+  Without it, `Time` columns stay read-only, as before.
+- An adapter that decrypts values puts plain text in the audit log: list
+  such fields in `ModelAdmin.audit_redact`.
+
+`ModelAdmin.widgets` picks a built-in widget per field; widgets are UI
+hints and change no validation:
+
+| Widget | Field types | In the UI |
+|---|---|---|
+| `textarea` | string | multi-line input |
+| `email` | string | e-mail input; a `mailto:` link for a strict address |
+| `url` | string | URL input; a link only for an absolute `http`/`https` URL |
+| `tel` | string | phone input |
+| `color` | string | colour picker; a swatch only for `#rrggbb` |
+| `radio` | enum, boolean | radio buttons |
+| `code` | text, json | monospace editor |
+
+Anything a link or swatch rule refuses (for example `javascript:` URLs) is
+shown as plain text.
 
 ## Databases
 
@@ -718,6 +795,7 @@ read-only (see `docs/api-contract.md`).
 | `extra_permissions` | `{}` | custom permissions as `{key: description}`; codename `"<identity>.<key>"`, key `[a-z][a-z0-9_]{0,40}`, not an action, codename ≤ 100 characters (see [Permissions](#permissions)) |
 | `actions` | `()` | bulk and row actions: `@faststudio.actions.action` functions, and `"delete_selected"` for the built-in bulk delete; not allowed (except `"delete_selected"`) on admin account, group or permission models (ADR-0015; see [auth.md, "Actions"](auth.md#actions)) |
 | `audit_redact` | `()` | fields the audit log records as `"[redacted]"` (ADR-0016); the auth backend's secret fields are always redacted, excluded fields never recorded |
+| `widgets` | `{}` | built-in widgets per field: `textarea`, `email`, `url`, `tel`, `color` (string), `radio` (enum, boolean), `code` (text, json); checked against the field type at registration; UI hints only (ADR-0019) |
 | `can_create` / `can_edit` / `can_delete` | `True` | static switches per model (`bool`); with a permission backend, the admin also needs the permission |
 
 List options must be lists or tuples: `search_fields = "email"` is an error

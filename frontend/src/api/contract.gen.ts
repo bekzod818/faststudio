@@ -47,6 +47,7 @@ export type FieldType =
   | "boolean"
   | "date"
   | "datetime"
+  | "time"
   | "enum"
   | "json"
   | "uuid"
@@ -326,6 +327,7 @@ export interface FieldMeta {
   scale: number | null;
   timezone: boolean | null;
   type: FieldType;
+  widget?: string | null;
 }
 /**
  * Many-to-one target.

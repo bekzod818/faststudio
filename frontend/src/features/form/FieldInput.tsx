@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
 
 import type { FormValue } from "./codec";
 import { ManyPicker } from "./ManyPicker";
@@ -45,6 +46,9 @@ export function FieldInput(props: FieldInputProps) {
     "aria-required": field.type === "boolean" && !field.nullable ? undefined : field.required,
   };
   const text = typeof value === "string" ? value : "";
+  const widget = widgetOf(field);
+  const widgetInput = widget === null ? null : renderWidget(props, widget, common, text);
+  if (widgetInput !== null) return widgetInput;
 
   switch (field.type) {
     case "boolean":
@@ -139,6 +143,8 @@ export function FieldInput(props: FieldInputProps) {
       return <PlainInput {...common} value={text} onChange={onChange} inputMode="decimal" />;
     case "date":
       return <PlainInput {...common} value={text} onChange={onChange} type="date" />;
+    case "time":
+      return <PlainInput {...common} value={text} onChange={onChange} type="time" step={1} />;
     case "datetime":
       return (
         <PlainInput {...common} value={text} onChange={onChange} type="datetime-local" step={1} />
@@ -177,6 +183,187 @@ export function FieldInput(props: FieldInputProps) {
     default:
       return <PlainInput {...common} value={text} onChange={onChange} />;
   }
+}
+
+type Common = {
+  ref: (element: HTMLElement | null) => void;
+  id: string;
+  disabled: boolean;
+  onBlur: () => void;
+  "aria-invalid": boolean;
+  "aria-describedby": string | undefined;
+  "aria-required": boolean | undefined;
+};
+
+/** The input for a `ModelAdmin.widgets` choice, or null to use the type's default. */
+function renderWidget(
+  props: FieldInputProps,
+  widget: string,
+  common: Common,
+  text: string,
+): React.ReactElement | null {
+  const { field, onChange } = props;
+  const stringType = field.type === "string";
+  if (stringType && widget === "textarea") {
+    return (
+      <Textarea
+        {...common}
+        rows={4}
+        value={text}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    );
+  }
+  if (stringType && (widget === "email" || widget === "url" || widget === "tel")) {
+    const href =
+      widget === "url" ? safeHttpUrl(text) : widget === "email" ? safeMailto(text) : null;
+    return (
+      <div className="flex flex-col gap-1">
+        <PlainInput
+          {...common}
+          value={text}
+          onChange={onChange}
+          type={widget}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        {href !== null && (
+          <a
+            href={href}
+            // A new tab: following the link never leaves a form with unsaved edits.
+            target="_blank"
+            rel="noopener noreferrer"
+            className="self-start text-xs text-primary underline-offset-4 hover:underline"
+          >
+            {widget === "url" ? "Open link" : "Write an e-mail"}
+          </a>
+        )}
+      </div>
+    );
+  }
+  if (stringType && widget === "color") {
+    const color = safeColor(text);
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          aria-label={`${field.label} colour`}
+          className="h-9 w-12 rounded-md border border-border bg-background"
+          disabled={common.disabled}
+          value={color ?? "#000000"}
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+        />
+        <PlainInput {...common} value={text} onChange={onChange} className="font-mono" />
+      </div>
+    );
+  }
+  if (widget === "radio" && (field.type === "enum" || field.type === "boolean")) {
+    const options =
+      field.type === "boolean"
+        ? [
+            { value: "true", label: "Yes" },
+            { value: "false", label: "No" },
+          ]
+        : (field.choices ?? []);
+    const current = typeof props.value === "boolean" ? String(props.value) : text;
+    return (
+      <div
+        role="radiogroup"
+        id={common.id}
+        aria-labelledby={`${common.id}-label`}
+        aria-describedby={common["aria-describedby"]}
+        aria-invalid={common["aria-invalid"]}
+        aria-required={common["aria-required"]}
+        className="flex flex-wrap gap-4"
+      >
+        {props.allowEmpty && (
+          <RadioOption
+            name={common.id}
+            value=""
+            label="—"
+            ariaLabel="No value"
+            checked={current === ""}
+            disabled={common.disabled}
+            onChange={() => {
+              onChange("");
+            }}
+          />
+        )}
+        {options.map((option, index) => (
+          <RadioOption
+            key={option.value}
+            name={common.id}
+            value={option.value}
+            label={option.label}
+            checked={current === option.value}
+            disabled={common.disabled}
+            attach={index === 0 ? common.ref : undefined}
+            onChange={() => {
+              // A non-nullable boolean is a checkbox value (true/false), not text.
+              onChange(typeof props.value === "boolean" ? option.value === "true" : option.value);
+            }}
+          />
+        ))}
+      </div>
+    );
+  }
+  if (widget === "code" && (field.type === "text" || field.type === "json")) {
+    return (
+      <Textarea
+        {...common}
+        rows={8}
+        spellCheck={false}
+        className="font-mono text-xs"
+        value={text}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    );
+  }
+  return null; // a widget that does not fit the type: the default input
+}
+
+function RadioOption({
+  name,
+  value,
+  label,
+  checked,
+  disabled,
+  attach,
+  ariaLabel,
+  onChange,
+}: {
+  name: string;
+  value: string;
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  /** Lets the form focus the group (first option). */
+  attach?: ((element: HTMLElement | null) => void) | undefined;
+  ariaLabel?: string;
+  onChange: () => void;
+}) {
+  return (
+    <label className="inline-flex items-center gap-2 text-sm">
+      <input
+        ref={attach}
+        type="radio"
+        aria-label={ariaLabel}
+        name={name}
+        value={value}
+        checked={checked}
+        disabled={disabled}
+        className="size-4 accent-primary"
+        onChange={onChange}
+      />
+      {label}
+    </label>
+  );
 }
 
 type PlainInputProps = Omit<React.ComponentProps<typeof Input>, "onChange" | "value"> & {

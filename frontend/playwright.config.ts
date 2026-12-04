@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./e2e/credentials";
-import { IDLE_PORT, PORT, RBAC_PORT } from "./e2e/ports";
+import { IDLE_PORT, PORT, RBAC_PORT, WIDGETS_PORT } from "./e2e/ports";
 
 // E2E drives the example app (examples/basic) with the built SPA through the
 // real FastStudio mount, so the production CSP and security headers apply.
@@ -47,6 +47,13 @@ export default defineConfig({
       command: `uv run python -m examples.rbac --ephemeral --port ${RBAC_PORT}`,
       cwd: "..",
       url: `http://127.0.0.1:${RBAC_PORT}/admin/`,
+      reuseExistingServer: !process.env.CI,
+      env: ENV,
+    },
+    {
+      command: `uv run python tests/e2e/widgets_server.py --port ${WIDGETS_PORT}`,
+      cwd: "..",
+      url: `http://127.0.0.1:${WIDGETS_PORT}/admin/`,
       reuseExistingServer: !process.env.CI,
       env: ENV,
     },

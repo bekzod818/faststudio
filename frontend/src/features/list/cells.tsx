@@ -3,6 +3,7 @@ import { Check, X } from "lucide-react";
 import type { FieldMeta, Row } from "@/api/contract.gen";
 import { Badge } from "@/components/ui/badge";
 import { parseWireDateTime } from "@/lib/datetime";
+import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
 
 const JSON_PREVIEW = 80;
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
@@ -39,10 +40,73 @@ function DateTimeValue({ value, aware }: { value: string; aware: boolean }) {
   );
 }
 
+/**
+ * A string value shown with its widget: a link only for a safe http(s) URL or
+ * a strict e-mail address, a swatch only for a `#rrggbb` colour (ADR-0019 B3).
+ * Anything else is plain text.
+ */
+export function WidgetText({ widget, text }: { widget: string | null; text: string }) {
+  if (widget === "url") {
+    const href = safeHttpUrl(text);
+    if (href !== null) {
+      return (
+        <a
+          href={href}
+          rel="noopener noreferrer"
+          className="block max-w-xs truncate text-primary underline-offset-4 hover:underline"
+          title={href}
+        >
+          {text}
+        </a>
+      );
+    }
+  }
+  if (widget === "email") {
+    const href = safeMailto(text);
+    if (href !== null) {
+      return (
+        <a
+          href={href}
+          rel="noopener noreferrer"
+          className="text-primary underline-offset-4 hover:underline"
+        >
+          {text}
+        </a>
+      );
+    }
+  }
+  if (widget === "color") {
+    const color = safeColor(text);
+    if (color !== null) {
+      return (
+        <span className="inline-flex items-center gap-2">
+          {/* Set through the CSSOM (React's style prop), which the CSP allows. */}
+          <span
+            aria-hidden
+            data-testid="color-swatch"
+            className="inline-block size-4 rounded-sm border border-border"
+            style={{ backgroundColor: color }}
+          />
+          <span className="font-mono text-xs">{text}</span>
+        </span>
+      );
+    }
+  }
+  return (
+    <span className="block max-w-xs truncate" title={text}>
+      {text}
+    </span>
+  );
+}
+
 /** One table cell, rendered by field type. Values are always text, never HTML. */
 export function CellValue({ field, row }: { field: FieldMeta; row: Row }) {
   const value = row.data[field.name];
   if (value === null || value === undefined) return <Empty />;
+  const widget = widgetOf(field);
+  if (widget !== null && field.type === "string") {
+    return <WidgetText widget={widget} text={asText(value)} />;
+  }
 
   switch (field.type) {
     case "boolean":

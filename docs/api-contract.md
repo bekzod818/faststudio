@@ -372,7 +372,8 @@ for create without view; see Authorization).
   "max_length": null, "min_value": -2147483648, "max_value": 2147483647,
   "choices": null,
   "relation": { "target_identity": "teams", "target_field": "id", "value_type": "integer" },
-  "timezone": null, "precision": null, "scale": null, "help_text": null
+  "timezone": null, "precision": null, "scale": null, "help_text": null,
+  "widget": null
   // max_items: many_to_many fields only (the key limit), null otherwise
 }
 ```
@@ -437,7 +438,8 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Enum` (Python enum or strings) | `enum` | member name (string enums: the string) | one of names | select | badge |
 | `JSON`, `JSONB` | `json` | any JSON | JSON value | JSON editor | code |
 | `Uuid`, `postgresql.UUID` | `uuid` | string | UUID | text | monospace |
-| `Time`, `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
+| `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
+| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
 
 Custom `TypeDecorator`s (and direct subclasses of built-in types) are
 classified by their base type **only if they do not convert values**: no
@@ -448,6 +450,14 @@ converting decorators (e.g. JSON stored in a VARCHAR, encrypted columns) are
 SQLAlchemy's emulated types (`Interval`, `PickleType`) are `unsupported` too.
 A foreign key whose own column type is `unsupported` is `unsupported` (no
 relation).
+
+**Field adapters** (`Admin(field_adapters=...)`, ADR-0019) are consulted
+first, for every column that is not a primary or foreign key: a matching
+adapter gives the column one of the types above (its `field_type`), with
+the adapter's `max_length`, `min_value`, `max_value` and `choices`, and no
+published `default`. `FieldMeta.widget` names a `ModelAdmin.widgets` hint
+(`textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`) or is null;
+clients render unknown values with the type's default widget.
 
 ### Field flags
 
@@ -460,12 +470,13 @@ relation).
 | `readonly` | in `readonly_fields` ∨ maintained by the database or SQLAlchemy (autoincrement, `Identity`, `Computed`, `Sequence`, `FetchedValue` server default, `onupdate`/`server_onupdate`, joined-inheritance subclass PK, polymorphic discriminator, `version_id_col`) ∨ `unsupported` ∨ a primary key that is not `create_only` |
 | `create_only` | natural primary keys only: a PK with no default that is not generated (e.g. `code: String(2)`). Accepted on create, never on update. A PK with a default (`uuid4`) is `readonly`: clients never choose it. |
 | `required` | not nullable ∧ no default ∧ not generated/managed ∧ not readonly |
-| `min_value`, `max_value` | `integer` fields: portable ranges for `SmallInteger` (16-bit), `Integer` (32-bit), `BigInteger` (64-bit). The same ranges bound integer keys in URLs, so a plain `Integer` primary key above 2^31 − 1 (possible on SQLite) is not addressable: declare it `BigInteger` |
-| `max_length` | `String(n)` length, else `null` |
-| `choices` | enums only: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress") |
+| `min_value`, `max_value` | `integer` fields (adapted fields: the adapter's values): portable ranges for `SmallInteger` (16-bit), `Integer` (32-bit), `BigInteger` (64-bit). The same ranges bound integer keys in URLs, so a plain `Integer` primary key above 2^31 − 1 (possible on SQLite) is not addressable: declare it `BigInteger` |
+| `max_length` | `String(n)` length, else `null`; adapted string/text fields: the smaller of the adapter's and the stored column's length |
+| `choices` | enums: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress"); adapted fields: the adapter's `(value, label)` pairs |
 | `relation` | single-column many-to-one foreign keys **to the target table's single-column primary key** only: `{target_identity, target_field, value_type}`; `target_identity` is `null` when the target model is not registered. Composite foreign keys and foreign keys to non-key columns are plain values. A foreign key to a table missing from the metadata is a `ConfigurationError`. |
-| `timezone` | `DateTime(timezone=True)` → `true`; other datetimes `false`; non-datetimes `null` |
+| `timezone` | `DateTime(timezone=True)` → `true`; other datetimes (adapted ones included) `false`; non-datetimes `null` |
 | `precision`, `scale` | `decimal` fields only |
 | `help_text` | the column `comment`, **published to the browser** |
+| `widget` | `ModelAdmin.widgets` hint (ADR-0019): `textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`, or `null` for the type's default; clients treat unknown values as `null` |
 
 `exclude`d fields never appear in metadata, responses or accepted input.

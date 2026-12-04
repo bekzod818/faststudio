@@ -199,6 +199,7 @@ def _field_meta(spec: FieldSpec, registry: Registry, visible: frozenset[str] | N
         scale=spec.scale,
         help_text=spec.help_text,
         max_items=None,
+        widget=spec.widget,
     )
 
 

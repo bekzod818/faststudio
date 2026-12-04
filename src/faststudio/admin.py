@@ -5,9 +5,10 @@ from __future__ import annotations
 import inspect
 import logging
 import multiprocessing
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
-from typing import TypeVar, cast, overload
+from typing import Any, TypeVar, cast, overload
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
@@ -34,6 +35,7 @@ from faststudio.auth.session import SessionManager, StoreTokens
 from faststudio.auth.validators import PasswordValidator
 from faststudio.config import DEFAULT_MAX_LIST_OFFSET, Settings, resolve_settings
 from faststudio.exceptions import ConfigurationError
+from faststudio.fields import FieldAdapter
 from faststudio.model_admin import ModelAdmin
 from faststudio.registry import RegisteredModel, Registry, resolve_model_admin
 from faststudio.security.headers import SecurityHeadersMiddleware
@@ -120,6 +122,7 @@ class Admin:
         max_action_keys: int | None = None,
         audit_log: AuditSink | None = None,
         session_store: SessionStore | None = None,
+        field_adapters: Sequence[FieldAdapter] = (),
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -175,6 +178,9 @@ class Admin:
                 Logout and password changes then end copies of a cookie too.
                 Turning it on signs everyone out once. ``None`` (the default)
                 keeps stateless signed cookies.
+            field_adapters: `faststudio.fields.FieldAdapter`s mapping column
+                types FastStudio does not know (or ``fields.TIME`` for
+                ``Time`` columns) to built-in field types (ADR-0019).
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -207,6 +213,7 @@ class Admin:
             max_action_keys=max_action_keys,
         )
 
+        self._field_adapters = _validate_field_adapters(field_adapters)
         self._registry = Registry()
         context = AdminContext(
             settings=self._settings,
@@ -287,7 +294,11 @@ class Admin:
                 model or a subclass is allowed; ADR-0009).
 
         """
-        registered = resolve_model_admin(model_admin, max_page_size=self._settings.max_page_size)
+        registered = resolve_model_admin(
+            model_admin,
+            max_page_size=self._settings.max_page_size,
+            adapters=self._field_adapters,
+        )
         guard = self._capabilities.account_guard
         if guard is not None:
             guard.check_model(registered.model)
@@ -512,6 +523,23 @@ def _validate_rate_limiter(limiter: RateLimiter | None, name: str) -> RateLimite
         msg = f"{name} must implement RateLimiter (async hit() and reset())."
         raise ConfigurationError(msg)
     return limiter
+
+
+def _validate_field_adapters(adapters: Sequence[FieldAdapter]) -> tuple[FieldAdapter, ...]:
+    value: object = adapters  # untyped callers
+    if isinstance(value, str) or not isinstance(value, list | tuple):
+        msg = "field_adapters must be a list or tuple of faststudio.fields.FieldAdapter."
+        raise ConfigurationError(msg)
+    seen: dict[type[Any], FieldAdapter] = {}
+    for adapter in value:
+        if not isinstance(adapter, FieldAdapter):
+            msg = f"field_adapters: {adapter!r} is not a faststudio.fields.FieldAdapter."
+            raise ConfigurationError(msg)
+        if adapter.match in seen:
+            msg = f"field_adapters: two adapters match {adapter.match.__name__}; keep one."
+            raise ConfigurationError(msg)
+        seen[adapter.match] = adapter
+    return tuple(value)
 
 
 _STORE_METHODS = ("create", "get", "touch", "revoke", "revoke_account")

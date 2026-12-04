@@ -35,6 +35,7 @@ FieldType = Literal[
     "boolean",
     "date",
     "datetime",
+    "time",
     "enum",
     "json",
     "uuid",

@@ -127,6 +127,10 @@ class FieldMeta(_Contract):
     help_text: str | None
     #: Most related keys of a `many_to_many` field (read and write); null otherwise.
     max_items: int | None
+    #: `ModelAdmin.widgets` (ADR-0019): textarea, email, url, tel, color, radio or
+    #: code; null is the type's default. Clients fall back to the default for
+    #: values they do not know.
+    widget: str | None = None
 
 
 class FilterMeta(_Contract):

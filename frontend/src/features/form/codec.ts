@@ -108,6 +108,13 @@ function parseText(text: string, field: FieldMeta): Parsed {
   return ok(text);
 }
 
+const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$/u;
+
+/** ISO `HH:MM[:SS[.ffffff]]`, without a timezone (ADR-0019 §8). */
+function parseTime(text: string): Parsed {
+  return TIME.test(text) ? ok(text) : error("Enter a time (HH:MM).");
+}
+
 function parsePresent(field: FieldMeta, raw: string): Parsed {
   const text = field.type === "string" || field.type === "text" ? raw : raw.trim();
   switch (field.type) {
@@ -130,6 +137,8 @@ function parsePresent(field: FieldMeta, raw: string): Parsed {
         : error("Choose one of the options.");
     case "date":
       return isValidDate(text) ? ok(text) : error("Enter a date.");
+    case "time":
+      return parseTime(text);
     case "datetime":
       return parseDateTime(text, field);
     case "json":
@@ -239,6 +248,8 @@ export function toFormValue(field: FieldMeta, value: unknown): FormValue {
     }
     return value.slice(0, 19);
   }
+  // <input type="time"> takes at most milliseconds; an unchanged value is not sent.
+  if (field.type === "time" && typeof value === "string") return value.slice(0, 12);
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
