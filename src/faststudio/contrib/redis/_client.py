@@ -30,7 +30,15 @@ def redis_exceptions() -> tuple[type[BaseException], ...]:
 
 
 def require_async_client(client: object, owner: str) -> None:
-    """Refuse a synchronous client up front (it would fail at the first login)."""
+    """Refuse a synchronous client up front (it would fail at the first login).
+
+    Instances of the asyncio clients always pass, also when instrumentation
+    wraps their methods; anything else needs a coroutine `execute_command`.
+    """
+    asyncio_clients = _import("redis.asyncio")
+    known = (asyncio_clients.Redis, getattr(asyncio_clients, "RedisCluster", asyncio_clients.Redis))
+    if isinstance(client, known):
+        return
     if not inspect.iscoroutinefunction(getattr(client, "execute_command", None)):
         msg = f"{owner}: pass a redis.asyncio.Redis client, not a synchronous one."
         raise ConfigurationError(msg)

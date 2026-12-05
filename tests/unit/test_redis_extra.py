@@ -110,3 +110,15 @@ async def test_other_errors_stay_errors() -> None:
     limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
     with pytest.raises(exceptions.ResponseError):
         await limiter.hit("k")
+
+
+def test_wrapped_async_clients_are_accepted() -> None:
+    """Instrumentation may wrap execute_command; an asyncio client still passes."""
+    asyncio_redis = pytest.importorskip("redis.asyncio")
+    client = asyncio_redis.Redis.from_url("redis://127.0.0.1:1/0")
+
+    def wrapped(*args: Any) -> Any:
+        return None
+
+    client.execute_command = wrapped
+    assert isinstance(RedisSessionStore(client), RedisSessionStore)

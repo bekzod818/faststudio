@@ -621,7 +621,7 @@ async def test_search_compares_stored_values_without_converting_the_pattern(
     assert plain.json()["items"] == []  # the pattern is never run through the decorator
 
 
-async def test_redacted_adapted_fields_never_go_through_to_wire_in_the_audit_log(
+async def test_a_failing_to_wire_on_a_redacted_field_never_breaks_the_write(
     mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     from faststudio.audit import AuditEvent  # noqa: PLC0415
@@ -670,3 +670,76 @@ def test_every_widget_registers_on_its_types(mount: Mount) -> None:
         "radio",
         "radio",
     )
+
+
+class Box:
+    """A stored value object with the default, identity-based repr."""
+
+    def __init__(self, cents: int) -> None:
+        self.cents = cents
+
+
+class Boxed(TypeDecorator[Box]):
+    impl = Integer
+    cache_ok = True
+
+    def process_bind_param(self, value: Box | None, dialect: object) -> int | None:
+        return None if value is None else value.cents
+
+    def process_result_value(self, value: int | None, dialect: object) -> Box | None:
+        return None if value is None else Box(value)
+
+
+class Wallet(_Base):
+    __tablename__ = "fa_wallets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    balance: Mapped[Box | None] = mapped_column(Boxed)
+    note: Mapped[str | None] = mapped_column(String(20))
+
+
+async def test_untouched_redacted_value_objects_are_not_reported_as_changed(
+    mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    from faststudio.audit import AuditEvent  # noqa: PLC0415
+
+    events: list[AuditEvent] = []
+
+    class Sink:
+        async def record(self, session: AsyncSession, event: AuditEvent) -> None:
+            del session
+            events.append(event)
+
+    boxed = FieldAdapter(
+        match=Boxed,
+        field_type="integer",
+        to_python=Box,
+        to_wire=lambda box: box.cents,
+    )
+
+    class WalletAdmin(ModelAdmin, model=Wallet):
+        identity = "wallets"
+        audit_redact = ("balance",)
+
+    async with AsyncSession(engine) as session:
+        session.add(Wallet(id=1, balance=Box(5), note="a"))
+        await session.commit()
+    admin = mount(WalletAdmin, adapters=(boxed,))
+    admin._sub_app.state.faststudio = dataclasses.replace(
+        admin._sub_app.state.faststudio, audit_log=Sink()
+    )
+    headers = await _sign_in(api)
+    response = await api.patch(f"{API}/models/wallets/items/1", json={"note": "b"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert events[-1].changes == {"note": ["a", "b"]}  # balance untouched: not reported
+
+
+def test_accepts_errors_name_the_admin_class(mount: Mount) -> None:
+    def broken(column_type: object) -> bool:
+        raise RuntimeError
+
+    exploding = FieldAdapter(
+        match=Sealed, field_type="string", to_python=str, to_wire=str, accepts=broken
+    )
+    with pytest.raises(ConfigurationError, match=r"^ItemAdmin: FieldAdapter.accepts failed"):
+        mount(adapters=(exploding, MOODS))

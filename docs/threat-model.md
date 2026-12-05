@@ -59,7 +59,7 @@ SQLAlchemy expressions); host app configuration (trusted, validated at startup).
 | Password endpoints (opt-in for `ModelUserBackend`): changing one's own password needs the current one, verified in constant time (dummy verify for missing or unusable hashes); every attempt counts against both login limiters (429); success changes `auth_version` (signs out every other session) and re-issues the session and a CSRF token bound to it. Successful changes count against the per-client budget too (as logins do). Setting another account's password needs every permission and the model's edit hooks (checked before the lookup; object-level edit and view hooks apply, a hidden record is a 404), never targets one's own account, and signs that account out everywhere. New passwords pass the hard limits and the backend's validators (length, similarity to name and email, numeric-only, and a bundled list of 20 000 common passwords). Bodies are strict and never echoed; passwords are never logged. | `tests/integration/security/test_passwords.py`, `tests/unit/auth/test_validators.py` |
 | **Shared limits (ADR-0018).** `client_rate_limiter` makes the per-client budget configurable; `faststudio.contrib.redis.RedisRateLimiter` (extra `redis`) shares both budgets across servers with an atomic Lua sliding window on the Redis clock (refused attempts not recorded; concurrent attempts never exceed the limit). Limiter keys are HMAC-SHA256 hashed with a purpose-bound secret of at least 32 bytes, so client addresses and usernames never reach Redis through the limiters. Redis must not evict keys (documented: `maxmemory-policy noeviction`): eviction would reset limits. An unreachable limiter raises `RateLimiterUnavailable`: login and the password routes answer `503`, also when `reset` fails after a successful authentication (no session is issued); they never run unlimited. | `tests/integration/contrib/test_redis.py` (Redis 7.4, Valkey 8.1), `tests/integration/security/test_limiter_outages.py` |
 
-Residual risks (documented, accepted for v0.1):
+Residual risks (documented, accepted):
 
 - The in-memory limiter is per process; multi-worker deployments need a
   shared `RateLimiter`.
@@ -234,7 +234,7 @@ make the log store secrets; an outsider who floods it.
 | **Tampering.** The audit admin refuses create, edit and delete and has no actions; events change only through the database (database administrators) and `pruneaudit`, which records itself. | `tests/integration/security/test_audit.py`, `tests/integration/cli/test_cli_audit.py` |
 | **Availability.** A broken audit table stops admin data writes (by design). Failed sign-ins add at most the login rate limiters' budget of rows per client (30 per 15 minutes); `pruneaudit` removes old events. | `tests/integration/security/test_audit.py` |
 
-## Known limitations (v0.1.0)
+## Known limitations
 
 - A repeated session or CSRF cookie is refused (T3). Besides a sibling
   subdomain planting one, this happens when an old cookie for a previous
@@ -281,7 +281,18 @@ make the log store secrets; an outsider who floods it.
   error although the write was saved.
 - The audit log (ADR-0016, `Admin(audit_log=...)`) is off by default; it
   does not attribute Core statements or an action's changes outside its
-  selection, and database administrators can edit its rows (T10).
+  selection, and database administrators can edit its rows (T10). It
+  follows `visible_rows`, not object-level view hooks, and its many-to-many
+  keys follow the acting admin's scope (keys, never values).
+- Server-side sessions (ADR-0017): `InMemorySessionStore` is per process
+  (one worker only); `RedisSessionStore` does not support Redis Cluster; a
+  store outage makes signed-in requests answer `503`. Shared limiters and
+  sessions in Redis need `maxmemory-policy noeviction`: eviction would reset
+  login limits and sign admins out (ADR-0018).
+- Field adapters (ADR-0019): search and sorting on an adapted field compare
+  stored values (an encrypted column cannot be searched meaningfully), and
+  an adapter that decrypts values puts plain text in the audit log unless
+  the field is in `audit_redact`.
 - The foreign-key existence check on writes queries the referenced table even
   when its model is not registered, so an admin can learn whether a given key
   exists there (the database constraint would reveal the same via 409).

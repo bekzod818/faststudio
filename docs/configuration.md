@@ -209,7 +209,9 @@ admin = Admin(
   be reached or is failing over (`503`).
 - **Requirements:** Redis 7.0 or later, or Valkey 7.2 or later, and
   redis-py 5 or later with an async client (`redis.asyncio`). CI tests
-  Redis 7.4 and Valkey 8.1.
+  Redis 7.4 and Valkey 8.1. `RedisRateLimiter` also works on Redis Cluster;
+  `RedisSessionStore` needs a single server or a replica set (a session and
+  its account's list live in different hash slots).
 - **Memory:** use a Redis instance (or database) of its own with
   `maxmemory-policy noeviction` and enough memory. Each client address and
   username pair adds keys. Under an eviction policy, an attacker spraying

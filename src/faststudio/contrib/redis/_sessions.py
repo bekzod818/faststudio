@@ -39,6 +39,8 @@ class RedisSessionStore:
     Each session is a hash under ``<prefix>s:<token hash>`` that Redis expires
     at the session's absolute expiry; a set per account lists its sessions
     for "sign out everywhere". Connection failures raise `StoreUnavailable`.
+    Not for Redis Cluster: a session and its account set live in different
+    hash slots (use a single Redis or Valkey server, or a replica set).
 
     Args:
         redis: A ``redis.asyncio.Redis`` client.
