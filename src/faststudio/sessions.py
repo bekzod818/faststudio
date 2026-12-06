@@ -100,6 +100,8 @@ class InMemorySessionStore:
         max_sessions_per_account: Sessions per account; a new sign-in ends
             that account's oldest session first.
 
+    Invalid settings raise `ValueError` (as `InMemoryRateLimiter` does).
+
     """
 
     def __init__(
@@ -121,8 +123,8 @@ class InMemorySessionStore:
         if max_sessions < max_sessions_per_account:
             msg = "InMemorySessionStore: max_sessions must be at least max_sessions_per_account."
             raise ValueError(msg)
-        self.max_sessions = max_sessions
-        self.max_sessions_per_account = max_sessions_per_account
+        self._max_sessions = max_sessions
+        self._max_sessions_per_account = max_sessions_per_account
         self._clock = clock
         self._swept = float("-inf")
         self._lock = threading.Lock()
@@ -178,14 +180,14 @@ class InMemorySessionStore:
         with self._lock:
             self._drop(token_hash)
             hashes = self._accounts.setdefault(account_id, OrderedDict())
-            while len(hashes) >= self.max_sessions_per_account:
+            while len(hashes) >= self._max_sessions_per_account:
                 self._drop(next(iter(hashes)))
                 hashes = self._accounts.setdefault(account_id, OrderedDict())
             now = self._clock()
-            if len(self._sessions) >= self.max_sessions and now - self._swept >= _SWEEP_INTERVAL:
+            if len(self._sessions) >= self._max_sessions and now - self._swept >= _SWEEP_INTERVAL:
                 self._sweep(now)  # at most once a minute: a full store of live sessions
                 self._swept = now
-            while len(self._sessions) >= self.max_sessions:
+            while len(self._sessions) >= self._max_sessions:
                 self._drop(next(iter(self._sessions)))
                 logger.warning("InMemorySessionStore is full: ended the least used session")
             self._sessions[token_hash] = _Entry(session)

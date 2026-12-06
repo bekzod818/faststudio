@@ -312,9 +312,14 @@ class PatientAdmin(ModelAdmin, model=Patient):
 - **Not attributed:** changes an action makes to records it was not run
   on, and changes made with Core statements (`update()`, `delete()`). Call
   the sink yourself for those.
-- **Your own sink** records into the session it is given: it must not
-  commit or roll back (refused with `500`), and its rows must not use
-  deferred constraints, which would fail at commit as a `409`. Sign-in
+- **Your own sink** implements `faststudio.audit.AuditSink`
+  (`async record(session, event)`) and records into the session it is
+  given: it must not commit or roll back (refused with `500`), and its rows
+  must not use deferred constraints, which would fail at commit as a `409`.
+  Optional members FastStudio looks for: `record_unknown_usernames = True`
+  and `async prune(session, older_than) -> int` (for `pruneaudit`). Accept
+  `action` values and event fields you do not know: later versions may add
+  them. Sign-in
   events wait at most 5 seconds for the sink.
 - **Retention:** values are personal data. Delete old events with
   `faststudio pruneaudit --older-than DAYS`; it asks first (`--yes` skips
