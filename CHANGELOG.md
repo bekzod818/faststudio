@@ -9,6 +9,11 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
+Actions, extensibility and auditing. Upgrading from 0.2 needs no changes;
+see [docs/upgrading.md](docs/upgrading.md#02x--03).
+
 ### Added
 
 - Row-level visibility (ADR-0014): `ModelAdmin.visible_rows(request)` returns a
@@ -448,7 +453,8 @@ listed under **Changed** or **Removed** with migration notes.
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.1.1
