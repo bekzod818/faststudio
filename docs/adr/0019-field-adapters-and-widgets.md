@@ -3,6 +3,8 @@
 - Status: Accepted (2026-12-02, maintainer approval of PR #37, with
   amendments B1–B10 and the M23 review changes)
 - Date: 2026-12-02
+- Amended 2026-12-06 (maintainer, M33): `max_length` of adapted string
+  columns (§1).
 - Builds on: ADR-0002, ADR-0003. Plan: docs/plans/v0.3.md
 
 ## Context
@@ -34,7 +36,9 @@ only its own scripts. The maintainer decided that v0.3 offers
      range, strictness) and returns what the column stores.
    - `to_wire(python_value) -> wire_value`: the reverse.
    - `max_length`, `min_value`, `max_value`, `choices`: optional `FieldMeta`
-     attributes.
+     attributes. For an adapted string column the published and enforced
+     `max_length` is the smaller of the adapter's and the column's
+     (amended 2026-12-06, maintainer, M33).
    - `supports`: a `frozenset[Literal["search", "filter", "order"]]`, empty
      by default.
    - `accepts`: an optional `Callable[[TypeEngine[Any]], bool]`, a

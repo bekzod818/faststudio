@@ -9,6 +9,21 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- The v0.4 plan (`docs/plans/v0.4.md`) and ADRs 0020 (composite primary
+  keys), 0021 (related panels) and 0022 (export), accepted. ADR-0018 and
+  ADR-0019 record three v0.3 behaviours the maintainer accepted: where the
+  two-server Redis test lives, the `503` after saving one's own password
+  during an outage, and the `max_length` of adapted string fields. ROADMAP: uploads
+  and dashboard widgets move to v0.5, the ecosystem release to v0.6.
+
+### Tests
+
+- `tests/compat/test_v0_3_1.py` runs a frozen copy of the v0.3.1 README
+  quickstart and `examples/rbac` (visibility, actions, audit) against the
+  current code.
+
 ## [0.3.1] - 2026-12-06
 
 ### Fixed

@@ -189,8 +189,9 @@ need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: composite primary keys and
-association objects, file uploads, exports, i18n (English, Uzbek, Russian).
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: composite primary keys,
+related panels for association objects, and CSV/Excel export (v0.4); then file uploads and dashboard widgets
+(v0.5), and i18n (English, Uzbek, Russian) in v0.6.
 
 ## Contributing
 

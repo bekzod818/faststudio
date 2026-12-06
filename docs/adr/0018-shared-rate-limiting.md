@@ -4,6 +4,11 @@
   amendments B1–B10 and the M23 review changes)
 - Date: 2026-12-02
 - Builds on: ADR-0004. Plan: docs/plans/v0.3.md
+- Amended 2026-12-06 (maintainer, M33): the two-server Redis test lives in
+  `test_redis.py` (§6). When an admin changes their own password and the
+  limiter's `reset` (or storing the new session) then fails, the answer is
+  `503` although the new password is saved. The account's other sessions
+  still end, because the change rotated its `auth_version`.
 - Amended 2026-12-06 (M32 freeze review): the `503` uses the error code
   `service_unavailable`, shared with ADR-0017.
 
@@ -64,9 +69,9 @@ the rule "no new runtime dependency".
      hosts that moved away from Redis after its licence change.
    - A `redis` pytest marker and `FASTSTUDIO_TEST_REDIS_URL`; the job fails
      if the Redis tests are skipped.
-   - The multi-server login test
-     (`tests/integration/security/test_login_limit_servers.py`) also runs
-     with two apps sharing one Redis.
+   - A multi-server login test runs two apps sharing one Redis. It lives in
+     `tests/integration/security/test_redis.py`, next to the other Redis
+     tests (amended 2026-12-06), rather than in `test_login_limit_servers.py`.
 
 ## Alternatives considered
 
