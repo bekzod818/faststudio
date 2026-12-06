@@ -122,3 +122,13 @@ def test_wrapped_async_clients_are_accepted() -> None:
 
     client.execute_command = wrapped
     assert isinstance(RedisSessionStore(client), RedisSessionStore)
+
+
+def test_redis_cluster_clients_are_refused_by_the_session_store() -> None:
+    asyncio_redis = pytest.importorskip("redis.asyncio")
+    cluster_class = getattr(asyncio_redis, "RedisCluster", None)
+    if cluster_class is None:  # pragma: no cover - every supported redis-py has it
+        pytest.skip("no RedisCluster")
+    cluster: Any = cluster_class.__new__(cluster_class)  # never connects
+    with pytest.raises(ConfigurationError, match="Redis Cluster is not supported"):
+        RedisSessionStore(cluster)

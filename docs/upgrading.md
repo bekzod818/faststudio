@@ -11,7 +11,7 @@ before: the same routes and responses (apart from new keys, below), the same
 session cookie, the same database schema, no new required dependency, and
 `Time` columns stay read-only. `tests/compat/` runs a frozen copy of the
 v0.2.1 README quickstart and `examples/rbac` against the current code on
-every change, including a session cookie issued the 0.2 way.
+every change, and checks that the session cookie keeps the 0.1/0.2 format.
 
 ### Check these if they apply to you
 
@@ -26,8 +26,8 @@ every change, including a session cookie issued the 0.2 way.
     cannot be reached). None of them occur unless you use the matching
     feature.
 - **A custom `RateLimiter`** may raise the new
-  `faststudio.RateLimiterUnavailable` when its backend is down: sign-in then
-  answers `503` instead of `500`. Nothing changes if it does not.
+  `faststudio.RateLimiterUnavailable` when its backend is down: sign-in and
+  the password routes then answer `503` instead of `500`. Nothing changes if it does not.
 - **Imports from private modules** stay private; the new public modules are
   listed in [architecture.md, "Public API"](architecture.md#public-api).
 
@@ -37,7 +37,7 @@ every change, including a session cookie issued the 0.2 way.
 |---|---|---|
 | Row-level visibility | `ModelAdmin.visible_rows(request)` returns a criterion | [auth.md](auth.md#row-level-visibility) |
 | Bulk and row actions | `@faststudio.actions.action` functions in `ModelAdmin.actions`, `"delete_selected"` | [auth.md](auth.md#actions) |
-| Audit log | `Admin(audit_log=DatabaseAuditSink(AuditModels(Base)))`, `admin.register(audit_admin(...))` | [auth.md](auth.md#audit-log) |
+| Audit log | `audit = AuditModels(Base)`; `Admin(audit_log=DatabaseAuditSink(audit))`; `admin.register(audit_admin(audit))` | [auth.md](auth.md#audit-log) |
 | Server-side sessions | `Admin(session_store=...)` (`InMemorySessionStore`, `contrib.sessions`, `contrib.redis`) | [auth.md](auth.md#server-side-sessions) |
 | Shared rate limits | `Admin(rate_limiter=..., client_rate_limiter=...)`, `pip install "faststudio[redis]"` | [configuration.md](configuration.md#redis-and-valkey) |
 | Field adapters, `time`, widgets | `Admin(field_adapters=[...])`, `fields.TIME`, `ModelAdmin.widgets` | [configuration.md](configuration.md#field-adapters-and-widgets) |

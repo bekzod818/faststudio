@@ -67,8 +67,8 @@ class ArticleAdmin(ModelAdmin, model=Article):
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
-        """Admins who may not edit articles see only published ones (ADR-0014)."""
-        if await has_perm(request, "articles.edit"):
+        """Admins who may neither edit nor publish see only published articles (ADR-0014)."""
+        if await has_perm(request, "articles.edit") or await has_perm(request, "articles.publish"):
             return None
         return Article.published.is_(True)
 

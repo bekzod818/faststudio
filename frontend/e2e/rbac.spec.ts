@@ -121,7 +121,13 @@ test("the audit log shows who published what", async ({ page }) => {
   await expect(toastText(page, "1 article published.")).toBeVisible();
   await page.goto("./models/faststudio_audit_event");
   const table = page.getByRole("table", { name: "Audit log" });
-  await expect(table.getByText("action:publish").first()).toBeVisible();
-  await expect(table.getByText("create").first()).toBeVisible();
+  // This test's article: other specs publish in parallel.
+  const ours = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: pk, exact: true }) });
+  await expect(ours.filter({ hasText: "action:publish" })).toHaveCount(1);
+  await expect(
+    ours.filter({ has: page.getByRole("cell", { name: "create", exact: true }) }),
+  ).toHaveCount(1);
   await expectClean(page, state);
 });

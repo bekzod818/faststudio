@@ -545,6 +545,7 @@ async def test_filter_adapter_failures_are_500_without_the_value(
     response = await api.get(f"{API}/models/items/items", params={"filter[mood]": "sad"})
     assert response.status_code == 500
     assert "leak" not in caplog.text
+    assert "to_python failed on a filter of fa_items.mood: RuntimeError" in caplog.text
 
 
 async def test_times_must_use_the_iso_wire_form(mount: Mount, api: httpx.AsyncClient) -> None:
@@ -698,40 +699,40 @@ class Wallet(_Base):
     note: Mapped[str | None] = mapped_column(String(20))
 
 
-async def test_untouched_redacted_value_objects_are_not_reported_as_changed(
-    mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
+BOXED = FieldAdapter(match=Boxed, field_type="integer", to_python=Box, to_wire=lambda b: b.cents)
+
+
+class WalletAdmin(ModelAdmin, model=Wallet):
+    identity = "wallets"
+    audit_redact = ("balance",)
+
+
+def test_redacted_value_objects_fingerprint_by_value_not_identity(mount: Mount) -> None:
+    """Two loads of the same stored value compare equal: no phantom audit changes."""
+    from faststudio.api._audit import _snapshot_sync  # noqa: PLC0415
+
+    registered = mount(WalletAdmin, adapters=(BOXED,))._registry.get("wallets")
+    redact = frozenset({"balance"})
+    first = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(5), note="a"))
+    again = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(5), note="a"))
+    other = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(6), note="a"))
+    assert first == again  # separate Box objects with the same cents
+    assert first != other
+
+
+def test_a_failing_to_wire_falls_back_to_repr_silently(
+    mount: Mount, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from faststudio.audit import AuditEvent  # noqa: PLC0415
+    from faststudio.api._audit import _fingerprint  # noqa: PLC0415
 
-    events: list[AuditEvent] = []
+    def no_wire(value: object) -> object:
+        raise RuntimeError("secret " + repr(value))
 
-    class Sink:
-        async def record(self, session: AsyncSession, event: AuditEvent) -> None:
-            del session
-            events.append(event)
-
-    boxed = FieldAdapter(
-        match=Boxed,
-        field_type="integer",
-        to_python=Box,
-        to_wire=lambda box: box.cents,
-    )
-
-    class WalletAdmin(ModelAdmin, model=Wallet):
-        identity = "wallets"
-        audit_redact = ("balance",)
-
-    async with AsyncSession(engine) as session:
-        session.add(Wallet(id=1, balance=Box(5), note="a"))
-        await session.commit()
-    admin = mount(WalletAdmin, adapters=(boxed,))
-    admin._sub_app.state.faststudio = dataclasses.replace(
-        admin._sub_app.state.faststudio, audit_log=Sink()
-    )
-    headers = await _sign_in(api)
-    response = await api.patch(f"{API}/models/wallets/items/1", json={"note": "b"}, headers=headers)
-    assert response.status_code == 200, response.text
-    assert events[-1].changes == {"note": ["a", "b"]}  # balance untouched: not reported
+    failing = FieldAdapter(match=Boxed, field_type="integer", to_python=Box, to_wire=no_wire)
+    spec = mount(WalletAdmin, adapters=(failing,))._registry.get("wallets").field_specs["balance"]
+    assert _fingerprint(spec, "x") == repr("x")
+    assert _fingerprint(spec, None) is None
+    assert "secret" not in caplog.text
 
 
 def test_accepts_errors_name_the_admin_class(mount: Mount) -> None:

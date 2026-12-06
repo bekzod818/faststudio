@@ -35,7 +35,8 @@ inside the Python wheel.
 - **Secure by default**: argon2 password hashing, signed HTTP-only session
   cookies, CSRF protection, login rate limiting, strict security headers and CSP.
 - **Permissions and row-level visibility**: per-model permission hooks,
-  `contrib.auth` users and groups, and `visible_rows` to hide rows everywhere.
+  `contrib.auth` users and groups, and `visible_rows` to hide rows from lists,
+  choices, records and writes.
 - **Actions and an audit log**: bulk and row actions with confirmation, and
   an optional audit log of who changed what (`contrib.audit`).
 - **Production options**: server-side sessions with real logout, shared rate

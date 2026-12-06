@@ -4,7 +4,8 @@ A FastAPI app with one model, `Article`, and FastStudio's optional
 `contrib.auth`: admin staff accounts, groups and per-model permissions stored
 in your own database. It shows a view-only group, a custom permission
 (`articles.publish`) checked in a `ModelAdmin` hook and granted to an action,
-row-level visibility (admins who may not edit see only published articles)
+row-level visibility (admins who may neither edit nor publish see only
+published articles)
 and the audit log (`contrib.audit`).
 
 ## Run it
@@ -52,7 +53,8 @@ Signed in as the superuser:
    published article also needs `articles.publish`
    (`ArticleAdmin.has_edit_permission` in `app.py`).
 5. **Articles**: tick some rows, choose **Publish** in the action menu and
-   confirm. **Audit log** then shows who published what, and each sign-in. Only admins with `articles.publish` see that action; it refuses
+   confirm. **Audit log** then shows who published what, and each sign-in.
+   Only admins with `articles.publish` see that action; it refuses
    articles without a body. **Delete selected** needs `articles.delete`. An
    article's page has a **Publish** button too.
 
@@ -64,7 +66,8 @@ Signed in as the superuser:
   registers their admin pages; `ArticleAdmin` adds the custom
   `articles.publish` permission and checks it with `has_perm`; `publish` is
   an action (`faststudio.actions`) granted by that same codename;
-  `visible_rows` hides drafts from admins without `articles.edit`; and
+  `visible_rows` hides drafts from admins with neither `articles.edit` nor
+  `articles.publish`; and
   `DatabaseAuditSink` with `audit_admin` records and shows changes.
 - `tests/integration/test_rbac_example.py`, `frontend/e2e/rbac.spec.ts` and
   `frontend/e2e/actions.spec.ts` run this example end to end.

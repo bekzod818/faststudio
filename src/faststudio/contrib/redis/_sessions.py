@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from faststudio.contrib.redis._client import redis_exceptions, require_async_client, text
+from faststudio.contrib.redis._client import (
+    is_cluster_client,
+    redis_exceptions,
+    require_async_client,
+    text,
+)
 from faststudio.exceptions import ConfigurationError
 from faststudio.sessions import StoredSession, StoreUnavailable
 
@@ -52,6 +57,13 @@ class RedisSessionStore:
         """Use `redis` (a ``redis.asyncio.Redis``)."""
         self._unavailable = redis_exceptions()  # ConfigurationError without the extra
         require_async_client(redis, "RedisSessionStore")
+        if is_cluster_client(redis):
+            msg = (
+                "RedisSessionStore: Redis Cluster is not supported (a session and its "
+                "account set live in different hash slots); use a single server or a "
+                "replica set."
+            )
+            raise ConfigurationError(msg)
         prefix_value: object = prefix
         if not isinstance(prefix_value, str):
             msg = "RedisSessionStore: prefix must be a string."

@@ -29,6 +29,12 @@ def redis_exceptions() -> tuple[type[BaseException], ...]:
     )
 
 
+def is_cluster_client(client: object) -> bool:
+    """Return whether `client` is an asyncio Redis Cluster client."""
+    cluster = getattr(_import("redis.asyncio"), "RedisCluster", None)
+    return cluster is not None and isinstance(client, cluster)
+
+
 def require_async_client(client: object, owner: str) -> None:
     """Refuse a synchronous client up front (it would fail at the first login).
 
