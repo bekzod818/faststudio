@@ -93,6 +93,13 @@ The maintainer decided (2026-12-06):
      `relation_labels`, so a target model the admin may not view is never
      queried; its label shows the raw key, as in lists (ADR-0011
      amendment A1).
+   - Label queries run on a **second session**, not on the session that
+     holds the open cursor. MySQL server-side cursors (aiomysql/asyncmy
+     `SSCursor`) are unbuffered, and any other query on that connection
+     before the result is fully read fails with "Commands out of sync".
+     The label session is scoped the same way through `relation_labels`.
+     It does not share the read snapshot, which is acceptable for labels.
+     CI runs an FK export on MySQL.
    - **Reading.** One `SELECT`, read through a server-side cursor with
      `session.stream(...)` and `yield_per(500)` inside one read
      transaction. There is no keyset paging, so nullable or mixed-direction
@@ -112,20 +119,34 @@ The maintainer decided (2026-12-06):
    - **One export at a time per admin account per process.** The limit is
      per process, so with N workers an admin can run N exports at once;
      this is documented.
-   - The slot is taken in step 3 of §5 and released in a `try/finally`
-     around the response's ASGI `__call__` (a small response subclass), not
-     inside the body generator. It is therefore released however the
-     request ends: a refusal before streaming, a client that disconnects
-     before or during the stream, or a failed send.
+   - The slot is taken in step 3 of §5. Ownership then passes in two
+     stages:
+     - **In the route.** Until the response object exists, the route owns
+       the slot. Any exception after step 3 releases it before
+       propagating: the `422 export_too_large` refusal, a failed audit
+       setup, or a crash.
+     - **In the response.** Once the response (a small response subclass)
+       is built and returned, it owns the slot. It releases it in a
+       `try/finally` around its ASGI `__call__`, not inside the body
+       generator, so it is released however streaming ends: a client that
+       disconnects before or during the stream, or a failed send.
+   - Tests: a `422 export_too_large` followed by a second export does not
+     get `429`, and neither does a disconnect followed by a second
+     export.
 
 8. **CSV.**
    - Uses the stdlib `csv` module, UTF-8 with a BOM, and a header row from
      the column labels.
    - **Formula injection.** A text value whose first character is `=`,
      `+`, `-`, `@`, a tab or a carriage return is prefixed with `'`. This
-     applies to text-typed fields, FK labels and header cells. Integer,
-     float, decimal, date, time and boolean fields are not escaped, so
-     `-5` stays `-5`.
+     applies to:
+     - `string`, `text` and `enum` (choice) values, and adapted fields
+       whose wire type is one of those;
+     - FK key columns whose target key is a string;
+     - FK labels and header cells.
+
+     Integer, float, decimal, date, time, boolean and UUID values are not
+     escaped, so `-5` stays `-5`.
 
 9. **Excel.**
    - `pip install "faststudio[excel]"` adds `openpyxl` (MIT), used in
