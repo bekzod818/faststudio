@@ -545,6 +545,7 @@ async def test_filter_adapter_failures_are_500_without_the_value(
     response = await api.get(f"{API}/models/items/items", params={"filter[mood]": "sad"})
     assert response.status_code == 500
     assert "leak" not in caplog.text
+    assert "to_python failed on a filter of fa_items.mood: RuntimeError" in caplog.text
 
 
 async def test_times_must_use_the_iso_wire_form(mount: Mount, api: httpx.AsyncClient) -> None:
@@ -621,7 +622,7 @@ async def test_search_compares_stored_values_without_converting_the_pattern(
     assert plain.json()["items"] == []  # the pattern is never run through the decorator
 
 
-async def test_redacted_adapted_fields_never_go_through_to_wire_in_the_audit_log(
+async def test_a_failing_to_wire_on_a_redacted_field_never_breaks_the_write(
     mount: Mount, api: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     from faststudio.audit import AuditEvent  # noqa: PLC0415
@@ -670,3 +671,76 @@ def test_every_widget_registers_on_its_types(mount: Mount) -> None:
         "radio",
         "radio",
     )
+
+
+class Box:
+    """A stored value object with the default, identity-based repr."""
+
+    def __init__(self, cents: int) -> None:
+        self.cents = cents
+
+
+class Boxed(TypeDecorator[Box]):
+    impl = Integer
+    cache_ok = True
+
+    def process_bind_param(self, value: Box | None, dialect: object) -> int | None:
+        return None if value is None else value.cents
+
+    def process_result_value(self, value: int | None, dialect: object) -> Box | None:
+        return None if value is None else Box(value)
+
+
+class Wallet(_Base):
+    __tablename__ = "fa_wallets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    balance: Mapped[Box | None] = mapped_column(Boxed)
+    note: Mapped[str | None] = mapped_column(String(20))
+
+
+BOXED = FieldAdapter(match=Boxed, field_type="integer", to_python=Box, to_wire=lambda b: b.cents)
+
+
+class WalletAdmin(ModelAdmin, model=Wallet):
+    identity = "wallets"
+    audit_redact = ("balance",)
+
+
+def test_redacted_value_objects_fingerprint_by_value_not_identity(mount: Mount) -> None:
+    """Two loads of the same stored value compare equal: no phantom audit changes."""
+    from faststudio.api._audit import _snapshot_sync  # noqa: PLC0415
+
+    registered = mount(WalletAdmin, adapters=(BOXED,))._registry.get("wallets")
+    redact = frozenset({"balance"})
+    first = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(5), note="a"))
+    again = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(5), note="a"))
+    other = _snapshot_sync(registered, redact, Wallet(id=1, balance=Box(6), note="a"))
+    assert first == again  # separate Box objects with the same cents
+    assert first != other
+
+
+def test_a_failing_to_wire_falls_back_to_repr_silently(
+    mount: Mount, caplog: pytest.LogCaptureFixture
+) -> None:
+    from faststudio.api._audit import _fingerprint  # noqa: PLC0415
+
+    def no_wire(value: object) -> object:
+        raise RuntimeError("secret " + repr(value))
+
+    failing = FieldAdapter(match=Boxed, field_type="integer", to_python=Box, to_wire=no_wire)
+    spec = mount(WalletAdmin, adapters=(failing,))._registry.get("wallets").field_specs["balance"]
+    assert _fingerprint(spec, "x") == repr("x")
+    assert _fingerprint(spec, None) is None
+    assert "secret" not in caplog.text
+
+
+def test_accepts_errors_name_the_admin_class(mount: Mount) -> None:
+    def broken(column_type: object) -> bool:
+        raise RuntimeError
+
+    exploding = FieldAdapter(
+        match=Sealed, field_type="string", to_python=str, to_wire=str, accepts=broken
+    )
+    with pytest.raises(ConfigurationError, match=r"^ItemAdmin: FieldAdapter.accepts failed"):
+        mount(adapters=(exploding, MOODS))

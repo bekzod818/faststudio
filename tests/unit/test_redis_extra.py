@@ -110,3 +110,25 @@ async def test_other_errors_stay_errors() -> None:
     limiter = RedisRateLimiter(client, max_attempts=1, window_seconds=1, key_secret=b"k" * 32)
     with pytest.raises(exceptions.ResponseError):
         await limiter.hit("k")
+
+
+def test_wrapped_async_clients_are_accepted() -> None:
+    """Instrumentation may wrap execute_command; an asyncio client still passes."""
+    asyncio_redis = pytest.importorskip("redis.asyncio")
+    client = asyncio_redis.Redis.from_url("redis://127.0.0.1:1/0")
+
+    def wrapped(*args: Any) -> Any:
+        return None
+
+    client.execute_command = wrapped
+    assert isinstance(RedisSessionStore(client), RedisSessionStore)
+
+
+def test_redis_cluster_clients_are_refused_by_the_session_store() -> None:
+    asyncio_redis = pytest.importorskip("redis.asyncio")
+    cluster_class = getattr(asyncio_redis, "RedisCluster", None)
+    if cluster_class is None:  # pragma: no cover - every supported redis-py has it
+        pytest.skip("no RedisCluster")
+    cluster: Any = cluster_class.__new__(cluster_class)  # never connects
+    with pytest.raises(ConfigurationError, match="Redis Cluster is not supported"):
+        RedisSessionStore(cluster)

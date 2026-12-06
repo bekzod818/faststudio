@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from faststudio.api._context import AdminContext
     from faststudio.auth.backend import AuthenticatedUser
     from faststudio.auth.guard import AccountGuard
+    from faststudio.introspection._fields import FieldSpec
     from faststudio.registry import RegisteredModel, Registry
 
 logger = logging.getLogger("faststudio.audit")
@@ -102,12 +103,27 @@ def _snapshot_sync(registered: RegisteredModel, redact: frozenset[str], obj: obj
     for name in _recorded_fields(registered):
         raw = getattr(obj, name)
         if name in redact:
-            # Never through to_wire: the value is hidden anyway, and a failing
-            # adapter must not turn the write into a 500.
-            values[name] = _hidden(repr(raw))
+            values[name] = _hidden(_fingerprint(registered.field_specs[name], raw))
         else:
             values[name] = encode_field(registered.field_specs[name], raw)
     return values
+
+
+def _fingerprint(spec: FieldSpec, raw: object) -> object:
+    """Return a stable form of a redacted value, only compared in memory (never emitted).
+
+    Built-in fields use their wire form. An adapted field uses its adapter's
+    `to_wire` when that works, else `repr`: a failing adapter must not turn a
+    write into a 500 for a value that is hidden anyway.
+    """
+    if spec.adapter is None:
+        return encode_field(spec, raw)
+    if raw is None:
+        return None
+    try:
+        return spec.adapter.to_wire(raw)
+    except Exception:
+        return repr(raw)
 
 
 async def snapshot(

@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -29,10 +29,11 @@ from sqlalchemy.ext.asyncio import (
 )
 from starlette.requests import Request
 
-from examples.rbac.models import Article, Base, auth
+from examples.rbac.models import Article, Base, audit, auth
 from faststudio import Admin, ModelAdmin, has_perm
 from faststudio.actions import ActionRefused, action
 from faststudio.auth.passwords import hash_password_async
+from faststudio.contrib.audit import DatabaseAuditSink, audit_admin
 from faststudio.contrib.auth import DatabaseAuthBackend
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./rbac-example.db"
@@ -63,6 +64,13 @@ class ArticleAdmin(ModelAdmin, model=Article):
     extra_permissions: ClassVar[dict[str, str]] = {"publish": "Publish articles"}
     #: Bulk actions on selected rows (and row actions on a record's page).
     actions = (publish, "delete_selected")
+
+    @classmethod
+    async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
+        """Admins who may neither edit nor publish see only published articles (ADR-0014)."""
+        if await has_perm(request, "articles.edit") or await has_perm(request, "articles.publish"):
+            return None
+        return Article.published.is_(True)
 
     @classmethod
     async def has_edit_permission(cls, request: Request, obj: Any = None) -> bool:  # noqa: ANN401
@@ -144,6 +152,9 @@ def create_app(
         session_maker=session_maker,
         auth_backend=DatabaseAuthBackend(auth),
         sync_permissions_on_startup=True,
+        # Records who changed what; the "Audit log" page shows it (ADR-0016).
+        audit_log=DatabaseAuditSink(audit),
     )
     admin.register(ArticleAdmin)
+    admin.register(audit_admin(audit))
     return app

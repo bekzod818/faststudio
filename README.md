@@ -34,6 +34,14 @@ inside the Python wheel.
   the database through SQLAlchemy expressions, never string-built SQL.
 - **Secure by default**: argon2 password hashing, signed HTTP-only session
   cookies, CSRF protection, login rate limiting, strict security headers and CSP.
+- **Permissions and row-level visibility**: per-model permission hooks,
+  `contrib.auth` users and groups, and `visible_rows` to hide rows from lists,
+  choices, records and writes.
+- **Actions and an audit log**: bulk and row actions with confirmation, and
+  an optional audit log of who changed what (`contrib.audit`).
+- **Production options**: server-side sessions with real logout, shared rate
+  limits and sessions in Redis or Valkey (`faststudio[redis]`), and field
+  adapters for custom column types.
 - **Typed end to end**: `mypy --strict` clean, ships `py.typed`; the
   frontend's API types are generated from the backend's Pydantic contract.
 - Light and dark mode, responsive layout, accessible components.
@@ -144,8 +152,9 @@ everything. For staff with different access, `faststudio.contrib.auth` adds
 users, groups and per-model permissions stored in your database, edited in
 the admin. [docs/auth.md](https://github.com/bekzod818/faststudio/blob/main/docs/auth.md) explains the options, and
 [`examples/rbac`](https://github.com/bekzod818/faststudio/blob/main/examples/rbac/README.md) is a runnable app with a
-view-only group. Upgrading from 0.1: [docs/upgrading.md](https://github.com/bekzod818/faststudio/blob/main/docs/upgrading.md)
-(no changes required).
+view-only group, row-level visibility, a "Publish" action and the audit
+log. Upgrading: [docs/upgrading.md](https://github.com/bekzod818/faststudio/blob/main/docs/upgrading.md)
+(no changes required from 0.1 or 0.2).
 
 ## Security
 
@@ -180,9 +189,8 @@ need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Highlights after v0.1.0: relationship editing,
-custom actions, file uploads, role-based permissions, audit log, i18n
-(English, Uzbek, Russian).
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: composite primary keys and
+association objects, file uploads, exports, i18n (English, Uzbek, Russian).
 
 ## Contributing
 

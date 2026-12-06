@@ -154,7 +154,10 @@ def _adapted_filter_value(spec: FieldSpec, raw: str) -> object:
         raise _invalid(msg) from None
     except Exception as exc:
         logger.error(
-            "Field adapter to_python failed on a filter of %s: %s", spec.name, type(exc).__name__
+            "Field adapter to_python failed on a filter of %s.%s: %s",
+            getattr(spec.column.table, "name", "?"),
+            spec.name,
+            type(exc).__name__,
         )
         raise ApiError(500, "internal_error") from None
 

@@ -69,6 +69,9 @@ test("a view-only group gives a read-only admin", async ({ page, browser }) => {
   await readerTab.goto("./models/articles");
   await expect(readerTab.getByRole("heading", { name: "Articles" })).toBeVisible();
   await expect(readerTab.getByRole("link", { name: /^Add / })).toHaveCount(0);
+  // visible_rows: without articles.edit, drafts are not listed (ADR-0014).
+  await expect(readerTab.getByRole("table", { name: "Articles" })).toContainText("Welcome");
+  await expect(readerTab.getByText("Draft: release notes")).toHaveCount(0);
   await readerTab.goto("./models/articles/items/1");
   await expect(readerTab.getByText("Editing articles is disabled.")).toBeVisible();
   await expect(readerTab.getByLabel(/Title/)).toBeDisabled();
@@ -95,4 +98,36 @@ test("a view-only group gives a read-only admin", async ({ page, browser }) => {
   }
   await expectClean(readerTab, readerState);
   await readerTab.context().close();
+});
+
+test("the audit log shows who published what", async ({ page }) => {
+  const state = await watch(page);
+  await page.goto("./models/articles");
+  await signIn(page, state);
+  await expect(page).not.toHaveURL(/\/login/);
+  const csrf = (await page.context().cookies()).find((c) => c.name === "faststudio_csrftoken");
+  const created = await page.request.post("./api/v1/models/articles/items", {
+    data: { title: `audited-${String(Date.now())}`, body: "Body." },
+    headers: { "x-faststudio-csrf": csrf?.value ?? "" },
+  });
+  expect(created.status()).toBe(201);
+  const { pk } = (await created.json()) as { pk: string };
+  await page.goto(`./models/articles/items/${pk}`);
+  await page
+    .getByRole("toolbar", { name: "Actions" })
+    .getByRole("button", { name: "Publish" })
+    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(toastText(page, "1 article published.")).toBeVisible();
+  await page.goto("./models/faststudio_audit_event");
+  const table = page.getByRole("table", { name: "Audit log" });
+  // This test's article: other specs publish in parallel.
+  const ours = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: pk, exact: true }) });
+  await expect(ours.filter({ hasText: "action:publish" })).toHaveCount(1);
+  await expect(
+    ours.filter({ has: page.getByRole("cell", { name: "create", exact: true }) }),
+  ).toHaveCount(1);
+  await expectClean(page, state);
 });

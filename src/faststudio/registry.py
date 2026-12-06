@@ -279,7 +279,7 @@ class _Validator:
         adapted = {
             key: found
             for key, column in visible.items()
-            if (found := matching_adapter(column, self._adapters_for(column))) is not None
+            if (found := self._adapter(column)) is not None
         }  # the same function the field specs use: one source of truth
         search_fields = self._fields("search_fields", visible_only=True)
         for field in search_fields:
@@ -475,6 +475,8 @@ class _Validator:
             raise self.fail(
                 f"field {key!r} has a foreign key that cannot be resolved: {exc}"
             ) from exc
+        except ConfigurationError as exc:  # a failing FieldAdapter.accepts
+            raise self.fail(str(exc)) from exc
 
     def _warn_create_blocked(self, field_specs: Mapping[str, FieldSpec]) -> None:
         """Warn if the database needs a value that no create request can supply."""
@@ -728,6 +730,13 @@ class _Validator:
     def _default_list(self, pk_field: str, visible: Mapping[str, Column[Any]]) -> list[str]:
         others = [key for key in visible if key != pk_field]
         return [pk_field, *others[:_DEFAULT_LIST_COLUMNS]]
+
+    def _adapter(self, column: Column[Any]) -> FieldAdapter | None:
+        """Return the column's adapter; `accepts` errors name this admin class."""
+        try:
+            return matching_adapter(column, self._adapters_for(column))
+        except ConfigurationError as exc:
+            raise self.fail(str(exc)) from exc
 
     def _adapters_for(self, column: Column[Any]) -> tuple[FieldAdapter, ...]:
         """Adapters for `column`: none for the mapper's key columns (ADR-0019 §3).

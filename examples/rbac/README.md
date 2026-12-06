@@ -2,8 +2,11 @@
 
 A FastAPI app with one model, `Article`, and FastStudio's optional
 `contrib.auth`: admin staff accounts, groups and per-model permissions stored
-in your own database. It shows a view-only group, and a custom permission
-(`articles.publish`) checked in a `ModelAdmin` hook.
+in your own database. It shows a view-only group, a custom permission
+(`articles.publish`) checked in a `ModelAdmin` hook and granted to an action,
+row-level visibility (admins who may neither edit nor publish see only
+published articles)
+and the audit log (`contrib.audit`).
 
 ## Run it
 
@@ -42,23 +45,29 @@ Signed in as the superuser:
 2. **Users → Add user**: username `reader`, group "Readers", "Is superuser"
    left off. On the new user's page, **Set password**.
 3. Sign in as `reader` (another browser profile or a private window): only
-   Articles is listed, there is no "Add" button, and each article says
-   "Editing articles is disabled." Writes sent to the API directly get `403`.
+   Articles is listed (published ones only: drafts are hidden by
+   `ArticleAdmin.visible_rows`), there is no "Add" button, and each article
+   says "Editing articles is disabled." Writes sent to the API directly get
+   `403`.
 4. Give a group `articles.edit` instead: its members can edit drafts, but a
    published article also needs `articles.publish`
    (`ArticleAdmin.has_edit_permission` in `app.py`).
 5. **Articles**: tick some rows, choose **Publish** in the action menu and
-   confirm. Only admins with `articles.publish` see that action; it refuses
+   confirm. **Audit log** then shows who published what, and each sign-in.
+   Only admins with `articles.publish` see that action; it refuses
    articles without a body. **Delete selected** needs `articles.delete`. An
    article's page has a **Publish** button too.
 
 ## What to look at
 
 - `models.py`: `AuthModels(Base)` declares the user, group and permission
-  tables on the app's own `Base`.
+  tables, and `AuditModels(Base)` the audit table, on the app's own `Base`.
 - `app.py`: `DatabaseAuthBackend(auth)` signs admins in from those tables and
   registers their admin pages; `ArticleAdmin` adds the custom
   `articles.publish` permission and checks it with `has_perm`; `publish` is
-  an action (`faststudio.actions`) granted by that same codename.
+  an action (`faststudio.actions`) granted by that same codename;
+  `visible_rows` hides drafts from admins with neither `articles.edit` nor
+  `articles.publish`; and
+  `DatabaseAuditSink` with `audit_admin` records and shows changes.
 - `tests/integration/test_rbac_example.py`, `frontend/e2e/rbac.spec.ts` and
   `frontend/e2e/actions.spec.ts` run this example end to end.

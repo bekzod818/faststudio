@@ -413,9 +413,12 @@ admin = Admin(
 - **Outages:** while the store cannot be reached, signed-in requests and
   sign-ins answer `503`. Logout still clears the browser's cookies, and
   answers `503` because the session could not be ended on the server.
-  "Sign out everywhere" and password changes that were saved before the
-  store failed still succeed: the account's sessions then end at their next
-  request (its `auth_version` changed) instead of at once.
+  "Sign out everywhere" and an admin setting another account's password
+  still succeed when the store fails after the change was saved: the
+  account's sessions then end at their next request (its `auth_version`
+  changed) instead of at once. Your own password change may answer `503`
+  although the new password was saved (the new session could not be
+  stored): sign in with the new password.
 - **Settings:** a lower `session_max_age` or `session_idle_timeout` (or an
   idle timeout turned on) also applies to sessions that already exist.
 - `DatabaseSessionStore` needs account ids and `auth_version` values of at
@@ -456,3 +459,10 @@ enables `checkusers`. See
 [configuration.md, "Permissions"](configuration.md#permissions) and
 ADR-0011; `faststudio.contrib.auth` is a complete implementation that uses
 only the public API.
+
+**Your own `AccountGuard`:** `guards(model)` says which model holds the
+admin accounts, and `check_model(model)` refuses other mappings of its
+table at registration (a second class mapped onto the user table would
+otherwise bypass the guard). If your `check_model` does nothing, only
+`guards()` protects the accounts: register no other mapping of that table,
+and keep custom actions off it (they are refused on guarded models).

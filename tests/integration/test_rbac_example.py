@@ -93,6 +93,7 @@ async def test_superuser_sees_contrib_admins_and_synced_permissions(app: FastAPI
             "faststudio_group",
             "faststudio_permission",
             "articles",
+            "faststudio_audit_event",
         ]
         codenames = set(await _permission_ids(admin))
         assert {"articles.view", "articles.edit", "articles.publish"} <= codenames
@@ -111,6 +112,10 @@ async def test_a_view_only_group_gets_a_read_only_admin(app: FastAPI) -> None:
             ("articles", {"view": True, "create": False, "edit": False, "delete": False})
         ]
         assert (await reader.get(f"{API}/models/articles/items/1")).status_code == 200
+        # visible_rows: without articles.edit, drafts do not exist for this admin.
+        listed = (await reader.get(f"{API}/models/articles/items")).json()
+        assert [row["data"]["published"] for row in listed["items"]] == [True, True]
+        assert (await reader.get(f"{API}/models/articles/items/2")).status_code == 404
         refused = [
             await reader.patch(
                 f"{API}/models/articles/items/1", json={"title": "x"}, headers=_headers(reader)
@@ -197,3 +202,16 @@ async def test_publish_action_needs_the_publish_permission(app: FastAPI) -> None
         )
         assert refused.status_code == 409
         assert refused.json()["error"]["code"] == "action_refused"
+
+
+async def test_the_audit_log_records_changes_for_the_superuser(app: FastAPI) -> None:
+    async with app.router.lifespan_context(app), _client(app) as admin:
+        await _sign_in(admin, *SUPERUSER)
+        response = await admin.post(
+            f"{API}/models/articles/actions/publish", json={"pks": ["2"]}, headers=_headers(admin)
+        )
+        assert response.status_code == 200, response.text
+        events = (await admin.get(f"{API}/models/faststudio_audit_event/items")).json()["items"]
+        actions = [(e["data"]["action"], e["data"]["model"], e["data"]["key"]) for e in events]
+        assert ("action:publish", "articles", "2") in actions
+        assert any(action == "login" for action, _, _ in actions)
