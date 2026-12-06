@@ -5,8 +5,10 @@
 - Date: 2026-12-02
 - Builds on: ADR-0004. Plan: docs/plans/v0.3.md
 - Amended 2026-12-06 (maintainer, M33): the two-server Redis test lives in
-  `test_redis.py` (§6). A password change that is saved while the session
-  store or limiter is unreachable answers `503`; the password stays changed.
+  `test_redis.py` (§6). When an admin changes their own password and the
+  limiter's `reset` (or storing the new session) then fails, the answer is
+  `503` although the new password is saved. The account's other sessions
+  still end, because the change rotated its `auth_version`.
 - Amended 2026-12-06 (M32 freeze review): the `503` uses the error code
   `service_unavailable`, shared with ADR-0017.
 
