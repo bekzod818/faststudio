@@ -50,11 +50,21 @@ composite side, stay as they are.
      `encode_pk`. Then `%` becomes `%25`, `,` becomes `%2C` and `/` becomes
      `%2F`, in that order, and the parts are joined with `,`. Example:
      `(7, "admin/ops")` becomes `7,admin%2Fops`.
-   - Parsing splits on `,`, unescapes each part, and validates it with its
-     column's spec, exactly as `parse_pk` does for a single key (types and
-     integer ranges).
-   - The number of parts must equal the key's arity, otherwise the answer
-     is `404` (unparseable keys are not found, as today).
+   - Parsing splits on `,`, then decodes each part in **one pass** that
+     accepts exactly three escapes: `%25`, `%2C` and `%2F`, in uppercase.
+     Any other `%` sequence, a lowercase escape or a lone `%` makes the key
+     unparseable. Chained replaces are not used, because they alias rows:
+     undoing them in the encoding order turns `a%252C` (the part `a%2C`)
+     into `a,`.
+   - Each decoded part is validated with its column's spec, exactly as
+     `parse_pk` does for a single key (types and integer ranges).
+   - **Canonical form only.** The parsed tuple is encoded again and must
+     equal the input string. One row therefore has exactly one URL and one
+     audit key. For example, `07` is refused for an integer part whose
+     canonical form is `7`.
+   - The number of parts must equal the key's arity. Anything unparseable,
+     or not canonical, gives `404` (unparseable keys are not found, as
+     today).
    - The model's arity selects the parser. A single string key that
      contains `,` therefore keeps working unchanged.
    - A composite key never contains a raw `/`, and it is never `.` or `..`.
@@ -75,8 +85,12 @@ composite side, stay as they are.
    - `record_statement` filters on every key column.
    - `keys_in_scope_statement` and the action selection use
      `tuple_(*columns).in_(...)`. Row-value `IN` works on PostgreSQL, MySQL
-     8 and SQLite ≥ 3.15, and is covered on each in CI. Chunking stays as
-     it is (500).
+     8 and SQLite ≥ 3.15, and CI covers each.
+   - These queries read rows with `execute` and tuples. `session.scalars`
+     returns only the first column, so it is not used.
+   - Chunks are sized by bound parameters: `500 // arity` keys per
+     statement, which keeps old SQLite builds under their limit of 999
+     variables.
    - The list tie-breaker appends every key column, so pagination stays
      stable.
    - `Scope.require_contains` (the ADR-0014 B1 re-check) compares sets of
@@ -94,13 +108,23 @@ composite side, stay as they are.
 
 6. **Audit.**
    - The event `key` is the wire string (§2).
-   - `visible_events` computes the wire form of a composite key in SQL when
-     every part is an integer or string column: integer parts are cast to
-     strings, string parts go through `REPLACE` for the three escapes, and
-     the parts are concatenated with `','`. This keeps the same binary
-     comparison (`_BinaryKey`).
-   - If any part has another type, events for rows in scope stay hidden
-     (fail closed, ADR-0016 §11 unchanged).
+   - `visible_events` computes the wire form of a composite key in SQL:
+     - Each part follows the existing `_wire_key` rules. Integers are cast
+       to strings and strings are used as they are. `Enum` (a `String`
+       subclass) and every other type make the model fail closed: events
+       for its rows in scope stay hidden, as ADR-0016 §11 already does for
+       single keys.
+     - String parts go through `REPLACE` for the three escapes, `%` first.
+     - On MySQL and MariaDB each part is first cast `AS BINARY`, reusing
+       `_BinaryKey` per part, so mixed column and connection collations
+       cannot raise "Illegal mix of collations".
+     - Parts are joined with SQLAlchemy's string `+` operator, not
+       `func.concat`, because SQLite has `concat()` only from 3.44.
+     - The result goes through the same binary comparison as today
+       (`_BinaryKey`).
+     - A test on all three dialects checks that the SQL form equals the
+       Python codec for parts containing `%`, `,`, `/`, unicode, and empty
+       strings.
    - Keys longer than the audit column are still stored as NULL
      (`contrib.audit`).
 
@@ -119,6 +143,12 @@ composite side, stay as they are.
    - An FK whose target has a composite key, and a multi-column FK, stay
      plain values: no picker, no label, no scope check. ADR-0014's note on
      unscoped non-key FKs and the threat-model text stay true.
+   - To keep it that way, `Registry.target_of` returns `None` for any model
+     with more than one key column. Today it matches a column against
+     `fields[pk_field]`, so a single-column FK (or an M2M `target_pk`)
+     pointing at the first key column of a composite model would otherwise
+     resolve to it, with a picker, labels and a scope check on half of the
+     key. A test covers this.
    - A mapped association class over a permission association table is
      still refused by `EscalationRules.check_model`. That check now becomes
      the real protection, because the composite-key refusal no longer hides
@@ -140,7 +170,9 @@ composite side, stay as they are.
   v0.1.0, v0.2.1 and v0.3.1 compat snapshots.
 - An FK to a composite-key model is shown as a plain value. Picking such a
   target with labels is left for a later ADR.
-- More query paths now carry tuples. The codec gets property tests, and the
+- More query paths now carry tuples. The codec gets property tests:
+  round trips, the canonical-form check, and refusal of non-canonical
+  escapes (`%2c`, `%41`, a lone `%`, and the aliasing case `a%252C`). The
   CRUD, scope, action and lock-order tests run on SQLite, PostgreSQL and
   MySQL.
 

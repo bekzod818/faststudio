@@ -4,7 +4,7 @@
 `examples/rbac` (see SNAPSHOT.md): row-level visibility, actions and the
 audit log. These tests run that code, as released,
 against the current FastStudio: an app that opts into nothing new behaves as
-it did in 0.2.1.
+it did in 0.3.1.
 """
 
 from __future__ import annotations
@@ -325,3 +325,35 @@ async def test_v0_3_1_rbac_publish_rule_and_sign_out_everywhere(rbac_app: FastAP
         ended = await editor.client.post(f"{API}/auth/sign-out-everywhere", headers=editor.headers)
         assert ended.status_code == 204, ended.text
         assert (await editor.client.get(f"{API}/auth/me")).status_code == 401
+
+
+async def test_v0_3_1_rbac_audit_log_hides_events_of_hidden_rows(rbac_app: FastAPI) -> None:
+    """visible_events with single-column keys (ADR-0016 B2): scoped viewers miss hidden rows."""
+    async with (
+        rbac_app.router.lifespan_context(rbac_app),
+        _client(rbac_app) as admin,
+        _client(rbac_app) as auditor,
+    ):
+        assert await admin.sign_in(*SUPERUSER) == 200
+        draft, published = 2, 1  # DEMO_ARTICLES order
+        for pk in (draft, published):
+            edited = await admin.client.patch(
+                f"{API}/models/articles/items/{pk}", json={"title": f"t{pk}"}, headers=admin.headers
+            )
+            assert edited.status_code == 200, edited.text
+        await _staff_member(
+            admin, "auditor", READER_PASSWORD, ["articles.view", "faststudio_audit_event.view"]
+        )
+        assert await auditor.sign_in("auditor", READER_PASSWORD) == 200
+
+        events = (await auditor.client.get(f"{API}/models/faststudio_audit_event/items")).json()
+        seen = {
+            (e["data"]["action"], e["data"]["model"], e["data"]["key"]) for e in events["items"]
+        }
+        assert ("update", "articles", str(published)) in seen
+        assert ("update", "articles", str(draft)) not in seen  # the draft is outside the scope
+        assert {model for _, model, _ in seen} == {"articles"}  # no user, group or login events
+
+        everything = (await admin.client.get(f"{API}/models/faststudio_audit_event/items")).json()
+        all_seen = {(e["data"]["action"], e["data"]["key"]) for e in everything["items"]}
+        assert ("update", str(draft)) in all_seen

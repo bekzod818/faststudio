@@ -31,7 +31,8 @@ second write path to secure.
    `ConfigurationError` that names the option. The rules:
    - It is a one-to-many relationship (`MANYTOONE` and `secondary`
      relationships are refused, the latter pointing to `many_to_many`).
-   - The child model is registered in the same `Admin`. This is checked
+   - The relationship's target class is exactly a registered model class
+     of the same `Admin`, not a subclass or base of one. This is checked
      when the registry is complete, like `target_of`.
    - The join is one FK column of the child, equal to the parent's
      single-column primary key. Composite-key parents and custom join
@@ -58,9 +59,15 @@ second write path to secure.
      and `parent=<parent pk>`. Both are allowlisted in `parse_list_params`.
      An unknown pair, one without the other, or a relationship not declared
      in `related` gives `400`, as other bad parameters do.
-   - The parent is loaded through `load_or_404`, which needs the parent's
-     view permission and its `visible_rows`. A missing or hidden parent
-     gives `404`, so a panel cannot be used to probe hidden parents.
+   - The parent goes through exactly the checks `retrieve_item` applies
+     (`api/models.py`):
+     1. `require(parent, "view")`. If the parent model is not viewable, the
+        answer is `403`, as on the parent's own list.
+     2. `load_or_404` within the parent's `visible_rows`.
+     3. The object-level `allowed(parent, "view", obj)`.
+   - A missing parent, a hidden parent, and one refused by the object hook
+     all give the same `404`. A panel therefore cannot be used to probe
+     hidden parents or a `has_view_permission` hook.
    - The child list then adds `fk == parent key` to the child's own
      permission check, `visible_rows`, search, filters, ordering and
      pagination.
@@ -82,8 +89,9 @@ second write path to secure.
 5. **Frontend.**
    - `RecordPage` renders one panel per `RelatedMeta`. Each panel is a
      compact, paginated list (the child's `list_display`, page size 10)
-     with a search box when the child has `search_fields`, an "Add" link,
-     and row links to the child's record page.
+     with a search box when the child has `search_fields`, and row links to
+     the child's record page. It has an "Add" link only when the admin may
+     create the child (`permissions.create`).
    - The child create page accepts `?related_to=…&parent=…`. It pre-fills
      and locks the FK field, and offers a link back to the parent.
    - `invalidateAfterWrite` also invalidates the related lists that include
