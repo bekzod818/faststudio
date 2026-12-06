@@ -15,7 +15,7 @@ listed under **Changed** or **Removed** with migration notes.
 
 - The release workflow's test gate now runs the PostgreSQL, MySQL and Redis
   tests too (with the same services as CI) and fails if any of them is
-  skipped.
+  skipped for want of its service URL.
 - The in-memory fingerprint of a redacted audit value no longer shows its
   hash in its `repr`.
 - The source distribution no longer ships the test-only E2E launchers or
