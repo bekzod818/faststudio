@@ -261,3 +261,26 @@ Rule: in a public module (listed in docs/architecture.md, "Public API") the
 public names are exactly its `__all__`, pinned by
 `tests/unit/test_package.py`. `faststudio.api` and the Python module
 `faststudio.schemas.contract` are private; `RateLimiter` keys are opaque.
+
+## Public API at 0.3.0 (freeze review, maintainer-approved 2026-12-06)
+
+The architect's freeze review (docs/plans/v0.3.md §10) found no renames.
+Frozen at 0.3.0, in addition to everything public in 0.2:
+
+- **Modules and names:** `faststudio.actions` (`action`, `ActionRefused`),
+  `faststudio.audit` (`AuditEvent`, `AuditSink`, `visible_events`),
+  `faststudio.sessions` (`SessionStore`, `StoredSession`, `StoreUnavailable`,
+  `InMemorySessionStore`), `faststudio.fields` (`FieldAdapter`, `TIME`),
+  `faststudio.RateLimiterUnavailable`, `faststudio.auth.permissions.current_admin`,
+  and the contrib packages `audit`, `sessions` and `redis` (ADR-0014–0019).
+- **Options:** `Admin(max_action_keys, audit_log, session_store,
+  client_rate_limiter, field_adapters)`; `ModelAdmin.visible_rows`,
+  `actions`, `audit_redact`, `widgets`.
+- **Values, signatures and tables:** as listed in docs/plans/v0.3.md §10,
+  including the frozen string values, the constructor signatures and the
+  `faststudio_audit_event` / `faststudio_session` columns.
+- **Evolution:** `AuditSink` and `SessionStore` grow only through documented
+  optional members that FastStudio looks for; `AuditEvent` and
+  `StoredSession` gain fields only with defaults.
+
+`tests/unit/test_package.py` pins every `__all__`.
