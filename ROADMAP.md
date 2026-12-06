@@ -28,7 +28,7 @@ leak guard, and a clearer threat model for sessions.
 - Session improvements: optional idle timeout and "sign out everywhere"
   (still stateless) *(ADR)*
 
-## v0.3 — Actions, extensibility and auditing (planned)
+## v0.3 — Actions, extensibility and auditing (implemented; release pending)
 
 Plan: [docs/plans/v0.3.md](docs/plans/v0.3.md).
 

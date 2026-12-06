@@ -73,8 +73,10 @@ listed under **Changed** or **Removed** with migration notes.
   widgets (`textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`),
   published as `FieldMeta.widget`; links and colour swatches render only for
   safe values.
-- examples/rbac: a "Publish" action (needs `articles.publish`) and
-  "Delete selected" on articles.
+- examples/rbac: a "Publish" action (needs `articles.publish`), "Delete
+  selected", row-level visibility (drafts hidden from admins without
+  `articles.edit`) and the audit log.
+- docs/upgrading.md: upgrading from 0.2 to 0.3 (no changes required).
 
 ## [0.2.1] - 2026-12-02
 
