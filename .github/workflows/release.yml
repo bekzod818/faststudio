@@ -3,6 +3,10 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  # A change to this workflow proves its build gate before any tag; the
+  # publish jobs run only on a tag push or a manual TestPyPI run.
+  pull_request:
+    paths: [".github/workflows/release.yml"]
   workflow_dispatch:
     inputs:
       target:
@@ -22,6 +26,49 @@ jobs:
   build:
     name: Build distributions
     runs-on: ubuntu-latest
+    # The same database and Redis services as ci.yml: the release gate runs
+    # the PostgreSQL, MySQL and Redis tests too, never skipping them.
+    services:
+      postgres:
+        image: postgres:17@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+        env:
+          POSTGRES_USER: faststudio
+          POSTGRES_PASSWORD: faststudio-ci-only
+          POSTGRES_DB: faststudio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U faststudio -d faststudio_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        env:
+          MYSQL_ROOT_PASSWORD: faststudio-ci-root-only
+          MYSQL_DATABASE: faststudio_test
+          MYSQL_USER: faststudio
+          MYSQL_PASSWORD: faststudio-ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ufaststudio -pfaststudio-ci-only"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+      redis:
+        image: redis:7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      FASTSTUDIO_TEST_POSTGRES_URL: postgresql+asyncpg://faststudio:faststudio-ci-only@localhost:5432/faststudio_test
+      FASTSTUDIO_TEST_MYSQL_URL: mysql+aiomysql://faststudio:faststudio-ci-only@127.0.0.1:3306/faststudio_test
+      FASTSTUDIO_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +94,11 @@ jobs:
       # must not publish.
       - run: uv sync --locked
       - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
-      - run: uv run pytest
+      - name: Let the test user create triggers (throwaway service; binary logging is on)
+        run: docker exec "${{ job.services.mysql.id }}" mysql -uroot -pfaststudio-ci-root-only -e "SET GLOBAL log_bin_trust_function_creators = 1"
+      - name: Tests, the database and Redis ones included (must run, not skip)
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+        run: uv run pytest | tee pytest.log && ! grep -q "set FASTSTUDIO_TEST_" pytest.log
       - run: uv run bandit -c pyproject.toml -q -r src
       - run: uv export --color never --no-header --no-emit-project --format requirements-txt -o /tmp/requirements.txt && uv run pip-audit --strict --no-deps --disable-pip -r /tmp/requirements.txt
       - run: pnpm -C frontend install --frozen-lockfile

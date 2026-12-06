@@ -48,3 +48,12 @@ def test_redacted_values_stay_redacted() -> None:
 def test_many_field_names_alone_cannot_loop_forever() -> None:
     changes = {f"f{i:06d}": None for i in range(20_000)}  # names alone exceed the cap
     assert capped(changes) == changes
+
+
+def test_redacted_fingerprints_never_print_their_digest() -> None:
+    from faststudio.api._audit import _hidden  # noqa: PLC0415
+
+    hidden = _hidden("hunter2")
+    assert repr(hidden) == "_Hidden()"
+    assert hidden == _hidden("hunter2")  # still compared by value
+    assert hidden != _hidden("other")

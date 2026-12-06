@@ -9,6 +9,26 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-06
+
+### Fixed
+
+- The release workflow's test gate now runs the PostgreSQL, MySQL and Redis
+  tests too (with the same services as CI) and fails if any of them is
+  skipped for want of its service URL.
+- The in-memory fingerprint of a redacted audit value no longer shows its
+  hash in its `repr`.
+- The source distribution no longer ships the test-only E2E launchers or
+  the examples' READMEs.
+
+### Documentation
+
+- 0.3.0 notes, completed: `DatabaseAuditSink(record_unknown_usernames=True)`
+  stores the username typed in a failed sign-in when it matches no account;
+  `AuditEventMixin` and `SessionMixin` are public for type hints; the
+  `503 service_unavailable` code also answers when a shared rate limiter is
+  unreachable.
+
 ## [0.3.0] - 2026-12-06
 
 Actions, extensibility and auditing. Upgrading from 0.2 needs no changes;
@@ -453,7 +473,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.0
