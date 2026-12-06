@@ -2,3 +2,5 @@
 tests/compat/v0_1_0/** -text
 # Frozen v0.2.1 snapshot: hashed byte-for-byte (tests/compat/v0_2_1/SNAPSHOT.md).
 tests/compat/v0_2_1/** -text
+# Frozen v0.3.1 snapshot: hashed byte-for-byte (tests/compat/v0_3_1/SNAPSHOT.md).
+tests/compat/v0_3_1/** -text

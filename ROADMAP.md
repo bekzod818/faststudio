@@ -45,14 +45,20 @@ Plan: [docs/plans/v0.3.md](docs/plans/v0.3.md).
 
 ## v0.4 — Data workflows
 
-- Composite primary keys *(ADR)* (moved from v0.3)
-- Association objects with extra columns and inline/related editing *(ADR)*
-  (moved from v0.3)
-- File and image uploads with pluggable storage *(ADR)*
-- Export to CSV / Excel
-- Dashboard widgets and charts
+Plan: [docs/plans/v0.4.md](docs/plans/v0.4.md).
 
-## v0.5 — Ecosystem
+- Composite primary keys *(ADR-0020)* (moved from v0.3)
+- Association objects and one-to-many children as related panels on the
+  record page *(ADR-0021)* (moved from v0.3)
+- Opt-in export to CSV, and to Excel with the `faststudio[excel]` extra
+  *(ADR-0022)*
+
+## v0.5 — Data workflows II
+
+- File and image uploads with pluggable storage *(ADR)* (moved from v0.4)
+- Dashboard widgets and charts (moved from v0.4)
+
+## v0.6 — Ecosystem
 
 - i18n: English, Uzbek, Russian
 - Theming API (colors, logo, fonts)
