@@ -4,6 +4,8 @@
   amendments B1–B10 and the M23 review changes)
 - Date: 2026-12-02
 - Builds on: ADR-0004. Plan: docs/plans/v0.3.md
+- Amended 2026-12-06 (M32 freeze review): the `503` uses the error code
+  `service_unavailable`, shared with ADR-0017.
 
 ## Context
 

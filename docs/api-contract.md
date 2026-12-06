@@ -415,7 +415,7 @@ characters, and at most 50 issues are returned.
 | 413 | `payload_too_large` | request body over 1 MiB |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
 | 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set) |
-| 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) cannot be reached; logout still clears the session cookie |
+| 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes) cannot be reached; logout still clears the session cookie |
 | 500 | `internal_error` | unexpected error (details logged server-side only) |
 
 ## Type mapping

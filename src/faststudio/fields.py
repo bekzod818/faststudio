@@ -67,7 +67,9 @@ class FieldAdapter:
     Attributes:
         match: The column type class (a `TypeEngine` or `TypeDecorator`
             subclass). The most specific adapter wins.
-        field_type: The wire type: one of `AdaptedType`.
+        field_type: The wire type: ``string``, ``text``, ``integer``, ``float``,
+            ``decimal``, ``boolean``, ``date``, ``datetime``, ``time``, ``enum``,
+            ``json`` or ``uuid``.
         to_python: Validated wire value -> stored value.
         to_wire: Stored value -> wire value.
         max_length: Published to the UI (string/text).
