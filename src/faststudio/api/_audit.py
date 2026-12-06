@@ -17,7 +17,7 @@ import logging
 import socket
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -58,7 +58,8 @@ class _Hidden:
     Changes to redacted fields are still recorded, as `["[redacted]", "[redacted]"]`.
     """
 
-    digest: str
+    #: Never printed: a guessable value could be recovered from its hash.
+    digest: str = field(repr=False)
 
 
 def _hidden(value: object) -> _Hidden:

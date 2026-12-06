@@ -101,10 +101,12 @@ include = [
   "src/faststudio",
   "tests",
   "hatch_build.py",
-  "README.md",
-  "CHANGELOG.md",
-  "LICENSE",
+  "/README.md",
+  "/CHANGELOG.md",
+  "/LICENSE",
 ]
+# Test-only E2E launchers never ship, not even in the sdist.
+exclude = ["tests/e2e/*_server.py"]
 artifacts = ["src/faststudio/static/**"]
 
 # ---------------------------------------------------------------- ruff
