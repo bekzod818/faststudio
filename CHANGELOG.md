@@ -12,7 +12,10 @@ listed under **Changed** or **Removed** with migration notes.
 ### Documentation
 
 - The v0.4 plan (`docs/plans/v0.4.md`) and ADRs 0020 (composite primary
-  keys), 0021 (related panels) and 0022 (export), proposed. ROADMAP: uploads
+  keys), 0021 (related panels) and 0022 (export), accepted. ADR-0018 and
+  ADR-0019 record three v0.3 behaviours the maintainer accepted: where the
+  two-server Redis test lives, the `503` after saving one's own password
+  during an outage, and the `max_length` of adapted string fields. ROADMAP: uploads
   and dashboard widgets move to v0.5, the ecosystem release to v0.6.
 
 ### Tests

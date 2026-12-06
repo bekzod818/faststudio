@@ -1,6 +1,7 @@
 # ADR-0022: Export to CSV and Excel
 
-- Status: Proposed (M33, 2026-12-06; revised after the M33 architect review)
+- Status: Accepted (2026-12-06, maintainer approval of PR #50, after the
+  M33 architect review)
 - Date: 2026-12-06
 - Builds on: ADR-0008, ADR-0011, ADR-0014, ADR-0016, ADR-0019, ADR-0020.
   Plan: docs/plans/v0.4.md

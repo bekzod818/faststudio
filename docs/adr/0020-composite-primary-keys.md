@@ -1,6 +1,7 @@
 # ADR-0020: Composite primary keys
 
-- Status: Proposed (M33, 2026-12-06)
+- Status: Accepted (2026-12-06, maintainer approval of PR #50, after the
+  M33 architect review)
 - Date: 2026-12-06
 - Builds on: ADR-0009, ADR-0010, ADR-0011, ADR-0014, ADR-0015, ADR-0016.
   Plan: docs/plans/v0.4.md

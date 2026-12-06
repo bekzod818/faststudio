@@ -1,6 +1,7 @@
 # ADR-0021: Related panels (one-to-many and association objects)
 
-- Status: Proposed (M33, 2026-12-06)
+- Status: Accepted (2026-12-06, maintainer approval of PR #50, after the
+  M33 architect review)
 - Date: 2026-12-06
 - Builds on: ADR-0003, ADR-0010, ADR-0011, ADR-0014, ADR-0020.
   Plan: docs/plans/v0.4.md
