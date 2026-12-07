@@ -121,13 +121,13 @@ test("the audit log shows who published what", async ({ page }) => {
   await expect(toastText(page, "1 article published.")).toBeVisible();
   await page.goto("./models/faststudio_audit_event");
   const table = page.getByRole("table", { name: "Audit log" });
-  // This test's article: other specs publish in parallel.
+  // This test's article: other specs publish in parallel, and SQLite reuses
+  // the id of an article another spec deleted, so older events may share the
+  // key. Newest first: the two latest events for this key are ours.
   const ours = table
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: pk, exact: true }) });
-  await expect(ours.filter({ hasText: "action:publish" })).toHaveCount(1);
-  await expect(
-    ours.filter({ has: page.getByRole("cell", { name: "create", exact: true }) }),
-  ).toHaveCount(1);
+  await expect(ours.nth(0)).toContainText("action:publish");
+  await expect(ours.nth(1).getByRole("cell", { name: "create", exact: true })).toBeVisible();
   await expectClean(page, state);
 });
