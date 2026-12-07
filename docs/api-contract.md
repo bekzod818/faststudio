@@ -108,9 +108,16 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | `q` | ≤ 200 characters, no control characters, trimmed; case-insensitive *contains* across `search_fields` with bound parameters; `%`, `_` and `\` match literally; ignored if none declared |
 | `ordering` | `field` or `-field`, comma-separated, at most 5, no repeats; each must be in `sortable_fields`; an empty value is `400` (omit the parameter for the default). The primary key is appended as a tie-breaker. Default: `ModelAdmin.ordering`, else primary key |
 | `filter[field]` | `field ∈ list_filter`; value `true`/`false` (boolean), a declared choice value (enum), or `null` if the column is nullable |
+| `related_to`, `parent` | a related panel (ADR-0021), always together: `related_to=<parent identity>.<relationship>` names an entry of the parent's `ModelMeta.related` whose `target_identity` is this model, and `parent` is the parent's key. Lists only that parent's children, on top of every other rule of this list. The parent is checked like `GET /models/{parent}/items/{pk}`: no view permission on the parent model is `403`; a missing parent, one outside the parent's visibility and one the view hook refuses are all `404 not_found`. A malformed pair, an unknown parent model, or a relationship the parent does not declare as a panel of this model is `400`; the parent's view permission is checked before its panels, so an admin without it gets `403` for any relationship name |
 
 Any other parameter, a repeated parameter or a value outside these rules
 returns `400 invalid_query`; messages name the parameter, never the value.
+
+Each `ModelMeta.related` entry (`name`, `label`, `target_identity`,
+`fk_field`) is a panel of child records. Panels whose child model is not
+registered, or that the admin may not view, are left out. Children are
+created, edited and deleted through the child model's own routes, with
+`fk_field` set to the parent's key.
 
 ### Rows
 

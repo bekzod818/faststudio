@@ -57,7 +57,9 @@ happen silently.
 - **Automatic exposure like columns:** an upgrade would silently expose new
   writable fields on host models.
 - **Link endpoints per pair:** more requests, and no atomic replace.
-- **Association objects now:** they need inline forms (v0.3).
+- **Association objects now:** they need inline forms (v0.3). Since v0.4 an
+  association class is a registrable model (ADR-0020) shown as a related
+  panel of either parent (ADR-0021).
 
 ## Consequences
 

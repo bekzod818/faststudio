@@ -17,6 +17,7 @@ from faststudio.schemas.contract import (
     FilterMeta,
     ModelMeta,
     PermissionsMeta,
+    RelatedMeta,
     RelationMeta,
 )
 
@@ -131,7 +132,28 @@ def build_model_meta(
             for found in registered.actions.values()
             if actions is None or found.name in actions
         ],
+        related=_related_meta(registered, registry, visible),
     )
+
+
+def _related_meta(
+    registered: RegisteredModel, registry: Registry, visible: Collection[str] | None
+) -> list[RelatedMeta]:
+    """Panels whose child is registered and viewable; others are absent (ADR-0021 §2)."""
+    result: list[RelatedMeta] = []
+    for panel in registered.related.values():
+        child = registry.related_child(panel)
+        if child is None or (visible is not None and child.identity not in visible):
+            continue
+        result.append(
+            RelatedMeta(
+                name=panel.name,
+                label=child.name_plural,
+                target_identity=child.identity,
+                fk_field=panel.fk_field,
+            )
+        )
+    return result
 
 
 def _choices(spec: FieldSpec) -> list[ChoiceMeta] | None:

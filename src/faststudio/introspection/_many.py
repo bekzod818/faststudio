@@ -66,14 +66,15 @@ def _single_pair(
     return source, dest
 
 
-def _is_equality(join: ColumnElement[bool] | None, a: Column[Any], b: Column[Any]) -> bool:
+def is_equality(join: ColumnElement[bool] | None, a: Column[Any], b: Column[Any]) -> bool:
     """Return True if `join` is exactly `a == b` (either order), with no extra criteria."""
     if join is None:  # pragma: no cover - SQLAlchemy builds both joins for a secondary
         return False
     return bool(join.compare(a == b) or join.compare(b == a))
 
 
-def _references(fk_column: Column[Any], pk: Column[Any]) -> bool:
+def references(fk_column: Column[Any], pk: Column[Any]) -> bool:
+    """Return True if `fk_column` has a foreign key to exactly `pk`."""
     return any(fk.column is pk for fk in fk_column.foreign_keys)
 
 
@@ -130,12 +131,12 @@ def plain_many_to_many(relationship: RelationshipProperty[Any]) -> ManyToManyLin
     if list(parent_pk) != [local_pk] or list(target_mapper.primary_key) != [target_pk]:
         msg = "it must reference the single-column primary keys of both models"
         raise NotPlainError(msg)
-    if not (_references(local_fk, local_pk) and _references(remote_fk, target_pk)):
+    if not (references(local_fk, local_pk) and references(remote_fk, target_pk)):
         msg = "its association columns must be foreign keys to both primary keys"
         raise NotPlainError(msg)
     if not (
-        _is_equality(relationship.primaryjoin, local_pk, local_fk)
-        and _is_equality(relationship.secondaryjoin, target_pk, remote_fk)
+        is_equality(relationship.primaryjoin, local_pk, local_fk)
+        and is_equality(relationship.secondaryjoin, target_pk, remote_fk)
     ):
         msg = "it uses a custom join condition (only plain foreign-key equality is supported)"
         raise NotPlainError(msg)

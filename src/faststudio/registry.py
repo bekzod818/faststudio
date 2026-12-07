@@ -21,7 +21,8 @@ from typing import Any
 from sqlalchemy import Column
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import NoReferenceError
-from sqlalchemy.orm import Mapper
+from sqlalchemy.orm import Mapper, RelationshipDirection
+from sqlalchemy.orm.exc import UnmappedColumnError
 
 from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
@@ -47,7 +48,9 @@ from faststudio.introspection._many import (
     ManyToManyField,
     ManyToManyLink,
     NotPlainError,
+    is_equality,
     plain_many_to_many,
+    references,
 )
 from faststudio.introspection._types import FieldType
 from faststudio.model_admin import OPTION_NAMES, PERMISSION_HOOKS, ModelAdmin
@@ -164,6 +167,21 @@ class RegisteredModel:
     )
     #: `ModelAdmin.audit_redact`: fields the audit log redacts (ADR-0016).
     audit_redact: frozenset[str] = frozenset()
+    #: `ModelAdmin.related` by relationship name, in declaration order (ADR-0021).
+    related: Mapping[str, RelatedPanel] = dataclasses.field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RelatedPanel:
+    """One `ModelAdmin.related` entry: a one-to-many relationship (ADR-0021)."""
+
+    name: str
+    #: The child class; the panel exists while exactly this class is registered.
+    child_model: type[Any]
+    #: The child's attribute holding the parent's key (its foreign key column).
+    fk_field: str
 
 
 class Registry:
@@ -189,7 +207,17 @@ class Registry:
                     f"by {existing.admin_class.__name__}."
                 )
                 raise ConfigurationError(msg)
+        everything = [*self._by_identity.values(), registered]
+        for parent in everything:
+            for panel in parent.related.values():
+                child = next((c for c in everything if c.model is panel.child_model), None)
+                if child is not None and (parent is registered or child is registered):
+                    _check_child(parent, panel, child)
         self._by_identity[registered.identity] = registered
+
+    def related_child(self, panel: RelatedPanel) -> RegisteredModel | None:
+        """Return the registration of a panel's child model (its exact class), if any."""
+        return next((c for c in self if c.model is panel.child_model), None)
 
     def get(self, identity: str) -> RegisteredModel:
         """Return the model registered under ``identity`` or raise ``KeyError``."""
@@ -237,6 +265,19 @@ class Registry:
     def __len__(self) -> int:
         """Return the number of registered models."""
         return len(self._by_identity)
+
+
+def _check_child(parent: RegisteredModel, panel: RelatedPanel, child: RegisteredModel) -> None:
+    """Refuse a panel whose child admin could not create children for the parent."""
+    spec = child.field_specs.get(panel.fk_field)
+    if spec is None or spec.readonly:
+        state = "excluded" if spec is None else "read-only"
+        msg = (
+            f"{parent.admin_class.__name__}: related: {panel.name!r} needs the foreign key "
+            f"{panel.fk_field!r} of {child.admin_class.__name__}, which is {state} there; "
+            "children could not be created for a parent (ADR-0021)."
+        )
+        raise ConfigurationError(msg)
 
 
 class _Validator:
@@ -379,6 +420,7 @@ class _Validator:
             extra_permissions=(extra := self._extra_permissions(identity)),
             actions=self._actions(extra),
             audit_redact=self._audit_redact(visible, many_to_many),
+            related=MappingProxyType(self._related(pk_fields)),
             can_create=can_create,
             can_edit=self._flag("can_edit"),
             can_delete=self._flag("can_delete"),
@@ -700,6 +742,111 @@ class _Validator:
                 )
             links[entry] = link
         return links
+
+    def _related(self, pk_fields: tuple[str, ...]) -> dict[str, RelatedPanel]:
+        """Resolve `related` to one-to-many panels (ADR-0021 §1)."""
+        value: object = self.cls.related
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            raise self.fail("related must be a list or tuple of relationship names.")
+        panels: dict[str, RelatedPanel] = {}
+        for entry in value:
+            if not isinstance(entry, str):
+                raise self.fail(
+                    f"related: entries must be relationship names (str), got {entry!r}."
+                )
+            if entry in panels:
+                raise self.fail(f"related: duplicate relationship {entry!r}.")
+            if entry in self.available:
+                raise self.fail(f"related: {entry!r} is a column, not a relationship.")
+            if entry not in self.relationships:
+                one_to_many = [
+                    name
+                    for name, rel in self.mapper.relationships.items()
+                    if rel.direction is RelationshipDirection.ONETOMANY and rel.secondary is None
+                ]
+                raise self.fail(
+                    f"related: unknown relationship {entry!r}. One-to-many relationships: "
+                    f"{', '.join(one_to_many) or 'none'}."
+                )
+            panels[entry] = self._panel(entry, pk_fields)
+        return panels
+
+    def _panel(self, name: str, pk_fields: tuple[str, ...]) -> RelatedPanel:
+        relationship = self.mapper.relationships[name]
+        if relationship.secondary is not None:
+            raise self.fail(
+                f"related: {name!r} is a many-to-many relationship; list it in many_to_many, "
+                "or map the association table as a model and use its relationship."
+            )
+        if relationship.direction is not RelationshipDirection.ONETOMANY:
+            raise self.fail(f"related: {name!r} must be a one-to-many relationship.")
+        if len(pk_fields) != 1:
+            raise self.fail(
+                f"related: {name!r}: models with a composite primary key cannot have related "
+                "panels in this version (ADR-0021)."
+            )
+        pairs = relationship.local_remote_pairs or []
+        if len(pairs) == 1:
+            local, remote = pairs[0]
+            if (
+                isinstance(local, Column)
+                and isinstance(remote, Column)
+                and self._is_key_attribute(local, pk_fields[0])
+                and self._reaches_key(local)
+                and references(remote, local)
+                and is_equality(relationship.primaryjoin, local, remote)
+            ):
+                try:
+                    fk_field = relationship.mapper.get_property_by_column(remote).key
+                except UnmappedColumnError:
+                    pass  # the child maps no attribute for its foreign key
+                else:
+                    return RelatedPanel(
+                        name=name, child_model=relationship.mapper.class_, fk_field=fk_field
+                    )
+        raise self.fail(
+            f"related: {name!r} must join one foreign key column of the child to this "
+            "model's primary key, with no other join condition (ADR-0021)."
+        )
+
+    def _is_key_attribute(self, column: Column[Any], pk_field: str) -> bool:
+        """Whether `column` is mapped by the key attribute (any table of an inheritance chain)."""
+        try:
+            return self.mapper.get_property_by_column(column).key == pk_field
+        except UnmappedColumnError:
+            return False
+
+    def _reaches_key(self, column: Column[Any]) -> bool:
+        """Whether `column` holds the key's value (the key, or a key-to-key FK chain to it).
+
+        That is the key column itself, or a key column of a joined subclass table.
+        Mapping several columns under the key attribute (`column_property`, a custom
+        `inherit_condition`) does not make them equal, so that alone is not enough. A
+        compound `inherit_condition` (`and_(...)`) is refused too.
+        """
+        target = self.mapper.primary_key[0]
+        joins = [
+            mapper.inherit_condition
+            for mapper in self.mapper.iterate_to_root()
+            if mapper.inherit_condition is not None
+        ]
+        current, seen = column, set[int]()
+        while current is not target:
+            if id(current) in seen or not current.primary_key:
+                return False
+            seen.add(id(current))
+            # Each step is the join the inheritance uses, not just any foreign key.
+            following = [
+                fk.column
+                for fk in current.foreign_keys
+                if fk.column.primary_key
+                and fk.column.table in self.mapper.tables
+                and any(is_equality(join, current, fk.column) for join in joins)
+            ]
+            if len(following) != 1:
+                return False
+            current = following[0]
+        return True
 
     @staticmethod
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:

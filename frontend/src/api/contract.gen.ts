@@ -267,6 +267,7 @@ export interface ModelMeta {
   permissions: PermissionsMeta;
   pk_field: string;
   pk_fields: string[];
+  related: RelatedMeta[];
   search_fields: string[];
   sortable_fields: string[];
 }
@@ -368,6 +369,22 @@ export interface PermissionsMeta {
   delete: boolean;
   edit: boolean;
   view: boolean;
+}
+/**
+ * A panel of child records on the record page (ADR-0021).
+ *
+ * List the children with `GET /models/{target_identity}/items` plus
+ * `related_to=<identity>.<name>` and `parent=<pk>`; create one with
+ * `fk_field` set to the parent's key.
+ *
+ * This interface was referenced by `FastStudioContract`'s JSON-Schema
+ * via the `definition` "RelatedMeta".
+ */
+export interface RelatedMeta {
+  fk_field: string;
+  label: string;
+  name: string;
+  target_identity: string;
 }
 /**
  * The signed-in admin.
