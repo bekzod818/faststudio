@@ -804,8 +804,10 @@ List options must be lists or tuples: `search_fields = "email"` is an error
 (use `["email"]`). Models with a composite primary key are supported
 (ADR-0020): every key column is shown first in the default list, none can be
 excluded, and records are addressed by one key string (see
-[api-contract.md](api-contract.md#endpoints)). Admin account, group and
-permission models need a single-column key; a foreign key to a model with a
+[api-contract.md](api-contract.md#record-keys)). Admin account, group and
+permission models need a single-column key, and a composite-key model whose
+key references two of those models (an association class over an undeclared
+user–group or other schema link) is refused; a foreign key to a model with a
 composite key is shown as a plain value, and many-to-many sides need
 single-column keys (ADR-0010).
 Joined-table inheritance models are supported. Attributes defined by SQL

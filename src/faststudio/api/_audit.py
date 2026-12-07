@@ -25,7 +25,7 @@ from sqlalchemy import event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from faststudio.api._serialize import encode_field, encode_key, encode_pk, encode_value
+from faststudio.api._serialize import Key, encode_field, encode_key, encode_pk, encode_value
 from faststudio.api.errors import ApiError
 from faststudio.audit import REDACTED, TRUNCATED, AuditEvent, AuditSink, Effect
 
@@ -259,7 +259,7 @@ def _parts(changes: dict[str, object]) -> Iterable[tuple[int, Any, Any]]:
             yield _size(value), changes, name
 
 
-def _wire_key(key: object) -> str | None:
+def _event_key(key: Key | str | None) -> str | None:
     """Return a record key's wire form: a `key_of` tuple, or a single value (ADR-0020 §6)."""
     if key is None:
         return None
@@ -275,7 +275,7 @@ def http_event(
     *,
     effect: Effect | None = None,
     model: str | None = None,
-    key: object = None,
+    key: Key | str | None = None,
     changes: Mapping[str, object] | None = None,
     subject_id: str | None = None,
     subject_label: str | None = None,
@@ -296,7 +296,7 @@ def http_event(
         subject_label=subject_label,
         submitted_username=submitted_username,
         model=model,
-        key=_wire_key(key),
+        key=_event_key(key),
         changes=capped(changes or {}),
     )
 
@@ -394,7 +394,7 @@ def cli_event(
     *,
     effect: Effect | None = None,
     model: str | None = None,
-    key: object = None,
+    key: Key | str | None = None,
     subject_id: str | None = None,
     subject_label: str | None = None,
     changes: Mapping[str, object] | None = None,
@@ -411,7 +411,7 @@ def cli_event(
         subject_id=subject_id,
         subject_label=subject_label,
         model=model,
-        key=_wire_key(key),
+        key=_event_key(key),
         changes=capped(changes or {}),
     )
 

@@ -116,14 +116,14 @@ Residual risks (documented, accepted):
 | No SQL text is built from input; all queries are SQLAlchemy Core/ORM expressions with bound parameters, built only in `faststudio/query/`. | code review, bandit, `tests/integration/api/test_list_injection.py` |
 | `ordering` fields must be in the sortable allowlist (`RegisteredModel.sortable_fields`: `list_display` + default `ordering`, minus `json`/`unsupported`, computed at `register()`); `filter[...]` fields in `list_filter`; values in declared choices; unknown or repeated parameters ⇒ 400 without echoing values. | `tests/unit/schemas/test_contract.py`, `tests/integration/api/test_list_injection.py`, `tests/unit/query/test_params.py` |
 | Search uses `ILIKE` with bound parameters on `search_fields` only; `%`, `_` and `\` in input are escaped (`ESCAPE '\'`); `q` is limited to 200 characters without control characters. | `tests/integration/api/test_list.py`, `tests/unit/query/test_params.py` |
-| Model identity and field names resolved via registry dicts, never `getattr` on user input; URL primary keys are parsed by column type (unparseable ⇒ 404). The allowlists are validated at `register()`. | `tests/unit/test_model_admin_validation.py`, `tests/integration/api/test_retrieve_and_choices.py` |
+| Model identity and field names resolved via registry dicts, never `getattr` on user input; URL primary keys are parsed by column type (unparseable ⇒ 404). Composite keys (ADR-0020) are one string: parts escaped (`%`, `,`, `/`), split on `,`, decoded in one pass that accepts only the codec's uppercase escapes, each part parsed by its column type, and the result re-encoded and compared with the input, so one key value has one URL and one audit key; anything else ⇒ 404 (or 422 in `ActionRequest.pks`). The allowlists are validated at `register()`. | `tests/unit/test_model_admin_validation.py`, `tests/integration/api/test_retrieve_and_choices.py`, `tests/unit/test_composite_keys.py`, `tests/integration/api/test_composite_keys.py` |
 | `page_size` capped at `max_page_size`; `page` ≤ 100 000 (no unbounded offsets); `ordering` ≤ 5 fields. | `tests/integration/api/test_list_injection.py` |
 
 ### T5. Mass assignment and data exposure
 
 | Control | Tests |
 |---|---|
-| Write bodies validated by generated Pydantic models (`extra="forbid"`, inputs hidden in errors); only writable fields exist on them. Readonly, excluded, managed and unknown fields ⇒ 422 and the row is unchanged. Primary keys are never writable on update; only natural keys (`create_only`) are accepted on create. Values are validated at least as strictly as the database (lengths, NUL, ranges, precision, enums, timezones, referenced rows); bodies are capped at 1 MiB. | `tests/integration/api/test_write.py`, `tests/unit/schemas/test_dynamic.py` |
+| Write bodies validated by generated Pydantic models (`extra="forbid"`, inputs hidden in errors); only writable fields exist on them. Readonly, excluded, managed and unknown fields ⇒ 422 and the row is unchanged. Primary keys (every column of the mapper's key, flagged on the table or not) are never writable on update; only natural keys (`create_only`) are accepted on create. Values are validated at least as strictly as the database (lengths, NUL, ranges, precision, enums, timezones, referenced rows); bodies are capped at 1 MiB. | `tests/integration/api/test_write.py`, `tests/unit/schemas/test_dynamic.py` |
 | Writability is derived at `register()` and fails closed: database/SQLAlchemy-maintained columns (autoincrement, identity, computed, sequence, trigger defaults, `onupdate`, discriminator, version id), unsupported or value-converting types, and FKs whose own type is unsupported are `readonly`. Relations only point at primary keys. | `tests/unit/introspection/test_fields.py` |
 | Defaults of `unsupported` or sensitive-looking fields are not published; other scalar defaults and column comments are (documented). | `tests/unit/introspection/test_fields.py` |
 | `exclude`d fields never appear in metadata (checked on the whole serialized payload), list, retrieve or choices responses (relation labels use visible fields only, never `__str__`; lists load only displayed columns; label and choices queries go through the mapped entity so inheritance joins and discriminators apply), and cannot be configured as display, search, filter, ordering, readonly or label fields (which would turn search/sort into an oracle on hidden values, e.g. `password_hash`). Exclusion is column-based: another attribute mapped to an excluded column must be excluded too. Unknown `ModelAdmin` attributes fail registration, so a misspelled `exclude` cannot fail open. Visible fields with sensitive-looking names log a warning. | `tests/unit/test_model_admin_validation.py`, `tests/unit/schemas/test_contract.py`, `tests/integration/api/` |
@@ -241,6 +241,11 @@ make the log store secrets; an outsider who floods it.
   mount path is still in the browser: after changing `base_url` or a proxy
   prefix, admins may need to clear the site's cookies. FastStudio logs a
   warning naming the cookie.
+- **Composite-key audit visibility on MySQL.** Scoped audit visibility
+  compares each key part's bytes (`CAST AS BINARY`) with the UTF-8 audit
+  key. A key column in a character set other than `utf8mb4`/`utf8mb3` can
+  make its non-ASCII keys miss, so those events stay hidden from scoped
+  admins (fail closed, ADR-0020 §6).
 - **Same-origin exposure.** The session cookie is scoped to `base_url`, but
   a cookie path is not a security boundary: script running anywhere on the
   host's origin (an XSS in the host app) can read admin data with a

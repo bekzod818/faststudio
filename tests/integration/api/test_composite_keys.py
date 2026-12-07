@@ -14,7 +14,16 @@ from urllib.parse import quote
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import ColumnElement, ForeignKey, String, insert, select
+from sqlalchemy import (
+    Column,
+    ColumnElement,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    insert,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from starlette.requests import Request
@@ -56,6 +65,22 @@ class Member(CkBase):
     owner: Mapped[str] = mapped_column(String(20), default="alice")
 
 
+_slots = Table(
+    "ckh_slots",
+    CkBase.metadata,
+    Column("room", Integer, nullable=False, autoincrement=False),
+    Column("hour", Integer, nullable=False, autoincrement=False),
+    Column("title", String(40), nullable=False),
+)
+
+
+class Slot(CkBase):
+    """The mapper declares a composite key the table does not flag."""
+
+    __table__ = _slots
+    __mapper_args__ = {"primary_key": [_slots.c.room, _slots.c.hour]}  # noqa: RUF012
+
+
 audit = AuditModels(CkBase)
 
 
@@ -67,9 +92,17 @@ async def promote(request: Request, session: AsyncSession, objects: Sequence[Mem
     return "Promoted."
 
 
+@action(label="Hide", permission="edit")
+async def hide(request: Request, session: AsyncSession, objects: Sequence[Member]) -> str:
+    del request, session
+    for member in objects:
+        member.owner = "secret"
+    return "Hidden."
+
+
 class MemberAdmin(ModelAdmin, model=Member):
     identity = "members"
-    actions = (promote, "delete_selected")
+    actions = (promote, hide, "delete_selected")
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -78,6 +111,10 @@ class MemberAdmin(ModelAdmin, model=Member):
 
 class TeamAdmin(ModelAdmin, model=Team):
     identity = "teams"
+
+
+class SlotAdmin(ModelAdmin, model=Slot):
+    identity = "slots"
 
 
 MEMBER_PERMS = ("members.view", "members.create", "members.edit", "members.delete")
@@ -121,6 +158,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
         session.add_all([Team(id=1, name="core"), Team(id=2, name="ops")])
         await session.flush()
         session.add_all(Member(team_id=t, handle=h, owner=o) for t, h, o in SEED)
+        session.add(Slot(room=1, hour=9, title="standup"))
         names = list(USERS)
         await session.execute(
             insert(perm_links),
@@ -149,7 +187,7 @@ def admin(app: FastAPI, db: AsyncEngine, secret_key: str) -> Admin:
         secret_key=secret_key,
         audit_log=DatabaseAuditSink(audit),
     )
-    for model_admin in (MemberAdmin, TeamAdmin, audit_admin(audit)):
+    for model_admin in (MemberAdmin, TeamAdmin, SlotAdmin, audit_admin(audit)):
         instance.register(model_admin)
     return instance
 
@@ -275,6 +313,24 @@ async def test_create_update_delete_with_a_composite_key(sign_in: SignIn) -> Non
     assert (await root.http.get(f"{API}{path}")).status_code == 404
     duplicate = await root.send("POST", "/models/members/items", {"team_id": 1, "handle": "alice"})
     assert duplicate.status_code == 409
+    events = (await root.http.get(f"{API}/models/faststudio_audit_event/items")).json()["items"]
+    actions = {e["data"]["action"] for e in events if e["data"]["key"] == "2,a%2Fb%2Cc%25"}
+    assert {"create", "update", "delete"} <= actions
+
+
+async def test_key_columns_cannot_change_on_update(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    for path, body in (
+        (_item((1, "alice")), {"handle": "bob"}),
+        (_item((1, "alice")), {"team_id": 2}),
+        # Key columns declared only on the mapper are keys too.
+        (f"/models/slots/items/{quote(encode_key((1, 9)), safe='')}", {"hour": 10}),
+    ):
+        response = await root.send("PATCH", path, body)
+        assert response.status_code == 422, (path, body, response.text)
+    created = await root.send("POST", "/models/slots/items", {"room": 2, "hour": 8, "title": "x"})
+    assert created.status_code == 201, created.text
+    assert created.json()["pk"] == "2,8"
 
 
 async def test_rows_outside_the_scope_stay_hidden(sign_in: SignIn) -> None:
@@ -291,6 +347,11 @@ async def test_rows_outside_the_scope_stay_hidden(sign_in: SignIn) -> None:
     root = await sign_in("root")
     row = (await root.http.get(f"{API}{_item((1, 'alice'))}")).json()
     assert row["data"]["owner"] == "alice"  # rolled back
+    outside = await scoped.send(
+        "POST", "/models/members/items", {"team_id": 2, "handle": "new", "owner": "secret"}
+    )
+    assert (outside.status_code, outside.json()["error"]["code"]) == (403, "out_of_scope")
+    assert (await root.http.get(f"{API}{_item((2, 'new'))}")).status_code == 404
 
 
 # --------------------------------------------------------------------------- actions
@@ -316,6 +377,11 @@ async def test_actions_select_rows_by_composite_keys(sign_in: SignIn) -> None:
         "POST", "/models/members/actions/promote", {"pks": [encode_key((1, "hidden"))]}
     )
     assert hidden.status_code == 404
+
+    moved = await scoped.send("POST", "/models/members/actions/hide", {"pks": [keys[0]]})
+    assert (moved.status_code, moved.json()["error"]["code"]) == (403, "out_of_scope")
+    row = (await root.http.get(f"{API}{_item((1, 'x%,/y'))}")).json()
+    assert row["data"]["owner"] == "alice"  # rolled back
 
     deleted = await root.send("POST", "/models/members/actions/delete_selected", {"pks": [keys[1]]})
     assert deleted.status_code == 200, deleted.text
@@ -355,4 +421,7 @@ async def test_the_sql_wire_key_matches_the_codec(db: AsyncEngine) -> None:
         rows = (await session.execute(select(Member.team_id, Member.handle, wire))).all()
     assert len(rows) == len(SEED)
     for team, handle, sql_key in rows:
-        assert sql_key == encode_key((team, handle))
+        # MySQL returns the BINARY-cast expression as bytes; the bytes must be the UTF-8 key.
+        raw: object = sql_key
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        assert text == encode_key((team, handle))

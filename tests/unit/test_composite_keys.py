@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import Column, Enum, ForeignKey, Integer, MetaData, String, Table
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -18,13 +18,19 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from faststudio import Admin, ConfigurationError, ModelAdmin
 from faststudio.api._escalation import EscalationRules
 from faststudio.api._serialize import encode_key, key_of, parse_key_string
-from faststudio.auth.capabilities import BackendCapabilities, PermissionSchema
+from faststudio.auth.capabilities import BackendCapabilities
 from faststudio.auth.guard import FlagAccountGuard
 from faststudio.query._actions import selected_rows_statement, touch_rows_statement
 from faststudio.query._list import keys_in_scope_statement, record_statement
 from faststudio.registry import RegisteredModel, Registry, resolve_model_admin
 from tests._stubs import StubAuthBackend
-from tests.factories.auth_models import SCHEMA, AuthUser, PermBackend, user_groups
+from tests.factories.auth_models import (
+    SCHEMA,
+    AuthGroup,
+    AuthUser,
+    PermBackend,
+    user_groups,
+)
 
 
 class CkBase(DeclarativeBase):
@@ -153,6 +159,7 @@ def test_mixed_part_types_round_trip() -> None:
     [
         "1",  # too few parts
         "1,a,b",  # too many: a raw comma is a separator
+        "1,a/b",  # a raw slash: ActionRequest.pks never pass through a URL
         "1,a%2fb",  # lowercase escape
         "1,a%41",  # an escape the codec never produces
         "1,a%",  # a lone percent sign
@@ -279,8 +286,10 @@ def test_flag_account_guard_needs_a_single_column_key() -> None:
         FlagAccountGuard(Member, "team_id", ("role",))
 
 
-def test_permission_schema_models_need_single_column_keys() -> None:
-    schema = dataclasses.replace(SCHEMA, permission_model=Member, codename_field="role")
+@pytest.mark.parametrize("field", ["user_model", "group_model", "permission_model"])
+def test_permission_schema_models_need_single_column_keys(field: str) -> None:
+    changes: dict[str, Any] = {field: Member}
+    schema = dataclasses.replace(SCHEMA, **changes)
     capabilities = BackendCapabilities(
         account_guard=FlagAccountGuard(AuthUser, "id", ("is_active",)),
         permissions=PermBackend(),
@@ -306,8 +315,73 @@ def test_a_permission_association_class_is_still_refused(
         admin.register(type("LinkAdmin", (ModelAdmin,), {}, model=UserGroupLink))
 
 
-def test_schema_constructor_is_unchanged() -> None:
-    assert isinstance(SCHEMA, PermissionSchema)
+class _LinkBase(DeclarativeBase):
+    pass
+
+
+class UserGroupGrant(_LinkBase):
+    """An association class over an undeclared user-group link table."""
+
+    __tablename__ = "t_user_group_grants"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey(AuthUser.__table__.c.id), primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey(AuthGroup.__table__.c.id), primary_key=True)
+    note: Mapped[str] = mapped_column(String(40), default="")
+
+
+class UserBookmark(_LinkBase):
+    """A composite key referencing one schema side only: an ordinary model."""
+
+    __tablename__ = "t_user_bookmarks"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey(AuthUser.__table__.c.id), primary_key=True)
+    url: Mapped[str] = mapped_column(String(200), primary_key=True)
+
+
+def test_an_undeclared_association_between_schema_sides_is_refused(
+    app: FastAPI, engine: AsyncEngine, secret_key: str
+) -> None:
+    admin = Admin(app, engine=engine, auth_backend=PermBackend(), secret_key=secret_key)
+    with pytest.raises(ConfigurationError, match="referencing group and user models"):
+        admin.register(type("GrantAdmin", (ModelAdmin,), {}, model=UserGroupGrant))
+
+
+def test_a_composite_key_on_one_schema_side_is_accepted(
+    app: FastAPI, engine: AsyncEngine, secret_key: str
+) -> None:
+    admin = Admin(app, engine=engine, auth_backend=PermBackend(), secret_key=secret_key)
+    admin.register(type("BookmarkAdmin", (ModelAdmin,), {}, model=UserBookmark))
+
+
+class _MapperKeyBase(DeclarativeBase):
+    pass
+
+
+_slots = Table(
+    "ck_slots",
+    _MapperKeyBase.metadata,
+    Column("room", Integer, nullable=False),
+    Column("hour", Integer, nullable=False),
+    Column("title", String(40), nullable=False),
+)
+
+
+class Slot(_MapperKeyBase):
+    """The mapper declares a key the table does not flag."""
+
+    __table__ = _slots
+    __mapper_args__ = {"primary_key": [_slots.c.room, _slots.c.hour]}  # noqa: RUF012
+
+
+def test_mapper_declared_key_columns_are_key_fields() -> None:
+    registered = _resolve(Slot)
+    assert registered.pk_fields == ("room", "hour")
+    for name in ("room", "hour"):
+        spec = registered.field_specs[name]
+        assert spec.primary_key
+        assert spec.create_only  # settable on create, never on update
+        assert not spec.readonly
+    assert not registered.field_specs["title"].primary_key
 
 
 def test_audit_visibility_fails_closed_for_other_part_types() -> None:
@@ -318,3 +392,10 @@ def test_audit_visibility_fails_closed_for_other_part_types() -> None:
     assert _record_key([table.c.day, table.c.token, table.c.seq]) is None
     members = Member.__table__
     assert _record_key([members.c.team_id, members.c.handle]) is not None
+    kinds = Table(
+        "ck_kinds",
+        MetaData(),
+        Column("kind", Enum("a", "b", name="ck_kind"), primary_key=True),
+        Column("seq", Integer, primary_key=True),
+    )
+    assert _record_key([kinds.c.kind, kinds.c.seq]) is None

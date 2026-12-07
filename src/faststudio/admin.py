@@ -289,8 +289,7 @@ class Admin:
             ConfigurationError: on unknown or misspelled options, unknown field
                 names, search/filter fields of unsupported types, excluded fields
                 used elsewhere, a composite primary key on an account model, a
-                duplicate identity or
-                model, or another mapping of the auth backend's user table,
+                duplicate identity or model, or another mapping of the auth backend's user table,
                 including sibling subclasses sharing that table (only the user
                 model or a subclass is allowed; ADR-0009).
 

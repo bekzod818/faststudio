@@ -480,6 +480,7 @@ class _Validator:
                 siblings=siblings,
                 managed=self._is_managed(column, siblings),
                 adapters=self._adapters_for(column),
+                primary_key=self._is_key(column),
             )
         except NoReferenceError as exc:
             raise self.fail(
@@ -756,9 +757,13 @@ class _Validator:
         The mapper may declare a primary key the table does not flag
         (`__mapper_args__["primary_key"]`), so the column's own flag is not enough.
         """
-        if any(column is key for key in self.mapper.primary_key):
+        if self._is_key(column):
             return ()
         return self.adapters
+
+    def _is_key(self, column: Column[Any]) -> bool:
+        """Whether `column` is one of the mapper's key columns, flagged or not."""
+        return any(column is key for key in self.mapper.primary_key)
 
     def _with_widgets(self, specs: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
         """Apply `ModelAdmin.widgets`, each checked against its field's type (ADR-0019 §9)."""

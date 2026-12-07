@@ -65,6 +65,8 @@ built, a `503` placeholder page is served.
 - `POST /auth/logout` clears the session and issues a new anonymous token.
 - Any `401 not_authenticated` caused by an invalid session also clears it.
 
+### Record keys
+
 Record URLs carry the primary key URL-encoded as one path segment. Keys that
 are exactly `.` or `..` are dot segments by the URL standard and cannot be
 addressed; avoid them as natural keys.
@@ -75,7 +77,9 @@ order of `ModelMeta.pk_fields`. Each part has its usual wire form, then `%`,
 `,`: the key `(7, "admin/ops")` is `7,admin%2Fops`. Only that canonical form
 is accepted (no other escapes, no lowercase, integers without leading zeros);
 anything else is `404`. Single-column keys are never escaped. Clients treat
-`pk` as opaque and still URL-encode it as one path segment.
+`pk` as opaque and still URL-encode it as one path segment. Key columns are
+create-only: an update that sends one is refused, including columns the mapper
+declares as keys (`__mapper_args__["primary_key"]`) without the table flagging them.
 
 ## Endpoints
 

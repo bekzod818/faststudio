@@ -109,6 +109,7 @@ def build_field_spec(
     siblings: Sequence[Column[Any]] = (),
     managed: bool = False,
     adapters: Sequence[FieldAdapter] = (),
+    primary_key: bool | None = None,
 ) -> FieldSpec:
     """Describe ``column`` mapped at attribute ``key``.
 
@@ -123,12 +124,16 @@ def build_field_spec(
         managed: The mapper maintains the value (polymorphic discriminator,
             ``version_id_col``).
         adapters: `Admin(field_adapters=...)`; never applied to key columns.
+        primary_key: The column is one of the mapper's key columns. The mapper may
+            declare a key the table does not flag (`__mapper_args__["primary_key"]`);
+            ``None`` falls back to the column's own flag.
 
     """
     for fk in column.foreign_keys:
         # Resolve first: an FK column without an explicit type takes its type from
         # the target, and a missing target table must fail loudly (NoReferenceError).
         _ = fk.column
+    is_key = column.primary_key if primary_key is None else primary_key
     all_columns = [column, *siblings]
     generated = managed or is_generated(all_columns)
     adapter = matching_adapter(column, adapters)
@@ -149,9 +154,9 @@ def build_field_spec(
     field_type: FieldType = "foreign_key" if target is not None else own_type
     unsupported = own_type == "unsupported"
     has_default = column.default is not None or column.server_default is not None
-    natural_pk = column.primary_key and not generated and not has_default
+    natural_pk = is_key and not generated and not has_default
     create_only = natural_pk and not readonly and not unsupported
-    readonly = readonly or generated or unsupported or (column.primary_key and not create_only)
+    readonly = readonly or generated or unsupported or (is_key and not create_only)
     required = is_required_column(column, siblings, managed=managed) and not readonly
     type_ = base_type(column.type)
     publish_default = not unsupported and not looks_sensitive(key)
@@ -164,7 +169,7 @@ def build_field_spec(
         required=required,
         readonly=readonly,
         create_only=create_only,
-        primary_key=column.primary_key,
+        primary_key=is_key,
         default=_scalar_default(column.default, own_type) if publish_default else None,
         has_default=has_default,
         max_length=type_.length if own_type == "string" and isinstance(type_, String) else None,
