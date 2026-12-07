@@ -35,6 +35,7 @@ export function testModel(overrides: Partial<ModelMeta> = {}): ModelMeta {
     pk_field: "id",
     pk_fields: ["id"],
     related: [],
+    export_formats: [],
     list_display: ["id", "email", "is_active", "status", "team_id"],
     search_fields: ["email"],
     list_filter: [

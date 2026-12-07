@@ -97,6 +97,7 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | DELETE | `/models/{identity}/items/{pk}` | yes | yes | 204 |
 | GET | `/models/{identity}/fields/{field}/choices` | yes | – | 200 `ChoicesResponse` |
 | GET | `/models/{identity}/items/{pk}/links` | yes | – | 200 `LinkCountsResponse` |
+| GET | `/models/{identity}/export?format=csv` | yes | – | 200 file (see [Export](#export)) |
 | POST | `/models/{identity}/items/{pk}/password` | yes | yes | 204 |
 
 ### List query parameters
@@ -159,6 +160,7 @@ body is read:
 | `GET items/{pk}` | view; a record the object-level hook refuses answers **`404`**, like a missing one |
 | `GET items/{pk}/links` | delete (also on the record); a record hidden from retrieve is `404` |
 | `GET fields/{field}/choices` | create or edit on the model, and view on the target |
+| `GET export` | view (the hook without an object), `ModelAdmin.can_export` and `"<identity>.export"` (ADR-0022) |
 | `POST items` | create |
 | `PATCH items/{pk}` | edit (also on the record); `edit` implies `view`; a record hidden from retrieve is `404` |
 | `DELETE items/{pk}` | delete (also on the record; `404` if it does not exist or is hidden from retrieve) |
@@ -232,6 +234,34 @@ renewed `faststudio_session` cookie (same session, later last-seen time;
 session cookie has expired is `401 not_authenticated` (not `403
 csrf_failed`); the response clears that cookie and sets an anonymous CSRF
 cookie, so the client can sign in again and resend the write.
+
+### Export
+
+`GET /models/{identity}/export?format=csv` (ADR-0022) returns the records a
+list with the same `q`, `ordering` and `filter[...]` parameters would show,
+in one file. `format` is required; `page`, `page_size`, `related_to` and
+`parent` are refused (`400`). Checks run in this order, each before any
+byte of the file:
+
+1. the view permission and the `has_view_permission` hook (without a
+   record), export turned on for the model (`can_export`), and the export
+   permission (`403`);
+2. parameters (`400`); `format=xlsx` without the `faststudio[excel]` extra is
+   `422 validation_error`;
+3. one export at a time per admin account and process (`429 rate_limited`);
+4. the row count: more than `max_export_rows` is `422 export_too_large`;
+5. the audit event (action `export`, no key; fails open).
+
+The answer is `text/csv; charset=utf-8`, UTF-8 with a byte-order mark,
+`Content-Disposition: attachment; filename="<identity>-<UTC date>.csv"`. The
+header row holds the `export_fields` labels; a foreign key column whose
+target model is registered is followed by a `<label> (label)` column (the
+key when the target model or row is hidden from the admin). Values have
+their API form; booleans are `true` / `false`, JSON is compact JSON, nulls
+are empty. Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage
+return get a leading `'` (formula injection), whatever the field type;
+numbers, booleans and plain negative decimals are never changed. The body streams: a failure after the first byte ends the
+download early, never with a JSON error.
 
 ### Choices
 
@@ -360,6 +390,8 @@ for create without view; see Authorization).
   "schema_version": "1", "version": "0.1.0", "title": "FastStudio", "show_powered_by": true,
   // The most records one action may run on: the SPA limits its selection to it.
   "max_action_keys": 100,
+  // The most rows one export may hold (ADR-0022).
+  "max_export_rows": 10000,
   "user": { "id": "1", "username": "admin" },
   "models": [{
     "identity": "users", "name": "User", "name_plural": "Users", "icon": "users",
@@ -373,6 +405,9 @@ for create without view; see Authorization).
     // Actions this admin may run (ADR-0015); placement "bulk", "row" or "both".
     "actions": [{ "name": "publish", "label": "Publish", "placement": "both",
                   "confirm": "Publish them?", "destructive": false }],
+    // Related panels (ADR-0021) and the export formats this admin may use
+    // now (ADR-0022; empty when export is off or not permitted).
+    "related": [], "export_formats": ["csv"],
     "fields": [FieldMeta],
     // Only on the model that holds the admins' accounts (ADR-0009), else null.
     // On the record whose pk equals user.id these fields are read-only and the
@@ -434,7 +469,8 @@ characters, and at most 50 issues are returned.
 | 409 | `last_admin` | the write would leave no active admin |
 | 413 | `payload_too_large` | request body over 1 MiB |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
-| 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set) |
+| 422 | `export_too_large` | an export would hold more than `max_export_rows` rows; the message states the cap |
+| 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set), or an export of the same admin is still running |
 | 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes) cannot be reached; logout still clears the session cookie |
 | 500 | `internal_error` | unexpected error (details logged server-side only) |
 

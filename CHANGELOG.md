@@ -39,6 +39,19 @@ listed under **Changed** or **Removed** with migration notes.
   (task, user, role). Categories show their products, products their stock
   levels and tasks their assignments as related panels. Both are covered by
   the Playwright suite.
+- CSV export (ADR-0022), opt-in per model with `ModelAdmin.can_export` and
+  `ModelAdmin.export_fields` (default `list_display`). It adds the permission
+  `"<identity>.export"`, needed together with view.
+  `GET /models/{identity}/export?format=csv` takes the list's search,
+  filters and ordering, keeps `visible_rows`, adds a label column after each
+  foreign key to a registered model and escapes any text (of any field type)
+  that a spreadsheet would run as a formula.
+  `Admin(max_export_rows=10_000)` caps one export (`422 export_too_large`),
+  each admin runs one export at a time per process (`429`), and every export
+  is recorded in the audit log (action `export`, without filter or search
+  values) before the file is sent. `ModelMeta.export_formats` and
+  `MetaResponse.max_export_rows` are new in `/meta`. The admin UI and Excel
+  follow in the next milestone.
 
 ### Fixed
 

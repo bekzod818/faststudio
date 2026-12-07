@@ -7,6 +7,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import get_args
 
 from sqlalchemy import Enum
 
@@ -14,6 +15,7 @@ from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
 from faststudio.registry import RegisteredModel
+from faststudio.schemas.contract import ExportFormat
 
 logger = logging.getLogger("faststudio.api")
 
@@ -181,16 +183,7 @@ def parse_list_params(
     values = _single(
         items, {"page", "page_size", "q", "ordering", "related_to", "parent"}, allow_filters=True
     )
-    filters: dict[str, object] = {}
-    for key, raw in values.items():
-        match = _FILTER_KEY.fullmatch(key)
-        if match is None:
-            continue
-        name = match.group(1)
-        if name not in registered.list_filter:
-            msg = "Unknown filter."
-            raise _invalid(msg)
-        filters[name] = _filter_value(registered, name, raw)
+    filters = _filters(values, registered)
     page_size = _positive(
         values.get("page_size"),
         name="page_size",
@@ -205,6 +198,51 @@ def parse_list_params(
         filters=filters,
         related=_related(values.get("related_to"), values.get("parent")),
     )
+
+
+def _filters(values: Mapping[str, str], registered: RegisteredModel) -> dict[str, object]:
+    filters: dict[str, object] = {}
+    for key, raw in values.items():
+        match = _FILTER_KEY.fullmatch(key)
+        if match is None:
+            continue
+        name = match.group(1)
+        if name not in registered.list_filter:
+            msg = "Unknown filter."
+            raise _invalid(msg)
+        filters[name] = _filter_value(registered, name, raw)
+    return filters
+
+
+#: File formats of the export route (ADR-0022); availability is checked by the route.
+EXPORT_FORMATS: tuple[ExportFormat, ...] = get_args(ExportFormat)
+
+
+def parse_export_params(
+    items: Sequence[tuple[str, str]], registered: RegisteredModel
+) -> tuple[ExportFormat, ListParams]:
+    """Validate export parameters: `format`, plus the list's `q`, `ordering` and filters.
+
+    Paging and related-panel parameters are refused (ADR-0022 §4). The
+    returned `ListParams` has no paging (`page` 1, `page_size` 1).
+
+    Raises:
+        ApiError: `400 invalid_query` for anything not explicitly allowed.
+
+    """
+    values = _single(items, {"format", "q", "ordering"}, allow_filters=True)
+    file_format = next((f for f in EXPORT_FORMATS if f == values.get("format")), None)
+    if file_format is None:
+        msg = "`format` must be `csv` or `xlsx`."
+        raise _invalid(msg)
+    params = ListParams(
+        page=1,
+        page_size=1,
+        q=parse_search(values.get("q")),
+        ordering=_ordering(values.get("ordering"), registered),
+        filters=_filters(values, registered),
+    )
+    return file_format, params
 
 
 def _related(related_to: str | None, parent: str | None) -> tuple[str, str, str] | None:

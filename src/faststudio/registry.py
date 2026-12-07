@@ -65,6 +65,8 @@ _MAX_NAME_LENGTH = 100
 _PERMISSION_KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
 #: Longest permission codename, ``"<identity>.<key>"`` (ADR-0011 §2).
 MAX_CODENAME_LENGTH = 100
+#: The extra permission `ModelAdmin.can_export` adds (ADR-0022 §2).
+EXPORT_PERMISSION = "export"
 _DEFAULT_LIST_COLUMNS = 4
 # Option names from Django Admin / SQLAdmin that users commonly carry over.
 _OPTION_ALIASES: dict[str, str] = {
@@ -171,6 +173,10 @@ class RegisteredModel:
     related: Mapping[str, RelatedPanel] = dataclasses.field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: `ModelAdmin.can_export` (ADR-0022); adds the `export` extra permission.
+    can_export: bool = False
+    #: `ModelAdmin.export_fields`, defaulting to `list_display`.
+    export_fields: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +379,7 @@ class _Validator:
         }
         field_specs = self._with_widgets(field_specs)
         can_create = self._flag("can_create")
+        can_export = self._flag("can_export")
         if can_create:
             self._warn_create_blocked(field_specs)
 
@@ -417,13 +424,15 @@ class _Validator:
             column_labels=column_labels,
             many_to_many=MappingProxyType(many_to_many),
             page_size=self._page_size(),
-            extra_permissions=(extra := self._extra_permissions(identity)),
+            extra_permissions=(extra := self._extra_permissions(identity, can_export)),
             actions=self._actions(extra),
             audit_redact=self._audit_redact(visible, many_to_many),
             related=MappingProxyType(self._related(pk_fields)),
             can_create=can_create,
             can_edit=self._flag("can_edit"),
             can_delete=self._flag("can_delete"),
+            can_export=can_export,
+            export_fields=self._export_fields(list_display),
             create_schema=create_schema,
             update_schema=update_schema,
         )
@@ -610,12 +619,26 @@ class _Validator:
                 )
         return frozenset(value)
 
-    def _extra_permissions(self, identity: str) -> Mapping[str, str]:
+    def _export_fields(self, list_display: Sequence[str]) -> tuple[str, ...]:
+        """Resolve `export_fields` (ADR-0022 §1): columns only, never excluded ones."""
+        if self.cls.export_fields is None:
+            return tuple(list_display)
+        fields = self._fields("export_fields", visible_only=True)
+        if not fields:
+            raise self.fail("export_fields must name at least one field (or be None).")
+        return tuple(fields)
+
+    def _extra_permissions(self, identity: str, can_export: bool) -> Mapping[str, str]:
         value: object = self.cls.extra_permissions
         if not isinstance(value, Mapping):
             raise self.fail("extra_permissions must be a mapping of key to description.")
         result: dict[str, str] = {}
-        for key, description in value.items():
+        declared = dict(value)
+        if can_export:  # ADR-0022 §2: a host's own label for it is kept
+            declared.setdefault(
+                EXPORT_PERMISSION, f"Can export {self._name_plural(self._name()).lower()}"
+            )
+        for key, description in declared.items():
             if not isinstance(key, str) or not _PERMISSION_KEY.fullmatch(key):
                 raise self.fail(f"extra_permissions: {key!r} must match [a-z][a-z0-9_]{{0,40}}.")
             if key in ACTIONS:

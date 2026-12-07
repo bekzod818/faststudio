@@ -63,7 +63,8 @@ class AuditEvent:
         client: The client address (HTTP) or the hostname (CLI).
         action: ``create``, ``update``, ``delete``, ``action:<name>``,
             ``set_password``, ``change_password``, ``sign_out_everywhere``,
-            ``login``, ``login_failed``, ``logout`` or ``cli:<command>``.
+            ``login``, ``login_failed``, ``logout``, ``export`` (a list
+            downloaded as a file, ADR-0022; no key) or ``cli:<command>``.
         effect: What happened to the row: ``created``, ``updated``,
             ``deleted``, or ``None`` for events that change no row's fields.
         subject_id: The account an authentication event is about, when that

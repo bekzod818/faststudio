@@ -135,6 +135,7 @@ app covering every field type:
 | `max_page_size` | – | `100` | Upper bound for any list request and for `ModelAdmin.page_size`. |
 | `max_list_offset` | – | `10_000` | Lists stop paging after this many rows (deep `OFFSET`s are slow); search, filter or sort to reach older rows. |
 | `max_action_keys` | – | `min(100, max_page_size)` | Most records one bulk action may select. |
+| `max_export_rows` | – | `10000` | Most rows one export may hold (1 to 1,000,000). |
 | `audit_log` | – | `None` | Audit log sink, e.g. `faststudio.contrib.audit.DatabaseAuditSink`. |
 | `session_store` | – | `None` | Server-side sessions, e.g. `faststudio.contrib.sessions.DatabaseSessionStore` (logout revokes copies of a cookie). |
 | `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |

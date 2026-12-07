@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 
 from faststudio.auth.guard import AccountGuard
 from faststudio.introspection._fields import FieldSpec, JsonValue, Relation
@@ -13,6 +13,7 @@ from faststudio.schemas.contract import (
     AccountMeta,
     ActionMeta,
     ChoiceMeta,
+    ExportFormat,
     FieldMeta,
     FilterMeta,
     ModelMeta,
@@ -29,13 +30,16 @@ def build_models_meta(
     permissions: Mapping[str, PermissionsMeta] | None = None,
     set_password: bool = False,
     actions: Mapping[str, Collection[str]] | None = None,
+    export_formats: Mapping[str, Sequence[ExportFormat]] | None = None,
 ) -> list[ModelMeta]:
     """Describe the registered models the admin may view, in registration order.
 
     `permissions` maps each viewable identity to the admin's permissions on it
     (ADR-0011 §5); ``None`` describes every model with its static flags.
     `actions` maps each identity to the names of the actions the admin may run
-    (ADR-0015); ``None`` lists every action.
+    (ADR-0015); ``None`` lists every action. `export_formats` maps each
+    identity to the formats the admin may export (ADR-0022); a missing
+    identity, or ``None``, lists none.
     """
     visible = None if permissions is None else frozenset(permissions)
     return [
@@ -47,6 +51,9 @@ def build_models_meta(
             visible=visible,
             set_password=set_password,
             actions=None if actions is None else actions.get(registered.identity, ()),
+            export_formats=(
+                () if export_formats is None else export_formats.get(registered.identity, ())
+            ),
         )
         for registered in registry
         if visible is None or registered.identity in visible
@@ -84,6 +91,7 @@ def build_model_meta(
     visible: frozenset[str] | None = None,
     set_password: bool = False,
     actions: Collection[str] | None = None,
+    export_formats: Sequence[ExportFormat] = (),
 ) -> ModelMeta:
     """Describe one registered model for the SPA.
 
@@ -133,6 +141,7 @@ def build_model_meta(
             if actions is None or found.name in actions
         ],
         related=_related_meta(registered, registry, visible),
+        export_formats=list(export_formats),
     )
 
 

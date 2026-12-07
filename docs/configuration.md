@@ -20,6 +20,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `max_page_size` | `int` | `100` | – | Hard cap for list requests and `ModelAdmin.page_size`; 1–1000. |
 | `max_list_offset` | `int` | `10_000` | – | Lists and relation pickers never skip this many rows or more; see [Deep pagination](#deep-pagination). 1–10 000 000. |
 | `max_action_keys` | `int \| None` | `min(100, max_page_size)` | – | Most records one action may select (ADR-0015); 1 to `max_page_size`. |
+| `max_export_rows` | `int` | `10000` | – | Most rows one export may hold (ADR-0022); 1 to 1,000,000. A larger export is refused (`422 export_too_large`). |
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
@@ -480,6 +481,59 @@ filled in and locked, the back link and the save return to the parent. The
 lock is a convenience, not a check: the server treats the save like any other
 create of the child.
 
+## Export
+
+Export is off by default. Turn it on per model with `can_export`, and choose
+the columns with `export_fields` (default: `list_display`):
+
+```python
+class OrderAdmin(ModelAdmin, model=Order):
+    list_display = ("id", "customer_id", "total", "status")
+    can_export = True
+    export_fields = ("id", "customer_id", "total", "status", "created_at")
+```
+
+`can_export = True` adds the permission `"<identity>.export"` (as if it were
+listed in `extra_permissions`; a description you give there is kept).
+`faststudio syncpermissions` creates it. An export needs the view
+permission, the `has_view_permission` hook and `export`; superusers pass as
+usual. `ModelMeta.export_formats` lists the formats the signed-in admin may
+use, so the UI offers export only where it is allowed.
+
+`GET {base_url}/api/v1/models/{identity}/export?format=csv` takes the list's
+`q`, `ordering` and `filter[...]` parameters (paging parameters are refused
+with `400`) and returns the matching rows as one file:
+
+- rows are those the admin can see (`visible_rows`), in the list's order with
+  the key columns as the final sort keys;
+- values have their API form (field adapters apply); a foreign key column
+  whose target model is registered is followed by a `<label> (label)` column
+  with the target's label, or its key when the admin may not view that
+  model or row;
+- CSV is UTF-8 with a byte-order mark and a header row. Text that a
+  spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab
+  or a carriage return) is prefixed with `'`, whatever the field type;
+  numbers, booleans and plain negative decimals are not changed.
+
+Limits:
+
+- `Admin(max_export_rows=10_000)` caps the rows of one export (1 to
+  1,000,000). A larger result is refused with `422 export_too_large`; narrow
+  it with search or filters. The cap is published in `/meta`.
+- Each admin account runs one export at a time per process; a second one
+  gets `429`. With several worker processes an admin can run one per worker.
+- While it streams, an export holds the request's database connection and,
+  for foreign-key labels, a second pooled connection. Size the pool for
+  concurrent exports.
+
+Each export is recorded in the audit log (`Admin(audit_log=...)`) with action
+`export` before the first row is sent: the format, the row count, the names
+of the filters used and whether a search was used, never their values.
+Recording fails open (an error is logged), as for sign-ins, because an
+export changes no data. Export events have no record key: an admin whom the
+exported model's `visible_rows` limits does not see that model's export
+events in the audit log; unscoped admins and superusers do.
+
 ## Permissions
 
 Without a permission backend (for example with `ModelUserBackend`) every
@@ -843,6 +897,8 @@ read-only (see `docs/api-contract.md`).
 | `audit_redact` | `()` | fields the audit log records as `"[redacted]"` (ADR-0016); the auth backend's secret fields are always redacted, excluded fields never recorded |
 | `widgets` | `{}` | built-in widgets per field: `textarea`, `email`, `url`, `tel`, `color` (string), `radio` (enum, boolean), `code` (text, json); checked against the field type at registration; UI hints only (ADR-0019) |
 | `can_create` / `can_edit` / `can_delete` | `True` | static switches per model (`bool`); with a permission backend, the admin also needs the permission |
+| `can_export` | `False` | allow exporting the list as CSV (`bool`); adds the permission `"<identity>.export"`, needed with the view permission (see [Export](#export)) |
+| `export_fields` | `None` | exported columns; `None` exports `list_display`. Columns only, never excluded fields or many-to-many fields (see [Export](#export)) |
 
 List options must be lists or tuples: `search_fields = "email"` is an error
 (use `["email"]`). Models with a composite primary key are supported

@@ -26,7 +26,7 @@ from sqlalchemy import (
     true,
     tuple_,
 )
-from sqlalchemy.orm import InstrumentedAttribute, load_only
+from sqlalchemy.orm import InstrumentedAttribute, load_only, raiseload
 
 from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
 from faststudio.registry import RegisteredModel, label_field
@@ -88,27 +88,59 @@ def list_statements(
     Only the primary key and `list_display` columns are loaded, so excluded
     or large columns are never fetched for lists.
     """
-    pk = attribute(registered, registered.pk_field)
     where = and_(criterion, *_conditions(registered, params))
-    order = [
-        attribute(registered, name).desc() if descending else attribute(registered, name).asc()
-        for name, descending in params.ordering
-    ]
-    ordered = {name for name, _ in params.ordering}
-    order.extend(  # stable pagination: every key column not already ordered on
-        attribute(registered, name).asc() for name in registered.pk_fields if name not in ordered
-    )
     loaded = {*registered.pk_fields, *registered.list_display}
     page = (
         select(registered.model)
         .options(load_only(*(attribute(registered, name) for name in loaded)))
         .where(where)
-        .order_by(*order)
+        .order_by(*_order(registered, params))
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
-    count = select(func.count()).select_from(select(pk).where(where).subquery())
-    return page, count
+    return page, _count(registered, where)
+
+
+def export_statements(
+    registered: RegisteredModel, params: ListParams, criterion: ColumnElement[bool], limit: int
+) -> tuple[Select[Any], Select[Any]]:
+    """Return `(rows query, count query)` of an export (ADR-0022 §6).
+
+    The list's search, filters and ordering, the key columns as the final sort
+    keys, and at most `limit` rows. Only the key and `export_fields` columns
+    are loaded. Relationships are never loaded: an eager loader would run
+    another query on the cursor's connection, or refuse `yield_per` outright.
+    """
+    where = and_(criterion, *_conditions(registered, params))
+    loaded = {*registered.pk_fields, *registered.export_fields}
+    rows = (
+        select(registered.model)
+        .options(
+            load_only(*(attribute(registered, name) for name in loaded)),
+            raiseload("*"),
+        )
+        .where(where)
+        .order_by(*_order(registered, params))
+        .limit(limit)
+    )
+    return rows, _count(registered, where)
+
+
+def _order(registered: RegisteredModel, params: ListParams) -> list[ColumnElement[Any]]:
+    order: list[ColumnElement[Any]] = [
+        attribute(registered, name).desc() if descending else attribute(registered, name).asc()
+        for name, descending in params.ordering
+    ]
+    ordered = {name for name, _ in params.ordering}
+    order.extend(  # a stable order: every key column not already ordered on
+        attribute(registered, name).asc() for name in registered.pk_fields if name not in ordered
+    )
+    return order
+
+
+def _count(registered: RegisteredModel, where: ColumnElement[bool]) -> Select[Any]:
+    pk = attribute(registered, registered.pk_field)
+    return select(func.count()).select_from(select(pk).where(where).subquery())
 
 
 def record_statement(

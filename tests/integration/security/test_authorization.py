@@ -54,6 +54,7 @@ class DocAdmin(ModelAdmin, model=Doc):
     many_to_many = ("badges",)
     extra_permissions = {"publish": "Publish documents"}  # noqa: RUF012 - a ModelAdmin option
     actions = ("delete_selected",)
+    can_export = True
 
     @classmethod
     async def has_view_permission(cls, request: Request, obj: object | None = None) -> bool:
@@ -98,6 +99,8 @@ USERS: dict[str, tuple[str, ...]] = {
     "full_creator": ("docs.create", "docs.view", "folders.view", "badges.view"),
     "deleter": ("docs.delete",),  # delete without view (API only)
     "curator": ("docs.view", "docs.delete"),
+    "exporter": ("docs.view", "docs.export"),
+    "blind_exporter": ("docs.export",),  # export without view: nothing
     "nobody": (),
 }
 GROUPED = "member"  # holds docs.view through a group
@@ -311,8 +314,9 @@ ROUTES = [
     ("PATCH", "/models/docs/items/1", {"title": "x"}),
     ("DELETE", "/models/docs/items/1", None),
     ("POST", "/models/docs/actions/delete_selected", {"pks": ["1"]}),
+    ("GET", "/models/docs/export?format=csv", None),
 ]
-KEYS = ["list", "get", "links", "choices", "post", "patch", "delete", "action"]
+KEYS = ["list", "get", "links", "choices", "post", "patch", "delete", "action", "export"]
 
 #: Who may do what on docs, by route: True allowed, else the expected status.
 MATRIX: dict[str, dict[str, bool | int]] = {
@@ -326,6 +330,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "patch": 403,
         "delete": 403,
         "action": 403,
+        "export": 403,
     },
     "editor": {
         "list": True,
@@ -336,6 +341,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "patch": True,
         "delete": 403,
         "action": 403,
+        "export": 403,
     },
     "creator": {
         "list": 403,
@@ -346,6 +352,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "patch": 403,
         "delete": 403,
         "action": 403,
+        "export": 403,
     },
     "deleter": {
         "list": 403,
@@ -356,6 +363,7 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "patch": 403,
         "delete": True,
         "action": 403,  # actions need model view (ADR-0015)
+        "export": 403,
     },
     "curator": {
         "list": True,
@@ -366,7 +374,20 @@ MATRIX: dict[str, dict[str, bool | int]] = {
         "patch": 403,
         "delete": True,
         "action": True,
+        "export": 403,
     },
+    "exporter": {
+        "list": True,
+        "get": True,
+        "links": 403,
+        "choices": 403,
+        "post": 403,
+        "patch": 403,
+        "delete": 403,
+        "action": 403,
+        "export": True,
+    },
+    "blind_exporter": dict.fromkeys(KEYS, 403),
 }
 
 

@@ -140,14 +140,17 @@ The maintainer decided (2026-12-06):
      the column labels.
    - **Formula injection.** A text value whose first character is `=`,
      `+`, `-`, `@`, a tab or a carriage return is prefixed with `'`. This
-     applies to:
-     - `string`, `text` and `enum` (choice) values, and adapted fields
-       whose wire type is one of those;
-     - FK key columns whose target key is a string;
-     - FK labels and header cells.
+     applies to every value that is text on the wire, whatever its field
+     type, plus FK labels and header cells. (Amended in M38: the first
+     draft exempted decimal, date, time and UUID fields by type, but an
+     adapter (ADR-0019) may publish any string under those types.)
 
-     Integer, float, decimal, date, time, boolean and UUID values are not
-     escaped, so `-5` stays `-5`.
+     Values that are numbers or booleans on the wire (integer, float, JSON
+     numbers) are not escaped, and neither is a decimal whose wire text is
+     a plain negative number, so `-5` and `-1.50` stay as they are. Native
+     date, time and UUID values never start with an escaped character.
+     Leading spaces and full-width variants (`＝`) are not escaped: the
+     common spreadsheets do not run them as formulas.
 
 9. **Excel.**
    - `pip install "faststudio[excel]"` adds `openpyxl` (MIT), used in

@@ -53,6 +53,7 @@ function setup(
     title: "Admin",
     show_powered_by: true,
     max_action_keys: 100,
+    max_export_rows: 10_000,
     user: { id: "1", username: "admin" },
     capabilities: { change_password: false, sign_out_everywhere: false },
     models: [options.meta ?? model(), ...(options.others ?? [])],

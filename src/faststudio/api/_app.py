@@ -12,6 +12,7 @@ from faststudio.api._session_refresh import SessionRefreshMiddleware
 from faststudio.api.actions import router as actions_router
 from faststudio.api.auth import protected_router, public_router
 from faststudio.api.errors import install_error_handlers
+from faststudio.api.export import router as export_router
 from faststudio.api.models import router as models_router
 from faststudio.api.passwords import own_router as own_password_router
 from faststudio.api.passwords import router as password_router
@@ -40,6 +41,7 @@ def create_admin_app(context: AdminContext) -> FastAPI:
     app.include_router(public_router)
     app.include_router(protected_router)
     app.include_router(models_router)
+    app.include_router(export_router)
     app.include_router(write_router)
     app.include_router(actions_router)
     app.include_router(own_password_router)
