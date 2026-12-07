@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._many import many_values
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import parse_pk, relation_labels, to_row
+from faststudio.api._serialize import parse_key_string, relation_labels, to_row
 from faststudio.api.errors import ApiError
 from faststudio.query._list import record_statement
 from faststudio.registry import RegisteredModel, Registry
@@ -21,7 +21,7 @@ async def load_or_404(
 
     A row outside the admin's visibility (ADR-0014) is a 404, like a missing one.
     """
-    key = parse_pk(registered, pk)
+    key = parse_key_string(registered, pk)
     if key is None:
         raise ApiError(404, "not_found")
     statement = record_statement(registered, key, criterion)

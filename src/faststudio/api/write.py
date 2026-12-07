@@ -26,7 +26,7 @@ from faststudio.api._many import affected_fields, bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import encode_value, to_row
+from faststudio.api._serialize import Key, encode_value, key_of, to_row
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
@@ -459,7 +459,7 @@ async def _check_scope(
     session: AsyncSession,
     registry: Registry,
     registered: RegisteredModel,
-    pk: object,
+    key: Key,
     changed: dict[str, list[object]],
     *,
     scope: Scope,
@@ -469,11 +469,11 @@ async def _check_scope(
     After the flush and before the commit: the row itself, and the target rows
     of links added or removed (a criterion may depend on links).
     """
-    await scope.require_contains(session, registered, [pk])
+    await scope.require_contains(session, registered, [key])
     for name, keys in changed.items():
         target = registry.target_of(registered.many_to_many[name].link.target_pk)
-        if target is not None:
-            await scope.require_contains(session, target, keys)
+        if target is not None:  # many-to-many targets have single-column keys (ADR-0010)
+            await scope.require_contains(session, target, [(k,) for k in keys])
 
 
 async def _check_escalation(
@@ -606,7 +606,9 @@ async def create_item(
         if check is not None:
             await check()
         # Also without view: the new row must be one the admin could see (B1).
-        await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+        await _check_scope(
+            session, registry, registered, key_of(registered, obj), changed, scope=scope
+        )
         if (sink := _audit.sink_of(request)) is not None:
             after = await _audit.snapshot(session, request, registered, obj)
             changes = {
@@ -619,7 +621,7 @@ async def create_item(
                 "create",
                 effect="created",
                 model=registered.identity,
-                key=pk_value,
+                key=key_of(registered, obj),
                 changes=changes,
             )
             await _audit.record_change(session, sink, event)
@@ -684,7 +686,9 @@ async def update_item(
             await session.flush()
             if check is not None:
                 await check()
-            await _check_scope(session, registry, registered, pk_value, changed, scope=scope)
+            await _check_scope(
+                session, registry, registered, key_of(registered, obj), changed, scope=scope
+            )
             if sink is not None and before is not None:
                 after = await _audit.snapshot(session, request, registered, obj)
                 removed = {
@@ -699,7 +703,7 @@ async def update_item(
                     "update",
                     effect="updated",
                     model=registered.identity,
-                    key=pk_value,
+                    key=key_of(registered, obj),
                     changes={
                         **_audit.diff(before, after),
                         **_audit.link_changes(request, registered, added, removed),
@@ -732,9 +736,10 @@ async def delete_item(
     await require(request, registered, "delete", obj)
     sink = _audit.sink_of(request)
     async with writing(session, registered.identity, "delete"):
-        key = getattr(obj, registered.pk_field)
+        key = key_of(registered, obj)
+        pk_value = getattr(obj, registered.pk_field)  # links: single-column keys only
         before = None if sink is None else await _audit.snapshot(session, request, registered, obj)
-        links = {} if sink is None else await audit_links(session, request, registered, key)
+        links = {} if sink is None else await audit_links(session, request, registered, pk_value)
         check = await delete_record(request, session, registered, obj, user)
         await session.flush()
         if check is not None:

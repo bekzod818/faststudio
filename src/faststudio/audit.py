@@ -23,7 +23,7 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from sqlalchemy import ColumnElement, Enum, String, and_, cast, false, or_, select
+from sqlalchemy import ColumnElement, Enum, String, and_, cast, false, func, literal, or_, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.ext.compiler import compiles
@@ -148,6 +148,34 @@ def _wire_key(column: Any) -> _ColumnElement[str] | None:  # noqa: ANN401 - a ma
     return None
 
 
+def _escaped_part(part: _ColumnElement[str]) -> _ColumnElement[str]:
+    """`%`, `,` and `/` escaped in SQL, like the key codec (ADR-0020 §2), `%` first."""
+    for old, new in (("%", "%25"), (",", "%2C"), ("/", "%2F")):
+        part = func.replace(part, old, new, type_=String)
+    return part
+
+
+def _record_key(columns: list[Any]) -> _ColumnElement[str] | None:
+    """Return the wire form of a primary key in SQL, or None without a defined cast.
+
+    One column: as in v0.3. Several (ADR-0020 §6): each part follows the same
+    rules, compared byte for byte (`CAST AS BINARY` per part on MySQL, so
+    mixed collations cannot clash), string parts escaped, joined with `,`.
+    """
+    if len(columns) == 1:
+        return _wire_key(columns[0])
+    joined: _ColumnElement[str] | None = None
+    for column in columns:
+        wire = _wire_key(column)
+        if wire is None:
+            return None  # fails closed, as for a single key of that type
+        part: _ColumnElement[str] = _BinaryKey(wire)
+        if isinstance(column.type, String):
+            part = _escaped_part(part)
+        joined = part if joined is None else joined + literal(",", String) + part
+    return joined
+
+
 async def visible_events(
     request: Request,
     *,
@@ -159,7 +187,8 @@ async def visible_events(
     For a ``visible_rows`` hook of the model holding the events: an admin
     sees events of models they may view; for a model whose ``visible_rows``
     scopes them, only events of rows in that scope today (integer and
-    string keys; events of models with other key types are hidden). Events
+    string keys, also as parts of a composite key; events of models with
+    other key types are hidden). Events
     without a model, such as failed sign-ins, need every permission.
     """
     from faststudio.api._authz import viewable  # noqa: PLC0415 - avoids an import cycle
@@ -180,8 +209,8 @@ async def visible_events(
         if criterion is None:
             clauses.append(model_column == identity)
             continue
-        pk = sa_inspect(registered.model).columns[registered.pk_field]
-        wire = _wire_key(pk)
+        columns = sa_inspect(registered.model).columns
+        wire = _record_key([columns[name] for name in registered.pk_fields])
         if wire is None:
             continue  # fails closed: no defined comparison for this key type
         in_scope = select(_BinaryKey(wire)).select_from(registered.model).where(criterion)

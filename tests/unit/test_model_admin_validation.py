@@ -182,9 +182,9 @@ def test_unmapped_model_rejected(admin: Admin) -> None:
         admin.register(_admin_class(NotMapped))
 
 
-def test_composite_primary_key_rejected(admin: Admin) -> None:
-    with pytest.raises(ConfigurationError, match="composite primary key"):
-        admin.register(_admin_class(Membership))
+def test_composite_primary_key_accepted(admin: Admin) -> None:
+    """Composite keys are supported since v0.4 (ADR-0020); see test_composite_keys.py."""
+    admin.register(_admin_class(Membership))
 
 
 def test_duplicate_identity_rejected(admin: Admin) -> None:

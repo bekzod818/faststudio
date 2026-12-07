@@ -70,6 +70,20 @@ def _forbidden() -> ApiError:
     return ApiError(403, "forbidden")
 
 
+def _require_single_keys(models: Iterable[type[Any]]) -> None:
+    """Refuse composite keys on user, group and permission models (ADR-0020 §7).
+
+    Their keys are locked, compared and resolved as single values.
+    """
+    for model in models:
+        if len(_mapper(model).primary_key) != 1:
+            msg = (
+                f"PermissionSchema: {model.__name__} has a composite primary key; user, "
+                "group and permission models need a single-column key (ADR-0020)."
+            )
+            raise ConfigurationError(msg)
+
+
 @dataclass(frozen=True, slots=True)
 class EscalationRules:
     """A validated `PermissionSchema`: models, links and codename column."""
@@ -111,6 +125,7 @@ class EscalationRules:
         }
         if schema.group_model is not None:
             models["group"] = schema.group_model
+        _require_single_keys(models.values())
         links: dict[Side, dict[str, tuple[Kind, ManyToManyLink]]] = {side: {} for side in models}
         tables = set()
         for kind, (side, target) in _KINDS.items():

@@ -69,6 +69,14 @@ Record URLs carry the primary key URL-encoded as one path segment. Keys that
 are exactly `.` or `..` are dot segments by the URL standard and cannot be
 addressed; avoid them as natural keys.
 
+A composite primary key (ADR-0020) is one opaque string, `Row.pk`, in the
+order of `ModelMeta.pk_fields`. Each part has its usual wire form, then `%`,
+`,` and `/` in it become `%25`, `%2C` and `%2F`, and the parts are joined with
+`,`: the key `(7, "admin/ops")` is `7,admin%2Fops`. Only that canonical form
+is accepted (no other escapes, no lowercase, integers without leading zeros);
+anything else is `404`. Single-column keys are never escaped. Clients treat
+`pk` as opaque and still URL-encode it as one path segment.
+
 ## Endpoints
 
 | Method | Path | Session | CSRF | Success |
@@ -344,7 +352,8 @@ for create without view; see Authorization).
   "user": { "id": "1", "username": "admin" },
   "models": [{
     "identity": "users", "name": "User", "name_plural": "Users", "icon": "users",
-    "pk_field": "id",
+    // Every key column, in key order; one entry unless the key is composite.
+    "pk_field": "id", "pk_fields": ["id"],
     "list_display": ["id", "email"], "search_fields": ["email"],
     "list_filter": [{ "field": "is_active", "kind": "boolean", "choices": [] }],
     "ordering": ["-created_at"], "sortable_fields": ["id", "email", "created_at"],

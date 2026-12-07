@@ -128,7 +128,10 @@ class RegisteredModel:
     name: str
     name_plural: str
     icon: str | None
+    #: The first primary-key attribute (the only one for single-column keys).
     pk_field: str
+    #: Every primary-key attribute, in the mapper's key order (ADR-0020).
+    pk_fields: tuple[str, ...]
     #: Visible (non-excluded) fields in declaration order -> Column.
     fields: Mapping[str, Column[Any]]
     #: Visible fields in declaration order -> introspected description.
@@ -218,8 +221,10 @@ class Registry:
 
         Several models can share the column (single-table inheritance): the
         model that owns the table is preferred, then registration order.
+        Models with a composite key are never targets (ADR-0020 §8): an FK to
+        one of their key columns stays a plain value.
         """
-        candidates = [c for c in self if c.fields[c.pk_field] is target]
+        candidates = [c for c in self if len(c.pk_fields) == 1 and c.fields[c.pk_field] is target]
         if not candidates:
             return None
         owners = [c for c in candidates if not sa_inspect(c.model).single]
@@ -262,11 +267,11 @@ class _Validator:
     def resolve(self) -> RegisteredModel:
         self._check_hooks()
         self._check_unknown_options()
-        pk_field = self._pk_field()
+        pk_fields = self._pk_fields()
+        pk_field = pk_fields[0]
 
         exclude = self._fields("exclude")
-        if pk_field in exclude:
-            raise self.fail(f"exclude: the primary key {pk_field!r} cannot be excluded.")
+        self._check_keys_kept(pk_fields, exclude)
         self.excluded = frozenset(exclude)
         visible = self._visible_fields()
         links = self._many_to_many()
@@ -274,7 +279,7 @@ class _Validator:
         limits = self._many_to_many_limits()
 
         list_display = self._fields("list_display", visible_only=True) or self._default_list(
-            pk_field, visible
+            pk_fields, visible
         )
         adapted = {
             key: found
@@ -358,6 +363,7 @@ class _Validator:
             name_plural=self._name_plural(name),
             icon=self._icon(),
             pk_field=pk_field,
+            pk_fields=pk_fields,
             fields=MappingProxyType(visible),
             field_specs=MappingProxyType(field_specs),
             list_display=tuple(list_display),
@@ -417,18 +423,22 @@ class _Validator:
         return MappingProxyType(resolved)
 
     # ------------------------------------------------------------------ model
-    def _pk_field(self) -> str:
-        if len(self.mapper.primary_key) != 1:
-            raise self.fail(
-                f"{self.mapper.class_.__name__} has a composite primary key, which is not "
-                "supported yet (see ROADMAP.md)."
-            )
-        pk_field = self.mapper.get_property_by_column(self.mapper.primary_key[0]).key
-        if pk_field not in self.available:
-            raise self.fail(  # pragma: no cover - defensive; mapped_columns keeps own pk columns
-                f"primary key attribute {pk_field!r} could not be resolved to a column."
-            )
-        return pk_field
+    def _check_keys_kept(self, pk_fields: tuple[str, ...], exclude: list[str]) -> None:
+        for key in pk_fields:
+            if key in exclude:
+                raise self.fail(f"exclude: the primary key {key!r} cannot be excluded.")
+
+    def _pk_fields(self) -> tuple[str, ...]:
+        """Primary-key attributes in the mapper's key order (composite keys: ADR-0020)."""
+        keys: list[str] = []
+        for column in self.mapper.primary_key:
+            key = self.mapper.get_property_by_column(column).key
+            if key not in self.available:
+                raise self.fail(  # pragma: no cover - defensive; mapped_columns keeps pk columns
+                    f"primary key attribute {key!r} could not be resolved to a column."
+                )
+            keys.append(key)
+        return tuple(keys)
 
     def _visible_fields(self) -> dict[str, Column[Any]]:
         """Non-excluded fields; reject attributes aliasing an excluded column."""
@@ -727,9 +737,11 @@ class _Validator:
             result[key] = value
         return result
 
-    def _default_list(self, pk_field: str, visible: Mapping[str, Column[Any]]) -> list[str]:
-        others = [key for key in visible if key != pk_field]
-        return [pk_field, *others[:_DEFAULT_LIST_COLUMNS]]
+    def _default_list(
+        self, pk_fields: tuple[str, ...], visible: Mapping[str, Column[Any]]
+    ) -> list[str]:
+        others = [key for key in visible if key not in pk_fields]
+        return [*pk_fields, *others[:_DEFAULT_LIST_COLUMNS]]
 
     def _adapter(self, column: Column[Any]) -> FieldAdapter | None:
         """Return the column's adapter; `accepts` errors name this admin class."""
@@ -920,7 +932,11 @@ def label_field(registered: RegisteredModel) -> str:
     """
     for name in (*registered.list_display, *registered.fields):
         spec = registered.field_specs[name]
-        if name != registered.pk_field and spec.type in {"string", "text"} and spec.adapter is None:
+        if (
+            name not in registered.pk_fields
+            and spec.type in {"string", "text"}
+            and spec.adapter is None
+        ):
             return name
     return registered.pk_field
 

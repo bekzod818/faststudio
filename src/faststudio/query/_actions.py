@@ -5,33 +5,33 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, Update, select, update
+from sqlalchemy import ColumnElement, Select, Update, select, tuple_, update
 from sqlalchemy import inspect as sa_inspect
 
-from faststudio.query._list import attribute
+from faststudio.query._list import attribute, key_in
 from faststudio.registry import RegisteredModel
 
 
 def selected_rows_statement(
     registered: RegisteredModel,
-    keys: Sequence[object],
+    keys: Sequence[tuple[object, ...]],
     criterion: ColumnElement[bool],
     *,
     lock: bool,
 ) -> Select[Any]:
     """Select the chosen records within `criterion` in key order (`FOR UPDATE` if `lock`).
 
-    Locking in primary-key order keeps two concurrent actions from deadlocking
-    on the same rows.
+    Locking in primary-key order (the key tuple's order for composite keys,
+    ADR-0020 §5) keeps two concurrent actions from deadlocking on the same rows.
     """
-    pk = attribute(registered, registered.pk_field)
-    statement = select(registered.model).where(pk.in_(list(keys)), criterion).order_by(pk.asc())
+    order = [attribute(registered, name).asc() for name in registered.pk_fields]
+    statement = select(registered.model).where(key_in(registered, keys), criterion).order_by(*order)
     # `OF` the model only: joined-eager relationships add outer joins PostgreSQL cannot lock.
     return statement.with_for_update(of=registered.model) if lock else statement
 
 
 def touch_rows_statement(
-    registered: RegisteredModel, keys: Sequence[object], criterion: ColumnElement[bool]
+    registered: RegisteredModel, keys: Sequence[tuple[object, ...]], criterion: ColumnElement[bool]
 ) -> Update:
     """SQLite's write lock for an action: a no-change `UPDATE` of the scoped selected rows.
 
@@ -44,9 +44,10 @@ def touch_rows_statement(
     """
     base = sa_inspect(registered.model).base_mapper
     table = base.local_table
-    base_pk = base.primary_key[0]
-    pk = attribute(registered, registered.pk_field)
-    scoped = select(pk).where(pk.in_(list(keys)), criterion)
-    unchanged: dict[str, Any] = {base_pk.key: base_pk}
+    base_pks = list(base.primary_key)
+    columns = [attribute(registered, name) for name in registered.pk_fields]
+    scoped = select(*columns).where(key_in(registered, keys), criterion)
+    unchanged: dict[str, Any] = {column.key: column for column in base_pks}
     unchanged.update({c.key: c for c in table.columns if c.onupdate is not None})
-    return update(table).where(base_pk.in_(scoped)).values(unchanged)
+    target = base_pks[0] if len(base_pks) == 1 else tuple_(*base_pks)
+    return update(table).where(target.in_(scoped)).values(unchanged)

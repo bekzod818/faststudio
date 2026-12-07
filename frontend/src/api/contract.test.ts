@@ -75,6 +75,7 @@ const meta: MetaResponse = {
       name_plural: "Users",
       icon: null,
       pk_field: "id",
+      pk_fields: ["id"],
       list_display: ["id", "team_id"],
       search_fields: [],
       list_filter: [{ field: "is_active", kind: "boolean", choices: [] }],

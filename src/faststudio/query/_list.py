@@ -14,7 +14,18 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, String, and_, func, literal, or_, select, true
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    String,
+    and_,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    tuple_,
+)
 from sqlalchemy.orm import InstrumentedAttribute, load_only
 
 from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
@@ -71,9 +82,11 @@ def list_statements(
         attribute(registered, name).desc() if descending else attribute(registered, name).asc()
         for name, descending in params.ordering
     ]
-    if registered.pk_field not in {name for name, _ in params.ordering}:
-        order.append(pk.asc())  # stable pagination
-    loaded = {registered.pk_field, *registered.list_display}
+    ordered = {name for name, _ in params.ordering}
+    order.extend(  # stable pagination: every key column not already ordered on
+        attribute(registered, name).asc() for name in registered.pk_fields if name not in ordered
+    )
+    loaded = {*registered.pk_fields, *registered.list_display}
     page = (
         select(registered.model)
         .options(load_only(*(attribute(registered, name) for name in loaded)))
@@ -87,20 +100,36 @@ def list_statements(
 
 
 def record_statement(
-    registered: RegisteredModel, key: object, criterion: ColumnElement[bool]
+    registered: RegisteredModel, key: tuple[object, ...], criterion: ColumnElement[bool]
 ) -> Select[Any]:
-    """Select the record of `registered` with primary key `key`, if within `criterion`."""
-    return select(registered.model).where(
-        attribute(registered, registered.pk_field) == key, criterion
-    )
+    """Select the record of `registered` with primary key `key`, if within `criterion`.
+
+    `key` holds one value per `pk_fields` entry (ADR-0020).
+    """
+    matches = [
+        attribute(registered, name) == value
+        for name, value in zip(registered.pk_fields, key, strict=True)
+    ]
+    return select(registered.model).where(*matches, criterion)
+
+
+def key_in(registered: RegisteredModel, keys: Iterable[tuple[object, ...]]) -> ColumnElement[bool]:
+    """Return "the primary key is one of `keys`" (a row-value IN for composite keys)."""
+    columns = [attribute(registered, name) for name in registered.pk_fields]
+    if len(columns) == 1:
+        return columns[0].in_([key[0] for key in keys])
+    return tuple_(*columns).in_(list(keys))
 
 
 def keys_in_scope_statement(
-    registered: RegisteredModel, keys: Iterable[object], criterion: ColumnElement[bool]
+    registered: RegisteredModel, keys: Iterable[tuple[object, ...]], criterion: ColumnElement[bool]
 ) -> Select[Any]:
-    """Which of `keys` are primary keys of `registered` rows within `criterion` (one chunk)."""
-    pk = attribute(registered, registered.pk_field)
-    return select(pk).where(pk.in_(list(keys)), criterion)
+    """Which of `keys` are primary keys of `registered` rows within `criterion` (one chunk).
+
+    Rows are key tuples: read them with `execute`, not `scalars`.
+    """
+    columns = [attribute(registered, name) for name in registered.pk_fields]
+    return select(*columns).where(key_in(registered, keys), criterion)
 
 
 def label_statement(

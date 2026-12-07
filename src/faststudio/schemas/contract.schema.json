@@ -685,6 +685,12 @@
         "pk_field": {
           "type": "string"
         },
+        "pk_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "search_fields": {
           "items": {
             "type": "string"
@@ -704,6 +710,7 @@
         "name_plural",
         "icon",
         "pk_field",
+        "pk_fields",
         "list_display",
         "search_fields",
         "list_filter",
