@@ -1,5 +1,6 @@
 import {
   type QueryClient,
+  type QueryKey,
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
@@ -64,8 +65,17 @@ export function useItem(identity: string, pk: string) {
  * After any write, lists and relation choices of every model may show stale
  * labels (a renamed team appears in the users list), so all are refreshed.
  */
-function invalidateAfterWrite(queryClient: ReturnType<typeof useQueryClient>): void {
-  void queryClient.invalidateQueries({ queryKey: ["list"] });
+function invalidateAfterWrite(
+  queryClient: ReturnType<typeof useQueryClient>,
+  /** Lists to mark stale without refetching (they would fail now). */
+  stale: (key: QueryKey) => boolean = () => false,
+): void {
+  void queryClient.invalidateQueries({ queryKey: ["list"], predicate: (q) => !stale(q.queryKey) });
+  void queryClient.invalidateQueries({
+    queryKey: ["list"],
+    predicate: (q) => stale(q.queryKey),
+    refetchType: "none",
+  });
   void queryClient.invalidateQueries({ queryKey: ["choices"] });
   // Marked stale only: refetching now could ask for a record that was just deleted.
   void queryClient.invalidateQueries({ queryKey: ["links"], refetchType: "none" });
@@ -101,17 +111,31 @@ export function useUpdateItem(identity: string, pk: string) {
  * still mounted would make the page refetch it (a 404). It is stable for one
  * record, so it can be an effect dependency.
  */
+/** Whether a list query key is a related panel of the record `identity`/`pk`. */
+function isChildList(key: QueryKey, identity: string, pk: string): boolean {
+  const params = key[2];
+  if (key[0] !== "list" || typeof params !== "object" || params === null) return false;
+  const { related_to: related, parent } = params as QueryParams;
+  return typeof related === "string" && related.startsWith(`${identity}.`) && parent === pk;
+}
+
 export function useDeleteItem(identity: string, pk: string) {
   const api = useApi();
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: () => api.delete(itemPath(identity, pk)),
     onSuccess: () => {
-      invalidateAfterWrite(queryClient);
+      // The record's related panels (ADR-0021) would ask for the children of
+      // a missing parent (404): they are only marked stale.
+      invalidateAfterWrite(queryClient, (key) => isChildList(key, identity, pk));
     },
   });
   const forget = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: queryKeys.item(identity, pk) });
+    queryClient.removeQueries({
+      queryKey: ["list"],
+      predicate: (q) => isChildList(q.queryKey, identity, pk),
+    });
     queryClient.removeQueries({ queryKey: queryKeys.item(identity, pk) });
     queryClient.removeQueries({ queryKey: queryKeys.links(identity, pk) });
   }, [queryClient, identity, pk]);

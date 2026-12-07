@@ -1,10 +1,11 @@
 # Example: a small shop back office
 
-A FastAPI app with six SQLAlchemy 2.0 models (users, categories, products,
-tasks, tags, stock levels) that between them use every field type FastStudio
-maps: strings, text, integers, decimals, booleans, enums, dates,
-timezone-aware datetimes, JSON, UUIDs, foreign keys and a many-to-many field.
-Stock levels have a composite primary key. On first start the
+A FastAPI app with seven SQLAlchemy 2.0 models (users, categories, products,
+tasks, tags, stock levels, task assignments) that between them use every
+field type FastStudio maps: strings, text, integers, decimals, booleans,
+enums, dates, timezone-aware datetimes, JSON, UUIDs, foreign keys and a
+many-to-many field. Stock levels and task assignments have composite primary
+keys. On first start the
 database is filled with demo data.
 
 ## Run it
@@ -49,6 +50,13 @@ rights and optionally reset its password), use
   with an `example.db` from an older version, delete it (or use
   `--ephemeral`) to get them. Deleting a product that has stock levels is
   refused (`409`), like a category with products.
+- Related panels (`related`): a category's page lists its products, a
+  product's its stock levels, and a task's its assignments. A task assignment
+  is an association object: a user linked to a task with a `role`, which a
+  plain many-to-many table cannot hold. "Add" in a panel opens the child's
+  create form with the parent filled in and locked. Deleting a task that
+  still has assignments is refused (`409`). Demo rows have no assignments
+  (users come from `faststudio createadmin`); add one from a task's page.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through

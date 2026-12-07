@@ -114,6 +114,17 @@ second write path to secure.
   a plain value (`Registry.target_of`).
 - `RelatedMeta.fk_field` is the child's mapped attribute name, which may
   differ from the column name.
+- Approved by the maintainer on 2026-12-07 (merge of PR #53).
+
+### UI notes (M37)
+
+- Panels and the prefilled create page use the existing routes only. A
+  `related_to`/`parent` pair on the create page that does not name a panel
+  of that model opens the plain form; a parent that cannot be loaded shows
+  an error instead of the form.
+- After deleting a record, the lists of its panels are only marked stale
+  (like the links counts), so no request asks for the children of a missing
+  parent.
 
 ## Consequences
 

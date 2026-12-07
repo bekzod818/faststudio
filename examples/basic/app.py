@@ -21,7 +21,15 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from examples.basic.db import create_or_update_admin, create_tables, seed_demo_data
-from examples.basic.models import Category, Product, StockLevel, Tag, Task, User
+from examples.basic.models import (
+    Category,
+    Product,
+    StockLevel,
+    Tag,
+    Task,
+    TaskAssignment,
+    User,
+)
 from faststudio import Admin, ModelAdmin, ModelUserBackend
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./example.db"
@@ -41,6 +49,8 @@ class UserAdmin(ModelAdmin, model=User):
 class CategoryAdmin(ModelAdmin, model=Category):
     list_display = ("id", "name")
     search_fields = ("name",)
+    # A panel of this category's products on its record page.
+    related = ("products",)
 
 
 class ProductAdmin(ModelAdmin, model=Product):
@@ -50,6 +60,7 @@ class ProductAdmin(ModelAdmin, model=Product):
     ordering = ("id",)
     page_size = 10
     column_labels: ClassVar[dict[str, str]] = {"sku": "SKU"}
+    related = ("stock_levels",)
 
 
 class TaskAdmin(ModelAdmin, model=Task):
@@ -60,6 +71,8 @@ class TaskAdmin(ModelAdmin, model=Task):
     # Edited as a searchable multi-select; at most 20 tags per task.
     many_to_many = ("tags",)
     many_to_many_limits: ClassVar[dict[str, int]] = {"tags": 20}
+    # Assignments carry a role, so they are a model of their own (below).
+    related = ("assignments",)
 
 
 class TagAdmin(ModelAdmin, model=Tag):
@@ -73,6 +86,11 @@ class StockLevelAdmin(ModelAdmin, model=StockLevel):
     search_fields = ("warehouse",)
     # Bulk actions select rows by their composite keys.
     actions = ("delete_selected",)
+
+
+class TaskAssignmentAdmin(ModelAdmin, model=TaskAssignment):
+    list_display = ("task_id", "user_id", "role")
+    list_filter = ("role",)
 
 
 def create_app(
@@ -122,6 +140,7 @@ def create_app(
         TaskAdmin,
         TagAdmin,
         StockLevelAdmin,
+        TaskAssignmentAdmin,
     ):
         admin.register(model_admin)
     return app
