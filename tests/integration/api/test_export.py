@@ -20,10 +20,12 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import ColumnElement, ForeignKey, Numeric, String, Text, insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
+from faststudio.api import _export as _export_module
+from faststudio.api import _serialize
 from faststudio.audit import AuditEvent
 from faststudio.auth.permissions import current_admin
 from tests._databases import MYSQL_URL, POSTGRES_URL, mysql_param, postgres_param, throwaway
@@ -40,12 +42,23 @@ class ExBase(DeclarativeBase):
     pass
 
 
+class Region(ExBase):
+    """Not registered: a foreign key to it gets no label column."""
+
+    __tablename__ = "ex_regions"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+
 class Shop(ExBase):
     __tablename__ = "ex_shops"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(40))
     owner: Mapped[str] = mapped_column(String(20), default="alice")
+    region_id: Mapped[int | None] = mapped_column(ForeignKey("ex_regions.id"), nullable=True)
+    # An eager collection: exports must not load it (yield_per refuses joined eager loads).
+    items: Mapped[list[Item]] = relationship(lazy="joined", back_populates="shop")
 
 
 class Item(ExBase):
@@ -60,6 +73,8 @@ class Item(ExBase):
     shop_id: Mapped[int | None] = mapped_column(ForeignKey("ex_shops.id"), nullable=True)
     owner: Mapped[str] = mapped_column(String(20), default="alice")
     secret: Mapped[str] = mapped_column(String(20), default="s3cret")
+    # An eager relation: exports must not run its query on the cursor's connection.
+    shop: Mapped[Shop | None] = relationship(lazy="selectin", back_populates="items")
 
 
 class Plain(ExBase):
@@ -76,6 +91,9 @@ def _hidden(column: Any, request: Request) -> ColumnElement[bool] | None:
 
 class ShopAdmin(ModelAdmin, model=Shop):
     identity = "shops"
+    list_display = ("id",)
+    export_fields = ("id", "name", "region_id")  # beyond list_display
+    can_export = True
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -88,6 +106,7 @@ class ItemAdmin(ModelAdmin, model=Item):
     search_fields = ("name",)
     list_filter = ("flag",)
     exclude = ("secret",)
+    column_labels = {"note": "=Note", "shop_id": "@Shop"}  # noqa: RUF012
     can_export = True
 
     @classmethod
@@ -238,12 +257,12 @@ def _table(response: httpx.Response) -> list[list[str]]:
 HEADER = [
     "ID",
     "Name",
-    "Note",
+    "'=Note",
     "Amount",
     "Price",
     "Flag",
-    "Shop",
-    "Shop (label)",
+    "'@Shop",
+    "'@Shop (label)",
 ]
 
 
@@ -256,8 +275,8 @@ async def test_meta_lists_formats_only_where_export_is_allowed(sign_in: SignIn) 
         assert meta["max_export_rows"] == 10_000
         return {m["identity"]: m["export_formats"] for m in meta["models"]}
 
-    assert await formats("root") == {"shops": [], "items": ["csv"], "plain": []}
-    assert (await formats("scoped"))["items"] == ["csv"]
+    assert await formats("root") == {"shops": ["csv"], "items": ["csv"], "plain": []}
+    assert await formats("scoped") == {"shops": [], "items": ["csv"]}  # no shops.export
     assert await formats("viewonly") == {"items": []}  # no export permission
 
 
@@ -309,6 +328,22 @@ async def test_search_filters_and_ordering_apply(sign_in: SignIn) -> None:
     assert [row[0] for row in rows[1:]] == ["5", "3", "1"]
     rows = _table(await _export(root, q="an"))
     assert [row[1] for row in rows[1:]] == ["banana"]
+    # Equal values are ordered by the key (ADR-0022 §6).
+    rows = _table(await _export(root, ordering="-flag"))
+    assert [row[0] for row in rows[1:]] == ["1", "3", "5", "2", "4"]
+    rows = _table(await _export(root, ordering="flag"))
+    assert [row[0] for row in rows[1:]] == ["2", "4", "1", "3", "5"]
+
+
+async def test_an_empty_export_is_the_header_alone(sign_in: SignIn) -> None:
+    assert _table(await _export(await sign_in("root"), q="nothing like it")) == [HEADER]
+
+
+async def test_export_fields_beyond_the_list_and_unregistered_targets(sign_in: SignIn) -> None:
+    """`export_fields` loads columns the list does not; an eager collection is not loaded."""
+    rows = _table(await _export(await sign_in("root"), "shops"))
+    # `region_id` points at an unregistered model: no label column follows it.
+    assert rows == [["ID", "Name", "Region"], ["1", "'=Main", ""], ["2", "Hidden shop", ""]]
 
 
 # --------------------------------------------------------------------------- refusals
@@ -326,6 +361,17 @@ async def test_search_filters_and_ordering_apply(sign_in: SignIn) -> None:
 async def test_permission_matrix(sign_in: SignIn, username: str, model: str, status: int) -> None:
     response = await _export(await sign_in(username), model)
     assert response.status_code == status, response.text
+
+
+async def test_the_view_hook_without_a_record_is_required(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(cls: type[ItemAdmin], request: Request, obj: object | None = None) -> bool:
+        del cls, request
+        return obj is not None
+
+    monkeypatch.setattr(ItemAdmin, "has_view_permission", classmethod(refuse))
+    assert (await _export(await sign_in("root"))).status_code == 403
 
 
 async def test_export_needs_a_session(app: FastAPI, admin: Admin) -> None:
@@ -396,10 +442,24 @@ async def test_one_export_at_a_time_per_admin(sign_in: SignIn, admin: Admin) -> 
     assert (await _export(root)).status_code == 200
 
 
-async def test_a_disconnect_frees_the_slot(app: FastAPI, sign_in: SignIn) -> None:
-    root = await sign_in("root")
-    cookies = "; ".join(f"{k}={v}" for k, v in root.cookies.items())
-    scope = {
+Message = MutableMapping[str, Any]
+
+
+async def _bulk(db: AsyncEngine, count: int) -> None:
+    async with AsyncSession(db) as session:
+        await session.execute(
+            insert(Item),
+            [
+                {"id": 100 + i, "name": f"bulk{i:04d}", "shop_id": 1, "owner": "alice"}
+                for i in range(count)
+            ],
+        )
+        await session.commit()
+
+
+def _raw_scope(http: httpx.AsyncClient) -> dict[str, Any]:
+    cookies = "; ".join(f"{k}={v}" for k, v in http.cookies.items())
+    return {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
@@ -413,27 +473,129 @@ async def test_a_disconnect_frees_the_slot(app: FastAPI, sign_in: SignIn) -> Non
         "query_string": b"format=csv",
         "headers": [(b"host", b"testserver"), (b"cookie", cookies.encode())],
     }
-    sent: list[MutableMapping[str, Any]] = []
 
+
+def _receive(*, disconnect: asyncio.Event | None = None) -> Callable[[], Awaitable[Message]]:
+    """The request, then a disconnect once `disconnect` is set (or never)."""
     requested = False
 
-    async def receive() -> dict[str, Any]:
+    async def receive() -> Message:
         nonlocal requested
         if not requested:
             requested = True
             return {"type": "http.request", "body": b"", "more_body": False}
-        await asyncio.Event().wait()  # no disconnect message: the send fails instead
-        raise AssertionError  # pragma: no cover
+        await (disconnect or asyncio.Event()).wait()
+        return {"type": "http.disconnect"}
 
-    async def send(message: MutableMapping[str, Any]) -> None:
+    return receive
+
+
+async def test_a_failed_send_frees_the_slot(app: FastAPI, sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
         sent.append(message)
         if message["type"] == "http.response.body" and message.get("body"):
             raise OSError("client went away")
 
     with pytest.raises(OSError, match="client went away"):
-        await app(scope, receive, send)
+        await app(_raw_scope(root), _receive(), send)
     assert sent[0]["status"] == 200
     assert (await _export(root)).status_code == 200  # no 429: the slot was freed
+
+
+async def test_a_client_disconnect_frees_the_slot_and_closes_the_stream(
+    app: FastAPI, sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _bulk(db, 1200)  # three fetch batches: the client leaves after the first
+    root = await sign_in("root")
+    gone = asyncio.Event()
+    closed: list[int] = []
+    labelled: list[int] = []
+    real_close = AsyncSession.close
+    real_labels = _serialize.relation_labels
+
+    async def close(self: AsyncSession) -> None:
+        closed.append(id(self))
+        await real_close(self)
+
+    async def relation_labels(session: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        labelled.append(id(session))
+        return await real_labels(session, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "close", close)
+    monkeypatch.setattr(_export_module, "relation_labels", relation_labels)
+    bodies: list[Message] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            bodies.append(message)
+            if len(bodies) == 2:
+                gone.set()  # the client leaves after the header and the first batch
+            await asyncio.sleep(0.01)
+
+    await app(_raw_scope(root), _receive(disconnect=gone), send)
+    assert bodies  # the stream started
+    assert bodies[-1].get("more_body", False)  # ...and never finished
+    # The body generator was closed at once, with its label session.
+    assert labelled
+    assert set(labelled) <= set(closed)
+    monkeypatch.undo()
+    assert (await _export(root)).status_code == 200  # no 429: the slot was freed
+
+
+async def test_the_request_session_outlives_the_stream(
+    app: FastAPI, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows' session closes only after the last body chunk (ADR-0022 §6)."""
+    root = await sign_in("root")
+    events: list[tuple[str, int]] = []
+    real_stream, real_close = AsyncSession.stream_scalars, AsyncSession.close
+
+    async def stream_scalars(self: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        events.append(("stream", id(self)))
+        return await real_stream(self, *args, **kwargs)
+
+    async def close(self: AsyncSession) -> None:
+        events.append(("close", id(self)))
+        await real_close(self)
+
+    monkeypatch.setattr(AsyncSession, "stream_scalars", stream_scalars)
+    monkeypatch.setattr(AsyncSession, "close", close)
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body" and not message.get("more_body", False):
+            events.append(("end", 0))
+
+    await app(_raw_scope(root), _receive(), send)
+    [rows_session] = [key for name, key in events if name == "stream"]
+    closes = [i for i, event in enumerate(events) if event == ("close", rows_session)]
+    assert closes, events
+    assert closes[0] > events.index(("end", 0)), events
+
+
+async def test_a_failing_label_scope_hook_is_refused_before_the_response(
+    app: FastAPI, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+
+    async def broken(cls: type[ShopAdmin], request: Request) -> None:
+        del cls, request
+        raise RuntimeError("visible_rows failed")
+
+    monkeypatch.setattr(ShopAdmin, "visible_rows", classmethod(broken))
+    starts: list[Message] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            starts.append(message)
+
+    with pytest.raises(RuntimeError, match="visible_rows failed"):
+        await app(_raw_scope(root), _receive(), send)
+    assert [m["status"] for m in starts] in ([], [500])  # never a 200 with a broken body
+    monkeypatch.undo()
+    assert (await _export(root)).status_code == 200  # the slot was freed
 
 
 # --------------------------------------------------------------------------- audit
@@ -494,15 +656,7 @@ async def test_the_stream_carries_a_due_session_refresh(sign_in: SignIn, admin: 
 
 async def test_large_exports_stream_in_batches(sign_in: SignIn, db: AsyncEngine) -> None:
     """More rows than one fetch batch, with labels, on the request's own session."""
-    async with AsyncSession(db) as session:
-        await session.execute(
-            insert(Item),
-            [
-                {"id": 100 + i, "name": f"bulk{i:04d}", "shop_id": 1, "owner": "alice"}
-                for i in range(1200)
-            ],
-        )
-        await session.commit()
+    await _bulk(db, 1200)
     rows = _table(await _export(await sign_in("scoped"), q="bulk"))
     assert len(rows) == 1201
     assert rows[1][1] == "bulk0000"

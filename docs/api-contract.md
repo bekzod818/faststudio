@@ -243,7 +243,9 @@ in one file. `format` is required; `page`, `page_size`, `related_to` and
 `parent` are refused (`400`). Checks run in this order, each before any
 byte of the file:
 
-1. view permission and export permission (`403`);
+1. the view permission and the `has_view_permission` hook (without a
+   record), export turned on for the model (`can_export`), and the export
+   permission (`403`);
 2. parameters (`400`); `format=xlsx` without the `faststudio[excel]` extra is
    `422 validation_error`;
 3. one export at a time per admin account and process (`429 rate_limited`);
@@ -252,13 +254,13 @@ byte of the file:
 
 The answer is `text/csv; charset=utf-8`, UTF-8 with a byte-order mark,
 `Content-Disposition: attachment; filename="<identity>-<UTC date>.csv"`. The
-header row holds the `export_fields` labels; each foreign key column is
-followed by a `<label> (label)` column (the key when the target model or row
-is hidden from the admin). Values have their API form; booleans are `true` /
-`false`, JSON is compact JSON, nulls are empty. Text cells starting with
-`=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'` (formula
-injection); integer, float, decimal, date, time, boolean and UUID cells are
-never changed. The body streams: a failure after the first byte ends the
+header row holds the `export_fields` labels; a foreign key column whose
+target model is registered is followed by a `<label> (label)` column (the
+key when the target model or row is hidden from the admin). Values have
+their API form; booleans are `true` / `false`, JSON is compact JSON, nulls
+are empty. Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage
+return get a leading `'` (formula injection), whatever the field type;
+numbers, booleans and plain negative decimals are never changed. The body streams: a failure after the first byte ends the
 download early, never with a JSON error.
 
 ### Choices

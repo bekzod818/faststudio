@@ -44,7 +44,8 @@ listed under **Changed** or **Removed** with migration notes.
   `"<identity>.export"`, needed together with view.
   `GET /models/{identity}/export?format=csv` takes the list's search,
   filters and ordering, keeps `visible_rows`, adds a label column after each
-  foreign key and escapes text that a spreadsheet would run as a formula.
+  foreign key to a registered model and escapes any text (of any field type)
+  that a spreadsheet would run as a formula.
   `Admin(max_export_rows=10_000)` caps one export (`422 export_too_large`),
   each admin runs one export at a time per process (`429`), and every export
   is recorded in the audit log (action `export`, without filter or search

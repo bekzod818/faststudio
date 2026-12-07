@@ -26,7 +26,7 @@ from sqlalchemy import (
     true,
     tuple_,
 )
-from sqlalchemy.orm import InstrumentedAttribute, load_only
+from sqlalchemy.orm import InstrumentedAttribute, load_only, raiseload
 
 from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
 from faststudio.registry import RegisteredModel, label_field
@@ -108,13 +108,17 @@ def export_statements(
 
     The list's search, filters and ordering, the key columns as the final sort
     keys, and at most `limit` rows. Only the key and `export_fields` columns
-    are loaded.
+    are loaded. Relationships are never loaded: an eager loader would run
+    another query on the cursor's connection, or refuse `yield_per` outright.
     """
     where = and_(criterion, *_conditions(registered, params))
     loaded = {*registered.pk_fields, *registered.export_fields}
     rows = (
         select(registered.model)
-        .options(load_only(*(attribute(registered, name) for name in loaded)))
+        .options(
+            load_only(*(attribute(registered, name) for name in loaded)),
+            raiseload("*"),
+        )
         .where(where)
         .order_by(*_order(registered, params))
         .limit(limit)

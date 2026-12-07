@@ -6,13 +6,17 @@ exists; this module only turns already scoped rows into a file.
 
 from __future__ import annotations
 
+import codecs
 import csv
 import io
 import json
 import logging
-from collections.abc import AsyncIterator, Callable, Sequence
+import re
+from collections.abc import AsyncGenerator, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import anyio
 from fastapi import Request
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +24,7 @@ from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from faststudio.api._authz import viewable
+from faststudio.api._context import AdminContext
 from faststudio.api._scope import Scope as RowScope
 from faststudio.api._serialize import encode_field, relation_labels
 from faststudio.api.auth import get_context
@@ -37,10 +42,8 @@ CSV_MEDIA_TYPE = "text/csv; charset=utf-8"
 
 #: A spreadsheet treats a cell starting with one of these as a formula.
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
-#: Wire types whose text is never a formula: their values are not escaped.
-_PLAIN_TYPES = frozenset(
-    {"integer", "float", "decimal", "date", "datetime", "time", "boolean", "uuid"}
-)
+#: A negative number in its wire form: the only text starting with `-` left as is.
+_NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
 
 
 def guard_formula(text: str) -> str:
@@ -53,17 +56,26 @@ def _wire_type(spec: FieldSpec) -> str:
 
 
 def cell(spec: FieldSpec, value: object) -> str:
-    """One CSV cell: the field's wire value as text, escaped unless it is a plain type."""
+    """One CSV cell: the field's wire value as text (ADR-0022 §8).
+
+    Numbers and booleans on the wire are written as they are. Every text value
+    is escaped, whatever the field type, because an adapter may publish any
+    string as a date, a UUID or a decimal (ADR-0019); the one exception is a
+    negative decimal in its plain wire form.
+    """
     wire = encode_field(spec, value)
     if wire is None:
         return ""
     if isinstance(wire, bool):
-        text = "true" if wire else "false"
-    elif isinstance(wire, dict | list):
-        text = json.dumps(wire, ensure_ascii=False, separators=(",", ":"))
-    else:
-        text = str(wire)
-    return text if _wire_type(spec) in _PLAIN_TYPES else guard_formula(text)
+        return "true" if wire else "false"
+    if isinstance(wire, int | float):
+        return str(wire)
+    if isinstance(wire, dict | list):
+        return guard_formula(json.dumps(wire, ensure_ascii=False, separators=(",", ":")))
+    text = str(wire)
+    if _wire_type(spec) == "decimal" and _NEGATIVE_NUMBER.fullmatch(text):
+        return text
+    return guard_formula(text)
 
 
 def filename(registered: RegisteredModel, file_format: str) -> str:
@@ -95,34 +107,59 @@ class _Columns:
         return cells
 
 
-def _labelled_fields(request: Request, registered: RegisteredModel) -> frozenset[str]:
-    registry = get_context(request).registry
+def _labelled_fields(context: AdminContext, registered: RegisteredModel) -> frozenset[str]:
     return frozenset(
         name
         for name in registered.export_fields
         if (spec := registered.field_specs[name]).relation is not None
-        and registry.target_of(spec.relation.target) is not None
+        and context.registry.target_of(spec.relation.target) is not None
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ExportPlan:
+    """Everything the stream needs from the request, resolved before the response.
+
+    Built by the route, so a failing `has_view_permission` or `visible_rows`
+    hook of a label target is an ordinary JSON error, not a broken download
+    (ADR-0022 §5).
+    """
+
+    context: AdminContext
+    registered: RegisteredModel
+    columns: _Columns
+    visible: frozenset[str]
+    scope: RowScope
+
+
+async def plan_export(request: Request, registered: RegisteredModel) -> ExportPlan:
+    """Resolve the columns, the viewable models and the row scope of an export."""
+    context = get_context(request)
+    scope = RowScope(request)
+    columns = _Columns(registered, _labelled_fields(context, registered))
+    visible = await viewable(request)
+    for name in columns.labelled:  # run each label target's visible_rows hook now
+        relation = registered.field_specs[name].relation
+        target = None if relation is None else context.registry.target_of(relation.target)
+        if target is not None and target.identity in visible:
+            await scope.where(target)
+    return ExportPlan(context, registered, columns, visible, scope)
+
+
 async def csv_rows(
-    request: Request,
-    session: AsyncSession,
-    registered: RegisteredModel,
-    statement: Select[object],
-    limit: int,
-) -> AsyncIterator[bytes]:
+    plan: ExportPlan, session: AsyncSession, statement: Select[object], limit: int
+) -> AsyncGenerator[bytes, None]:
     """Stream the export as UTF-8 CSV with a BOM and a header row (ADR-0022 §6, §8).
 
-    Rows come from one server-side cursor on the request's session. Relation
-    labels are read on a second session: MySQL's unbuffered cursors allow no
-    other query on their connection until the result is read. At most `limit`
-    rows are sent, whatever the earlier count said.
+    Rows come from one server-side cursor on the request's session, which
+    stays open until the stream ends. Relation labels are read on a second
+    session: MySQL's unbuffered cursors allow no other query on their
+    connection until the result is read. At most `limit` rows are sent,
+    whatever the earlier count said. The cursor is closed however the stream
+    ends.
     """
-    context = get_context(request)
-    columns = _Columns(registered, _labelled_fields(request, registered))
-    visible = await viewable(request)
-    scope = RowScope(request)
+    registered = plan.registered
+    columns = plan.columns
     buffer = io.StringIO()
     writer = csv.writer(buffer)
 
@@ -133,29 +170,32 @@ async def csv_rows(
         return data
 
     writer.writerow(columns.header())
-    yield "﻿".encode() + take()
+    yield codecs.BOM_UTF8 + take()
     sent = 0
     try:
         result = await session.stream_scalars(statement.execution_options(yield_per=BATCH_SIZE))
-        async with context.session_maker() as label_session:
-            async for partition in result.partitions(BATCH_SIZE):
-                batch: Sequence[object] = partition[: limit - sent]
-                labels = await relation_labels(
-                    label_session,
-                    context.registry,
-                    registered,
-                    batch,
-                    columns.labelled,
-                    visible=visible,
-                    scope=scope,
-                )
-                for obj, label in zip(batch, labels, strict=True):
-                    writer.writerow(columns.values(obj, label))
-                sent += len(batch)
-                yield take()
-                if sent >= limit:
-                    break
-        await result.close()
+        try:
+            async with plan.context.session_maker() as label_session:
+                async for partition in result.partitions(BATCH_SIZE):
+                    batch: Sequence[object] = partition[: limit - sent]
+                    labels = await relation_labels(
+                        label_session,
+                        plan.context.registry,
+                        registered,
+                        batch,
+                        columns.labelled,
+                        visible=plan.visible,
+                        scope=plan.scope,
+                    )
+                    for obj, label in zip(batch, labels, strict=True):
+                        writer.writerow(columns.values(obj, label))
+                    sent += len(batch)
+                    yield take()
+                    if sent >= limit:
+                        break
+        finally:
+            with anyio.CancelScope(shield=True):
+                await result.close()
     except Exception as exc:
         # Headers are sent: the client gets a broken download, never a short file.
         logger.error(
@@ -177,18 +217,28 @@ class ExportResponse(StreamingResponse):
 
     def __init__(
         self,
-        content: AsyncIterator[bytes],
+        content: AsyncGenerator[bytes, None],
         *,
         release: Callable[[], None],
         media_type: str,
         headers: dict[str, str],
     ) -> None:
         super().__init__(content, media_type=media_type, headers=headers)
+        self._content = content
         self._release = release
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Send the response, then free the slot."""
+        """Send the response, then close the stream and free the slot.
+
+        Starlette does not close the body generator when the client
+        disconnects or a send fails; closing it here ends the cursor and the
+        label session before the request's session is torn down.
+        """
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self._release()
+            try:
+                with anyio.CancelScope(shield=True):
+                    await self._content.aclose()
+            finally:
+                self._release()

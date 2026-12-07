@@ -38,8 +38,8 @@ def build_models_meta(
     (ADR-0011 §5); ``None`` describes every model with its static flags.
     `actions` maps each identity to the names of the actions the admin may run
     (ADR-0015); ``None`` lists every action. `export_formats` maps each
-    identity to the formats the admin may export (ADR-0022); ``None`` lists
-    ``csv`` for every model with ``can_export``.
+    identity to the formats the admin may export (ADR-0022); a missing
+    identity, or ``None``, lists none.
     """
     visible = None if permissions is None else frozenset(permissions)
     return [
@@ -52,9 +52,7 @@ def build_models_meta(
             set_password=set_password,
             actions=None if actions is None else actions.get(registered.identity, ()),
             export_formats=(
-                (["csv"] if registered.can_export else [])
-                if export_formats is None
-                else export_formats.get(registered.identity, ())
+                () if export_formats is None else export_formats.get(registered.identity, ())
             ),
         )
         for registered in registry

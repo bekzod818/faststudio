@@ -7,6 +7,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import get_args
 
 from sqlalchemy import Enum
 
@@ -14,6 +15,7 @@ from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
 from faststudio.registry import RegisteredModel
+from faststudio.schemas.contract import ExportFormat
 
 logger = logging.getLogger("faststudio.api")
 
@@ -213,12 +215,12 @@ def _filters(values: Mapping[str, str], registered: RegisteredModel) -> dict[str
 
 
 #: File formats of the export route (ADR-0022); availability is checked by the route.
-EXPORT_FORMATS = ("csv", "xlsx")
+EXPORT_FORMATS: tuple[ExportFormat, ...] = get_args(ExportFormat)
 
 
 def parse_export_params(
     items: Sequence[tuple[str, str]], registered: RegisteredModel
-) -> tuple[str, ListParams]:
+) -> tuple[ExportFormat, ListParams]:
     """Validate export parameters: `format`, plus the list's `q`, `ordering` and filters.
 
     Paging and related-panel parameters are refused (ADR-0022 §4). The
@@ -229,8 +231,8 @@ def parse_export_params(
 
     """
     values = _single(items, {"format", "q", "ordering"}, allow_filters=True)
-    file_format = values.get("format")
-    if file_format not in EXPORT_FORMATS:
+    file_format = next((f for f in EXPORT_FORMATS if f == values.get("format")), None)
+    if file_format is None:
         msg = "`format` must be `csv` or `xlsx`."
         raise _invalid(msg)
     params = ListParams(

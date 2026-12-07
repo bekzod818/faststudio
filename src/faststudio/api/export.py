@@ -20,9 +20,9 @@ from faststudio.api._export import (
     ExportResponse,
     csv_rows,
     filename,
+    plan_export,
 )
 from faststudio.api._paths import API_PREFIX
-from faststudio.api._scope import Scope
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
 from faststudio.auth.permissions import has_perm
@@ -64,7 +64,8 @@ async def export_items(
     if not slots.acquire(user.id):
         raise ApiError(429, "rate_limited", "An export of yours is still running.")
     try:
-        criterion = await Scope(request).where(registered)
+        plan = await plan_export(request, registered)
+        criterion = await plan.scope.where(registered)
         rows, count = export_statements(registered, params, criterion, limit)
         total = (await session.execute(count)).scalar_one()
         if total > limit:
@@ -79,7 +80,7 @@ async def export_items(
         event = http_event(request, user, "export", model=registered.identity, changes=changes)
         await record_auth_event(context, event)  # fails open, like auth events (§11)
         return ExportResponse(
-            csv_rows(request, session, registered, rows, limit),
+            csv_rows(plan, session, rows, limit),
             release=lambda: slots.release(user.id),
             media_type=CSV_MEDIA_TYPE,
             headers={

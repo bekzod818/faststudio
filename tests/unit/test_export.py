@@ -9,14 +9,17 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlalchemy import String
 
 from faststudio import ConfigurationError, ModelAdmin
-from faststudio.api._export import cell, guard_formula
+from faststudio.api._export import _Columns, cell, guard_formula
 from faststudio.api.errors import ApiError
 from faststudio.config import resolve_settings
+from faststudio.fields import FieldAdapter
+from faststudio.introspection._fields import Choice
 from faststudio.query._params import parse_export_params
 from faststudio.registry import RegisteredModel, resolve_model_admin
-from tests.factories.models import Team, User
+from tests.factories.models import Post, Role, Team, User
 
 
 def _resolve(model: type[Any] = User, **options: Any) -> RegisteredModel:
@@ -75,6 +78,11 @@ def test_export_fields_are_validated_like_list_display() -> None:
 def test_bad_export_options_are_refused(options: dict[str, Any], message: str) -> None:
     with pytest.raises(ConfigurationError, match=message):
         _resolve(**options)
+
+
+def test_many_to_many_fields_cannot_be_exported() -> None:
+    with pytest.raises(ConfigurationError, match="export_fields"):
+        _resolve(Post, export_fields=("id", "tags"))
 
 
 # --------------------------------------------------------------------------- settings
@@ -177,3 +185,65 @@ def test_plain_types_are_not_escaped() -> None:
     assert cell(spec("uuid"), UUID(int=1)) == "00000000-0000-0000-0000-000000000001"
     assert cell(spec("json"), {"a": [1, "-x"]}) == '{"a":[1,"-x"]}'
     assert cell(spec("json"), "=x") == "'=x"
+    assert cell(spec("json"), -5) == "-5"  # a JSON number is a number
+
+
+def _adapted(field_type: str) -> Any:
+    adapter = FieldAdapter(
+        match=String,
+        field_type=field_type,  # type: ignore[arg-type]
+        to_python=lambda value: value,
+        to_wire=lambda value: value,  # passes stored text through
+    )
+    return dataclasses.replace(_spec("bio"), type=field_type, adapter=adapter)
+
+
+@pytest.mark.parametrize("field_type", ["decimal", "date", "datetime", "time", "uuid"])
+@pytest.mark.parametrize("text", ["=1+1", "+1", "-1+cmd", "@x", "\t1", "\r1", "-"])
+def test_adapted_text_of_any_type_is_escaped(field_type: str, text: str) -> None:
+    assert cell(_adapted(field_type), text) == "'" + text
+
+
+def test_negative_decimals_are_left_as_numbers() -> None:
+    for text in ("-1", "-1.50", "-2e3", "-2.5E-3"):
+        assert cell(_adapted("decimal"), text) == text
+    assert cell(_adapted("date"), "-1") == "'-1"  # only decimals may start with `-`
+    assert cell(_adapted("decimal"), "-1.") == "'-1."
+
+
+def test_enum_values_are_escaped() -> None:
+    spec = _resolve().field_specs["role"]
+    assert cell(spec, Role.ADMIN) == "ADMIN"
+    adapter = FieldAdapter(
+        match=String,
+        field_type="enum",
+        to_python=lambda value: value,
+        to_wire=lambda value: value,
+        choices=(("-x", "Minus"), ("=y", "Equals")),
+    )
+    choices = tuple(Choice(value, text) for value, text in adapter.choices or ())
+    adapted = dataclasses.replace(spec, adapter=adapter, choices=choices)
+    assert cell(adapted, "-x") == "'-x"
+    assert cell(adapted, "=y") == "'=y"
+
+
+def test_string_foreign_keys_are_escaped() -> None:
+    spec = _spec("team_id")
+    assert spec.relation is not None
+    keyed = dataclasses.replace(
+        spec, relation=dataclasses.replace(spec.relation, value_type="string")
+    )
+    assert cell(keyed, "@k") == "'@k"
+    assert cell(keyed, "k") == "k"
+
+
+def test_headers_and_labels_are_escaped() -> None:
+    registered = _resolve(
+        export_fields=("email", "team_id"),
+        column_labels={"email": "=cmd", "team_id": "@Team"},
+    )
+    columns = _Columns(registered, frozenset({"team_id"}))
+    assert columns.header() == ["'=cmd", "'@Team", "'@Team (label)"]
+    # A label falls back to the key of a hidden target: a string key is escaped too.
+    obj = User(email="+a", team_id=1)
+    assert columns.values(obj, {"team_id": "=k"}) == ["'+a", "1", "'=k"]

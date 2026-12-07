@@ -33,7 +33,12 @@ from faststudio.auth.csrf import CsrfTokens
 from faststudio.auth.guard import AccountGuard
 from faststudio.auth.session import SessionManager, StoreTokens
 from faststudio.auth.validators import PasswordValidator
-from faststudio.config import DEFAULT_MAX_LIST_OFFSET, Settings, resolve_settings
+from faststudio.config import (
+    DEFAULT_MAX_EXPORT_ROWS,
+    DEFAULT_MAX_LIST_OFFSET,
+    Settings,
+    resolve_settings,
+)
 from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.model_admin import ModelAdmin
@@ -120,7 +125,7 @@ class Admin:
         show_powered_by: bool = True,
         sync_permissions_on_startup: bool = False,
         max_action_keys: int | None = None,
-        max_export_rows: int = 10_000,
+        max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS,
         audit_log: AuditSink | None = None,
         session_store: SessionStore | None = None,
         field_adapters: Sequence[FieldAdapter] = (),

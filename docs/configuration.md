@@ -507,12 +507,13 @@ with `400`) and returns the matching rows as one file:
 - rows are those the admin can see (`visible_rows`), in the list's order with
   the key columns as the final sort keys;
 - values have their API form (field adapters apply); a foreign key column
-  is followed by a `<label> (label)` column with the target's label, or its
-  key when the admin may not view that model or row;
+  whose target model is registered is followed by a `<label> (label)` column
+  with the target's label, or its key when the admin may not view that
+  model or row;
 - CSV is UTF-8 with a byte-order mark and a header row. Text that a
   spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab
-  or a carriage return) is prefixed with `'`; numbers, dates, booleans and
-  UUIDs are not changed.
+  or a carriage return) is prefixed with `'`, whatever the field type;
+  numbers, booleans and plain negative decimals are not changed.
 
 Limits:
 
