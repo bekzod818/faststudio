@@ -68,10 +68,11 @@ class ModelAdmin:
     #: Default 500; 1 to 10 000. Keys must be listed in ``many_to_many``.
     many_to_many_limits: ClassVar[Mapping[str, int]] = MappingProxyType({})
     #: One-to-many relationships shown as panels on the record page (ADR-0021),
-    #: e.g. ``("lines",)``. Each must join one foreign key of a registered child
-    #: model to this model's single-column primary key; that foreign key must be
-    #: visible and writable in the child's admin. Children are read and written
-    #: through the child's own routes, with all of its checks.
+    #: e.g. ``("lines",)``. Each must join one foreign key column of the child
+    #: model to this model's single-column primary key. Once the child is
+    #: registered, its admin must show that foreign key and accept it on create;
+    #: until then the panel is left out. Children are read and written through
+    #: the child's own routes, with all of its checks.
     related: ClassVar[Sequence[str]] = ()
     #: Custom permissions beyond the four actions, as ``{key: description}``.
     #: Each becomes the codename ``"<identity>.<key>"``; check it with

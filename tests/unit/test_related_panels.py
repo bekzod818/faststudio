@@ -7,7 +7,16 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Boolean, Column, ForeignKey, ForeignKeyConstraint, String, Table, and_
+from sqlalchemy import (
+    Boolean,
+    Column,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    Table,
+    and_,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -96,6 +105,93 @@ class PairNote(RpBase):
     pair_b: Mapped[int]
 
 
+class Shape(RpBase):
+    """Joined-table inheritance: the subclass is the parent of a panel."""
+
+    __tablename__ = "rp_shapes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    __mapper_args__ = {"polymorphic_on": "kind", "polymorphic_identity": "shape"}  # noqa: RUF012
+
+
+class Polygon(Shape):
+    __tablename__ = "rp_polygons"
+
+    id: Mapped[int] = mapped_column(ForeignKey("rp_shapes.id"), primary_key=True)
+    corners: Mapped[list[Corner]] = relationship()
+    __mapper_args__ = {"polymorphic_identity": "polygon"}  # noqa: RUF012
+
+
+class Corner(RpBase):
+    __tablename__ = "rp_corners"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    polygon_id: Mapped[int] = mapped_column(ForeignKey("rp_polygons.id"))
+
+
+class Shelf(RpBase):
+    """Children declared from the child side (`backref`) and a view-only panel."""
+
+    __tablename__ = "rp_shelves"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    readonly_books: Mapped[list[Book]] = relationship(viewonly=True)
+
+
+class Book(RpBase):
+    __tablename__ = "rp_books"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shelf: Mapped[int] = mapped_column("shelf_id", ForeignKey("rp_shelves.id"))
+    on: Mapped[Shelf] = relationship(backref="books")
+
+
+class Rack(RpBase):
+    """The child maps no attribute for its foreign key."""
+
+    __tablename__ = "rp_shelves_b"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    crates: Mapped[list[Crate]] = relationship()
+
+
+_crate_rows = Table(
+    "rp_crate_rows",
+    RpBase.metadata,
+    Column("id", Integer, primary_key=True),
+    Column("rack_id", ForeignKey("rp_shelves_b.id")),
+)
+
+
+class Crate(RpBase):
+    __table__ = _crate_rows
+    __mapper_args__ = {"exclude_properties": ["rack_id"]}  # noqa: RUF012
+
+
+class Item(RpBase):
+    """Single-table inheritance: a panel names exactly one class of the chain."""
+
+    __tablename__ = "rp_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    box_id: Mapped[int | None] = mapped_column(ForeignKey("rp_boxes.id"))
+    __mapper_args__ = {"polymorphic_on": "kind", "polymorphic_identity": "item"}  # noqa: RUF012
+
+
+class SubItem(Item):
+    __mapper_args__ = {"polymorphic_identity": "sub"}  # noqa: RUF012
+
+
+class Box(RpBase):
+    __tablename__ = "rp_boxes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    items: Mapped[list[Item]] = relationship()
+    subitems: Mapped[list[SubItem]] = relationship(viewonly=True)
+
+
 def _resolve(model: type[Any], **options: Any) -> RegisteredModel:
     admin_class = type(f"{model.__name__}Admin", (ModelAdmin,), options, model=model)
     return resolve_model_admin(admin_class, max_page_size=100)
@@ -120,6 +216,24 @@ def test_a_one_to_many_relationship_becomes_a_panel() -> None:
     assert members.child_model is Member
     assert members.fk_field == "team_ref"  # the child's attribute, not the column name
     assert registered.related["seats"].fk_field == "team_id"
+
+
+def test_a_joined_inheritance_subclass_can_be_a_parent() -> None:
+    panel = _resolve(Polygon, related=("corners",)).related["corners"]
+    assert (panel.child_model, panel.fk_field) == (Corner, "polygon_id")
+
+
+def test_backref_and_view_only_relationships_are_panels() -> None:
+    registered = _resolve(Shelf, related=("books", "readonly_books"))
+    assert {name: p.fk_field for name, p in registered.related.items()} == {
+        "books": "shelf",
+        "readonly_books": "shelf",
+    }
+
+
+def test_a_child_without_a_foreign_key_attribute_is_refused() -> None:
+    with pytest.raises(ConfigurationError, match="'crates' must join one foreign key column"):
+        _resolve(Rack, related=("crates",))
 
 
 def test_no_panels_by_default() -> None:
@@ -190,3 +304,21 @@ def test_panels_list_only_registered_viewable_children(admin: Admin) -> None:
     assert panels(None) == [("members", "Members", "members", "team_ref")]
     assert panels({"rp_teams", "members"}) == [("members", "Members", "members", "team_ref")]
     assert panels({"rp_teams"}) == []  # a child the admin may not view is absent
+
+
+@pytest.mark.parametrize(("registered", "shown"), [(SubItem, ["subitems"]), (Item, ["items"])])
+def test_a_panel_needs_exactly_its_child_class(
+    admin: Admin, registered: type[Any], shown: list[str]
+) -> None:
+    """A subclass or base of the child is another model: no panel, and `related_to` fails."""
+    admin.register(_class(Box, related=("items", "subitems")))
+    admin.register(_class(registered))
+    registry = admin._registry
+    box = registry.get("rp_boxes")
+    assert [p.name for p in build_models_meta(registry)[0].related] == shown
+    child = registry.get("rp_items")
+    resolved = {name: registry.related_child(panel) for name, panel in box.related.items()}
+    assert resolved == {
+        "items": child if registered is Item else None,
+        "subitems": child if registered is SubItem else None,
+    }

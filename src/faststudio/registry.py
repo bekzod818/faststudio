@@ -22,6 +22,7 @@ from sqlalchemy import Column
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import NoReferenceError
 from sqlalchemy.orm import Mapper, RelationshipDirection
+from sqlalchemy.orm.exc import UnmappedColumnError
 
 from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
@@ -47,7 +48,9 @@ from faststudio.introspection._many import (
     ManyToManyField,
     ManyToManyLink,
     NotPlainError,
+    is_equality,
     plain_many_to_many,
+    references,
 )
 from faststudio.introspection._types import FieldType
 from faststudio.model_admin import OPTION_NAMES, PERMISSION_HOOKS, ModelAdmin
@@ -177,9 +180,7 @@ class RelatedPanel:
     name: str
     #: The child class; the panel exists while exactly this class is registered.
     child_model: type[Any]
-    #: The child's foreign key column referencing the parent's primary key.
-    fk_column: Column[Any]
-    #: The child's attribute mapping `fk_column`.
+    #: The child's attribute holding the parent's key (its foreign key column).
     fk_field: str
 
 
@@ -785,28 +786,34 @@ class _Validator:
                 "panels in this version (ADR-0021)."
             )
         pairs = relationship.local_remote_pairs or []
-        parent_key = self.mapper.primary_key[0]
         if len(pairs) == 1:
             local, remote = pairs[0]
-            simple = (
-                isinstance(remote, Column)
-                and local is parent_key
-                and any(fk.column is local for fk in remote.foreign_keys)
-            )
-            join = relationship.primaryjoin
-            plain = join.compare(local == remote) or join.compare(remote == local)
-            if isinstance(remote, Column) and simple and plain:
-                child = relationship.mapper
-                return RelatedPanel(
-                    name=name,
-                    child_model=child.class_,
-                    fk_column=remote,
-                    fk_field=child.get_property_by_column(remote).key,
-                )
+            if (
+                isinstance(local, Column)
+                and isinstance(remote, Column)
+                and self._is_key_attribute(local, pk_fields[0])
+                and references(remote, local)
+                and is_equality(relationship.primaryjoin, local, remote)
+            ):
+                try:
+                    fk_field = relationship.mapper.get_property_by_column(remote).key
+                except UnmappedColumnError:
+                    pass  # the child maps no attribute for its foreign key
+                else:
+                    return RelatedPanel(
+                        name=name, child_model=relationship.mapper.class_, fk_field=fk_field
+                    )
         raise self.fail(
             f"related: {name!r} must join one foreign key column of the child to this "
             "model's primary key, with no other join condition (ADR-0021)."
         )
+
+    def _is_key_attribute(self, column: Column[Any], pk_field: str) -> bool:
+        """Whether `column` is mapped by the key attribute (any table of an inheritance chain)."""
+        try:
+            return self.mapper.get_property_by_column(column).key == pk_field
+        except UnmappedColumnError:
+            return False
 
     @staticmethod
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:

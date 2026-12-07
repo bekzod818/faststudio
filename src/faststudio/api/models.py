@@ -148,11 +148,15 @@ async def _children_of(
         parent = registry.get(identity)
     except KeyError:
         parent = None
-    panel = None if parent is None else parent.related.get(name)
-    if parent is None or panel is None or registry.related_child(panel) is not child:
+    if parent is None:
         msg = "`related_to` is not a related panel of this model."
         raise ApiError(400, "invalid_query", msg)
+    # Before the panel lookup: without parent view, its panels stay unknown.
     await require(request, parent, "view")
+    panel = parent.related.get(name)
+    if panel is None or registry.related_child(panel) is not child:
+        msg = "`related_to` is not a related panel of this model."
+        raise ApiError(400, "invalid_query", msg)
     obj = await load_or_404(session, parent, raw_key, await scope.where(parent))
     if not await allowed(request, parent, "view", obj):
         raise ApiError(404, "not_found")

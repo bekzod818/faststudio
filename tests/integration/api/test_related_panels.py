@@ -278,10 +278,23 @@ async def test_repeated_panel_parameters_are_bad_requests(sign_in: SignIn) -> No
     assert response.status_code == 400
 
 
-async def test_a_parent_the_admin_may_not_view_is_forbidden(sign_in: SignIn) -> None:
+@pytest.mark.parametrize("parent", ["1", "3", "99", "x"])
+@pytest.mark.parametrize("relationship", ["members", "undeclared"])
+async def test_a_parent_the_admin_may_not_view_is_forbidden(
+    sign_in: SignIn, parent: str, relationship: str
+) -> None:
+    """The same 403 for every parent, and before the panel lookup (no hint of panels)."""
     noparent = await sign_in("noparent")
     assert len(_names(await _children(noparent))) == 5  # the plain list is allowed
-    response = await _children(noparent, related_to="teams.members", parent="1")
+    response = await _children(noparent, related_to=f"teams.{relationship}", parent=parent)
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
+
+
+@pytest.mark.parametrize("parent", ["1", "3", "99", "x"])
+async def test_a_child_the_admin_may_not_view_is_forbidden(sign_in: SignIn, parent: str) -> None:
+    """The child's view permission is checked first: parents cannot be probed."""
+    nochild = await sign_in("nochild")
+    response = await _children(nochild, related_to="teams.members", parent=parent)
     assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
 
 
