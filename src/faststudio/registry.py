@@ -824,15 +824,23 @@ class _Validator:
         `inherit_condition`) does not make them equal, so that alone is not enough.
         """
         target = self.mapper.primary_key[0]
+        joins = [
+            mapper.inherit_condition
+            for mapper in self.mapper.iterate_to_root()
+            if mapper.inherit_condition is not None
+        ]
         current, seen = column, set[int]()
         while current is not target:
             if id(current) in seen or not current.primary_key:
                 return False
             seen.add(id(current))
+            # Each step is the join the inheritance uses, not just any foreign key.
             following = [
                 fk.column
                 for fk in current.foreign_keys
-                if fk.column.primary_key and fk.column.table in self.mapper.tables
+                if fk.column.primary_key
+                and fk.column.table in self.mapper.tables
+                and any(is_equality(join, current, fk.column) for join in joins)
             ]
             if len(following) != 1:
                 return False

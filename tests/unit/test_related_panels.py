@@ -344,6 +344,14 @@ def _inheritance(case: str) -> tuple[type[Any], type[Any]]:
             __table__ = middle
 
         parent: type[Any] = Middle
+    elif case == "other-join":  # `s.id` references `p.id`, but the join uses another column
+        sub = Table(
+            "s",
+            metadata,
+            Column("id", ForeignKey("p.id"), primary_key=True),
+            Column("top_ref", ForeignKey("p.id")),
+        )
+        parent = Top
     elif case == "no-key-link":  # joined by another column: `s.id` is not the parent's key
         sub = Table(
             "s",
@@ -372,7 +380,7 @@ def _inheritance(case: str) -> tuple[type[Any], type[Any]]:
         __table__ = kids
 
     namespace: dict[str, Any] = {"__table__": sub, "kids": relationship(Kid)}
-    if case == "no-key-link":
+    if case in {"no-key-link", "other-join"}:
         namespace["__mapper_args__"] = {"inherit_condition": sub.c.top_ref == base.c.id}
     if case == "combined":
         namespace["id"] = column_property(base.c.id, sub.c.id, sub.c.other)
@@ -380,7 +388,7 @@ def _inheritance(case: str) -> tuple[type[Any], type[Any]]:
 
 
 @pytest.mark.filterwarnings("ignore::sqlalchemy.exc.SAWarning")
-@pytest.mark.parametrize("case", ["no-key-link", "combined"])
+@pytest.mark.parametrize("case", ["no-key-link", "other-join", "combined"])
 def test_a_column_merely_mapped_under_the_key_is_refused(case: str) -> None:
     """The join column must hold the parent's key, not just share its attribute."""
     sub, _kid = _inheritance(case)
