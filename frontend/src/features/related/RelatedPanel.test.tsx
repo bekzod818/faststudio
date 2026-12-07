@@ -405,6 +405,21 @@ describe("several panels and other keys", () => {
     expect(await within(panel).findByRole("link", { name: "1" })).toBeVisible();
   });
 
+  it("reloads a first page that came back empty", async () => {
+    let calls = 0;
+    setup("/models/teams/items/3", {
+      members: () => {
+        calls += 1;
+        const items = calls === 1 ? [] : [member(7, "ann@example.com")];
+        return Promise.resolve({ items, total: 1, page: 1, page_size: PANEL_PAGE_SIZE });
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Users" });
+    expect(await within(panel).findByText("This page is empty.")).toBeVisible();
+    await userEvent.click(within(panel).getByRole("button", { name: "Reload" }));
+    expect(await within(panel).findByRole("link", { name: "7" })).toBeVisible();
+  });
+
   it("returns to the parent, not a copy of it, after adding from the panel", async () => {
     const post = vi.fn().mockResolvedValue(member(9, "new@example.com"));
     const { router } = setup("/models/teams/items/3", { client: { post } });

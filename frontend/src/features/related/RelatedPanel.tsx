@@ -142,10 +142,11 @@ export function RelatedPanel({
               variant="ghost"
               size="sm"
               onClick={() => {
-                setPage(1);
+                if (page === 1) void list.refetch();
+                else setPage(1);
               }}
             >
-              First page
+              {page === 1 ? "Reload" : "First page"}
             </Button>
           </div>
         ) : (
