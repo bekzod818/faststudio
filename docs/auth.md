@@ -91,7 +91,11 @@ models:
   refused like any read-only field, so nobody can probe which keys exist);
 - its choices (the dropdowns) answer `403`;
 - delete confirmations leave out its links. Deleting still removes them:
-  deleting needs only the delete permission on the record's own model.
+  deleting needs only the delete permission on the record's own model;
+- related panels (`ModelAdmin.related`) of its children are absent. A panel
+  never widens access: it lists children through the child model's own list
+  (permission and `visible_rows` included), and a parent the admin cannot
+  open answers `404`.
 
 ### Escalation rules
 

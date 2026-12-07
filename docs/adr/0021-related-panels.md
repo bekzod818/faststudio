@@ -103,6 +103,18 @@ second write path to secure.
    - `docs/auth.md` notes that panels never widen access.
    - ADR-0010's "Association objects" note points here.
 
+### Amendment (M36)
+
+- Registration has no "all models registered" moment (sub-apps get no
+  lifespan events). The child-admin rules (FK visible and writable) are
+  checked by whichever `register()` call completes the parent–child pair, in
+  either order. A panel whose child class is never registered (or only a
+  subclass or base of it is) is left out of `ModelMeta.related` and its
+  `related_to` answers `400`, like a foreign key to an unregistered model is
+  a plain value (`Registry.target_of`).
+- `RelatedMeta.fk_field` is the child's mapped attribute name, which may
+  differ from the column name.
+
 ## Consequences
 
 - Children, including association objects with extra columns, are visible

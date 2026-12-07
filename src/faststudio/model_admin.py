@@ -67,6 +67,12 @@ class ModelAdmin:
     #: Most related keys per many-to-many field, e.g. ``{"tags": 2000}``.
     #: Default 500; 1 to 10 000. Keys must be listed in ``many_to_many``.
     many_to_many_limits: ClassVar[Mapping[str, int]] = MappingProxyType({})
+    #: One-to-many relationships shown as panels on the record page (ADR-0021),
+    #: e.g. ``("lines",)``. Each must join one foreign key of a registered child
+    #: model to this model's single-column primary key; that foreign key must be
+    #: visible and writable in the child's admin. Children are read and written
+    #: through the child's own routes, with all of its checks.
+    related: ClassVar[Sequence[str]] = ()
     #: Custom permissions beyond the four actions, as ``{key: description}``.
     #: Each becomes the codename ``"<identity>.<key>"``; check it with
     #: ``faststudio.has_perm``. Keys match ``[a-z][a-z0-9_]{0,40}``.
@@ -166,6 +172,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "column_labels",
         "many_to_many",
         "many_to_many_limits",
+        "related",
         "extra_permissions",
         "actions",
         "audit_redact",

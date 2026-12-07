@@ -22,6 +22,13 @@ listed under **Changed** or **Removed** with migration notes.
   A foreign key to a model with a composite key stays a plain value.
   The admin UI opens, edits, deletes and selects composite-key records, and
   titles them part by part with each key column's label.
+- Related panels (ADR-0021): `ModelAdmin.related` names one-to-many
+  relationships whose children are shown on the parent's record page.
+  `ModelMeta.related` lists the panels whose child the admin may view, and
+  the child's list route accepts `related_to=<identity>.<relationship>` with
+  `parent=<key>`. The parent is checked like opening it (`403` without view
+  permission, `404` when missing or hidden), so panels never widen access.
+  The admin UI panels follow in the next milestone.
 - `examples/basic` has a stock-level model with a composite key
   `(product_id, warehouse)`, covered by the Playwright suite.
 

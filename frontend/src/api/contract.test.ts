@@ -83,6 +83,7 @@ const meta: MetaResponse = {
       sortable_fields: ["id", "team_id"],
       account: null,
       actions: [],
+      related: [],
       page_size: 25,
       permissions: { view: true, create: true, edit: true, delete: false },
       fields: [field],

@@ -33,6 +33,9 @@ class ListParams:
     q: str | None
     ordering: tuple[tuple[str, bool], ...]
     filters: Mapping[str, object]
+    #: `(parent identity, relationship, raw parent key)` of a related panel
+    #: (ADR-0021 §3); resolved and checked by the list route.
+    related: tuple[str, str, str] | None = None
 
 
 def _invalid(message: str) -> ApiError:
@@ -175,7 +178,9 @@ def parse_list_params(
         ApiError: `400 invalid_query` for anything not explicitly allowed.
 
     """
-    values = _single(items, {"page", "page_size", "q", "ordering"}, allow_filters=True)
+    values = _single(
+        items, {"page", "page_size", "q", "ordering", "related_to", "parent"}, allow_filters=True
+    )
     filters: dict[str, object] = {}
     for key, raw in values.items():
         match = _FILTER_KEY.fullmatch(key)
@@ -198,7 +203,22 @@ def parse_list_params(
         q=parse_search(values.get("q")),
         ordering=_ordering(values.get("ordering"), registered),
         filters=filters,
+        related=_related(values.get("related_to"), values.get("parent")),
     )
+
+
+def _related(related_to: str | None, parent: str | None) -> tuple[str, str, str] | None:
+    """Parse the related-panel pair: both or neither, `<identity>.<relationship>`."""
+    if related_to is None and parent is None:
+        return None
+    if related_to is None or parent is None:
+        msg = "`related_to` and `parent` must be given together."
+        raise _invalid(msg)
+    identity, dot, name = related_to.partition(".")
+    if not dot or not identity or not name:
+        msg = "`related_to` must be `<model identity>.<relationship>`."
+        raise _invalid(msg)
+    return identity, name, parent
 
 
 def parse_choices_params(

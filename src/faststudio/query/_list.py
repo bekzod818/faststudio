@@ -43,6 +43,18 @@ def attribute(registered: RegisteredModel, name: str) -> InstrumentedAttribute[A
     return attr
 
 
+def children_criterion(
+    child: RegisteredModel, fk_field: str, parent_key: object
+) -> ColumnElement[bool]:
+    """Select the children of one parent in a related panel (ADR-0021 §3).
+
+    `fk_field` comes from the validated `ModelAdmin.related` declaration and
+    `parent_key` from a parent row loaded within its scope.
+    """
+    condition: ColumnElement[bool] = attribute(child, fk_field) == parent_key
+    return condition
+
+
 def search_condition(
     columns: Iterable[InstrumentedAttribute[Any]], q: str | None
 ) -> ColumnElement[bool] | None:

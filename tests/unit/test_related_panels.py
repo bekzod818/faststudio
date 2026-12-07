@@ -1,0 +1,192 @@
+"""`ModelAdmin.related`: declaration and registration checks (ADR-0021 §1, M36)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import Boolean, Column, ForeignKey, ForeignKeyConstraint, String, Table, and_
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from faststudio import Admin, ConfigurationError, ModelAdmin
+from faststudio.registry import RegisteredModel, resolve_model_admin
+from faststudio.schemas._meta import build_models_meta
+from faststudio.schemas.contract import PermissionsMeta
+from tests._stubs import StubAuthBackend
+
+
+class RpBase(DeclarativeBase):
+    pass
+
+
+team_tags = Table(
+    "rp_team_tags",
+    RpBase.metadata,
+    Column("team_id", ForeignKey("rp_teams.id"), primary_key=True),
+    Column("tag_id", ForeignKey("rp_tags.id"), primary_key=True),
+)
+
+
+class Tag(RpBase):
+    __tablename__ = "rp_tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
+class Team(RpBase):
+    __tablename__ = "rp_teams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(10), unique=True)
+    members: Mapped[list[Member]] = relationship(back_populates="team")
+    active_members: Mapped[list[Member]] = relationship(
+        primaryjoin=lambda: and_(Team.id == Member.team_ref, Member.active), viewonly=True
+    )
+    badges: Mapped[list[Badge]] = relationship()
+    tags: Mapped[list[Tag]] = relationship(secondary=team_tags)
+    seats: Mapped[list[Seat]] = relationship()
+
+
+class Member(RpBase):
+    __tablename__ = "rp_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_ref: Mapped[int] = mapped_column("team_id", ForeignKey("rp_teams.id"))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    team: Mapped[Team] = relationship(back_populates="members")
+
+
+class Badge(RpBase):
+    """References a unique column of the parent, not its key."""
+
+    __tablename__ = "rp_badges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_code: Mapped[str] = mapped_column(ForeignKey("rp_teams.code"))
+
+
+class Seat(RpBase):
+    """An association object: composite key, the parent FK is one key column."""
+
+    __tablename__ = "rp_seats"
+
+    team_id: Mapped[int] = mapped_column(ForeignKey("rp_teams.id"), primary_key=True)
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+
+class Pair(RpBase):
+    """A composite-key parent."""
+
+    __tablename__ = "rp_pairs"
+
+    a: Mapped[int] = mapped_column(primary_key=True)
+    b: Mapped[int] = mapped_column(primary_key=True)
+    notes: Mapped[list[PairNote]] = relationship()
+
+
+class PairNote(RpBase):
+    __tablename__ = "rp_pair_notes"
+    __table_args__ = (ForeignKeyConstraint(["pair_a", "pair_b"], ["rp_pairs.a", "rp_pairs.b"]),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pair_a: Mapped[int]
+    pair_b: Mapped[int]
+
+
+def _resolve(model: type[Any], **options: Any) -> RegisteredModel:
+    admin_class = type(f"{model.__name__}Admin", (ModelAdmin,), options, model=model)
+    return resolve_model_admin(admin_class, max_page_size=100)
+
+
+@pytest.fixture
+def admin(app: FastAPI, engine: AsyncEngine, secret_key: str) -> Admin:
+    return Admin(app, engine=engine, auth_backend=StubAuthBackend(), secret_key=secret_key)
+
+
+def _class(model: type[Any], **options: Any) -> type[ModelAdmin]:
+    return type(f"{model.__name__}Admin", (ModelAdmin,), options, model=model)
+
+
+# --------------------------------------------------------------------------- the option
+
+
+def test_a_one_to_many_relationship_becomes_a_panel() -> None:
+    registered = _resolve(Team, related=("members", "seats"))
+    assert list(registered.related) == ["members", "seats"]
+    members = registered.related["members"]
+    assert members.child_model is Member
+    assert members.fk_field == "team_ref"  # the child's attribute, not the column name
+    assert registered.related["seats"].fk_field == "team_id"
+
+
+def test_no_panels_by_default() -> None:
+    assert dict(_resolve(Team).related) == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("members", "must be a list or tuple of relationship names"),
+        ((1,), "entries must be relationship names"),
+        (("members", "members"), "duplicate relationship 'members'"),
+        (("code",), "'code' is a column, not a relationship"),
+        (("nope",), "unknown relationship 'nope'. One-to-many relationships: members"),
+        (("tags",), "'tags' is a many-to-many relationship; list it in many_to_many"),
+        (("active_members",), "'active_members' must join one foreign key column"),
+        (("badges",), "'badges' must join one foreign key column"),
+    ],
+)
+def test_invalid_declarations_are_refused(value: object, message: str) -> None:
+    with pytest.raises(ConfigurationError, match=f"TeamAdmin: related:? {re.escape(message)}"):
+        _resolve(Team, related=value)
+
+
+def test_many_to_one_relationships_are_refused() -> None:
+    with pytest.raises(ConfigurationError, match="'team' must be a one-to-many relationship"):
+        _resolve(Member, related=("team",))
+
+
+def test_composite_key_parents_are_refused() -> None:
+    with pytest.raises(ConfigurationError, match="composite primary key cannot have related"):
+        _resolve(Pair, related=("notes",))
+
+
+# --------------------------------------------------------------------------- the child admin
+
+
+@pytest.mark.parametrize("parent_first", [True, False])
+@pytest.mark.parametrize(
+    ("options", "state"),
+    [({"exclude": ("team_ref",)}, "excluded"), ({"readonly_fields": ("team_ref",)}, "read-only")],
+)
+def test_the_child_must_accept_the_parent_key(
+    admin: Admin, parent_first: bool, options: dict[str, Any], state: str
+) -> None:
+    parent = _class(Team, related=("members",))
+    child = _class(Member, **options)
+    first, second = (parent, child) if parent_first else (child, parent)
+    admin.register(first)
+    with pytest.raises(ConfigurationError, match=f"'team_ref' of MemberAdmin, which is {state}"):
+        admin.register(second)
+
+
+def test_panels_list_only_registered_viewable_children(admin: Admin) -> None:
+    admin.register(_class(Team, related=("members", "seats")))
+    admin.register(_class(Member, identity="members"))
+    registry = admin._registry
+
+    def panels(visible: set[str] | None) -> list[tuple[str, str, str, str]]:
+        permissions = None
+        if visible is not None:
+            meta = PermissionsMeta(view=True, create=True, edit=True, delete=True)
+            permissions = dict.fromkeys(visible, meta)
+        teams = build_models_meta(registry, permissions=permissions)[0]
+        return [(p.name, p.label, p.target_identity, p.fk_field) for p in teams.related]
+
+    # Seats are not registered: no panel (like a foreign key to an unregistered model).
+    assert panels(None) == [("members", "Members", "members", "team_ref")]
+    assert panels({"rp_teams", "members"}) == [("members", "Members", "members", "team_ref")]
+    assert panels({"rp_teams"}) == []  # a child the admin may not view is absent

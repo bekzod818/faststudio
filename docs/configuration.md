@@ -437,6 +437,38 @@ class PostAdmin(ModelAdmin, model=Post):
   empty search box removes the last chip). A save sends the field only when
   its set changed, and never for read-only or truncated fields.
 
+## Related panels
+
+List one-to-many relationships in `ModelAdmin.related` to show a record's
+children on its page, for example an order's lines or a team's memberships
+(an association object with a composite key, ADR-0020):
+
+```python
+class TeamAdmin(ModelAdmin, model=Team):
+    related = ("memberships",)  # Team.memberships = relationship(...)
+```
+
+At registration each name must be a one-to-many `relationship()` joining one
+foreign key column of the child to this model's single-column primary key,
+with no other join condition. Many-to-one and `secondary` relationships, and
+parents with a composite primary key, are refused. When the child model is
+registered, its admin must show that foreign key and accept it on create (not
+excluded or read-only). A panel whose child model is not registered is left
+out, like a foreign key to an unregistered model.
+
+Panels never widen access (ADR-0021):
+
+- a panel appears only when the admin may view the child model;
+- children are read through the child's own list, with its permissions,
+  `visible_rows`, search, ordering and pagination, plus `fk == parent key`;
+- the parent is checked like opening it: a parent the admin cannot open is
+  `404`, never a hint that it exists;
+- children are created, edited and deleted through the child's own pages and
+  routes, with every check of a standalone write. There is no nested save:
+  each child save is its own transaction.
+
+Deleting a parent that still has children is refused (`409`), as before.
+
 ## Permissions
 
 Without a permission backend (for example with `ModelUserBackend`) every
@@ -794,6 +826,7 @@ read-only (see `docs/api-contract.md`).
 | `column_labels` | `{}` | `{field: label}` display labels |
 | `many_to_many` | `()` | many-to-many relationships shown as editable fields; each must be a plain association table (see [Many-to-many fields](#many-to-many-fields)); unlisted relationships stay invisible |
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
+| `related` | `()` | one-to-many relationships shown as panels of child records on the record page (see [Related panels](#related-panels)) |
 | `extra_permissions` | `{}` | custom permissions as `{key: description}`; codename `"<identity>.<key>"`, key `[a-z][a-z0-9_]{0,40}`, not an action, codename ≤ 100 characters (see [Permissions](#permissions)) |
 | `actions` | `()` | bulk and row actions: `@faststudio.actions.action` functions, and `"delete_selected"` for the built-in bulk delete; not allowed (except `"delete_selected"`) on admin account, group or permission models (ADR-0015; see [auth.md, "Actions"](auth.md#actions)) |
 | `audit_redact` | `()` | fields the audit log records as `"[redacted]"` (ADR-0016); the auth backend's secret fields are always redacted, excluded fields never recorded |

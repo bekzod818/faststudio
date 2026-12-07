@@ -182,6 +182,23 @@ class ActionMeta(_Contract):
     destructive: bool
 
 
+class RelatedMeta(_Contract):
+    """A panel of child records on the record page (ADR-0021).
+
+    List the children with `GET /models/{target_identity}/items` plus
+    `related_to=<identity>.<name>` and `parent=<pk>`; create one with
+    `fk_field` set to the parent's key.
+    """
+
+    #: The parent's relationship name.
+    name: str
+    #: The child model's plural name.
+    label: str
+    target_identity: str
+    #: The child's field holding the parent's key.
+    fk_field: str
+
+
 class ModelMeta(_Contract):
     """Everything the SPA needs to render one registered model."""
 
@@ -206,6 +223,8 @@ class ModelMeta(_Contract):
     account: AccountMeta | None
     #: Actions the admin may run (model-level permission), in declaration order.
     actions: list[ActionMeta]
+    #: Related panels (ADR-0021) whose child model the admin may view.
+    related: list[RelatedMeta]
 
 
 class UserMeta(_Contract):

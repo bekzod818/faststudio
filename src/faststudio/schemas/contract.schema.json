@@ -691,6 +691,12 @@
           },
           "type": "array"
         },
+        "related": {
+          "items": {
+            "$ref": "#/$defs/RelatedMeta"
+          },
+          "type": "array"
+        },
         "search_fields": {
           "items": {
             "type": "string"
@@ -720,7 +726,8 @@
         "permissions",
         "fields",
         "account",
-        "actions"
+        "actions",
+        "related"
       ],
       "type": "object"
     },
@@ -746,6 +753,31 @@
         "create",
         "edit",
         "delete"
+      ],
+      "type": "object"
+    },
+    "RelatedMeta": {
+      "additionalProperties": false,
+      "description": "A panel of child records on the record page (ADR-0021).\n\nList the children with `GET /models/{target_identity}/items` plus\n`related_to=<identity>.<name>` and `parent=<pk>`; create one with\n`fk_field` set to the parent's key.",
+      "properties": {
+        "fk_field": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "target_identity": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "target_identity",
+        "fk_field"
       ],
       "type": "object"
     },

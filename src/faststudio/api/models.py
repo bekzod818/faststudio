@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import ColumnElement, and_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
@@ -15,8 +17,9 @@ from faststudio.api.actions import action_allowed
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
 from faststudio.auth.capabilities import ALL
-from faststudio.query._list import choices_statements, list_statements
+from faststudio.query._list import children_criterion, choices_statements, list_statements
 from faststudio.query._params import parse_choices_params, parse_list_params
+from faststudio.registry import RegisteredModel
 from faststudio.schemas._meta import build_models_meta
 from faststudio.schemas.contract import (
     SCHEMA_VERSION,
@@ -99,7 +102,11 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
         max_list_offset=settings.max_list_offset,
     )
     scope = Scope(request)
-    page_query, count_query = list_statements(registered, params, await scope.where(registered))
+    criterion = await scope.where(registered)
+    if params.related is not None:
+        children = await _children_of(request, session, registered, params.related, scope)
+        criterion = and_(criterion, children)
+    page_query, count_query = list_statements(registered, params, criterion)
     rows = (await session.execute(page_query)).scalars().all()
     total = (await session.execute(count_query)).scalar_one()
     fields = registered.list_display
@@ -120,6 +127,36 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
         page=params.page,
         page_size=params.page_size,
     )
+
+
+async def _children_of(
+    request: Request,
+    session: AsyncSession,
+    child: RegisteredModel,
+    related: tuple[str, str, str],
+    scope: Scope,
+) -> ColumnElement[bool]:
+    """Return `fk == parent key` for a related panel, checking the parent (ADR-0021 §3).
+
+    The parent goes through the checks `retrieve_item` applies: the view
+    permission (403), the parent's visibility and the view hook on the record
+    (404, like a missing parent), so a panel cannot probe hidden parents.
+    """
+    identity, name, raw_key = related
+    registry = get_context(request).registry
+    try:
+        parent = registry.get(identity)
+    except KeyError:
+        parent = None
+    panel = None if parent is None else parent.related.get(name)
+    if parent is None or panel is None or registry.related_child(panel) is not child:
+        msg = "`related_to` is not a related panel of this model."
+        raise ApiError(400, "invalid_query", msg)
+    await require(request, parent, "view")
+    obj = await load_or_404(session, parent, raw_key, await scope.where(parent))
+    if not await allowed(request, parent, "view", obj):
+        raise ApiError(404, "not_found")
+    return children_criterion(child, panel.fk_field, getattr(obj, parent.pk_field))
 
 
 @router.get("/models/{identity}/items/{pk}", response_model=Row)
