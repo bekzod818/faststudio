@@ -263,10 +263,7 @@ describe("related panel", () => {
     const panels = queryClient
       .getQueryCache()
       .findAll({ queryKey: ["list", "users"] })
-      .filter(
-        (query) =>
-          query.queryKey !== other && JSON.stringify(query.queryKey).includes("related_to"),
-      );
+      .filter((query) => JSON.stringify(query.queryKey).includes("related_to"));
     expect(panels).toEqual([]);
   });
 
@@ -386,6 +383,24 @@ describe("several panels and other keys", () => {
       expect(seen.at(-1)).toBe(2);
     });
     expect(await within(panel).findByRole("link", { name: "2" })).toBeVisible();
+  });
+
+  it("stays on a last page the server keeps answering empty", async () => {
+    const seen: number[] = [];
+    setup("/models/teams/items/3", {
+      members: (params) => {
+        const page = Number(params?.page ?? 1);
+        seen.push(page);
+        const items = page < 3 ? [member(page, `p${String(page)}@x.io`)] : [];
+        return Promise.resolve({ items, total: 25, page, page_size: PANEL_PAGE_SIZE });
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Users" });
+    await userEvent.click(await within(panel).findByRole("button", { name: "Last page" }));
+    // No render loop: the panel stays and says the page is empty.
+    expect(await within(panel).findByText("No users yet.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Team 3" })).toBeVisible();
+    expect(seen.filter((page) => page === 3)).toHaveLength(1);
   });
 
   it("returns to the parent, not a copy of it, after adding from the panel", async () => {

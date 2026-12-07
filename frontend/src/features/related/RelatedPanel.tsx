@@ -57,8 +57,14 @@ export function RelatedPanel({
   const list = useList(child.identity, params);
   // Children removed elsewhere can leave this page empty: go to the last one.
   const data = list.isPlaceholderData ? undefined : list.data;
-  if (data !== undefined && data.items.length === 0 && data.total > 0 && page > 1) {
-    setPage(Math.max(1, Math.ceil(data.total / PANEL_PAGE_SIZE)));
+  if (data !== undefined && data.items.length === 0 && data.total > 0) {
+    const target = Math.min(
+      lastReachablePage(maxListOffset, PANEL_PAGE_SIZE),
+      Math.max(1, Math.ceil(data.total / PANEL_PAGE_SIZE)),
+    );
+    // Only ever backwards: a page that stays empty (count and rows read apart)
+    // must not loop.
+    if (target < page) setPage(target);
   }
   const plural = inSentence(child.name_plural);
   const headingId = `related-${panel.name}`;
