@@ -821,7 +821,8 @@ class _Validator:
 
         That is the key column itself, or a key column of a joined subclass table.
         Mapping several columns under the key attribute (`column_property`, a custom
-        `inherit_condition`) does not make them equal, so that alone is not enough.
+        `inherit_condition`) does not make them equal, so that alone is not enough. A
+        compound `inherit_condition` (`and_(...)`) is refused too.
         """
         target = self.mapper.primary_key[0]
         joins = [

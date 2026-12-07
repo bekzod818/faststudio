@@ -387,7 +387,7 @@ def _inheritance(case: str) -> tuple[type[Any], type[Any]]:
     return type("Sub", (parent,), namespace), Kid
 
 
-@pytest.mark.filterwarnings("ignore::sqlalchemy.exc.SAWarning")
+@pytest.mark.filterwarnings("ignore:Implicitly combining column:sqlalchemy.exc.SAWarning")
 @pytest.mark.parametrize("case", ["no-key-link", "other-join", "combined"])
 def test_a_column_merely_mapped_under_the_key_is_refused(case: str) -> None:
     """The join column must hold the parent's key, not just share its attribute."""
