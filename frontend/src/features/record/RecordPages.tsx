@@ -1,7 +1,7 @@
 import { ArrowLeft, Play, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
 import { isForbidden } from "@/api/errors";
@@ -116,9 +116,10 @@ function CreatePage({ model }: { model: ModelMeta }) {
 
 /** Route element for `/models/:identity/items/:pk`. */
 export function RecordRoute() {
-  const { pk: param = "" } = useParams();
-  // Decoded once from the path: the param decodes "%2F" twice (ADR-0020).
-  const pk = recordKeyOf(useLocation().pathname) ?? param;
+  // Decoded once from the path, never from the param: React Router decodes
+  // "%2F" in params a second time, which would open another record (ADR-0020).
+  const pk = recordKeyOf(useLocation().pathname);
+  if (pk === null) return <NotFoundPage />; // a broken escape names no record
   return (
     <ModelGate>
       {(model) => <RecordPage key={`${model.identity}\u0000${pk}`} model={model} pk={pk} />}

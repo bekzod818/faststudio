@@ -104,6 +104,8 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
         ]
         level = await client.get("/admin/api/v1/models/stock_levels/items/1%2CA%252F1")
         assert level.json()["data"] == {"product_id": 1, "warehouse": "A/1", "quantity": 4}
+        stocked = await client.delete("/admin/api/v1/models/products/items/1", headers=headers)
+        assert stocked.status_code == 409  # stock levels still reference it
 
 
 @pytest.mark.usefixtures("secret")

@@ -8,7 +8,7 @@ describe("record keys in URLs", () => {
     expect(recordKeyOf(routes.record("members", key))).toBe(key);
   });
 
-  it("ignores a trailing slash and refuses broken escapes", () => {
+  it("ignores a trailing slash and returns null for broken escapes", () => {
     expect(recordKeyOf("/models/members/items/1%2Ca%252Fb/")).toBe("1,a%2Fb");
     expect(recordKeyOf("/models/members/items/%E0%A4%A")).toBeNull();
     expect(recordKeyOf("/models/members")).toBeNull();

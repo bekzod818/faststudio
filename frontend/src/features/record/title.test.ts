@@ -27,6 +27,11 @@ describe("recordTitle", () => {
     expect(recordTitle(model, "3,A%2F1%2C%25", loaded)).toBe(
       "Stock level (Product: Widget 03, Warehouse: A/1,%)",
     );
+    // An empty part, and a key column missing from the fields (its name stands in).
+    const bare = { ...model, fields: model.fields.slice(0, 1) };
+    expect(recordTitle(bare, "3,", row({ product_id: 3, warehouse: "" }))).toBe(
+      "Stock level (Product: 3, warehouse: )",
+    );
     // Before the record loads, the opaque key stands in.
     expect(recordTitle(model, "3,A%2F1%2C%25")).toBe("Stock level 3,A%2F1%2C%25");
   });

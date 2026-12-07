@@ -650,6 +650,15 @@ describe("composite keys (ADR-0020)", () => {
   });
 });
 
+it("treats a path with a broken escape as not found, never as another key", async () => {
+  // "%2F%" cannot be decoded; the router's param would be "/%".
+  const { get } = setup("/models/users/items/%252F%25%2", {
+    responses: { "/models/users/items/%2F%25": ROW },
+  });
+  expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
+  expect(get.mock.calls.map(([url]) => url)).not.toContain("/models/users/items/%2F%25");
+});
+
 function recordPath(pk: string): string {
   return `/models/users/items/${encodeURIComponent(pk)}`;
 }

@@ -13,6 +13,11 @@ async function signedIn(page: Page, path = "./"): Promise<Watch> {
   return state;
 }
 
+/** A short unique suffix: warehouse codes are String(20). */
+function unique(): string {
+  return `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+}
+
 /** Create a stock level through the API; returns its key. */
 async function stock(page: Page, warehouse: string, quantity = 1): Promise<string> {
   const csrf = (await page.context().cookies()).find((c) => c.name === "faststudio_csrftoken");
@@ -61,7 +66,7 @@ test("opens records whose keys hold escapes, from the list and by URL", async ({
 
 test("edits and deletes a record by its composite key", async ({ page }) => {
   const state = await signedIn(page);
-  const warehouse = `e2e/${String(Date.now())},%`;
+  const warehouse = `e/${unique()},%`; // at most 20 characters (String(20))
   const key = await stock(page, warehouse, 5);
 
   await page.goto(`./models/stock_levels/items/${encodeURIComponent(key)}`);
@@ -84,7 +89,7 @@ test("edits and deletes a record by its composite key", async ({ page }) => {
 
 test("selects rows by composite key and deletes them in bulk", async ({ page }) => {
   const state = await signedIn(page);
-  const tag = `bulk${String(Date.now())}`;
+  const tag = `b${unique()}`;
   const keys = [await stock(page, `${tag}/a`), await stock(page, `${tag},b`)];
 
   await page.goto(`./models/stock_levels?q=${tag}`);

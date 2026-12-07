@@ -45,7 +45,10 @@ rights and optionally reset its password), use
   `A/1` of product 1 is `1,A%2F1` (`%`, `,` and `/` in a part are escaped).
   Key columns are set on create and read-only afterwards; "Delete selected"
   picks rows by these keys. The seeded warehouse codes contain the escaped
-  characters on purpose.
+  characters on purpose. Demo rows are only seeded into an empty database:
+  with an `example.db` from an older version, delete it (or use
+  `--ephemeral`) to get them. Deleting a product that has stock levels is
+  refused (`409`), like a category with products.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through
