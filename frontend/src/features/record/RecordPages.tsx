@@ -1,7 +1,7 @@
 import { ArrowLeft, Play, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
 import { isForbidden } from "@/api/errors";
@@ -20,10 +20,12 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SetPasswordButton } from "@/features/account/SetPasswordDialog";
 import { rowActions } from "@/features/actions/actions";
 import { useActionRunner } from "@/features/actions/useActionRunner";
-import { RecordForm } from "@/features/form/RecordForm";
+import { RecordForm, type Preset } from "@/features/form/RecordForm";
 import { isOwnAccount, withProtectedFields } from "@/features/record/account";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, recordKeyOf, routes } from "@/features/model/routes";
+import { RelatedPanel } from "@/features/related/RelatedPanel";
+import { cameFromPanel, parentLink, type ParentLink } from "@/features/related/related";
 import { recordTitle } from "@/features/record/title";
 import { toast } from "@/lib/toast";
 import { hasUnsavedChanges, SKIP_GUARD } from "@/lib/unsaved";
@@ -89,28 +91,120 @@ export function CreateRoute() {
 }
 
 function CreatePage({ model }: { model: ModelMeta }) {
-  const navigate = useNavigate();
-  const create = useCreateItem(model.identity);
-  const name = inSentence(model.name);
+  const [search] = useSearchParams();
+  const models = useMeta().data?.models;
+  // `?related_to=…&parent=…` from a related panel (ADR-0021); anything that
+  // does not name a panel of this model opens the plain form.
+  const link = models === undefined ? null : parentLink(search, model, models);
+  if (link !== null && model.permissions.create) {
+    return (
+      <ChildCreatePage
+        key={`${link.parent.identity}\u0000${link.panel.name}\u0000${link.key}`}
+        model={model}
+        link={link}
+      />
+    );
+  }
+  return (
+    <CreateLayout model={model} back={<BackToList model={model} />}>
+      <CreateForm model={model} />
+    </CreateLayout>
+  );
+}
+
+function CreateLayout({
+  model,
+  back,
+  children,
+}: {
+  model: ModelMeta;
+  back: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-4">
-      <BackToList model={model} />
-      <h1 className="text-2xl font-semibold">Add {name}</h1>
+      {back}
+      <h1 className="text-2xl font-semibold">Add {inSentence(model.name)}</h1>
       {model.permissions.create ? (
-        <RecordForm
-          model={model}
-          mode="create"
-          submitLabel={`Create ${name}`}
-          onSubmit={(body) => create.mutateAsync(body)}
-          onSaved={(row) => {
-            toast.success(`${model.name} created.`);
-            void navigate(routes.record(model.identity, row.pk), { replace: true });
-          }}
-        />
+        children
       ) : (
         <p role="alert">Adding {inSentence(model.name_plural)} is disabled.</p>
       )}
     </section>
+  );
+}
+
+function CreateForm({
+  model,
+  preset,
+  returnTo,
+}: {
+  model: ModelMeta;
+  preset?: Preset;
+  /** Where to go after saving; the new record by default. */
+  returnTo?: string;
+}) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const create = useCreateItem(model.identity);
+  return (
+    <RecordForm
+      model={model}
+      mode="create"
+      preset={preset}
+      submitLabel={`Create ${inSentence(model.name)}`}
+      onSubmit={(body) => create.mutateAsync(body)}
+      onSaved={(row) => {
+        toast.success(`${model.name} created.`);
+        if (returnTo === undefined) {
+          void navigate(routes.record(model.identity, row.pk), { replace: true });
+        } else if (cameFromPanel(location.state)) {
+          void navigate(-1); // back to the parent, not a second copy of it
+        } else {
+          void navigate(returnTo, { replace: true });
+        }
+      }}
+    />
+  );
+}
+
+/** A child's create page opened from its parent's panel: the FK is fixed to that parent. */
+function ChildCreatePage({ model, link }: { model: ModelMeta; link: ParentLink }) {
+  const { parent, panel, key } = link;
+  const parentItem = useItem(parent.identity, key);
+  const parentPath = routes.record(parent.identity, key);
+  const title = recordTitle(parent, key, parentItem.data);
+  const back = (
+    <Link
+      to={parentPath}
+      className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+    >
+      <ArrowLeft aria-hidden className="size-4" />
+      {title}
+    </Link>
+  );
+  if (parentItem.isPending) return <p role="status">Loading…</p>;
+  const value = parentItem.data?.data[parent.pk_field];
+  if (parentItem.isError || value === undefined) {
+    const missing = parentItem.error instanceof ApiError && parentItem.error.code === "not_found";
+    return (
+      <CreateLayout model={model} back={<BackToList model={model} />}>
+        <p role="alert">
+          {missing
+            ? `This ${inSentence(parent.name)} was not found.`
+            : `Could not load this ${inSentence(parent.name)}. Try again later.`}
+        </p>
+      </CreateLayout>
+    );
+  }
+  return (
+    <CreateLayout model={model} back={back}>
+      <CreateForm
+        model={model}
+        preset={{ values: { [panel.fk_field]: value }, labels: { [panel.fk_field]: title } }}
+        returnTo={parentPath}
+      />
+    </CreateLayout>
   );
 }
 
@@ -287,6 +381,18 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
           setConfirming(false);
         }}
       />
+      {model.related.map((panel) => {
+        const child = models.find((entry) => entry.identity === panel.target_identity);
+        return child === undefined ? null : (
+          <RelatedPanel
+            key={panel.name}
+            parent={model}
+            parentKey={pk}
+            panel={panel}
+            child={child}
+          />
+        );
+      })}
     </section>
   );
 }

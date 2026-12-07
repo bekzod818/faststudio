@@ -132,3 +132,26 @@ class Task(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     tags: Mapped[list[Tag]] = relationship(secondary=task_tags)
+    # Deleting a task that still has assignments is refused (409).
+    assignments: Mapped[list[TaskAssignment]] = relationship(back_populates="task")
+
+
+class Role(enum.Enum):
+    OWNER = "owner"
+    REVIEWER = "reviewer"
+    WATCHER = "watcher"
+
+
+class TaskAssignment(Base):
+    """Who works on a task, and as what: an association object (ADR-0021).
+
+    Unlike ``task_tags``, the link has a column of its own (``role``), so it is
+    a model with a composite primary key, shown in a panel on each task.
+    """
+
+    __tablename__ = "task_assignments"
+
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    role: Mapped[Role] = mapped_column(Enum(Role), default=Role.OWNER)
+    task: Mapped[Task] = relationship(back_populates="assignments")

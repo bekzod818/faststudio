@@ -56,7 +56,15 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
         assert (await _sign_in(client)).status_code == 200
         meta = (await client.get("/admin/api/v1/meta")).json()
         identities = [m["identity"] for m in meta["models"]]
-        assert identities == ["users", "categories", "products", "tasks", "tags", "stock_levels"]
+        assert identities == [
+            "users",
+            "categories",
+            "products",
+            "tasks",
+            "tags",
+            "stock_levels",
+            "task_assignments",
+        ]
         users = next(m for m in meta["models"] if m["identity"] == "users")
         assert "password_hash" not in {f["name"] for f in users["fields"]}
         assert users["permissions"]["create"] is False
@@ -106,6 +114,42 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
         assert level.json()["data"] == {"product_id": 1, "warehouse": "A/1", "quantity": 4}
         stocked = await client.delete("/admin/api/v1/models/products/items/1", headers=headers)
         assert stocked.status_code == 409  # stock levels still reference it
+
+        # Related panels (ADR-0021): a category's products, a task's assignments.
+        categories = next(m for m in meta["models"] if m["identity"] == "categories")
+        assert categories["related"] == [
+            {
+                "name": "products",
+                "label": "Products",
+                "target_identity": "products",
+                "fk_field": "category_id",
+            }
+        ]
+        books = (
+            await client.get(
+                "/admin/api/v1/models/products/items",
+                params={"related_to": "categories.products", "parent": "2", "page_size": 10},
+            )
+        ).json()
+        assert books["total"] == PRODUCT_COUNT // 2
+        assert {row["data"]["category_id"] for row in books["items"]} == {2}
+        me = (await client.get("/admin/api/v1/auth/me")).json()["user"]
+        assigned = await client.post(
+            "/admin/api/v1/models/task_assignments/items",
+            json={"task_id": 1, "user_id": int(me["id"]), "role": "REVIEWER"},
+            headers=headers,
+        )
+        assert assigned.status_code == 201, assigned.text
+        assert assigned.json()["pk"] == f"1,{me['id']}"
+        panel = (
+            await client.get(
+                "/admin/api/v1/models/task_assignments/items",
+                params={"related_to": "tasks.assignments", "parent": "1"},
+            )
+        ).json()
+        assert [row["data"]["role"] for row in panel["items"]] == ["REVIEWER"]
+        busy = await client.delete("/admin/api/v1/models/tasks/items/1", headers=headers)
+        assert busy.status_code == 409  # an assignment still references it
 
 
 @pytest.mark.usefixtures("secret")

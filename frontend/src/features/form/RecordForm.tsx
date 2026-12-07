@@ -32,6 +32,16 @@ export interface RecordFormProps {
   onSaved: (row: Row) => void;
   /** Extra buttons next to submit (e.g. delete). */
   actions?: ReactNode;
+  /**
+   * Fixed values on create (a related panel's parent, ADR-0021): they start
+   * the form, cannot be changed, and `labels` names relation values.
+   */
+  preset?: Preset | undefined;
+}
+
+export interface Preset {
+  values: Record<string, JsonValue>;
+  labels: Record<string, string>;
 }
 
 const UNSAVED = "You have unsaved changes.";
@@ -47,7 +57,10 @@ export function RecordForm(props: RecordFormProps) {
     mode === "create" ? model.fields.filter((field) => isEditable(field, "create")) : model.fields;
   // Many-to-many fields this record has more links in than the form can show.
   const truncated = new Set(row?.truncated ?? []);
-  const form = useForm<FormValues>({ defaultValues: initialValues(fields, row?.data) });
+  const preset = mode === "create" ? props.preset : undefined;
+  const form = useForm<FormValues>({
+    defaultValues: initialValues(fields, row?.data ?? presetData(fields, preset)),
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const { isDirty, isSubmitting } = form.formState;
@@ -139,9 +152,9 @@ export function RecordForm(props: RecordFormProps) {
           control={form.control}
           identity={model.identity}
           mode={mode}
-          disabled={readOnly || !isEditable(field, mode, truncated)}
+          disabled={readOnly || !isEditable(field, mode, truncated) || isPreset(preset, field.name)}
           truncated={truncated.has(field.name)}
-          relationLabel={row?.labels[field.name]}
+          relationLabel={row?.labels[field.name] ?? preset?.labels[field.name]}
           manyLabels={row?.many_labels[field.name]}
           onEdit={() => {
             form.clearErrors(field.name);
@@ -175,6 +188,24 @@ export function RecordForm(props: RecordFormProps) {
       />
     </form>
   );
+}
+
+/** Create defaults with the preset values in place; undefined without a preset. */
+function presetData(
+  fields: FieldMeta[],
+  preset: Preset | undefined,
+): Record<string, unknown> | undefined {
+  if (preset === undefined) return undefined;
+  return Object.fromEntries(
+    fields.map((field) => [
+      field.name,
+      isPreset(preset, field.name) ? preset.values[field.name] : field.default,
+    ]),
+  );
+}
+
+function isPreset(preset: Preset | undefined, name: string): boolean {
+  return preset !== undefined && Object.hasOwn(preset.values, name);
 }
 
 /** Maps a failed save to field errors; returns the form-level message. */

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,6 +42,9 @@ export function SearchBox({
   const [seen, setSeen] = useState(value);
   const [submitted, setSubmitted] = useState(value);
   const error = problem(text);
+  // Unique per box: a record page can hold several (one per related panel).
+  const id = useId();
+  const errorId = `${id}-error`;
 
   if (value !== seen) {
     setSeen(value);
@@ -71,23 +82,28 @@ export function SearchBox({
   };
 
   return (
-    <form role="search" onSubmit={submit} className="flex min-w-64 flex-1 flex-col gap-1">
-      <Label htmlFor="list-search" className="sr-only">
+    <form
+      role="search"
+      aria-label={label}
+      onSubmit={submit}
+      className="flex min-w-64 flex-1 flex-col gap-1"
+    >
+      <Label htmlFor={id} className="sr-only">
         {label}
       </Label>
       <Input
-        id="list-search"
+        id={id}
         type="search"
         placeholder={`${label}…`}
         value={text}
         aria-invalid={error !== null}
-        aria-describedby={error !== null ? "list-search-error" : undefined}
+        aria-describedby={error !== null ? errorId : undefined}
         onChange={(event) => {
           setText(event.target.value);
         }}
       />
       {error !== null && (
-        <p id="list-search-error" role="alert" className="text-sm text-destructive">
+        <p id={errorId} role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}

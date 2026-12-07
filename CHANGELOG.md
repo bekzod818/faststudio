@@ -28,9 +28,17 @@ listed under **Changed** or **Removed** with migration notes.
   the child's list route accepts `related_to=<identity>.<relationship>` with
   `parent=<key>`. The parent is checked like opening it (`403` without view
   permission, `404` when missing or hidden), so panels never widen access.
-  The admin UI panels follow in the next milestone.
+  On the record page each panel is a compact, paginated list of the child's
+  `list_display` columns (the foreign key column left out), with a search box
+  when the child has `search_fields` and rows that open the child's own
+  page. "Add" (with the child's create permission) opens the child's create
+  page with the foreign key filled in and locked; saving returns to the
+  parent. Deleting a parent no longer refetches its panels.
 - `examples/basic` has a stock-level model with a composite key
-  `(product_id, warehouse)`, covered by the Playwright suite.
+  `(product_id, warehouse)`, and a task-assignment association object
+  (task, user, role). Categories show their products, products their stock
+  levels and tasks their assignments as related panels. Both are covered by
+  the Playwright suite.
 
 ### Fixed
 

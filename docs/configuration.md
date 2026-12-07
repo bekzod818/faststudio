@@ -469,6 +469,17 @@ Panels never widen access (ADR-0021):
 
 Deleting a parent that still has children is refused (`409`), as before.
 
+In the UI each panel shows ten children per page with the child's
+`list_display` columns (the foreign key, which always names this parent, is
+left out unless it is the only column), a search box when the child has
+`search_fields`, and a link from each row to the child's own page, where it
+is edited or deleted. With the child's create permission, "Add" opens the
+child's create page with
+`?related_to=<identity>.<relationship>&parent=<key>`: the foreign key is
+filled in and locked, the back link and the save return to the parent. The
+lock is a convenience, not a check: the server treats the save like any other
+create of the child.
+
 ## Permissions
 
 Without a permission backend (for example with `ModelUserBackend`) every
