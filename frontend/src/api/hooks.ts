@@ -68,14 +68,21 @@ export function useItem(identity: string, pk: string) {
 function invalidateAfterWrite(
   queryClient: ReturnType<typeof useQueryClient>,
   /** Lists to mark stale without refetching (they would fail now). */
-  stale: (key: QueryKey) => boolean = () => false,
+  stale?: (key: QueryKey) => boolean,
 ): void {
-  void queryClient.invalidateQueries({ queryKey: ["list"], predicate: (q) => !stale(q.queryKey) });
-  void queryClient.invalidateQueries({
-    queryKey: ["list"],
-    predicate: (q) => stale(q.queryKey),
-    refetchType: "none",
-  });
+  if (stale === undefined) {
+    void queryClient.invalidateQueries({ queryKey: ["list"] });
+  } else {
+    void queryClient.invalidateQueries({
+      queryKey: ["list"],
+      predicate: (q) => !stale(q.queryKey),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["list"],
+      predicate: (q) => stale(q.queryKey),
+      refetchType: "none",
+    });
+  }
   void queryClient.invalidateQueries({ queryKey: ["choices"] });
   // Marked stale only: refetching now could ask for a record that was just deleted.
   void queryClient.invalidateQueries({ queryKey: ["links"], refetchType: "none" });

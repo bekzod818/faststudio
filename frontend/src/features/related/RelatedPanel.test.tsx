@@ -62,6 +62,8 @@ function setup(
     members?: (params: GetOptions["params"]) => Promise<ListResponse>;
     team?: () => Promise<Row>;
     client?: Partial<ApiClient>;
+    others?: ModelMeta[];
+    responses?: Record<string, (params: GetOptions["params"]) => Promise<unknown>>;
   } = {},
 ) {
   const child = options.child === undefined ? testModel() : options.child;
@@ -73,7 +75,11 @@ function setup(
     max_action_keys: 100,
     user: { id: "1", username: "admin" },
     capabilities: { change_password: false, sign_out_everywhere: false },
-    models: [options.parent ?? teams(), ...(child === null ? [] : [child])],
+    models: [
+      options.parent ?? teams(),
+      ...(child === null ? [] : [child]),
+      ...(options.others ?? []),
+    ],
   };
   const members =
     options.members ??
@@ -86,6 +92,8 @@ function setup(
       }));
   const get = vi.fn((url: string, getOptions?: GetOptions) => {
     if (url === "/meta") return Promise.resolve(meta);
+    const response = options.responses?.[url];
+    if (response !== undefined) return response(getOptions?.params);
     if (url === "/models/teams/items/3") return options.team?.() ?? Promise.resolve(TEAM);
     if (url === "/models/users/items") return members(getOptions?.params);
     return Promise.reject(new ApiError(404, "not_found", "Not found."));
@@ -231,7 +239,12 @@ describe("related panel", () => {
 
   it("never asks for the children of a deleted parent", async () => {
     const remove = vi.fn().mockResolvedValue(undefined);
-    const { get, router } = setup("/models/teams/items/3", { client: { delete: remove } });
+    const { get, router, queryClient } = setup("/models/teams/items/3", {
+      client: { delete: remove },
+    });
+    // Another list (not this record's panel) is cached as well.
+    const other = ["list", "users", { page: 1 }];
+    queryClient.setQueryData(other, { items: [], total: 0, page: 1, page_size: 2 });
     const panel = await screen.findByRole("region", { name: "Users" });
     await within(panel).findByRole("table");
     const listCalls = () => get.mock.calls.filter(([url]) => url === "/models/users/items").length;
@@ -245,6 +258,16 @@ describe("related panel", () => {
     });
     expect(remove).toHaveBeenCalledWith("/models/teams/items/3");
     expect(listCalls()).toBe(before); // the delete invalidated lists: no refetch here
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true);
+    // Leaving the deleted record drops its panels' lists.
+    const panels = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["list", "users"] })
+      .filter(
+        (query) =>
+          query.queryKey !== other && JSON.stringify(query.queryKey).includes("related_to"),
+      );
+    expect(panels).toEqual([]);
   });
 
   it("shows no panel for a child missing from meta", async () => {
@@ -305,5 +328,118 @@ describe("create from a related panel", () => {
       child: testModel({ permissions: { view: true, create: false, edit: true, delete: true } }),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Adding users is disabled.");
+  });
+});
+
+describe("several panels and other keys", () => {
+  const tickets = testModel({
+    identity: "tickets",
+    name: "Ticket",
+    name_plural: "Tickets",
+    list_display: ["id", "email"],
+    search_fields: ["email"],
+  });
+  const both = teams({
+    related: [
+      PANEL,
+      { name: "tickets", label: "Tickets", target_identity: "tickets", fk_field: "team_id" },
+    ],
+  });
+
+  it("names each panel's search box and pagination", async () => {
+    setup("/models/teams/items/3", {
+      parent: both,
+      others: [tickets],
+      responses: {
+        "/models/tickets/items": () =>
+          Promise.resolve({ items: [member(5, "t@x.io")], total: 1, page: 1, page_size: 10 }),
+      },
+    });
+    expect(await screen.findByRole("searchbox", { name: "Search users" })).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search tickets" })).toBeVisible();
+    expect(screen.getByRole("search", { name: "Search users" })).toBeVisible();
+    expect(await screen.findByRole("navigation", { name: "Users pages" })).toBeVisible();
+    expect(await screen.findByRole("navigation", { name: "Tickets pages" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "Tickets" })).toBeVisible();
+  });
+
+  it("goes back to the last page when children vanish from this one", async () => {
+    const seen: number[] = [];
+    let total = 25;
+    const { queryClient } = setup("/models/teams/items/3", {
+      members: (params) => {
+        const page = Number(params?.page ?? 1);
+        seen.push(page);
+        const last = Math.ceil(total / PANEL_PAGE_SIZE);
+        const items = page <= last ? [member(page, `p${String(page)}@x.io`)] : [];
+        return Promise.resolve({ items, total, page, page_size: PANEL_PAGE_SIZE });
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Users" });
+    await userEvent.click(await within(panel).findByRole("button", { name: "Last page" }));
+    await waitFor(() => {
+      expect(seen).toContain(3);
+    });
+    total = 15; // ten children deleted elsewhere
+    await queryClient.invalidateQueries({ queryKey: ["list"] });
+    await waitFor(() => {
+      expect(seen.at(-1)).toBe(2);
+    });
+    expect(await within(panel).findByRole("link", { name: "2" })).toBeVisible();
+  });
+
+  it("returns to the parent, not a copy of it, after adding from the panel", async () => {
+    const post = vi.fn().mockResolvedValue(member(9, "new@example.com"));
+    const { router } = setup("/models/teams/items/3", { client: { post } });
+    const panel = await screen.findByRole("region", { name: "Users" });
+    await userEvent.click(within(panel).getByRole("link", { name: "Add user" }));
+    await userEvent.type(await screen.findByLabelText("Email"), "new@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Create user" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/models/teams/items/3");
+    });
+    expect(router.state.historyAction).toBe("POP");
+  });
+
+  it("prefills a parent whose key is a string with escapes", async () => {
+    const key = "x y/z,1";
+    const named = teams({
+      fields: [
+        testField({ name: "id", label: "ID", type: "string", primary_key: true }),
+        testField({ name: "name", label: "Name" }),
+      ],
+    });
+    const child = testModel({
+      fields: testModel().fields.map((field) =>
+        field.name === "team_id"
+          ? testField({
+              ...field,
+              relation: { target_identity: "teams", target_field: "id", value_type: "string" },
+            })
+          : field,
+      ),
+    });
+    const post = vi.fn().mockResolvedValue(member(9, "new@example.com"));
+    const query = new URLSearchParams({ related_to: "teams.members", parent: key });
+    const { router } = setup(`/models/users/new?${query.toString()}`, {
+      parent: named,
+      child,
+      client: { post },
+      responses: {
+        [`/models/teams/items/${encodeURIComponent(key)}`]: () =>
+          Promise.resolve({ ...TEAM, pk: key, data: { id: key, name: "Core" } }),
+      },
+    });
+    const back = await screen.findByRole("link", { name: `Team ${key}` });
+    expect(back).toHaveAttribute("href", `/models/teams/items/${encodeURIComponent(key)}`);
+    await userEvent.type(screen.getByLabelText("Email"), "new@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Create user" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/models/teams/items/${encodeURIComponent(key)}`);
+    });
+    expect(post).toHaveBeenCalledWith(
+      "/models/users/items",
+      expect.objectContaining({ team_id: key }),
+    );
   });
 });

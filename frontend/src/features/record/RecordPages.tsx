@@ -25,7 +25,7 @@ import { isOwnAccount, withProtectedFields } from "@/features/record/account";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, recordKeyOf, routes } from "@/features/model/routes";
 import { RelatedPanel } from "@/features/related/RelatedPanel";
-import { parentLink, type ParentLink } from "@/features/related/related";
+import { cameFromPanel, parentLink, type ParentLink } from "@/features/related/related";
 import { recordTitle } from "@/features/record/title";
 import { toast } from "@/lib/toast";
 import { hasUnsavedChanges, SKIP_GUARD } from "@/lib/unsaved";
@@ -98,7 +98,11 @@ function CreatePage({ model }: { model: ModelMeta }) {
   const link = models === undefined ? null : parentLink(search, model, models);
   if (link !== null && model.permissions.create) {
     return (
-      <ChildCreatePage key={`${link.parent.identity}\u0000${link.key}`} model={model} link={link} />
+      <ChildCreatePage
+        key={`${link.parent.identity}\u0000${link.panel.name}\u0000${link.key}`}
+        model={model}
+        link={link}
+      />
     );
   }
   return (
@@ -141,6 +145,7 @@ function CreateForm({
   returnTo?: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const create = useCreateItem(model.identity);
   return (
     <RecordForm
@@ -151,7 +156,13 @@ function CreateForm({
       onSubmit={(body) => create.mutateAsync(body)}
       onSaved={(row) => {
         toast.success(`${model.name} created.`);
-        void navigate(returnTo ?? routes.record(model.identity, row.pk), { replace: true });
+        if (returnTo === undefined) {
+          void navigate(routes.record(model.identity, row.pk), { replace: true });
+        } else if (cameFromPanel(location.state)) {
+          void navigate(-1); // back to the parent, not a second copy of it
+        } else {
+          void navigate(returnTo, { replace: true });
+        }
       }}
     />
   );

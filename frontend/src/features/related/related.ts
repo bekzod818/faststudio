@@ -8,6 +8,13 @@ export function relatedTo(parent: ModelMeta, panel: RelatedMeta): string {
   return `${parent.identity}.${panel.name}`;
 }
 
+/** Location state of the panel's "Add" link: the parent page is the previous entry. */
+export const FROM_PANEL = { fromPanel: true } as const;
+
+export function cameFromPanel(state: unknown): boolean {
+  return typeof state === "object" && state !== null && "fromPanel" in state;
+}
+
 /** The child's create page, prefilled for one parent (ADR-0021 §5). */
 export function createChildPath(
   createPath: string,

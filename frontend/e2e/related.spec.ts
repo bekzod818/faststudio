@@ -30,11 +30,13 @@ test("pages and searches a category's products", async ({ page }) => {
   const table = panel.getByRole("table", { name: "Products" });
   // Seeded: every even product is a book; ten rows per panel page.
   await expect(table.getByRole("row")).toHaveCount(11);
-  await expect(panel.getByRole("navigation", { name: "Pagination" })).toContainText(
+  await expect(panel.getByRole("navigation", { name: "Products pages" })).toContainText(
     "Showing 1–10 of",
   );
   await panel.getByRole("button", { name: "Next page" }).click();
-  await expect(panel.getByRole("navigation", { name: "Pagination" })).toContainText("Showing 11–");
+  await expect(panel.getByRole("navigation", { name: "Products pages" })).toContainText(
+    "Showing 11–",
+  );
 
   await panel.getByRole("searchbox").fill("Gadget 04");
   await expect(table.getByRole("row")).toHaveCount(2);

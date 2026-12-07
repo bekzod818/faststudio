@@ -23,7 +23,7 @@ import { inSentence, routes } from "@/features/model/routes";
 import { useConfig } from "@/lib/config-context";
 import { cn } from "@/lib/utils";
 
-import { createChildPath, PANEL_PAGE_SIZE, relatedTo } from "./related";
+import { createChildPath, FROM_PANEL, PANEL_PAGE_SIZE, relatedTo } from "./related";
 
 /**
  * The children of one record (ADR-0021 §5): a compact page of the child's
@@ -55,6 +55,11 @@ export function RelatedPanel({
     [parent, panel, parentKey, page, q],
   );
   const list = useList(child.identity, params);
+  // Children removed elsewhere can leave this page empty: go to the last one.
+  const data = list.isPlaceholderData ? undefined : list.data;
+  if (data !== undefined && data.items.length === 0 && data.total > 0 && page > 1) {
+    setPage(Math.max(1, Math.ceil(data.total / PANEL_PAGE_SIZE)));
+  }
   const plural = inSentence(child.name_plural);
   const headingId = `related-${panel.name}`;
   const fields = useMemo(() => {
@@ -85,7 +90,10 @@ export function RelatedPanel({
         </div>
         {child.permissions.create && (
           <Button asChild variant="outline" size="sm">
-            <Link to={createChildPath(routes.create(child.identity), parent, panel, parentKey)}>
+            <Link
+              to={createChildPath(routes.create(child.identity), parent, panel, parentKey)}
+              state={FROM_PANEL}
+            >
               <Plus aria-hidden className="size-4" />
               Add {inSentence(child.name)}
             </Link>
@@ -126,7 +134,7 @@ export function RelatedPanel({
       ) : (
         <>
           <Table
-            aria-label={panel.label}
+            aria-labelledby={headingId}
             aria-busy={list.isFetching}
             className={cn(list.isPlaceholderData && "opacity-60")}
           >
@@ -171,6 +179,7 @@ export function RelatedPanel({
             shown={list.data.items.length}
             lastPage={lastReachablePage(maxListOffset, PANEL_PAGE_SIZE)}
             onPage={setPage}
+            label={`${panel.label} pages`}
           />
         </>
       )}

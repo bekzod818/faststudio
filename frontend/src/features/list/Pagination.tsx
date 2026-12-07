@@ -16,6 +16,7 @@ export function Pagination({
   shown,
   lastPage,
   onPage,
+  label = "Pagination",
 }: {
   page: number;
   pageSize: number;
@@ -25,13 +26,12 @@ export function Pagination({
   /** Last page the server serves (offset cap); see `lastReachablePage`. */
   lastPage: number;
   onPage: (page: number) => void;
+  /** The landmark name; unique when a page holds several lists. */
+  label?: string;
 }) {
   const pages = Math.min(lastPage, Math.max(1, Math.ceil(total / pageSize)));
   return (
-    <nav
-      aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-2 text-sm"
-    >
+    <nav aria-label={label} className="flex flex-wrap items-center justify-between gap-2 text-sm">
       <p className="text-muted-foreground">
         Showing {shownFrom}–{shownFrom + shown - 1} of {total}
       </p>
