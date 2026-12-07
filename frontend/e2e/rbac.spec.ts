@@ -126,6 +126,7 @@ test("the audit log shows who published what", async ({ page }) => {
   // key. Newest first: the two latest events for this key are ours.
   const ours = table
     .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "articles", exact: true }) })
     .filter({ has: page.getByRole("cell", { name: pk, exact: true }) });
   await expect(ours.nth(0)).toContainText("action:publish");
   await expect(ours.nth(1).getByRole("cell", { name: "create", exact: true })).toBeVisible();
