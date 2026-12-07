@@ -1,9 +1,10 @@
 # Example: a small shop back office
 
-A FastAPI app with five SQLAlchemy 2.0 models (users, categories, products,
-tasks, tags) that between them use every field type FastStudio maps: strings,
-text, integers, decimals, booleans, enums, dates, timezone-aware datetimes,
-JSON, UUIDs, foreign keys and a many-to-many field. On first start the
+A FastAPI app with six SQLAlchemy 2.0 models (users, categories, products,
+tasks, tags, stock levels) that between them use every field type FastStudio
+maps: strings, text, integers, decimals, booleans, enums, dates,
+timezone-aware datetimes, JSON, UUIDs, foreign keys and a many-to-many field.
+Stock levels have a composite primary key. On first start the
 database is filled with demo data.
 
 ## Run it
@@ -39,6 +40,15 @@ rights and optionally reset its password), use
   `faststudio createadmin`); `ProductAdmin` shows search, filters, default ordering
   and page size; `TaskAdmin` opts its `tags` relationship in with
   `many_to_many` and caps it at 20 tags per task with `many_to_many_limits`.
+- `StockLevelAdmin` registers a model whose primary key is
+  `(product_id, warehouse)`. Each record has one key string: the warehouse
+  `A/1` of product 1 is `1,A%2F1` (`%`, `,` and `/` in a part are escaped).
+  Key columns are set on create and read-only afterwards; "Delete selected"
+  picks rows by these keys. The seeded warehouse codes contain the escaped
+  characters on purpose. Demo rows are only seeded into an empty database:
+  with an `example.db` from an older version, delete it (or use
+  `--ephemeral`) to get them. Deleting a product that has stock levels is
+  refused (`409`), like a category with products.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through

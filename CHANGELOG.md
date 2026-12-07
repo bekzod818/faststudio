@@ -20,9 +20,16 @@ listed under **Changed** or **Removed** with migration notes.
   group and permission models of a `PermissionSchema`, and composite-key
   models whose key references two of those models are refused at startup.
   A foreign key to a model with a composite key stays a plain value.
+  The admin UI opens, edits, deletes and selects composite-key records, and
+  titles them part by part with each key column's label.
+- `examples/basic` has a stock-level model with a composite key
+  `(product_id, warehouse)`, covered by the Playwright suite.
 
 ### Fixed
 
+- The admin UI opened the wrong record (or none) when a key contained the
+  text `%2F`: the router decoded it to `/`. Record pages now decode the key
+  from the URL exactly once.
 - Key columns declared only on the mapper (`__mapper_args__["primary_key"]`)
   are now create-only like flagged key columns; before, an update could
   change them.

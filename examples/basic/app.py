@@ -21,7 +21,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from examples.basic.db import create_or_update_admin, create_tables, seed_demo_data
-from examples.basic.models import Category, Product, Tag, Task, User
+from examples.basic.models import Category, Product, StockLevel, Tag, Task, User
 from faststudio import Admin, ModelAdmin, ModelUserBackend
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./example.db"
@@ -67,6 +67,14 @@ class TagAdmin(ModelAdmin, model=Tag):
     search_fields = ("name",)
 
 
+class StockLevelAdmin(ModelAdmin, model=StockLevel):
+    # Both key columns are listed first by default; set on create, never changed.
+    list_display = ("product_id", "warehouse", "quantity")
+    search_fields = ("warehouse",)
+    # Bulk actions select rows by their composite keys.
+    actions = ("delete_selected",)
+
+
 def create_app(
     database_url: str | None = None,
     *,
@@ -107,6 +115,13 @@ def create_app(
         session_maker=session_maker,
         auth_backend=ModelUserBackend(User),
     )
-    for model_admin in (UserAdmin, CategoryAdmin, ProductAdmin, TaskAdmin, TagAdmin):
+    for model_admin in (
+        UserAdmin,
+        CategoryAdmin,
+        ProductAdmin,
+        TaskAdmin,
+        TagAdmin,
+        StockLevelAdmin,
+    ):
         admin.register(model_admin)
     return app

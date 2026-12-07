@@ -56,7 +56,7 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
         assert (await _sign_in(client)).status_code == 200
         meta = (await client.get("/admin/api/v1/meta")).json()
         identities = [m["identity"] for m in meta["models"]]
-        assert identities == ["users", "categories", "products", "tasks", "tags"]
+        assert identities == ["users", "categories", "products", "tasks", "tags", "stock_levels"]
         users = next(m for m in meta["models"] if m["identity"] == "users")
         assert "password_hash" not in {f["name"] for f in users["fields"]}
         assert users["permissions"]["create"] is False
@@ -92,6 +92,20 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
         assert links["items"] == [
             {"identity": "tasks", "field": "tags", "label": "Tags", "count": 2}
         ]
+
+        # Composite keys: one escaped key string per record (ADR-0020).
+        stock = (await client.get("/admin/api/v1/models/stock_levels/items")).json()
+        assert [row["pk"] for row in stock["items"]] == [
+            "1,50%25",
+            "1,A%2F1",
+            "1,Main",
+            "2,north%2Ceast",
+            "2,x%252Fy",
+        ]
+        level = await client.get("/admin/api/v1/models/stock_levels/items/1%2CA%252F1")
+        assert level.json()["data"] == {"product_id": 1, "warehouse": "A/1", "quantity": 4}
+        stocked = await client.delete("/admin/api/v1/models/products/items/1", headers=headers)
+        assert stocked.status_code == 409  # stock levels still reference it
 
 
 @pytest.mark.usefixtures("secret")

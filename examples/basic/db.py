@@ -10,7 +10,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from examples.basic.models import Base, Category, Product, Status, Tag, Task, User
+from examples.basic.models import Base, Category, Product, Status, StockLevel, Tag, Task, User
 from faststudio import hash_password
 
 PRODUCT_COUNT = 30
@@ -21,6 +21,15 @@ TAG_NAMES = (
     "research", "mobile", "api", "infra", "qa", "release", "translation", "analytics",
     "onboarding",
 )  # fmt: skip
+#: (product_id, warehouse, quantity): warehouse codes with the characters a
+#: composite key escapes (`/`, `,`, `%`, and the text of an escape).
+STOCK_LEVELS = (
+    (1, "Main", 12),
+    (1, "A/1", 4),
+    (1, "50%", 0),
+    (2, "north,east", 7),
+    (2, "x%2Fy", 3),
+)
 MIN_PASSWORD_LENGTH = 12
 MAX_USERNAME_LENGTH = 150  # FastStudio's login accepts at most 150 characters
 
@@ -61,7 +70,10 @@ def _demo_rows() -> list[Base]:
         ),
         Task(title="Review book prices", priority=2, estimate=Decimal("1.50"), tags=[tags[2]]),
     ]
-    return [hardware, books, *products, *tags, *tasks]
+    stock: list[Base] = [
+        StockLevel(product_id=p, warehouse=w, quantity=q) for p, w, q in STOCK_LEVELS
+    ]
+    return [hardware, books, *products, *tags, *tasks, *stock]
 
 
 async def seed_demo_data(session_maker: async_sessionmaker[AsyncSession]) -> bool:

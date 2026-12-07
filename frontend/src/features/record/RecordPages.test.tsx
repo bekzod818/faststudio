@@ -615,3 +615,50 @@ describe("many-to-many fields", () => {
     expect(screen.queryByRole("combobox", { name: "Groups" })).toBeNull();
   });
 });
+
+describe("composite keys (ADR-0020)", () => {
+  const members = model({
+    pk_field: "id",
+    pk_fields: ["id", "email"],
+  });
+  const key = "7,a%2Fb%2Cc%25"; // (7, "a/b,c%"): the escapes are text in the key
+  const member: Row = { ...ROW, pk: key, data: { ...ROW.data, email: "a/b,c%" } };
+
+  it("opens the record whose key holds escapes, named part by part", async () => {
+    const { get } = setup(recordPath(key), {
+      meta: members,
+      row: member,
+      responses: { [`/models/users/items/${encodeURIComponent(key)}`]: member },
+    });
+    const id = members.fields.find((f) => f.name === "id")?.label ?? "id";
+    const email = members.fields.find((f) => f.name === "email")?.label ?? "email";
+    expect(
+      await screen.findByRole("heading", { name: `${members.name} (${id}: 7, ${email}: a/b,c%)` }),
+    ).toBeInTheDocument();
+    expect(get.mock.calls.map(([url]) => url)).toContain(
+      `/models/users/items/${encodeURIComponent(key)}`,
+    );
+  });
+
+  it("opens a single key that is the text %2F", async () => {
+    const odd: Row = { ...ROW, pk: "%2F" };
+    setup(recordPath("%2F"), {
+      row: odd,
+      responses: { "/models/users/items/%252F": odd },
+    });
+    expect(await screen.findByRole("heading", { name: "User %2F" })).toBeInTheDocument();
+  });
+});
+
+it("treats a path with a broken escape as not found, never as another key", async () => {
+  // "%2F%" cannot be decoded; the router's param would be "/%".
+  const { get } = setup("/models/users/items/%252F%25%2", {
+    responses: { "/models/users/items/%2F%25": ROW },
+  });
+  expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
+  expect(get.mock.calls.map(([url]) => url)).not.toContain("/models/users/items/%2F%25");
+});
+
+function recordPath(pk: string): string {
+  return `/models/users/items/${encodeURIComponent(pk)}`;
+}
