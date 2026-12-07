@@ -1,7 +1,7 @@
 import { ArrowLeft, Play, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
 import { isForbidden } from "@/api/errors";
@@ -23,7 +23,8 @@ import { useActionRunner } from "@/features/actions/useActionRunner";
 import { RecordForm } from "@/features/form/RecordForm";
 import { isOwnAccount, withProtectedFields } from "@/features/record/account";
 import { ModelGate } from "@/features/model/ModelGate";
-import { inSentence, routes } from "@/features/model/routes";
+import { inSentence, recordKeyOf, routes } from "@/features/model/routes";
+import { recordTitle } from "@/features/record/title";
 import { toast } from "@/lib/toast";
 import { hasUnsavedChanges, SKIP_GUARD } from "@/lib/unsaved";
 import { NoAccessPage } from "@/pages/NoAccessPage";
@@ -115,7 +116,9 @@ function CreatePage({ model }: { model: ModelMeta }) {
 
 /** Route element for `/models/:identity/items/:pk`. */
 export function RecordRoute() {
-  const { pk = "" } = useParams();
+  const { pk: param = "" } = useParams();
+  // Decoded once from the path: the param decodes "%2F" twice (ADR-0020).
+  const pk = recordKeyOf(useLocation().pathname) ?? param;
   return (
     <ModelGate>
       {(model) => <RecordPage key={`${model.identity}\u0000${pk}`} model={model} pk={pk} />}
@@ -146,7 +149,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const [confirming, setConfirming] = useState(false);
   // Always asked: the server knows every field a delete affects (inheritance included).
   const links = useLinkCounts(model.identity, pk, confirming);
-  const title = `${model.name} ${pk}`;
+  const title = recordTitle(model, pk, item.data);
   const actions = useMemo(() => rowActions(model), [model]);
   // After an action ran, the form restarts from the record as refetched (the
   // action may have changed it), never from an older copy such as a save that

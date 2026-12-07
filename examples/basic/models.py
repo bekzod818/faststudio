@@ -81,6 +81,20 @@ class Product(Base):
     category: Mapped[Category | None] = relationship(back_populates="products")
 
 
+class StockLevel(Base):
+    """Stock of a product per warehouse: a composite primary key (ADR-0020).
+
+    Records are addressed by one key string, e.g. ``1,A%2F1`` for
+    ``(1, "A/1")``; the admin escapes ``%``, ``,`` and ``/`` in key parts.
+    """
+
+    __tablename__ = "stock_levels"
+
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    warehouse: Mapped[str] = mapped_column(String(20), primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Tag(Base):
     """Labels for tasks (the many-to-many example)."""
 
