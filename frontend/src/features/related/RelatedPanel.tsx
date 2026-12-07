@@ -134,9 +134,25 @@ export function RelatedPanel({
           )}
         </div>
       ) : list.data.items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {q === "" ? `No ${plural} yet.` : `No ${plural} match this search.`}
-        </p>
+        list.data.total > 0 ? (
+          // Rows changed between the count and the page: offer a way back.
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span>This page is empty.</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setPage(1);
+              }}
+            >
+              First page
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {q === "" ? `No ${plural} yet.` : `No ${plural} match this search.`}
+          </p>
+        )
       ) : (
         <>
           <Table

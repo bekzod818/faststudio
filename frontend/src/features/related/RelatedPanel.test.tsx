@@ -397,10 +397,12 @@ describe("several panels and other keys", () => {
     });
     const panel = await screen.findByRole("region", { name: "Users" });
     await userEvent.click(await within(panel).findByRole("button", { name: "Last page" }));
-    // No render loop: the panel stays and says the page is empty.
-    expect(await within(panel).findByText("No users yet.")).toBeVisible();
+    // No render loop: the panel stays, says the page is empty, and leads back.
+    expect(await within(panel).findByText("This page is empty.")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Team 3" })).toBeVisible();
     expect(seen.filter((page) => page === 3)).toHaveLength(1);
+    await userEvent.click(within(panel).getByRole("button", { name: "First page" }));
+    expect(await within(panel).findByRole("link", { name: "1" })).toBeVisible();
   });
 
   it("returns to the parent, not a copy of it, after adding from the panel", async () => {
