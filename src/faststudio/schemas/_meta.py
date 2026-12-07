@@ -96,6 +96,7 @@ def build_model_meta(
         name_plural=registered.name_plural,
         icon=registered.icon,
         pk_field=registered.pk_field,
+        pk_fields=list(registered.pk_fields),
         list_display=list(registered.list_display),
         search_fields=list(registered.search_fields),
         list_filter=[_filter_meta(field, specs[field]) for field in registered.list_filter],

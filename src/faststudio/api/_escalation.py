@@ -70,6 +70,20 @@ def _forbidden() -> ApiError:
     return ApiError(403, "forbidden")
 
 
+def _require_single_keys(models: Iterable[type[Any]]) -> None:
+    """Refuse composite keys on user, group and permission models (ADR-0020 §7).
+
+    Their keys are locked, compared and resolved as single values.
+    """
+    for model in models:
+        if len(_mapper(model).primary_key) != 1:
+            msg = (
+                f"PermissionSchema: {model.__name__} has a composite primary key; user, "
+                "group and permission models need a single-column key (ADR-0020)."
+            )
+            raise ConfigurationError(msg)
+
+
 @dataclass(frozen=True, slots=True)
 class EscalationRules:
     """A validated `PermissionSchema`: models, links and codename column."""
@@ -111,6 +125,7 @@ class EscalationRules:
         }
         if schema.group_model is not None:
             models["group"] = schema.group_model
+        _require_single_keys(models.values())
         links: dict[Side, dict[str, tuple[Kind, ManyToManyLink]]] = {side: {} for side in models}
         tables = set()
         for kind, (side, target) in _KINDS.items():
@@ -211,6 +226,7 @@ class EscalationRules:
                 "to it would bypass the escalation rules (ADR-0011)."
             )
             raise ConfigurationError(msg)
+        self._refuse_undeclared_association(registered)
         side = self.side_of(registered.model)
         declared = self.links.get(side, {}) if side is not None else {}
         for name, many in registered.many_to_many.items():
@@ -220,6 +236,28 @@ class EscalationRules:
                 f"{registered.admin_class.__name__}: many_to_many {name!r} writes a permission "
                 "association table but is not declared in the backend's PermissionSchema; "
                 "make it readonly or declare it (ADR-0011)."
+            )
+            raise ConfigurationError(msg)
+
+    def _refuse_undeclared_association(self, registered: RegisteredModel) -> None:
+        """Refuse a composite key that links two schema sides (ADR-0020 §7).
+
+        Such a model is an association class over a user, group or permission
+        link table the schema does not declare; its rows could grant access past
+        the escalation rules. Ordinary composite keys reference at most one side.
+        """
+        if len(registered.pk_fields) < 2:  # noqa: PLR2004 - a composite key
+            return
+        side_tables = {side: set(_mapper(model).tables) for side, model in self.models.items()}
+        linked: set[Side] = set()
+        for key in sa_inspect(registered.model).primary_key:
+            for fk in key.foreign_keys:
+                linked.update(s for s, tables in side_tables.items() if fk.column.table in tables)
+        if len(linked) > 1:
+            msg = (
+                f"{registered.model.__name__} has a composite primary key referencing "
+                f"{' and '.join(sorted(linked))} models of the backend's PermissionSchema; an "
+                "association between them must be declared in the schema (ADR-0011, ADR-0020)."
             )
             raise ConfigurationError(msg)
 

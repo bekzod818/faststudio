@@ -266,6 +266,7 @@ export interface ModelMeta {
   page_size: number;
   permissions: PermissionsMeta;
   pk_field: string;
+  pk_fields: string[];
   search_fields: string[];
   sortable_fields: string[];
 }

@@ -231,7 +231,7 @@ class ModelUserBackend:
             )
             raise ConfigurationError(msg)
         column = self._column(columns, "session_token_field", name)
-        if column.primary_key:
+        if any(column is key for key in self._mapper.primary_key):  # flagged or mapper-declared
             msg = "ModelUserBackend: session_token_field must not be the primary key."
             raise ConfigurationError(msg)
         length = getattr(base_type(column.type), "length", None)

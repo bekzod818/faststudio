@@ -34,7 +34,7 @@ from faststudio.api._escalation import EscalationRules
 from faststudio.api._many import bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import parse_pk
+from faststudio.api._serialize import Key, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
 from faststudio.api.write import _read_body, audit_links, delete_record, writing
@@ -102,7 +102,7 @@ def _invalid(issues: list[ValidationIssue]) -> ApiError:
     return ApiError(422, "validation_error", details=issues)
 
 
-async def _selected_keys(request: Request, registered: RegisteredModel) -> list[object]:
+async def _selected_keys(request: Request, registered: RegisteredModel) -> list[Key]:
     """Parse `{"pks": [...]}`: 1 to `max_action_keys` distinct, well-formed keys."""
     body = await _read_body(request)
     try:
@@ -114,9 +114,9 @@ async def _selected_keys(request: Request, registered: RegisteredModel) -> list[
     if len(payload.pks) > limit:
         msg = f"At most {limit} records per action."
         raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="too_long")])
-    keys: list[object] = []
+    keys: list[Key] = []
     for index, raw in enumerate(payload.pks):
-        key = parse_pk(registered, raw)
+        key = parse_key_string(registered, raw)
         if key is None:
             issue = ValidationIssue(loc=["pks", index], msg="Not a valid key.", type="value_error")
             raise _invalid([issue])
@@ -130,7 +130,7 @@ async def _selected_keys(request: Request, registered: RegisteredModel) -> list[
 async def _load_locked(
     session: AsyncSession,
     registered: RegisteredModel,
-    keys: Sequence[object],
+    keys: Sequence[Key],
     criterion: ColumnElement[bool],
 ) -> list[object]:
     bind = bind_to(registered.model)
@@ -148,7 +148,7 @@ async def _load_locked(
 async def _lock_selected(
     session: AsyncSession,
     registered: RegisteredModel,
-    keys: Sequence[object],
+    keys: Sequence[Key],
     criterion: ColumnElement[bool],
 ) -> list[object]:
     """Load and lock the selected rows, retrying a lost lock race (B9).
@@ -367,7 +367,7 @@ async def _check_affected(
         protected.update(rules.tables)
         for side_model in rules.models.values():
             protected.update(sa_inspect(side_model).tables)
-    keys: dict[str, tuple[RegisteredModel, list[object]]] = {}
+    keys: dict[str, tuple[RegisteredModel, list[Key]]] = {}
     for state, obj in affected.items():
         # First, also for deletes: account rows change only through the guard.
         if _protected_row(state, guard, rules, protected):
@@ -381,7 +381,7 @@ async def _check_affected(
             continue  # gone: nothing left to re-check
         target = _registered_for(context.registry, obj)
         if target is not None:
-            keys.setdefault(target.identity, (target, []))[1].append(getattr(obj, target.pk_field))
+            keys.setdefault(target.identity, (target, []))[1].append(key_of(target, obj))
     for target, pks in keys.values():
         await scope.require_contains(session, target, pks)
 
@@ -412,7 +412,7 @@ async def run_action(
             if sink is None
             else [
                 (
-                    getattr(o, registered.pk_field),
+                    key_of(registered, o),
                     await _audit.snapshot(session, request, registered, o),
                     await audit_links(
                         session, request, registered, getattr(o, registered.pk_field)
@@ -454,7 +454,7 @@ async def _record_objects(  # noqa: PLR0917 - one call site
     registered: RegisteredModel,
     found: ResolvedAction,
     objects: list[object],
-    before: list[tuple[object, _audit.Snapshot, dict[str, list[object] | None]]],
+    before: list[tuple[Key, _audit.Snapshot, dict[str, list[object] | None]]],
     user: Any,  # noqa: ANN401 - AuthenticatedUser
 ) -> None:
     """One event per selected object, from snapshots taken before the action (B6).
@@ -472,7 +472,8 @@ async def _record_objects(  # noqa: PLR0917 - one call site
             effect = "deleted"
         else:
             added, removed = _audit.link_delta(
-                old_links, await audit_links(session, request, registered, key)
+                old_links,
+                await audit_links(session, request, registered, getattr(obj, registered.pk_field)),
             )
             changes = {
                 **_audit.diff(old, await _audit.snapshot(session, request, registered, obj)),

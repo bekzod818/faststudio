@@ -189,7 +189,10 @@ class ModelMeta(_Contract):
     name: str
     name_plural: str
     icon: str | None
+    #: The first primary-key field (the only one unless the key is composite).
     pk_field: str
+    #: Every primary-key field in key order (ADR-0020); one entry for single keys.
+    pk_fields: list[str]
     list_display: list[str]
     search_fields: list[str]
     list_filter: list[FilterMeta]

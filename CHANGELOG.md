@@ -9,6 +9,24 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- Composite primary keys (ADR-0020). Models whose key spans several columns,
+  such as association objects, can be registered, listed, opened, edited,
+  deleted and used in actions and the audit log. A record's key is one string
+  with each part escaped (`%`, `,`, `/`) and the parts joined by `,`; only the
+  canonical form is accepted. `ModelMeta.pk_fields` lists the key columns.
+  Single-column keys keep their wire form. Admin account models, the user,
+  group and permission models of a `PermissionSchema`, and composite-key
+  models whose key references two of those models are refused at startup.
+  A foreign key to a model with a composite key stays a plain value.
+
+### Fixed
+
+- Key columns declared only on the mapper (`__mapper_args__["primary_key"]`)
+  are now create-only like flagged key columns; before, an update could
+  change them.
+
 ### Documentation
 
 - The v0.4 plan (`docs/plans/v0.4.md`) and ADRs 0020 (composite primary

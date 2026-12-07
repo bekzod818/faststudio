@@ -115,6 +115,8 @@ def _insert_ignoring_duplicates(table: Table, codename: Column[Any], dialect: st
 
 
 def _pk(rules: EscalationRules) -> Column[Any]:
+    # A single column: `EscalationRules.from_capabilities` refuses composite keys
+    # on the schema's models (ADR-0020 §7), and it is the only way to build rules.
     from sqlalchemy import inspect as sa_inspect  # noqa: PLC0415
 
     column: Column[Any] = sa_inspect(rules.models["permission"]).primary_key[0]

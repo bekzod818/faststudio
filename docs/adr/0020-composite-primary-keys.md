@@ -60,8 +60,11 @@ composite side, stay as they are.
    - Each decoded part is validated with its column's spec, exactly as
      `parse_pk` does for a single key (types and integer ranges).
    - **Canonical form only.** The parsed tuple is encoded again and must
-     equal the input string. One row therefore has exactly one URL and one
-     audit key. For example, `07` is refused for an integer part whose
+     equal the input string. One parsed key value therefore has exactly one
+     URL and one audit key. (The database may still treat two different key
+     values as the same row, for example under a case-insensitive collation
+     or for decimals and datetimes with offsets; that is as true of single
+     keys today.) For example, `07` is refused for an integer part whose
      canonical form is `7`.
    - The number of parts must equal the key's arity. Anything unparseable,
      or not canonical, gives `404` (unparseable keys are not found, as
@@ -91,7 +94,11 @@ composite side, stay as they are.
      returns only the first column, so it is not used.
    - Chunks are sized by bound parameters: `500 // arity` keys per
      statement, which keeps old SQLite builds under their limit of 999
-     variables.
+     variables. Action selection (`selected_rows_statement`,
+     `touch_rows_statement`) is not chunked: it binds up to
+     `max_action_keys × arity` parameters, as single keys already bind up to
+     `max_action_keys`. SQLite before 3.32 may refuse very large selections;
+     this is a known limitation, not a security issue.
    - The list tie-breaker appends every key column, so pagination stays
      stable.
    - `Scope.require_contains` (the ADR-0014 B1 re-check) compares sets of
@@ -118,7 +125,11 @@ composite side, stay as they are.
      - String parts go through `REPLACE` for the three escapes, `%` first.
      - On MySQL and MariaDB each part is first cast `AS BINARY`, reusing
        `_BinaryKey` per part, so mixed column and connection collations
-       cannot raise "Illegal mix of collations".
+       cannot raise "Illegal mix of collations". The bytes are those of the
+       column's character set; the codec's key is UTF-8. A key column in
+       another character set (not `utf8mb4`/`utf8mb3`/ASCII-compatible for
+       the stored text) can therefore make its non-ASCII keys miss, so the
+       events stay hidden (fail closed), as for single keys.
      - Parts are joined with SQLAlchemy's string `+` operator, not
        `func.concat`, because SQLite has `concat()` only from 3.44.
      - The result goes through the same binary comparison as today
@@ -161,6 +172,23 @@ composite side, stay as they are.
      there.
    - The record title shows each key part with its column label, decoded
      from the wire form by one helper with its own unit tests.
+
+### Amendment (M34 review)
+
+- Key-ness comes from the mapper (`mapper.primary_key`), not from
+  `Column.primary_key`, so a key the mapper declares without the table
+  flagging it is create-only too. This also fixes single keys declared that
+  way.
+- `EscalationRules.check_model` refuses a composite-key model whose key
+  columns reference two different models of the `PermissionSchema` (an
+  association class over an undeclared user–group, user–permission or
+  group–permission link), since writes to it would bypass the escalation
+  rules. A composite key referencing at most one of them is an ordinary
+  model. The check sees only `ForeignKey`s declared in the metadata on key
+  columns: a surrogate-key association class, a foreign key on a non-key
+  column, or one that exists only in the database is accepted, as before
+  this ADR. Every link the permission backend reads must be declared in the
+  `PermissionSchema` (threat model, known limitations).
 
 ## Consequences
 

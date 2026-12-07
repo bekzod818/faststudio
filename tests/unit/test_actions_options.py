@@ -191,7 +191,7 @@ def test_the_sqlite_touch_targets_the_base_table_through_the_scope() -> None:
         list_display = ("id", "language")
 
     registered = resolve_model_admin(EngineerAdmin, max_page_size=100)
-    sql = str(touch_rows_statement(registered, [1, 2], Engineer.language == "python"))
+    sql = str(touch_rows_statement(registered, [(1,), (2,)], Engineer.language == "python"))
     assert sql.startswith("UPDATE employees SET id=employees.id")
     assert "WHERE employees.id IN (SELECT" in sql
     assert "engineers.language" in sql.split("IN (SELECT", 1)[1]
@@ -267,12 +267,12 @@ def test_locking_selects_are_ordered_and_lock_only_the_model() -> None:
         list_display = ("id",)
 
     registered = resolve_model_admin(TeamAdmin, max_page_size=100)
-    statement = selected_rows_statement(registered, [2, 1], Team.name != "x", lock=True)
+    statement = selected_rows_statement(registered, [(2,), (1,)], Team.name != "x", lock=True)
     pg = str(statement.compile(dialect=postgresql.dialect()))  # type: ignore[no-untyped-call]
     my = str(statement.compile(dialect=mysql.dialect()))
     assert "ORDER BY teams.id ASC FOR UPDATE OF teams" in pg
     assert "ORDER BY teams.id ASC FOR UPDATE" in my
-    unlocked = str(selected_rows_statement(registered, [1], Team.name != "x", lock=False))
+    unlocked = str(selected_rows_statement(registered, [(1,)], Team.name != "x", lock=False))
     assert "FOR UPDATE" not in unlocked
 
 
@@ -313,7 +313,7 @@ async def test_the_sqlite_touch_never_changes_rows_out_of_scope(tmp_path: Path) 
             )
         registered = resolve_model_admin(NoteAdmin, max_page_size=100)
         async with engine.begin() as conn:
-            await conn.execute(touch_rows_statement(registered, [1, 2], Note.owner == "me"))
+            await conn.execute(touch_rows_statement(registered, [(1,), (2,)], Note.owner == "me"))
         async with engine.connect() as conn:
             logged = (await conn.execute(text("SELECT note_id FROM touch_log"))).scalars().all()
             changed = (await conn.execute(text("SELECT changed FROM touch_notes"))).scalars().all()

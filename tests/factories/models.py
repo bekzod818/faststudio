@@ -109,7 +109,7 @@ class Address(Base):
 
 
 class Membership(Base):
-    """Composite primary key: unsupported in v0.1."""
+    """Composite primary key (supported since v0.4, ADR-0020)."""
 
     __tablename__ = "memberships"
 

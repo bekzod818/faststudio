@@ -185,11 +185,71 @@ def parse_key(
         return None
 
 
-def parse_pk(registered: RegisteredModel, raw: str) -> object | None:
-    """Parse a primary key from a URL; None if it cannot be a valid key."""
-    spec = registered.field_specs[registered.pk_field]
+def _parse_part(registered: RegisteredModel, field: str, raw: str) -> object | None:
+    spec = registered.field_specs[field]
     field_type = spec.relation.value_type if spec.relation is not None else spec.type
     return parse_key(field_type, raw, low=spec.min_value, high=spec.max_value)
+
+
+def parse_pk(registered: RegisteredModel, raw: str) -> object | None:
+    """Parse a single-column primary key from a URL; None if it cannot be a valid key."""
+    return _parse_part(registered, registered.pk_field, raw)
+
+
+#: A record's primary key: one value per key column, in `pk_fields` order.
+Key = tuple[object, ...]
+
+#: The only escapes of a composite key part (ADR-0020 §2), uppercase only.
+_ESCAPES = {"%25": "%", "%2C": ",", "%2F": "/"}
+_ESCAPED_PART = re.compile(r"(?:[^%,]|%25|%2C|%2F)*")
+_ESCAPE = re.compile(r"%25|%2C|%2F")
+
+
+def key_of(registered: RegisteredModel, obj: object) -> Key:
+    """Return `obj`'s primary key as a tuple."""
+    return tuple(getattr(obj, field) for field in registered.pk_fields)
+
+
+def _escape_part(text: str) -> str:
+    return text.replace("%", "%25").replace(",", "%2C").replace("/", "%2F")
+
+
+def encode_key(key: Key) -> str:
+    """Return the wire form of a key.
+
+    One column: `encode_pk`, unchanged since v0.1. Several: each part escaped
+    (``%``, ``,``, ``/``) and the parts joined by ``,`` (ADR-0020 §2).
+    """
+    if len(key) == 1:
+        return encode_pk(key[0])
+    return ",".join(_escape_part(encode_pk(part)) for part in key)
+
+
+def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
+    """Parse a key's wire form; None if it cannot be a valid key of this model.
+
+    Single-column keys parse as they always have. Composite keys decode each
+    part in one pass (only ``%25``, ``%2C`` and ``%2F``), validate it with its
+    column's spec, and must be canonical: encoding the result again gives
+    `raw` back, so a row has exactly one key string (ADR-0020 §2).
+    """
+    fields = registered.pk_fields
+    if len(fields) == 1:
+        value = parse_pk(registered, raw)
+        return None if value is None else (value,)
+    parts = raw.split(",")
+    if len(parts) != len(fields):
+        return None
+    key: list[object] = []
+    for field, part in zip(fields, parts, strict=True):
+        if not _ESCAPED_PART.fullmatch(part):
+            return None
+        value = _parse_part(registered, field, _ESCAPE.sub(lambda m: _ESCAPES[m[0]], part))
+        if value is None:
+            return None
+        key.append(value)
+    parsed = tuple(key)
+    return parsed if encode_key(parsed) == raw else None
 
 
 def format_label(pk: object, label: object) -> str:
@@ -266,7 +326,7 @@ def to_row(
     }
     data.update(many or {})
     return Row(
-        pk=encode_pk(getattr(obj, registered.pk_field)),
+        pk=encode_key(key_of(registered, obj)),
         data=data,
         labels=labels,
         many_labels=dict(many_labels or {}),

@@ -17,7 +17,7 @@ from sqlalchemy.types import NullType
 
 from faststudio.api.errors import ApiError
 from faststudio.query._list import keys_in_scope_statement
-from faststudio.query._many import chunks
+from faststudio.query._many import CHUNK_SIZE, chunks
 from faststudio.registry import RegisteredModel
 
 #: `request.state` attribute caching criteria by model identity.
@@ -87,7 +87,7 @@ class Scope:
         return true() if criterion is None else criterion
 
     async def require_contains(
-        self, session: AsyncSession, registered: RegisteredModel, keys: list[object]
+        self, session: AsyncSession, registered: RegisteredModel, keys: list[tuple[object, ...]]
     ) -> None:
         """Refuse a write that left any of `keys` outside the scope (B1: 403 `out_of_scope`).
 
@@ -98,9 +98,10 @@ class Scope:
         if criterion is None or not keys:
             return
         wanted = set(keys)
-        found: set[object] = set()
-        for chunk in chunks(sorted(wanted, key=repr)):
-            rows = await session.scalars(keys_in_scope_statement(registered, chunk, criterion))
-            found.update(rows.all())
+        found: set[tuple[object, ...]] = set()
+        size = max(1, CHUNK_SIZE // len(registered.pk_fields))  # bound parameters per statement
+        for chunk in chunks(sorted(wanted, key=repr), size):
+            rows = await session.execute(keys_in_scope_statement(registered, chunk, criterion))
+            found.update(tuple(row) for row in rows)
         if found != wanted:
             raise ApiError(403, "out_of_scope")

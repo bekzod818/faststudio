@@ -288,8 +288,8 @@ class Admin:
         Raises:
             ConfigurationError: on unknown or misspelled options, unknown field
                 names, search/filter fields of unsupported types, excluded fields
-                used elsewhere, composite primary keys, a duplicate identity or
-                model, or another mapping of the auth backend's user table,
+                used elsewhere, a composite primary key on an account model, a
+                duplicate identity or model, or another mapping of the auth backend's user table,
                 including sibling subclasses sharing that table (only the user
                 model or a subclass is allowed; ADR-0009).
 
@@ -302,6 +302,13 @@ class Admin:
         guard = self._capabilities.account_guard
         if guard is not None:
             guard.check_model(registered.model)
+            if len(registered.pk_fields) > 1 and guard.guards(registered.model):
+                msg = (
+                    f"{model_admin.__name__}: {registered.model.__name__} is an admin account "
+                    "model with a composite primary key; accounts need a single-column key "
+                    "(ADR-0009, ADR-0020)."
+                )
+                raise ConfigurationError(msg)
             exposed = [
                 name for name in guard.secret_fields(registered.model) if name in registered.fields
             ]
