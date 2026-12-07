@@ -184,7 +184,11 @@ composite side, stay as they are.
   association class over an undeclared user–group, user–permission or
   group–permission link), since writes to it would bypass the escalation
   rules. A composite key referencing at most one of them is an ordinary
-  model.
+  model. The check sees only `ForeignKey`s declared in the metadata on key
+  columns: a surrogate-key association class, a foreign key on a non-key
+  column, or one that exists only in the database is accepted, as before
+  this ADR. Every link the permission backend reads must be declared in the
+  `PermissionSchema` (threat model, known limitations).
 
 ## Consequences
 

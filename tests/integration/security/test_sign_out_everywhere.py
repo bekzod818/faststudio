@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import Boolean, Integer, String, Text, select, update
+from sqlalchemy import Boolean, Column, Integer, String, Table, Text, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.pool import StaticPool
@@ -298,3 +298,26 @@ async def test_an_account_deleted_meanwhile_gets_401(
         cookies = response.headers.get_list("set-cookie")
         assert any(c.startswith("faststudio_session=") and "Max-Age=0" in c for c in cookies)
         assert any(c.startswith("faststudio_csrftoken=") for c in cookies)
+
+
+_keyed_staff = Table(
+    "token_keyed_staff",
+    _Base.metadata,
+    Column("token", String(64), nullable=False),
+    Column("username", String(150), unique=True, nullable=False),
+    Column("password_hash", String(255), nullable=False),
+    Column("is_active", Boolean, nullable=False),
+    Column("is_admin", Boolean, nullable=False),
+)
+
+
+class KeyedStaff(_Base):
+    """The mapper declares the key; the table does not flag it."""
+
+    __table__ = _keyed_staff
+    __mapper_args__ = {"primary_key": [_keyed_staff.c.token]}  # noqa: RUF012
+
+
+def test_a_mapper_declared_key_is_no_token_column() -> None:
+    with pytest.raises(ConfigurationError, match="primary key"):
+        ModelUserBackend(KeyedStaff, session_token_field="token")

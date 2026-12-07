@@ -705,7 +705,13 @@ class _Validator:
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:
         """Describe the target primary key, so each sent key is validated like it."""
         return build_field_spec(
-            "key", link.target_pk, label=None, readonly=False, siblings=[], managed=False
+            "key",
+            link.target_pk,
+            label=None,
+            readonly=False,
+            siblings=[],
+            managed=False,
+            primary_key=True,  # the target mapper's only key column (introspection/_many.py)
         )
 
     def _plain_relationships(self) -> list[str]:
