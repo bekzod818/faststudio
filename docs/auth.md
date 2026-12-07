@@ -97,6 +97,16 @@ models:
   (permission and `visible_rows` included), and a parent the admin cannot
   open answers `404`.
 
+### Export
+
+`ModelAdmin.can_export = True` adds the permission `"<identity>.export"`
+(ADR-0022). Exporting needs it **and** `view`; `export` alone allows
+nothing, and `view` alone does not allow exporting. An export holds only the
+rows the admin can see (`visible_rows`), with labels following the rules
+above, and each one is recorded in the audit log before the file is sent.
+Grant it only to groups that may take the data out of the admin. Like any
+extra permission, `"export"` can also be named as an action's `permission`.
+
 ### Escalation rules
 
 When users, groups or permissions are edited in the admin, FastStudio

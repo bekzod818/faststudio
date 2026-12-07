@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api._export import AVAILABLE_FORMATS
 from faststudio.api._many import link_counts
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
@@ -16,6 +17,7 @@ from faststudio.api._serialize import encode_pk, format_label, relation_labels, 
 from faststudio.api.actions import action_allowed
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
+from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
 from faststudio.query._list import children_criterion, choices_statements, list_statements
 from faststudio.query._params import parse_choices_params, parse_list_params
@@ -74,6 +76,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
         title=context.settings.title,
         show_powered_by=context.settings.show_powered_by,
         max_action_keys=context.settings.max_action_keys,
+        max_export_rows=context.settings.max_export_rows,
         user=UserMeta(id=user.id, username=user.username),
         models=build_models_meta(
             context.registry,
@@ -81,6 +84,11 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             permissions=permissions,
             set_password=password_endpoints and perms is ALL,
             actions=actions,
+            export_formats={
+                registered.identity: list(AVAILABLE_FORMATS)
+                for registered in context.registry
+                if registered.identity in permissions and await export_allowed(request, registered)
+            },
         ),
         capabilities=CapabilitiesMeta(
             change_password=password_endpoints,

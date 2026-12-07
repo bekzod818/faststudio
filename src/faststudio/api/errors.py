@@ -38,6 +38,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     "validation_error": "Invalid input.",
     "payload_too_large": "Request body too large.",
     "rate_limited": "Too many requests.",
+    "export_too_large": "Too many rows to export; narrow the list with search or filters.",
     "internal_error": "Internal server error.",
     "service_unavailable": "A required service is unavailable. Try again shortly.",
 }

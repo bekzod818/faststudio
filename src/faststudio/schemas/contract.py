@@ -26,6 +26,7 @@ __all__ = [
     "ErrorBody",
     "ErrorCode",
     "ErrorResponse",
+    "ExportFormat",
     "FieldMeta",
     "FieldType",
     "FilterMeta",
@@ -71,9 +72,14 @@ ErrorCode = Literal[
     "validation_error",
     "payload_too_large",
     "rate_limited",
+    "export_too_large",
     "internal_error",
     "service_unavailable",
 ]
+
+
+#: A file format of `GET /models/{identity}/export` (ADR-0022).
+ExportFormat = Literal["csv", "xlsx"]
 
 
 class _Contract(BaseModel):
@@ -225,6 +231,9 @@ class ModelMeta(_Contract):
     actions: list[ActionMeta]
     #: Related panels (ADR-0021) whose child model the admin may view.
     related: list[RelatedMeta]
+    #: Export formats this admin may use now (ADR-0022); empty when export is
+    #: off for the model or not permitted.
+    export_formats: list[ExportFormat]
 
 
 class UserMeta(_Contract):
@@ -262,6 +271,8 @@ class MetaResponse(_Contract):
     #: Most records one action may run on (`Admin(max_action_keys=...)`): the
     #: SPA limits its selection to this many rows.
     max_action_keys: int = Field(ge=1)
+    #: Most rows one export may hold (`Admin(max_export_rows=...)`, ADR-0022).
+    max_export_rows: int = Field(ge=1)
 
 
 class Row(_Contract):

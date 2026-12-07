@@ -235,6 +235,26 @@ make the log store secrets; an outsider who floods it.
 | **Tampering.** The audit admin refuses create, edit and delete and has no actions; events change only through the database (database administrators) and `pruneaudit`, which records itself. | `tests/integration/security/test_audit.py`, `tests/integration/cli/test_cli_audit.py` |
 | **Availability.** A broken audit table stops admin data writes (by design). Failed sign-ins add at most the login rate limiters' budget of rows per client (30 per 15 minutes); `pruneaudit` removes old events. | `tests/integration/security/test_audit.py` |
 
+### T11. Export (ADR-0022)
+
+Attackers: an admin, or a stolen admin session, that takes data out in bulk;
+a record value that becomes a formula in a spreadsheet; an admin who loads
+the server with large exports.
+
+| Control | Tests |
+|---|---|
+| **Opt-in and permission.** Export is off unless `ModelAdmin.can_export`; it needs the view permission and the hook (without an object), plus `"<identity>.export"`. A permission-less, view-only or export-only admin gets `403`; `/meta` lists formats only where all apply. The route is in the protected router and the route enumeration test. | `tests/integration/api/test_export.py`, `tests/integration/security/test_authorization.py`, `tests/unit/test_no_test_hooks.py` |
+| **Scope.** Rows come from the list pipeline with `visible_rows`, the allowlisted search, filters and ordering, and `export_fields` (never excluded fields). Foreign-key labels follow A1 and ADR-0014 (the key for hidden models and rows), read on a second session scoped the same way. | `tests/integration/api/test_export.py` (SQLite, PostgreSQL, MySQL) |
+| **Volume.** `max_export_rows` (default 10,000, at most 1,000,000) is checked by a count before the file starts (`422 export_too_large`), and the query itself has `LIMIT max_export_rows`. One export at a time per admin account per process (`429`); the slot is freed when the refusal is raised, when the stream ends, and when the client disconnects. | `tests/integration/api/test_export.py` |
+| **Audit.** Each export records action `export` with the format, the row count, the filter names and whether a search was used (never their values) before the first byte, so an interrupted download is still recorded. Recording fails open with a log, like sign-ins. | `tests/integration/api/test_export.py` |
+| **Formula injection.** Text cells (string, text, enum, string keys, labels, headers, JSON) starting with `=`, `+`, `-`, `@`, tab or carriage return get a leading `'`; numbers, dates, booleans and UUIDs are written as they are. | `tests/unit/test_export.py`, `tests/integration/api/test_export.py` |
+| **Same stack.** The streamed response passes through the security headers (CSP, `nosniff`, `Cache-Control: no-store`), the session refresh and the same-origin guard; a cross-site request is `403`. | `tests/integration/api/test_export.py` |
+
+Not covered: the per-process slot means N worker processes allow N
+concurrent exports per admin (documented); export events have no record
+key, so admins scoped on the exported model do not see them in the audit
+log (documented).
+
 ## Known limitations
 
 - A repeated session or CSRF cookie is refused (T3). Besides a sibling

@@ -25,6 +25,7 @@ export type ErrorCode =
   | "validation_error"
   | "payload_too_large"
   | "rate_limited"
+  | "export_too_large"
   | "internal_error"
   | "service_unavailable";
 /**
@@ -229,6 +230,7 @@ export interface LoginRequest {
 export interface MetaResponse {
   capabilities: CapabilitiesMeta;
   max_action_keys: number;
+  max_export_rows: number;
   models: ModelMeta[];
   schema_version: "1";
   show_powered_by: boolean;
@@ -255,6 +257,7 @@ export interface CapabilitiesMeta {
 export interface ModelMeta {
   account: AccountMeta | null;
   actions: ActionMeta[];
+  export_formats: ("csv" | "xlsx")[];
   fields: FieldMeta[];
   icon: string | null;
   identity: string;

@@ -120,6 +120,7 @@ class Admin:
         show_powered_by: bool = True,
         sync_permissions_on_startup: bool = False,
         max_action_keys: int | None = None,
+        max_export_rows: int = 10_000,
         audit_log: AuditSink | None = None,
         session_store: SessionStore | None = None,
         field_adapters: Sequence[FieldAdapter] = (),
@@ -168,6 +169,8 @@ class Admin:
             show_powered_by: Show the "Powered by FastStudio" footer.
             max_action_keys: Most records one action may select (ADR-0015).
                 Default ``min(100, max_page_size)``; at most ``max_page_size``.
+            max_export_rows: Most rows one export may hold (ADR-0022); 1 to
+                1,000,000. A larger export is refused (``422 export_too_large``).
             audit_log: Records who changed what (ADR-0016), e.g.
                 ``faststudio.contrib.audit.DatabaseAuditSink``. Data changes
                 fail (``500``, rolled back) while the sink fails. ``None``
@@ -211,6 +214,7 @@ class Admin:
             max_list_offset=max_list_offset,
             show_powered_by=show_powered_by,
             max_action_keys=max_action_keys,
+            max_export_rows=max_export_rows,
         )
 
         self._field_adapters = _validate_field_adapters(field_adapters)

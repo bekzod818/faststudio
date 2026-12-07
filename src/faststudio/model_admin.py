@@ -91,6 +91,12 @@ class ModelAdmin:
     can_create: ClassVar[bool] = True
     can_edit: ClassVar[bool] = True
     can_delete: ClassVar[bool] = True
+    #: Allow exporting lists as CSV (ADR-0022). Adds the permission
+    #: ``"<identity>.export"``; an export also needs the view permission.
+    can_export: ClassVar[bool] = False
+    #: Exported columns, e.g. ``("id", "name", "team_id")``; ``None``: ``list_display``.
+    #: Columns only (no many-to-many fields), never excluded ones.
+    export_fields: ClassVar[Sequence[str] | None] = None
 
     # Permission hooks (ADR-0011 §4). Override them as async classmethods.
     # Object-level checks (`obj`) run on retrieve, edit and delete only; use
@@ -181,6 +187,8 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "can_create",
         "can_edit",
         "can_delete",
+        "can_export",
+        "export_fields",
     }
 )
 

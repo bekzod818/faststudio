@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -17,6 +17,24 @@ from faststudio.config import Settings
 from faststudio.registry import Registry
 from faststudio.security.rate_limit import RateLimiter
 from faststudio.sessions import SessionStore
+
+
+class ExportSlots:
+    """One export at a time per admin account, in this process (ADR-0022 §7)."""
+
+    def __init__(self) -> None:
+        self._running: set[str] = set()
+
+    def acquire(self, user_id: str) -> bool:
+        """Take the account's slot; False when one of its exports is running."""
+        if user_id in self._running:
+            return False
+        self._running.add(user_id)
+        return True
+
+    def release(self, user_id: str) -> None:
+        """Free the account's slot (idempotent)."""
+        self._running.discard(user_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,3 +61,5 @@ class AdminContext:
     session_store: SessionStore | None = None
     #: Store-mode cookie signer; set exactly when `session_store` is.
     store_tokens: StoreTokens | None = None
+    #: Running exports by admin account (ADR-0022 §7).
+    export_slots: ExportSlots = field(default_factory=ExportSlots)
