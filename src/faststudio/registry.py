@@ -792,6 +792,7 @@ class _Validator:
                 isinstance(local, Column)
                 and isinstance(remote, Column)
                 and self._is_key_attribute(local, pk_fields[0])
+                and self._reaches_key(local)
                 and references(remote, local)
                 and is_equality(relationship.primaryjoin, local, remote)
             ):
@@ -814,6 +815,29 @@ class _Validator:
             return self.mapper.get_property_by_column(column).key == pk_field
         except UnmappedColumnError:
             return False
+
+    def _reaches_key(self, column: Column[Any]) -> bool:
+        """Whether `column` holds the key's value (the key, or a key-to-key FK chain to it).
+
+        That is the key column itself, or a key column of a joined subclass table.
+        Mapping several columns under the key attribute (`column_property`, a custom
+        `inherit_condition`) does not make them equal, so that alone is not enough.
+        """
+        target = self.mapper.primary_key[0]
+        current, seen = column, set[int]()
+        while current is not target:
+            if id(current) in seen or not current.primary_key:
+                return False
+            seen.add(id(current))
+            following = [
+                fk.column
+                for fk in current.foreign_keys
+                if fk.column.primary_key and fk.column.table in self.mapper.tables
+            ]
+            if len(following) != 1:
+                return False
+            current = following[0]
+        return True
 
     @staticmethod
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:

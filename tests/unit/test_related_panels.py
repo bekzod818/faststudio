@@ -18,7 +18,7 @@ from sqlalchemy import (
     and_,
 )
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
 
 from faststudio import Admin, ConfigurationError, ModelAdmin
 from faststudio.registry import RegisteredModel, resolve_model_admin
@@ -322,3 +322,73 @@ def test_a_panel_needs_exactly_its_child_class(
         "items": child if registered is Item else None,
         "subitems": child if registered is SubItem else None,
     }
+
+
+def _inheritance(case: str) -> tuple[type[Any], type[Any]]:
+    """Build a joined-inheritance parent with a `kids` panel (isolated metadata)."""
+
+    class Base(DeclarativeBase):
+        pass
+
+    metadata = Base.metadata
+    base = Table("p", metadata, Column("id", Integer, primary_key=True))
+
+    class Top(Base):
+        __table__ = base
+
+    if case == "three-levels":
+        middle = Table("m", metadata, Column("id", ForeignKey("p.id"), primary_key=True))
+        sub = Table("s", metadata, Column("id", ForeignKey("m.id"), primary_key=True))
+
+        class Middle(Top):
+            __table__ = middle
+
+        parent: type[Any] = Middle
+    elif case == "no-key-link":  # joined by another column: `s.id` is not the parent's key
+        sub = Table(
+            "s",
+            metadata,
+            Column("id", Integer, primary_key=True),
+            Column("top_ref", ForeignKey("p.id")),
+        )
+        parent = Top
+    else:  # "combined": a plain unique column mapped under the key attribute
+        sub = Table(
+            "s",
+            metadata,
+            Column("id", ForeignKey("p.id"), primary_key=True),
+            Column("other", Integer, unique=True),
+        )
+        parent = Top
+    target = sub.c.other if case == "combined" else sub.c.id
+    kids = Table(
+        "k",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("sub_id", ForeignKey(target)),
+    )
+
+    class Kid(Base):
+        __table__ = kids
+
+    namespace: dict[str, Any] = {"__table__": sub, "kids": relationship(Kid)}
+    if case == "no-key-link":
+        namespace["__mapper_args__"] = {"inherit_condition": sub.c.top_ref == base.c.id}
+    if case == "combined":
+        namespace["id"] = column_property(base.c.id, sub.c.id, sub.c.other)
+    return type("Sub", (parent,), namespace), Kid
+
+
+@pytest.mark.filterwarnings("ignore::sqlalchemy.exc.SAWarning")
+@pytest.mark.parametrize("case", ["no-key-link", "combined"])
+def test_a_column_merely_mapped_under_the_key_is_refused(case: str) -> None:
+    """The join column must hold the parent's key, not just share its attribute."""
+    sub, _kid = _inheritance(case)
+    with pytest.raises(ConfigurationError, match="'kids' must join one foreign key column"):
+        _resolve(sub, related=("kids",))
+
+
+def test_a_joined_chain_of_three_tables_can_be_a_parent() -> None:
+    sub, kid = _inheritance("three-levels")
+    panel = _resolve(sub, related=("kids",)).related["kids"]
+    assert (panel.child_model, panel.fk_field) == (kid, "sub_id")
