@@ -500,7 +500,7 @@ permission, the `has_view_permission` hook and `export`; superusers pass as
 usual. `ModelMeta.export_formats` lists the formats the signed-in admin may
 use, so the UI offers export only where it is allowed.
 
-`GET {base_url}/api/v1/models/{identity}/export?format=csv` takes the list's
+`GET {base_url}/api/v1/models/{identity}/export?format=csv|xlsx` takes the list's
 `q`, `ordering` and `filter[...]` parameters (paging parameters are refused
 with `400`) and returns the matching rows as one file:
 
@@ -514,6 +514,18 @@ with `400`) and returns the matching rows as one file:
   spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab
   or a carriage return) is prefixed with `'`, whatever the field type;
   numbers, booleans and plain negative decimals are not changed.
+- Excel (`format=xlsx`) needs `pip install "faststudio[excel]"`, which adds
+  `openpyxl`. Without it the UI offers CSV only and the route refuses `xlsx`
+  with `422`. Every cell is a text cell, so nothing is run as a formula and
+  no `'` is added; characters Excel refuses are removed and cells are cut to
+  32,767 characters. A workbook is complete only when saved, so it is built
+  (in memory up to 8 MiB, then in a temporary file) before the download
+  starts.
+
+The list page shows an **Export** menu where export is allowed. It downloads
+the rows the list currently shows (search, filters and ordering, every
+page), and explains instead of downloading when the list holds more rows
+than `max_export_rows`.
 
 Limits:
 
@@ -522,9 +534,9 @@ Limits:
   it with search or filters. The cap is published in `/meta`.
 - Each admin account runs one export at a time per process; a second one
   gets `429`. With several worker processes an admin can run one per worker.
-- While it streams, an export holds the request's database connection and,
-  for foreign-key labels, a second pooled connection. Size the pool for
-  concurrent exports.
+- While it streams (or, for Excel, while the workbook is built), an export
+  holds the request's database connection and, for foreign-key labels, a
+  second pooled connection. Size the pool for concurrent exports.
 
 Each export is recorded in the audit log (`Admin(audit_log=...)`) with action
 `export` before the first row is sent: the format, the row count, the names

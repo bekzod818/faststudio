@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
-from faststudio.api._export import AVAILABLE_FORMATS
+from faststudio.api._export import available_formats
 from faststudio.api._many import link_counts
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
@@ -85,7 +85,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             set_password=password_endpoints and perms is ALL,
             actions=actions,
             export_formats={
-                registered.identity: list(AVAILABLE_FORMATS)
+                registered.identity: list(available_formats())
                 for registered in context.registry
                 if registered.identity in permissions and await export_allowed(request, registered)
             },

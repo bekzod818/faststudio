@@ -50,8 +50,14 @@ listed under **Changed** or **Removed** with migration notes.
   each admin runs one export at a time per process (`429`), and every export
   is recorded in the audit log (action `export`, without filter or search
   values) before the file is sent. `ModelMeta.export_formats` and
-  `MetaResponse.max_export_rows` are new in `/meta`. The admin UI and Excel
-  follow in the next milestone.
+  `MetaResponse.max_export_rows` are new in `/meta`.
+- Excel export through the optional `faststudio[excel]` extra (openpyxl,
+  imported only when a workbook is built). `format=xlsx` writes one sheet
+  whose cells are all string cells, so no value runs as a formula; control
+  characters are removed and cells are cut to Excel's 32,767 characters.
+  Without the extra, `export_formats` lists CSV only and `xlsx` is refused
+  with `422`. A stream cancelled mid-export now closes its cursor within
+  10 seconds instead of waiting without a limit.
 
 ### Fixed
 

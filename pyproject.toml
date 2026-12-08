@@ -52,6 +52,8 @@ dependencies = [
 [project.optional-dependencies]
 # faststudio.contrib.redis: shared rate limiting and sessions (ADR-0018).
 redis = ["redis>=5"]
+# Excel (.xlsx) export (ADR-0022 §9); imported lazily by the export module only.
+excel = ["openpyxl>=3.1"]
 
 [project.scripts]
 faststudio = "faststudio.cli:console_main"
@@ -82,6 +84,9 @@ dev = [
   "aiomysql[rsa]>=0.3.0",
   # Tests of faststudio.contrib.redis (the `redis` extra).
   "redis>=5",
+  # Tests of the Excel export (the `excel` extra).
+  "openpyxl>=3.1",
+  "types-openpyxl",
 ]
 
 # ---------------------------------------------------------------- hatch

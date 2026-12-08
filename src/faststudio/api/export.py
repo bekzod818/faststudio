@@ -15,12 +15,14 @@ from faststudio.api._audit import http_event, record_auth_event
 from faststudio.api._authz import require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._export import (
-    AVAILABLE_FORMATS,
-    CSV_MEDIA_TYPE,
+    MEDIA_TYPES,
     ExportResponse,
+    available_formats,
     csv_rows,
+    file_chunks,
     filename,
     plan_export,
+    xlsx_file,
 )
 from faststudio.api._paths import API_PREFIX
 from faststudio.api.auth import CurrentUser, current_user, get_context
@@ -55,7 +57,7 @@ async def export_items(
     if not await export_allowed(request, registered):
         raise ApiError(403, "forbidden")
     file_format, params = parse_export_params(request.query_params.multi_items(), registered)
-    if file_format not in AVAILABLE_FORMATS:
+    if file_format not in available_formats():
         msg = "Excel export needs the faststudio[excel] extra."
         raise ApiError(422, "validation_error", msg)
     context = get_context(request)
@@ -79,13 +81,27 @@ async def export_items(
         }
         event = http_event(request, user, "export", model=registered.identity, changes=changes)
         await record_auth_event(context, event)  # fails open, like auth events (§11)
+        if file_format == "xlsx":
+            # A zip is complete only when saved: build it now, so a failure is a 500 (§9).
+            file = await xlsx_file(plan, session, rows, limit)
+
+            def release() -> None:
+                file.close()
+                slots.release(user.id)
+
+            body = file_chunks(file)
+        else:
+            body = csv_rows(plan, session, rows, limit)
+
+            def release() -> None:
+                slots.release(user.id)
+
+        disposition = f'attachment; filename="{filename(registered, file_format)}"'
         return ExportResponse(
-            csv_rows(plan, session, rows, limit),
-            release=lambda: slots.release(user.id),
-            media_type=CSV_MEDIA_TYPE,
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename(registered, "csv")}"'
-            },
+            body,
+            release=release,
+            media_type=MEDIA_TYPES[file_format],
+            headers={"Content-Disposition": disposition},
         )
     except BaseException:
         slots.release(user.id)  # until the response exists, the route owns the slot

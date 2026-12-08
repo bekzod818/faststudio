@@ -1,20 +1,27 @@
-"""CSV export: cells, the row stream and the slot-owning response (ADR-0022).
+"""Export files: cells, the CSV stream, the Excel workbook and the slot-owning response.
 
-Private. The route (`api/export.py`) runs every check before the response
-exists; this module only turns already scoped rows into a file.
+Private (ADR-0022). The route (`api/export.py`) runs every check before the
+response exists; this module only turns already scoped rows into a file.
+`openpyxl` (the `faststudio[excel]` extra) is imported here only, lazily,
+when an Excel file is built.
 """
 
 from __future__ import annotations
 
 import codecs
 import csv
+import importlib.util
 import io
 import json
 import logging
 import re
 from collections.abc import AsyncGenerator, Callable, Sequence
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
+from tempfile import SpooledTemporaryFile
+from typing import IO, TYPE_CHECKING
 
 import anyio
 from fastapi import Request
@@ -32,18 +39,40 @@ from faststudio.introspection._fields import FieldSpec
 from faststudio.registry import RegisteredModel
 from faststudio.schemas.contract import ExportFormat
 
+if TYPE_CHECKING:
+    from openpyxl.cell.cell import Cell
+
 logger = logging.getLogger("faststudio.api")
 
 #: Rows per database fetch and per relation-label batch.
 BATCH_SIZE = 500
-#: Formats this installation can write (`xlsx` arrives with the `excel` extra, M39).
-AVAILABLE_FORMATS: tuple[ExportFormat, ...] = ("csv",)
-CSV_MEDIA_TYPE = "text/csv; charset=utf-8"
+MEDIA_TYPES: dict[ExportFormat, str] = {
+    "csv": "text/csv; charset=utf-8",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+#: An Excel workbook stays in memory up to this size, then moves to a temporary file.
+SPOOL_SIZE = 8 * 1024 * 1024
+#: Bytes per body chunk when a built workbook is sent.
+CHUNK_SIZE = 64 * 1024
+#: Excel's limit on the characters of one cell.
+XLSX_CELL_LIMIT = 32_767
+#: Seconds the clean-up of a stream may take after a disconnect or a cancellation.
+CLOSE_TIMEOUT = 10.0
 
 #: A spreadsheet treats a cell starting with one of these as a formula.
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 #: A negative number in its wire form: the only text starting with `-` left as is.
 _NEGATIVE_NUMBER = re.compile(r"-[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+
+
+@cache
+def _has_openpyxl() -> bool:
+    return importlib.util.find_spec("openpyxl") is not None
+
+
+def available_formats() -> tuple[ExportFormat, ...]:
+    """Return the formats this installation can write (`xlsx` needs the `excel` extra)."""
+    return ("csv", "xlsx") if _has_openpyxl() else ("csv",)
 
 
 def guard_formula(text: str) -> str:
@@ -55,27 +84,32 @@ def _wire_type(spec: FieldSpec) -> str:
     return spec.relation.value_type if spec.relation is not None else spec.type
 
 
-def cell(spec: FieldSpec, value: object) -> str:
-    """One CSV cell: the field's wire value as text (ADR-0022 §8).
+def _text(spec: FieldSpec, value: object) -> tuple[str, bool]:
+    """Return the field's wire value as text, and whether it needs the formula guard.
 
-    Numbers and booleans on the wire are written as they are. Every text value
-    is escaped, whatever the field type, because an adapter may publish any
-    string as a date, a UUID or a decimal (ADR-0019); the one exception is a
-    negative decimal in its plain wire form.
+    Numbers and booleans on the wire never do. Every text value does,
+    whatever the field type, because an adapter may publish any string as a
+    date, a UUID or a decimal (ADR-0019); the one exception is a negative
+    decimal in its plain wire form.
     """
     wire = encode_field(spec, value)
     if wire is None:
-        return ""
+        return "", False
     if isinstance(wire, bool):
-        return "true" if wire else "false"
+        return ("true" if wire else "false"), False
     if isinstance(wire, int | float):
-        return str(wire)
+        return str(wire), False
     if isinstance(wire, dict | list):
-        return guard_formula(json.dumps(wire, ensure_ascii=False, separators=(",", ":")))
+        return json.dumps(wire, ensure_ascii=False, separators=(",", ":")), True
     text = str(wire)
-    if _wire_type(spec) == "decimal" and _NEGATIVE_NUMBER.fullmatch(text):
-        return text
-    return guard_formula(text)
+    plain = _wire_type(spec) == "decimal" and _NEGATIVE_NUMBER.fullmatch(text) is not None
+    return text, not plain
+
+
+def cell(spec: FieldSpec, value: object) -> str:
+    """One CSV cell: the field's wire value as text, guarded against formulas (§8)."""
+    text, guarded = _text(spec, value)
+    return guard_formula(text) if guarded else text
 
 
 def filename(registered: RegisteredModel, file_format: str) -> str:
@@ -90,15 +124,30 @@ class _Columns:
         self.specs = [registered.field_specs[name] for name in registered.export_fields]
         self.labelled = [spec.name for spec in self.specs if spec.name in labelled]
 
-    def header(self) -> list[str]:
+    def raw_header(self) -> list[str]:
+        """Return the header labels, unescaped (Excel cells are typed as strings instead)."""
         names: list[str] = []
         for spec in self.specs:
-            names.append(guard_formula(spec.label))
+            names.append(spec.label)
             if spec.name in self.labelled:
-                names.append(guard_formula(f"{spec.label} (label)"))
+                names.append(f"{spec.label} (label)")
         return names
 
+    def header(self) -> list[str]:
+        """Return the CSV header row, guarded against formulas."""
+        return [guard_formula(name) for name in self.raw_header()]
+
+    def raw_values(self, obj: object, labels: dict[str, str]) -> list[str]:
+        """Return one row's texts, unescaped."""
+        cells: list[str] = []
+        for spec in self.specs:
+            cells.append(_text(spec, getattr(obj, spec.name))[0])
+            if spec.name in self.labelled:
+                cells.append(labels.get(spec.name, ""))
+        return cells
+
     def values(self, obj: object, labels: dict[str, str]) -> list[str]:
+        """Return one CSV row, guarded against formulas."""
         cells: list[str] = []
         for spec in self.specs:
             cells.append(cell(spec, getattr(obj, spec.name)))
@@ -118,7 +167,7 @@ def _labelled_fields(context: AdminContext, registered: RegisteredModel) -> froz
 
 @dataclass(frozen=True, slots=True)
 class ExportPlan:
-    """Everything the stream needs from the request, resolved before the response.
+    """Everything the file needs from the request, resolved before the response.
 
     Built by the route, so a failing `has_view_permission` or `visible_rows`
     hook of a label target is an ordinary JSON error, not a broken download
@@ -146,19 +195,49 @@ async def plan_export(request: Request, registered: RegisteredModel) -> ExportPl
     return ExportPlan(context, registered, columns, visible, scope)
 
 
+Batch = list[tuple[object, dict[str, str]]]
+
+
+async def _batches(
+    plan: ExportPlan, session: AsyncSession, statement: Select[object], limit: int
+) -> AsyncGenerator[Batch, None]:
+    """Yield the rows with their relation labels, `BATCH_SIZE` at a time (§6).
+
+    Rows come from one server-side cursor on the request's session, which
+    stays open until the file is done. Relation labels are read on a second
+    session: MySQL's unbuffered cursors allow no other query on their
+    connection until the result is read. At most `limit` rows are yielded,
+    whatever the earlier count said. The cursor is closed however this ends,
+    within `CLOSE_TIMEOUT` when cancelled.
+    """
+    sent = 0
+    result = await session.stream_scalars(statement.execution_options(yield_per=BATCH_SIZE))
+    try:
+        async with plan.context.session_maker() as label_session:
+            async for partition in result.partitions(BATCH_SIZE):
+                rows: Sequence[object] = partition[: limit - sent]
+                labels = await relation_labels(
+                    label_session,
+                    plan.context.registry,
+                    plan.registered,
+                    rows,
+                    plan.columns.labelled,
+                    visible=plan.visible,
+                    scope=plan.scope,
+                )
+                sent += len(rows)
+                yield list(zip(rows, labels, strict=True))
+                if sent >= limit:
+                    break
+    finally:
+        with anyio.move_on_after(CLOSE_TIMEOUT, shield=True):
+            await result.close()
+
+
 async def csv_rows(
     plan: ExportPlan, session: AsyncSession, statement: Select[object], limit: int
 ) -> AsyncGenerator[bytes, None]:
-    """Stream the export as UTF-8 CSV with a BOM and a header row (ADR-0022 §6, §8).
-
-    Rows come from one server-side cursor on the request's session, which
-    stays open until the stream ends. Relation labels are read on a second
-    session: MySQL's unbuffered cursors allow no other query on their
-    connection until the result is read. At most `limit` rows are sent,
-    whatever the earlier count said. The cursor is closed however the stream
-    ends.
-    """
-    registered = plan.registered
+    """Stream the export as UTF-8 CSV with a BOM and a header row (ADR-0022 §6, §8)."""
     columns = plan.columns
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -173,42 +252,97 @@ async def csv_rows(
     yield codecs.BOM_UTF8 + take()
     sent = 0
     try:
-        result = await session.stream_scalars(statement.execution_options(yield_per=BATCH_SIZE))
-        try:
-            async with plan.context.session_maker() as label_session:
-                async for partition in result.partitions(BATCH_SIZE):
-                    batch: Sequence[object] = partition[: limit - sent]
-                    labels = await relation_labels(
-                        label_session,
-                        plan.context.registry,
-                        registered,
-                        batch,
-                        columns.labelled,
-                        visible=plan.visible,
-                        scope=plan.scope,
-                    )
-                    for obj, label in zip(batch, labels, strict=True):
-                        writer.writerow(columns.values(obj, label))
-                    sent += len(batch)
-                    yield take()
-                    if sent >= limit:
-                        break
-        finally:
-            with anyio.CancelScope(shield=True):
-                await result.close()
+        async with aclosing(_batches(plan, session, statement, limit)) as batches:
+            async for batch in batches:
+                for obj, labels in batch:
+                    writer.writerow(columns.values(obj, labels))
+                sent += len(batch)
+                yield take()
     except Exception as exc:
         # Headers are sent: the client gets a broken download, never a short file.
         logger.error(
             "Export of %s failed after %d rows: %s",
-            registered.identity,
+            plan.registered.identity,
             sent,
             type(exc).__name__,
         )
         raise
 
 
+def xlsx_text(text: str) -> str:
+    """Return a cell's text as Excel takes it: no control characters, 32,767 at most."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE  # noqa: PLC0415 - the `excel` extra
+
+    return ILLEGAL_CHARACTERS_RE.sub("", text)[:XLSX_CELL_LIMIT]
+
+
+async def xlsx_file(
+    plan: ExportPlan, session: AsyncSession, statement: Select[object], limit: int
+) -> IO[bytes]:
+    """Build the export as an Excel workbook in a spooled temporary file (ADR-0022 §9).
+
+    An xlsx file is a zip that is complete only when saved, so it is built
+    before the response starts; a failure here is an ordinary `500`. Every
+    cell is a string cell, so a value starting with `=` is never a formula,
+    and no `'` is added. The caller closes the returned file.
+    """
+    from openpyxl import Workbook  # noqa: PLC0415 - the `excel` extra, imported lazily
+    from openpyxl.cell import WriteOnlyCell  # noqa: PLC0415
+
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet(title=plan.registered.identity[:31])
+
+    def row(texts: list[str]) -> list[Cell]:
+        cells: list[Cell] = []
+        for text in texts:
+            item = WriteOnlyCell(sheet, value=xlsx_text(text))
+            item.data_type = "s"  # never a formula, whatever the first character
+            cells.append(item)
+        return cells
+
+    columns = plan.columns
+    try:
+        sheet.append(row(columns.raw_header()))
+        async with aclosing(_batches(plan, session, statement, limit)) as batches:
+            async for batch in batches:
+                for obj, labels in batch:
+                    sheet.append(row(columns.raw_values(obj, labels)))
+        file: IO[bytes] = SpooledTemporaryFile(max_size=SPOOL_SIZE)  # noqa: SIM115 - returned
+        try:
+            await anyio.to_thread.run_sync(workbook.save, file)
+            file.seek(0)
+        except BaseException:
+            file.close()
+            raise
+    except BaseException:
+        _discard(sheet)
+        raise
+    return file
+
+
+def _discard(sheet: object) -> None:
+    """Finish and delete the temporary file of an unsaved write-only sheet.
+
+    openpyxl writes a write-only sheet's rows to its own temporary file and
+    removes it only when the workbook is saved; after a failure this does it.
+    """
+    with suppress(Exception):
+        if not getattr(sheet, "closed", True):
+            sheet.close()  # type: ignore[attr-defined]
+    writer = getattr(sheet, "_writer", None)
+    if writer is not None and isinstance(getattr(writer, "out", None), str):
+        with suppress(Exception):  # already removed, or never created
+            writer.cleanup()
+
+
+async def file_chunks(file: IO[bytes]) -> AsyncGenerator[bytes, None]:
+    """Send a built file in chunks; the response's `release` closes it."""
+    while chunk := file.read(CHUNK_SIZE):
+        yield chunk
+
+
 class ExportResponse(StreamingResponse):
-    """A streamed export that frees its admin's export slot however it ends (ADR-0022 §7).
+    """An export that frees its admin's export slot however it ends (ADR-0022 §7).
 
     The slot is released around the whole ASGI call, not in the body
     generator, so a client that disconnects before or during the stream, or a
@@ -232,13 +366,14 @@ class ExportResponse(StreamingResponse):
 
         Starlette does not close the body generator when the client
         disconnects or a send fails; closing it here ends the cursor and the
-        label session before the request's session is torn down.
+        label session before the request's session is torn down. The
+        clean-up is shielded from cancellation for at most `CLOSE_TIMEOUT`.
         """
         try:
             await super().__call__(scope, receive, send)
         finally:
             try:
-                with anyio.CancelScope(shield=True):
+                with anyio.move_on_after(CLOSE_TIMEOUT, shield=True):
                     await self._content.aclose()
             finally:
                 self._release()

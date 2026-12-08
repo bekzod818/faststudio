@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import subprocess
+import sys
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -247,3 +249,39 @@ def test_headers_and_labels_are_escaped() -> None:
     # A label falls back to the key of a hidden target: a string key is escaped too.
     obj = User(email="+a", team_id=1)
     assert columns.values(obj, {"team_id": "=k"}) == ["'+a", "1", "'=k"]
+
+
+# --------------------------------------------------------------------------- Excel
+
+
+def test_core_never_imports_openpyxl() -> None:
+    """Only building an Excel file imports the `excel` extra (ADR-0022 §9)."""
+    code = (
+        "import sys\n"
+        "import faststudio, faststudio.api._app, faststudio.api.export, faststudio.cli\n"
+        "import faststudio.api._export as export\n"
+        "assert export.available_formats() == ('csv', 'xlsx')\n"
+        "loaded = sorted(m for m in sys.modules if m.split('.')[0] == 'openpyxl')\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_available_formats_follow_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    from faststudio.api import _export  # noqa: PLC0415
+
+    assert _export.available_formats() == ("csv", "xlsx")
+    monkeypatch.setattr(_export, "_has_openpyxl", lambda: False)
+    assert _export.available_formats() == ("csv",)
+
+
+def test_xlsx_text_drops_control_characters_and_caps_the_length() -> None:
+    from faststudio.api._export import XLSX_CELL_LIMIT, xlsx_text  # noqa: PLC0415
+
+    assert xlsx_text("a\x00b\x0bc\x1fd") == "abcd"
+    assert xlsx_text("tab\tand\nnewline") == "tab\tand\nnewline"  # allowed in cells
+    assert xlsx_text("=SUM(A1)") == "=SUM(A1)"  # typed as a string cell instead
+    assert len(xlsx_text("x" * (XLSX_CELL_LIMIT + 10))) == XLSX_CELL_LIMIT

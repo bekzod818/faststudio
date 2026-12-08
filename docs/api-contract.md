@@ -237,7 +237,7 @@ cookie, so the client can sign in again and resend the write.
 
 ### Export
 
-`GET /models/{identity}/export?format=csv` (ADR-0022) returns the records a
+`GET /models/{identity}/export?format=csv|xlsx` (ADR-0022) returns the records a
 list with the same `q`, `ordering` and `filter[...]` parameters would show,
 in one file. `format` is required; `page`, `page_size`, `related_to` and
 `parent` are refused (`400`). Checks run in this order, each before any
@@ -260,8 +260,16 @@ key when the target model or row is hidden from the admin). Values have
 their API form; booleans are `true` / `false`, JSON is compact JSON, nulls
 are empty. Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage
 return get a leading `'` (formula injection), whatever the field type;
-numbers, booleans and plain negative decimals are never changed. The body streams: a failure after the first byte ends the
-download early, never with a JSON error.
+numbers, booleans and plain negative decimals are never changed. The CSV
+body streams: a failure after the first byte ends the download early, never
+with a JSON error.
+
+`format=xlsx` answers
+`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` with a
+`.xlsx` filename: one sheet with the same header and texts, every cell a
+string cell (never a formula, no `'` added), control characters removed and
+cells cut to 32,767 characters. The workbook is built before the answer
+starts, so a failure is an ordinary `500`.
 
 ### Choices
 
