@@ -61,6 +61,9 @@ class ProductAdmin(ModelAdmin, model=Product):
     page_size = 10
     column_labels: ClassVar[dict[str, str]] = {"sku": "SKU"}
     related = ("stock_levels",)
+    # Export buttons on the list (CSV; Excel with `faststudio[excel]`).
+    can_export = True
+    export_fields = ("id", "sku", "name", "price", "in_stock", "category_id")
 
 
 class TaskAdmin(ModelAdmin, model=Task):

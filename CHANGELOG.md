@@ -58,6 +58,11 @@ listed under **Changed** or **Removed** with migration notes.
   Without the extra, `export_formats` lists CSV only and `xlsx` is refused
   with `422`. A stream cancelled mid-export now closes its cursor within
   10 seconds instead of waiting without a limit.
+- Export buttons on the list page: one download link per format that
+  `/meta` allows, carrying the current search, filters and ordering (every
+  page). Over `max_export_rows` the buttons are disabled with a message
+  instead of downloading an error; an empty list has nothing to export.
+  `examples/basic` exports products.
 
 ### Fixed
 

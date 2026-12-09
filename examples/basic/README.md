@@ -57,6 +57,10 @@ rights and optionally reset its password), use
   create form with the parent filled in and locked. Deleting a task that
   still has assignments is refused (`409`). Demo rows have no assignments
   (users come from `faststudio createadmin`); add one from a task's page.
+- Export (`can_export`, `export_fields`): the products list has "Export CSV"
+  and, with `pip install "faststudio[excel]"`, "Export Excel" buttons. They
+  download every row of the current search, filters and ordering, not just
+  the page shown.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through
