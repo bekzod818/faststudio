@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import subprocess
 import sys
+from collections.abc import AsyncGenerator, MutableMapping
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -285,3 +286,37 @@ def test_xlsx_text_drops_control_characters_and_caps_the_length() -> None:
     assert xlsx_text("tab\tand\nnewline") == "tab\tand\nnewline"  # allowed in cells
     assert xlsx_text("=SUM(A1)") == "=SUM(A1)"  # typed as a string cell instead
     assert len(xlsx_text("x" * (XLSX_CELL_LIMIT + 10))) == XLSX_CELL_LIMIT
+
+
+async def test_stream_clean_up_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hanging clean-up gives up after CLOSE_TIMEOUT and still frees the slot."""
+    import anyio  # noqa: PLC0415
+
+    from faststudio.api import _export  # noqa: PLC0415
+
+    monkeypatch.setattr(_export, "CLOSE_TIMEOUT", 0.05)
+    released: list[bool] = []
+
+    async def body() -> AsyncGenerator[bytes, None]:
+        try:
+            yield b"first"
+            yield b"second"
+        finally:
+            await anyio.sleep(30)  # e.g. a database that never answers the close
+
+    response = _export.ExportResponse(
+        body(), release=lambda: released.append(True), media_type="text/csv", headers={}
+    )
+
+    async def receive() -> dict[str, Any]:
+        await anyio.sleep_forever()
+        raise AssertionError  # pragma: no cover
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        if message.get("body") == b"first":
+            raise OSError("client went away")
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}}
+    with anyio.fail_after(5), pytest.raises(OSError, match="client went away"):
+        await response(scope, receive, send)
+    assert released == [True]

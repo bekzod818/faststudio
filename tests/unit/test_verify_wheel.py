@@ -21,7 +21,7 @@ def verify_wheel() -> ModuleType:
 METADATA = (
     "Metadata-Version: 2.4\nName: faststudio\nProvides-Extra: redis\n"
     "Requires-Dist: redis>=5; extra == 'redis'\nProvides-Extra: excel\n"
-    "Requires-Dist: openpyxl>=3.1; extra == 'excel'\n"
+    "Requires-Dist: openpyxl>=3.1.3,<4; extra == 'excel'\n"
 )
 
 

@@ -473,7 +473,7 @@ async def _bulk(db: AsyncEngine, count: int) -> None:
         await session.commit()
 
 
-def _raw_scope(http: httpx.AsyncClient) -> dict[str, Any]:
+def _raw_scope(http: httpx.AsyncClient, query: bytes = b"format=csv") -> dict[str, Any]:
     cookies = "; ".join(f"{k}={v}" for k, v in http.cookies.items())
     return {
         "type": "http",
@@ -486,7 +486,7 @@ def _raw_scope(http: httpx.AsyncClient) -> dict[str, Any]:
         "root_path": "",
         "path": f"{API}/models/items/export",
         "raw_path": f"{API}/models/items/export".encode(),
-        "query_string": b"format=csv",
+        "query_string": query,
         "headers": [(b"host", b"testserver"), (b"cookie", cookies.encode())],
     }
 
@@ -559,6 +559,61 @@ async def test_a_client_disconnect_frees_the_slot_and_closes_the_stream(
     assert set(labelled) <= set(closed)
     monkeypatch.undo()
     assert (await _export(root)).status_code == 200  # no 429: the slot was freed
+
+
+def _track_workbooks(monkeypatch: pytest.MonkeyPatch) -> list[IO[bytes]]:
+    files: list[IO[bytes]] = []
+    real = _export_module.xlsx_file
+
+    async def tracked(*args: Any, **kwargs: Any) -> IO[bytes]:
+        file = await real(*args, **kwargs)
+        files.append(file)
+        return file
+
+    monkeypatch.setattr(export_route, "xlsx_file", tracked)
+    return files
+
+
+async def test_an_xlsx_send_failure_closes_the_file_and_frees_the_slot(
+    app: FastAPI, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            raise OSError("client went away")
+
+    with pytest.raises(OSError, match="client went away"):
+        await app(_raw_scope(root, b"format=xlsx"), _receive(), send)
+    [file] = files
+    assert file.closed
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+async def test_an_xlsx_disconnect_closes_the_file_and_frees_the_slot(
+    app: FastAPI, sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _bulk(db, 1200)
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+    monkeypatch.setattr(_export_module, "CHUNK_SIZE", 1024)  # many chunks
+    gone = asyncio.Event()
+    bodies: list[Message] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            bodies.append(message)
+            gone.set()  # the client leaves after the first chunk
+            await asyncio.sleep(0.01)
+
+    await app(_raw_scope(root, b"format=xlsx"), _receive(disconnect=gone), send)
+    assert bodies
+    assert bodies[-1].get("more_body", False)  # never finished
+    [file] = files
+    assert file.closed
+    monkeypatch.undo()
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
 
 
 async def test_the_request_session_outlives_the_stream(
@@ -773,15 +828,7 @@ async def test_a_failure_while_building_xlsx_is_an_error_and_frees_the_slot(
 async def test_the_built_workbook_is_closed_after_sending(
     sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    files: list[IO[bytes]] = []
-    real = _export_module.xlsx_file
-
-    async def tracked(*args: Any, **kwargs: Any) -> IO[bytes]:
-        file = await real(*args, **kwargs)
-        files.append(file)
-        return file
-
-    monkeypatch.setattr(export_route, "xlsx_file", tracked)
+    files = _track_workbooks(monkeypatch)
     _sheet(await _export(await sign_in("root"), format="xlsx"))
     [file] = files
     assert file.closed
@@ -844,3 +891,22 @@ async def test_a_failure_while_reading_rows_removes_the_sheets_temporary_file(
         with pytest.raises(RuntimeError, match="label lookup failed"):
             await _export(root, format="xlsx")
     assert _left_over(ALL_TEMP_FILES, pending) == []
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+async def test_a_response_that_cannot_be_built_closes_the_workbook(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("no response")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(export_route, "ExportResponse", broken)
+        with pytest.raises(RuntimeError, match="no response"):
+            await _export(root, format="xlsx")
+    [file] = files
+    assert file.closed
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed

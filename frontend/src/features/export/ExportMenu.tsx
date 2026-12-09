@@ -7,9 +7,7 @@ import { useConfig } from "@/lib/config-context";
 import { inSentence } from "@/features/model/routes";
 import type { ListQuery } from "@/features/list/query";
 
-import { exportUrl } from "./export";
-
-type ExportFormat = ModelMeta["export_formats"][number];
+import { exportUrl, type ExportFormat } from "./export";
 
 const FORMAT_LABELS: Record<ExportFormat, string> = { csv: "CSV", xlsx: "Excel" };
 
@@ -54,11 +52,18 @@ export function ExportMenu({
               </a>
             </Button>
           ) : (
+            // aria-disabled, not disabled: the button stays focusable, so keyboard
+            // and screen reader users reach it and hear why it does nothing.
             <Button
               key={format}
+              type="button"
               variant="outline"
-              disabled
+              aria-disabled="true"
               aria-describedby={tooMany || empty ? noteId : undefined}
+              className="cursor-not-allowed opacity-50"
+              onClick={(event) => {
+                event.preventDefault();
+              }}
             >
               <Download aria-hidden className="size-4" />
               Export {FORMAT_LABELS[format]}

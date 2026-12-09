@@ -41,6 +41,7 @@ from faststudio.schemas.contract import ExportFormat
 
 if TYPE_CHECKING:
     from openpyxl.cell.cell import Cell
+    from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 
 logger = logging.getLogger("faststudio.api")
 
@@ -301,12 +302,19 @@ async def xlsx_file(
         return cells
 
     columns = plan.columns
+
+    def append(batch: Batch) -> None:
+        for obj, labels in batch:
+            sheet.append(row(columns.raw_values(obj, labels)))
+
     try:
         sheet.append(row(columns.raw_header()))
         async with aclosing(_batches(plan, session, statement, limit)) as batches:
             async for batch in batches:
-                for obj, labels in batch:
-                    sheet.append(row(columns.raw_values(obj, labels)))
+                # Serialising a batch writes XML to openpyxl's temporary file: off the loop.
+                # The rows' exported columns are loaded and relationships raise, so
+                # reading them in a thread runs no query.
+                await anyio.to_thread.run_sync(append, batch)
         file: IO[bytes] = SpooledTemporaryFile(max_size=SPOOL_SIZE)  # noqa: SIM115 - returned
         try:
             await anyio.to_thread.run_sync(workbook.save, file)
@@ -320,15 +328,17 @@ async def xlsx_file(
     return file
 
 
-def _discard(sheet: object) -> None:
+def _discard(sheet: WriteOnlyWorksheet) -> None:
     """Finish and delete the temporary file of an unsaved write-only sheet.
 
     openpyxl writes a write-only sheet's rows to its own temporary file and
     removes it only when the workbook is saved; after a failure this does it.
+    `_writer`, `out` and `cleanup()` are openpyxl internals, checked against
+    3.1.3 to 3.1.5 (the extra pins `<4`); tests on `ALL_TEMP_FILES` catch a change.
     """
     with suppress(Exception):
-        if not getattr(sheet, "closed", True):
-            sheet.close()  # type: ignore[attr-defined]
+        if not sheet.closed:
+            sheet.close()
     writer = getattr(sheet, "_writer", None)
     if writer is not None and isinstance(getattr(writer, "out", None), str):
         with suppress(Exception):  # already removed, or never created
@@ -336,8 +346,11 @@ def _discard(sheet: object) -> None:
 
 
 async def file_chunks(file: IO[bytes]) -> AsyncGenerator[bytes, None]:
-    """Send a built file in chunks; the response's `release` closes it."""
-    while chunk := file.read(CHUNK_SIZE):
+    """Send a built file in chunks; the response's `release` closes it.
+
+    Reads run in a worker thread: past `SPOOL_SIZE` the file is on disk.
+    """
+    while chunk := await anyio.to_thread.run_sync(file.read, CHUNK_SIZE):
         yield chunk
 
 

@@ -7,6 +7,36 @@ import { expectClean, signIn, watch } from "./helpers";
 // examples/basic exports products (can_export, export_fields); its server
 // runs with the `excel` extra installed (a dev dependency).
 
+/** Rows of an RFC 4180 CSV text (quoted fields may hold commas, quotes and newlines). */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (char === '"') quoted = false;
+      else field += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ",") {
+      row.push(field);
+      field = "";
+    } else if (char === "\r" && text[i + 1] === "\n") {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+      i++;
+    } else field += char;
+  }
+  if (field !== "" || row.length > 0) rows.push([...row, field]);
+  return rows;
+}
+
 async function download(page: Page, name: string): Promise<Download> {
   const [file] = await Promise.all([
     page.waitForEvent("download"),
@@ -28,13 +58,21 @@ test("exports the filtered, sorted list as CSV and Excel", async ({ page }) => {
   expect(csv.suggestedFilename()).toMatch(/^products-\d{4}-\d{2}-\d{2}\.csv$/);
   const text = await readFile(await csv.path(), "utf8");
   expect(text.startsWith("﻿")).toBe(true);
-  const lines = text.slice(1).trimEnd().split("\r\n");
-  expect(lines[0]).toBe("ID,SKU,Name,Price,In stock,Category,Category (label)");
+  const [header, ...rows] = parseCsv(text.slice(1));
+  expect(header).toEqual([
+    "ID",
+    "SKU",
+    "Name",
+    "Price",
+    "In stock",
+    "Category",
+    "Category (label)",
+  ]);
   // Every row of the view, not just the page shown, in the list's order.
-  expect(lines).toHaveLength(total + 1);
-  const prices = lines.slice(1).map((line) => Number(line.split(",")[3]));
+  expect(rows).toHaveLength(total);
+  const prices = rows.map((row) => Number(row[3]));
   expect(prices).toEqual([...prices].sort((a, b) => b - a));
-  expect(lines.slice(1).every((line) => line.split(",")[4] === "false")).toBe(true);
+  expect(rows.every((row) => row[4] === "false")).toBe(true);
 
   const xlsx = await download(page, "Export Excel");
   expect(xlsx.suggestedFilename()).toMatch(/^products-\d{4}-\d{2}-\d{2}\.xlsx$/);

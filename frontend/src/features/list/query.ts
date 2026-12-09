@@ -116,7 +116,10 @@ export function toApiParams(query: ListQuery): QueryParams {
 }
 
 /** The export route's parameters for this view: the list's, without the page (ADR-0022). */
-export function toExportParams(query: ListQuery, format: string): QueryParams {
+export function toExportParams(
+  query: ListQuery,
+  format: ModelMeta["export_formats"][number],
+): QueryParams {
   const params: QueryParams = { format, ...toApiParams(query) };
   delete params.page;
   return params;

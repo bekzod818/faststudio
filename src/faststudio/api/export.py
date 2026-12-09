@@ -81,25 +81,31 @@ async def export_items(
         }
         event = http_event(request, user, "export", model=registered.identity, changes=changes)
         await record_auth_event(context, event)  # fails open, like auth events (§11)
+        disposition = f'attachment; filename="{filename(registered, file_format)}"'
         if file_format == "xlsx":
             # A zip is complete only when saved: build it now, so a failure is a 500 (§9).
             file = await xlsx_file(plan, session, rows, limit)
 
             def release() -> None:
-                file.close()
-                slots.release(user.id)
+                try:
+                    file.close()
+                finally:
+                    slots.release(user.id)
 
-            body = file_chunks(file)
-        else:
-            body = csv_rows(plan, session, rows, limit)
-
-            def release() -> None:
-                slots.release(user.id)
-
-        disposition = f'attachment; filename="{filename(registered, file_format)}"'
+            try:
+                body = file_chunks(file)
+                return ExportResponse(
+                    body,
+                    release=release,
+                    media_type=MEDIA_TYPES[file_format],
+                    headers={"Content-Disposition": disposition},
+                )
+            except BaseException:
+                file.close()  # the response never existed to close it
+                raise
         return ExportResponse(
-            body,
-            release=release,
+            csv_rows(plan, session, rows, limit),
+            release=lambda: slots.release(user.id),
             media_type=MEDIA_TYPES[file_format],
             headers={"Content-Disposition": disposition},
         )

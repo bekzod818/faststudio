@@ -102,8 +102,10 @@ describe("ExportMenu", () => {
     setup("/models/users", { total: 101, maxExportRows: 100 });
     const note = await screen.findByText(/At most 100 records can be exported/);
     const button = screen.getByRole("button", { name: "Export CSV" });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAccessibleDescription(note.textContent);
+    button.focus();
+    expect(button).toHaveFocus(); // reachable by keyboard, unlike a disabled button
     expect(screen.queryByRole("link", { name: /Export/ })).toBeNull();
   });
 
@@ -115,6 +117,8 @@ describe("ExportMenu", () => {
   it("has nothing to export from an empty list", async () => {
     setup("/models/users", { total: 0 });
     expect(await screen.findByText("Nothing to export.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Export Excel" })).toBeDisabled();
+    const button = screen.getByRole("button", { name: "Export Excel" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleDescription("Nothing to export.");
   });
 });

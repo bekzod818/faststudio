@@ -520,9 +520,10 @@ with `400`) and returns the matching rows as one file:
   no `'` is added; characters Excel refuses are removed and cells are cut to
   32,767 characters. A workbook is complete only when saved, so it is built
   (in memory up to 8 MiB, then in a temporary file) before the download
-  starts.
+  starts. Building a large workbook takes a while; the admin's export slot
+  and both connections are held until it is sent.
 
-The list page shows an **Export** menu where export is allowed. It downloads
+The list page shows **Export** buttons where export is allowed. It downloads
 the rows the list currently shows (search, filters and ordering, every
 page), and explains instead of downloading when the list holds more rows
 than `max_export_rows`.
