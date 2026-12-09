@@ -22,6 +22,7 @@ import { useConfig } from "@/lib/config-context";
 import { cn } from "@/lib/utils";
 import { ActionBar } from "@/features/actions/ActionBar";
 import { bulkActions } from "@/features/actions/actions";
+import { ExportMenu } from "@/features/export/ExportMenu";
 import { useActionRunner } from "@/features/actions/useActionRunner";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, routes } from "@/features/model/routes";
@@ -156,14 +157,21 @@ export function ListPage({ model }: { model: ModelMeta }) {
             </p>
           )}
         </div>
-        {model.permissions.create && (
-          <Button asChild>
-            <Link to={routes.create(model.identity)}>
-              <Plus aria-hidden className="size-4" />
-              Add {inSentence(model.name)}
-            </Link>
-          </Button>
-        )}
+        <div className="flex flex-wrap items-start gap-2">
+          <ExportMenu
+            model={model}
+            query={query}
+            total={list.isPlaceholderData ? undefined : list.data?.total}
+          />
+          {model.permissions.create && (
+            <Button asChild>
+              <Link to={routes.create(model.identity)}>
+                <Plus aria-hidden className="size-4" />
+                Add {inSentence(model.name)}
+              </Link>
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="flex flex-wrap items-end gap-3">

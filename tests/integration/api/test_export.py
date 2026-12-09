@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import tempfile
+import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import httpx
 import pytest
@@ -26,6 +28,7 @@ from starlette.requests import Request
 from faststudio import Admin, ModelAdmin, hash_password
 from faststudio.api import _export as _export_module
 from faststudio.api import _serialize
+from faststudio.api import export as export_route
 from faststudio.audit import AuditEvent
 from faststudio.auth.permissions import current_admin
 from tests._databases import MYSQL_URL, POSTGRES_URL, mysql_param, postgres_param, throwaway
@@ -197,6 +200,12 @@ def sink() -> MemorySink:
 
 
 @pytest.fixture
+def no_excel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pretend the `excel` extra is not installed."""
+    monkeypatch.setattr(_export_module, "_has_openpyxl", lambda: False)
+
+
+@pytest.fixture
 def options() -> dict[str, Any]:
     return {}
 
@@ -275,9 +284,16 @@ async def test_meta_lists_formats_only_where_export_is_allowed(sign_in: SignIn) 
         assert meta["max_export_rows"] == 10_000
         return {m["identity"]: m["export_formats"] for m in meta["models"]}
 
-    assert await formats("root") == {"shops": ["csv"], "items": ["csv"], "plain": []}
-    assert await formats("scoped") == {"shops": [], "items": ["csv"]}  # no shops.export
+    both = ["csv", "xlsx"]  # the test environment has the `excel` extra
+    assert await formats("root") == {"shops": both, "items": both, "plain": []}
+    assert await formats("scoped") == {"shops": [], "items": both}  # no shops.export
     assert await formats("viewonly") == {"items": []}  # no export permission
+
+
+async def test_without_the_extra_only_csv_is_offered(sign_in: SignIn, no_excel: None) -> None:
+    root = await sign_in("root")
+    meta = (await root.get(f"{API}/meta")).json()
+    assert {m["identity"]: m["export_formats"] for m in meta["models"]}["items"] == ["csv"]
 
 
 @pytest.mark.parametrize("options", [{"max_export_rows": 3}])
@@ -404,7 +420,7 @@ async def test_format_is_required(sign_in: SignIn) -> None:
     assert response.status_code == 400
 
 
-async def test_xlsx_without_the_extra_is_422(sign_in: SignIn) -> None:
+async def test_xlsx_without_the_extra_is_422(sign_in: SignIn, no_excel: None) -> None:
     response = await _export(await sign_in("root"), format="xlsx")
     assert response.status_code == 422
     assert "faststudio[excel]" in response.json()["error"]["message"]
@@ -457,7 +473,7 @@ async def _bulk(db: AsyncEngine, count: int) -> None:
         await session.commit()
 
 
-def _raw_scope(http: httpx.AsyncClient) -> dict[str, Any]:
+def _raw_scope(http: httpx.AsyncClient, query: bytes = b"format=csv") -> dict[str, Any]:
     cookies = "; ".join(f"{k}={v}" for k, v in http.cookies.items())
     return {
         "type": "http",
@@ -470,7 +486,7 @@ def _raw_scope(http: httpx.AsyncClient) -> dict[str, Any]:
         "root_path": "",
         "path": f"{API}/models/items/export",
         "raw_path": f"{API}/models/items/export".encode(),
-        "query_string": b"format=csv",
+        "query_string": query,
         "headers": [(b"host", b"testserver"), (b"cookie", cookies.encode())],
     }
 
@@ -543,6 +559,61 @@ async def test_a_client_disconnect_frees_the_slot_and_closes_the_stream(
     assert set(labelled) <= set(closed)
     monkeypatch.undo()
     assert (await _export(root)).status_code == 200  # no 429: the slot was freed
+
+
+def _track_workbooks(monkeypatch: pytest.MonkeyPatch) -> list[IO[bytes]]:
+    files: list[IO[bytes]] = []
+    real = _export_module.xlsx_file
+
+    async def tracked(*args: Any, **kwargs: Any) -> IO[bytes]:
+        file = await real(*args, **kwargs)
+        files.append(file)
+        return file
+
+    monkeypatch.setattr(export_route, "xlsx_file", tracked)
+    return files
+
+
+async def test_an_xlsx_send_failure_closes_the_file_and_frees_the_slot(
+    app: FastAPI, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body" and message.get("body"):
+            raise OSError("client went away")
+
+    with pytest.raises(OSError, match="client went away"):
+        await app(_raw_scope(root, b"format=xlsx"), _receive(), send)
+    [file] = files
+    assert file.closed
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+async def test_an_xlsx_disconnect_closes_the_file_and_frees_the_slot(
+    app: FastAPI, sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _bulk(db, 1200)
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+    monkeypatch.setattr(_export_module, "CHUNK_SIZE", 1024)  # many chunks
+    gone = asyncio.Event()
+    bodies: list[Message] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            bodies.append(message)
+            gone.set()  # the client leaves after the first chunk
+            await asyncio.sleep(0.01)
+
+    await app(_raw_scope(root, b"format=xlsx"), _receive(disconnect=gone), send)
+    assert bodies
+    assert bodies[-1].get("more_body", False)  # never finished
+    [file] = files
+    assert file.closed
+    monkeypatch.undo()
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
 
 
 async def test_the_request_session_outlives_the_stream(
@@ -678,3 +749,164 @@ async def test_a_failure_mid_stream_breaks_the_download_and_frees_the_slot(
             await _export(root)  # headers were sent: no JSON error, a broken download
     assert "Export of items failed after 0 rows: RuntimeError" in caplog.text
     assert (await _export(root)).status_code == 200  # the slot was freed
+
+
+# --------------------------------------------------------------------------- Excel
+
+
+def _sheet(response: httpx.Response) -> list[list[Any]]:
+    assert response.status_code == 200, response.text
+    from openpyxl import load_workbook  # noqa: PLC0415
+
+    workbook = load_workbook(io.BytesIO(response.content), read_only=True)
+    [sheet] = workbook.worksheets
+    return [[c if c is not None else "" for c in row] for row in sheet.iter_rows(values_only=True)]
+
+
+async def test_exports_the_list_as_xlsx(sign_in: SignIn, sink: MemorySink) -> None:
+    response = await _export(await sign_in("root"), format="xlsx")
+    assert response.headers["content-type"] == (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="items-')
+    assert disposition.endswith('.xlsx"')
+    assert response.headers["cache-control"] == "no-store"
+    rows = _sheet(response)
+    # Every cell is a string cell: no formula, and no `'` added (ADR-0022 §9).
+    assert rows[0] == ["ID", "Name", "=Note", "Amount", "Price", "Flag", "@Shop", "@Shop (label)"]
+    assert rows[1] == ["1", "apple", "=HYPERLINK(1)", "-5", "-1.50", "true", "1", "=Main"]
+    assert rows[3][2] == "-x"
+    assert rows[4][1:3] == ["@date", "\tTab"]
+    assert len(rows) == 6
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        sheet_xml = archive.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in sheet_xml
+    assert "s3cret" not in sheet_xml
+    [event] = [e for e in sink.events if e.action == "export"]
+    assert event.changes == {"format": "xlsx", "rows": 5, "filters": [], "search": False}
+
+
+async def test_xlsx_follows_the_scope_filters_and_labels(sign_in: SignIn) -> None:
+    rows = _sheet(await _export(await sign_in("scoped"), format="xlsx", ordering="-flag"))
+    assert [row[0] for row in rows[1:]] == ["1", "3", "2", "4"]  # row 5 is hidden
+    assert rows[3][6:] == ["2", "2"]  # a hidden shop is labelled with its key
+
+
+async def test_xlsx_of_many_rows_spans_batches(sign_in: SignIn, db: AsyncEngine) -> None:
+    await _bulk(db, 1200)
+    rows = _sheet(await _export(await sign_in("scoped"), format="xlsx", q="bulk"))
+    assert len(rows) == 1201
+    assert rows[-1][1] == "bulk1199"
+
+
+@pytest.mark.parametrize("options", [{"max_export_rows": 3}])
+async def test_xlsx_respects_the_cap(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    response = await _export(root, format="xlsx")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "export_too_large"
+    assert len(_sheet(await _export(root, format="xlsx", **{"filter[flag]": "true"}))) == 4
+
+
+async def test_a_failure_while_building_xlsx_is_an_error_and_frees_the_slot(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+
+    async def broken(*args: object, **kwargs: object) -> list[dict[str, str]]:
+        raise RuntimeError("label lookup failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_serialize, "relation_labels", broken)
+        patched.setattr(_export_module, "relation_labels", broken)
+        with pytest.raises(RuntimeError, match="label lookup failed"):
+            await _export(root, format="xlsx")  # before the response: no partial file
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+async def test_the_built_workbook_is_closed_after_sending(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _track_workbooks(monkeypatch)
+    _sheet(await _export(await sign_in("root"), format="xlsx"))
+    [file] = files
+    assert file.closed
+
+
+def _left_over(paths: list[str], before: list[str]) -> list[str]:
+    """Temporary files openpyxl created since `before` that still exist."""
+    return [p for p in paths if p not in before and Path(p).exists()]
+
+
+async def test_a_failing_workbook_save_closes_the_file_and_frees_the_slot(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openpyxl import Workbook  # noqa: PLC0415
+    from openpyxl.worksheet._writer import ALL_TEMP_FILES  # noqa: PLC0415
+
+    root = await sign_in("root")
+    files: list[Any] = []
+
+    def spool(*args: Any, **kwargs: Any) -> Any:
+        files.append(tempfile.SpooledTemporaryFile(*args, **kwargs))  # noqa: SIM115
+        return files[-1]
+
+    def broken(self: Workbook, filename: object) -> None:
+        raise OSError("disk full")
+
+    pending = list(ALL_TEMP_FILES)
+    with monkeypatch.context() as patched:
+        patched.setattr("faststudio.api._export.SpooledTemporaryFile", spool)
+        patched.setattr(Workbook, "save", broken)
+        with pytest.raises(OSError, match="disk full"):
+            await _export(root, format="xlsx")
+    [file] = files
+    assert file.closed
+    # openpyxl's own temporary file of the sheet is gone too.
+    assert _left_over(ALL_TEMP_FILES, pending) == []
+    assert (await _export(root, format="xlsx")).status_code == 200
+
+
+async def test_a_failure_while_reading_rows_removes_the_sheets_temporary_file(
+    sign_in: SignIn, db: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openpyxl.worksheet._writer import ALL_TEMP_FILES  # noqa: PLC0415
+
+    await _bulk(db, 600)  # the failure comes after rows were written
+    root = await sign_in("root")
+    real = _serialize.relation_labels
+    calls = 0
+
+    async def flaky(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("label lookup failed")
+        return await real(*args, **kwargs)
+
+    pending = list(ALL_TEMP_FILES)
+    with monkeypatch.context() as patched:
+        patched.setattr(_export_module, "relation_labels", flaky)
+        with pytest.raises(RuntimeError, match="label lookup failed"):
+            await _export(root, format="xlsx")
+    assert _left_over(ALL_TEMP_FILES, pending) == []
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+async def test_a_response_that_cannot_be_built_closes_the_workbook(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = await sign_in("root")
+    files = _track_workbooks(monkeypatch)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("no response")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(export_route, "ExportResponse", broken)
+        with pytest.raises(RuntimeError, match="no response"):
+            await _export(root, format="xlsx")
+    [file] = files
+    assert file.closed
+    assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed

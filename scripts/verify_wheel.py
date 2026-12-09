@@ -37,6 +37,14 @@ def verify(wheel: Path) -> list[str]:
     requires = [line for line in metadata.splitlines() if line.startswith("Requires-Dist: redis")]
     if not requires or any("extra == " not in line for line in requires):
         problems.append("redis must be required only by the redis extra")
+    # The excel extra (ADR-0022 §9): openpyxl, never a base requirement.
+    if "Provides-Extra: excel" not in metadata:
+        problems.append("the wheel metadata does not list the excel extra")
+    requires = [
+        line for line in metadata.splitlines() if line.startswith("Requires-Dist: openpyxl")
+    ]
+    if not requires or any("extra == 'excel'" not in line for line in requires):
+        problems.append("openpyxl must be required only by the excel extra")
     if any(n.endswith(".map") for n in names):
         problems.append("source maps must not ship in the wheel")
     # Only the package and its metadata: never tests, examples or E2E launchers.

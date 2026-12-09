@@ -50,8 +50,19 @@ listed under **Changed** or **Removed** with migration notes.
   each admin runs one export at a time per process (`429`), and every export
   is recorded in the audit log (action `export`, without filter or search
   values) before the file is sent. `ModelMeta.export_formats` and
-  `MetaResponse.max_export_rows` are new in `/meta`. The admin UI and Excel
-  follow in the next milestone.
+  `MetaResponse.max_export_rows` are new in `/meta`. The clean-up of an
+  interrupted export waits at most 10 seconds.
+- Excel export through the optional `faststudio[excel]` extra (openpyxl,
+  imported only when a workbook is built). `format=xlsx` writes one sheet
+  whose cells are all string cells, so no value runs as a formula; control
+  characters are removed and cells are cut to Excel's 32,767 characters.
+  Without the extra, `export_formats` lists CSV only and `xlsx` is refused
+  with `422`.
+- Export buttons on the list page: one download link per format that
+  `/meta` allows, carrying the current search, filters and ordering (every
+  page). Over `max_export_rows` the buttons are disabled with a message
+  instead of downloading an error; an empty list has nothing to export.
+  `examples/basic` exports products.
 
 ### Fixed
 

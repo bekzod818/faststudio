@@ -90,7 +90,8 @@ function isErrorBody(
   );
 }
 
-function queryString(params: QueryParams | undefined): string {
+/** `?a=1&b=2` from `params` (undefined values are left out), or "" when empty. */
+export function queryString(params: QueryParams | undefined): string {
   if (params === undefined) return "";
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {

@@ -20,7 +20,8 @@ def verify_wheel() -> ModuleType:
 
 METADATA = (
     "Metadata-Version: 2.4\nName: faststudio\nProvides-Extra: redis\n"
-    "Requires-Dist: redis>=5; extra == 'redis'\n"
+    "Requires-Dist: redis>=5; extra == 'redis'\nProvides-Extra: excel\n"
+    "Requires-Dist: openpyxl>=3.1.3,<4; extra == 'excel'\n"
 )
 
 
@@ -72,3 +73,14 @@ def test_the_redis_extra_must_stay_optional(tmp_path: Path, verify_wheel: Module
         _make_wheel(tmp_path, [], metadata="Provides-Extra: redis\nRequires-Dist: redis>=5\n")
     )
     assert "redis must be required only by the redis extra" in required
+
+
+def test_the_excel_extra_must_stay_optional(tmp_path: Path, verify_wheel: ModuleType) -> None:
+    missing = verify_wheel.verify(_make_wheel(tmp_path, [], metadata="Name: faststudio\n"))
+    assert "the wheel metadata does not list the excel extra" in missing
+    assert "openpyxl must be required only by the excel extra" in missing
+    required = verify_wheel.verify(
+        _make_wheel(tmp_path, [], metadata="Provides-Extra: excel\nRequires-Dist: openpyxl>=3.1\n")
+    )
+    assert "openpyxl must be required only by the excel extra" in required
+    assert "the wheel metadata does not list the excel extra" not in required
