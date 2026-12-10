@@ -280,6 +280,9 @@ admin = Admin(app, engine=engine, auth_backend=backend, field_adapters=[MONEY, T
   Without it, `Time` columns stay read-only, as before.
 - An adapter that decrypts values puts plain text in the audit log: list
   such fields in `ModelAdmin.audit_redact`.
+- Keep `to_wire` a pure function of its value. During an Excel export it
+  runs in a worker thread, not on the event loop, so it must not rely on
+  context variables, the request, or anything that is not thread-safe.
 
 `ModelAdmin.widgets` picks a built-in widget per field; widgets are UI
 hints and change no validation:
@@ -521,7 +524,9 @@ with `400`) and returns the matching rows as one file:
   32,767 characters. A workbook is complete only when saved, so it is built
   (in memory up to 8 MiB, then in a temporary file) before the download
   starts. Building a large workbook takes a while; the admin's export slot
-  and both connections are held until it is sent.
+  and both connections are held until it is sent. For xlsx, rows are
+  converted to text in a worker thread, so field adapters' `to_wire` runs
+  there (see [Field adapters and widgets](#field-adapters-and-widgets)).
 
 The list page shows **Export** buttons where export is allowed. It downloads
 the rows the list currently shows (search, filters and ordering, every

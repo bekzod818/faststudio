@@ -51,7 +51,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `introspection/` | SQLAlchemy column → `FieldSpec` (`_types.py` type mapping, `_fields.py` flags; see `api-contract.md`) |
 | `schemas/` | Pydantic API contract `contract.py` (exported to JSON Schema / TypeScript) and `_meta.py` (registered model → `ModelMeta`) |
 | `query/` | strict parameter parsing (`_params.py`) and statement building (`_list.py`); the only place request input meets SQL |
-| `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list, retrieve, choices, link counts) and `write.py` (create, update, delete), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
+| `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list with related-panel filtering, retrieve, choices, link counts), `write.py` (create, update, delete), `actions.py`, `export.py` (the streamed CSV/Excel download, built by `_export.py`, ADR-0022), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
 | `cli/` | the `faststudio` command (`argparse`): createadmin, changepassword, syncpermissions, checkusers |
 | `contrib/auth/` | optional: `AuthModels`, `DatabaseAuthBackend`, default admins. Core never imports it, and it uses only the public API (a test checks both) |
 | `contrib/audit/`, `contrib/sessions/`, `contrib/redis/` | optional: the audit table and read-only admin, the database session store, and Redis rate limiting and sessions (the `redis` extra, imported lazily); the same import rules |
@@ -101,6 +101,10 @@ Public (frozen at 0.2.0 and 0.3.0):
   `AuditSink` (ADR-0016), `SessionStore` (ADR-0017), shared `RateLimiter`s
   and `RateLimiterUnavailable` (ADR-0018), and `FieldAdapter` with
   `ModelAdmin.widgets` (ADR-0019).
+- v0.4 adds options, not public names: composite-key models (ADR-0020),
+  `ModelAdmin.related` (ADR-0021), and `ModelAdmin.can_export` /
+  `export_fields` with `Admin(max_export_rows=...)` and the
+  `faststudio[excel]` extra (ADR-0022).
 
 Not public:
 
