@@ -16,7 +16,7 @@ from faststudio.security.rate_limit import (
     RateLimiterUnavailable,
 )
 
-__version__ = "0.3.1"
+__version__ = "0.4.0rc1"
 
 __all__ = [
     "ALL",
