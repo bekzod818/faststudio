@@ -64,5 +64,8 @@ happen silently.
 ## Consequences
 
 - No behaviour change on upgrade until a host opts in.
+- Both sides of a many-to-many field need single-column primary keys. This
+  still holds in v0.4: ADR-0020 registers composite-key models but keeps
+  them out of many-to-many fields.
 - Contract additions (one `FieldType` value, `max_items`, `many_labels`,
   `truncated`) are additive (ADR-0011 versioning rule).

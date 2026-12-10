@@ -39,6 +39,9 @@ inside the Python wheel.
   choices, records and writes.
 - **Actions and an audit log**: bulk and row actions with confirmation, and
   an optional audit log of who changed what (`contrib.audit`).
+- **Data workflows**: composite primary keys, related panels that show a
+  record's children (association objects included), and opt-in CSV and Excel
+  export (`faststudio[excel]`) with its own permission and a row cap.
 - **Production options**: server-side sessions with real logout, shared rate
   limits and sessions in Redis or Valkey (`faststudio[redis]`), and field
   adapters for custom column types.
@@ -190,9 +193,8 @@ need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: composite primary keys,
-related panels for association objects, and CSV/Excel export (v0.4); then file uploads and dashboard widgets
-(v0.5), and i18n (English, Uzbek, Russian) in v0.6.
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: file uploads and
+dashboard widgets (v0.5), then i18n (English, Uzbek, Russian) in v0.6.
 
 ## Contributing
 

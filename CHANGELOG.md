@@ -70,8 +70,11 @@ listed under **Changed** or **Removed** with migration notes.
   text `%2F`: the router decoded it to `/`. Record pages now decode the key
   from the URL exactly once.
 - Key columns declared only on the mapper (`__mapper_args__["primary_key"]`)
-  are now create-only like flagged key columns; before, an update could
-  change them.
+  are now treated like flagged key columns: create-only, or read-only when
+  they have a default or are generated, with `FieldMeta.primary_key` true;
+  before, they were writable on create and update.
+  `ModelUserBackend(session_token_field=...)` naming such a column is now
+  refused at startup, as a flagged key column already was.
 
 ### Documentation
 
@@ -81,6 +84,13 @@ listed under **Changed** or **Removed** with migration notes.
   two-server Redis test lives, the `503` after saving one's own password
   during an outage, and the `max_length` of adapted string fields. ROADMAP: uploads
   and dashboard widgets move to v0.5, the ecosystem release to v0.6.
+- Upgrading from 0.3 to 0.4 (`docs/upgrading.md`): what API clients may
+  see, the mapper-declared key columns, the new `export` audit action, and
+  what to check before turning on composite keys, related panels and export.
+- `auth.md` states which models need a single-column key; configuration
+  notes that field adapters' `to_wire` runs in a worker thread during Excel
+  exports; ADR-0010 and ADR-0014 point to the v0.4 ADRs; the README and
+  architecture overview list the v0.4 features.
 
 ### Tests
 
