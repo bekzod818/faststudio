@@ -57,7 +57,7 @@ listed under **Changed** or **Removed** with migration notes.
   whose cells are all string cells, so no value runs as a formula; control
   characters are removed and cells are cut to Excel's 32,767 characters.
   Without the extra, `export_formats` lists CSV only and `xlsx` is refused
-  with `422`.
+  with `422 validation_error` (one issue at `query.format`).
 - Export buttons on the list page: one download link per format that
   `/meta` allows, carrying the current search, filters and ordering (every
   page). Over `max_export_rows` the buttons are disabled with a message

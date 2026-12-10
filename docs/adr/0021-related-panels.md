@@ -46,7 +46,8 @@ second write path to secure.
      registrations with their own checks).
 
 2. **Contract (additive).**
-   - `ModelMeta.related: list[RelatedMeta]`, empty by default.
+   - `ModelMeta.related: list[RelatedMeta]`, always present; empty when no
+     panel applies.
    - `RelatedMeta` has `name`, `label` (the child's plural name),
      `target_identity` and `fk_field`.
    - The list is filtered per request to the child models the admin may

@@ -423,7 +423,13 @@ async def test_format_is_required(sign_in: SignIn) -> None:
 async def test_xlsx_without_the_extra_is_422(sign_in: SignIn, no_excel: None) -> None:
     response = await _export(await sign_in("root"), format="xlsx")
     assert response.status_code == 422
-    assert "faststudio[excel]" in response.json()["error"]["message"]
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert "faststudio[excel]" in error["message"]
+    # Like every validation_error, `details` lists the invalid input.
+    assert error["details"] == [
+        {"loc": ["query", "format"], "msg": error["message"], "type": "extra_required"}
+    ]
 
 
 @pytest.mark.parametrize("options", [{"max_export_rows": 3}])

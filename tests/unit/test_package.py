@@ -38,8 +38,8 @@ def test_public_api_is_explicit() -> None:
     ]
 
 
-#: The public surface frozen at 0.2.0 and 0.3.0 (ADR-0011 "Public API at 0.2.0"
-#: and "Public API at 0.3.0"). In a
+#: The public surface frozen at 0.2.0, 0.3.0 and 0.4.0 (ADR-0011 "Public API
+#: at 0.2.0", "Public API at 0.3.0" and "Public API at 0.4.0"). In a
 #: public module the public names are exactly its ``__all__``; changing this
 #: table is a public API change (CONTRIBUTING.md).
 FROZEN_MODULES = {

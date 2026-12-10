@@ -5,6 +5,8 @@ Runs on SQLite, and on PostgreSQL / MySQL when their throwaway URLs are set.
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -103,6 +105,8 @@ async def hide(request: Request, session: AsyncSession, objects: Sequence[Member
 class MemberAdmin(ModelAdmin, model=Member):
     identity = "members"
     actions = (promote, hide, "delete_selected")
+    can_export = True
+    export_fields = ("team_id", "handle", "role")
 
     @classmethod
     async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
@@ -117,7 +121,13 @@ class SlotAdmin(ModelAdmin, model=Slot):
     identity = "slots"
 
 
-MEMBER_PERMS = ("members.view", "members.create", "members.edit", "members.delete")
+MEMBER_PERMS = (
+    "members.view",
+    "members.create",
+    "members.edit",
+    "members.delete",
+    "members.export",
+)
 USERS: dict[str, tuple[str, ...]] = {
     "root": (),
     "scoped": (*MEMBER_PERMS, "teams.view", "faststudio_audit_event.view"),
@@ -352,6 +362,38 @@ async def test_rows_outside_the_scope_stay_hidden(sign_in: SignIn) -> None:
     )
     assert (outside.status_code, outside.json()["error"]["code"]) == (403, "out_of_scope")
     assert (await root.http.get(f"{API}{_item((2, 'new'))}")).status_code == 404
+
+
+# --------------------------------------------------------------------------- export
+
+
+async def _export_rows(client: Client) -> tuple[list[str], list[list[str]]]:
+    response = await client.http.get(f"{API}/models/members/export", params={"format": "csv"})
+    assert response.status_code == 200, response.text
+    header, *rows = csv.reader(io.StringIO(response.content.decode("utf-8-sig")))
+    return header, rows
+
+
+async def test_export_of_a_composite_key_model(sign_in: SignIn, db: AsyncEngine) -> None:
+    """Scoped rows, in the list's order (every key column), string key parts guarded."""
+    async with AsyncSession(db) as session:
+        session.add(Member(team_id=2, handle="=cmd", owner="alice"))
+        await session.commit()
+    scoped = await sign_in("scoped")
+    header, rows = await _export_rows(scoped)
+    assert header == ["Team", "Team (label)", "Handle", "Role"]
+    handles = [row[2] for row in rows]
+    assert "'=cmd" in handles  # a key part that starts a formula is escaped
+    assert "=cmd" not in handles
+    exported = [encode_key((int(row[0]), row[2].removeprefix("'"))) for row in rows]
+    assert exported == await _all_pks(scoped, page_size=100)  # same rows, same order
+    assert encode_key((1, "hidden")) not in exported
+    assert len(exported) == len(set(exported)) == len(SEED)  # six seeded rows plus "=cmd"
+    _, every = await _export_rows(await sign_in("root"))
+    assert [encode_key((int(r[0]), r[2].removeprefix("'"))) for r in every] == await _all_pks(
+        await sign_in("root"), page_size=100
+    )
+    assert len(every) == len(SEED) + 1
 
 
 # --------------------------------------------------------------------------- actions

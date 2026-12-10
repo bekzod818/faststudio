@@ -64,7 +64,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 The public names of a public module are exactly its `__all__`; any other
 name, and every module not listed here, is private and may change without
 notice. `tests/unit/test_package.py` pins each `__all__` (ADR-0011 "Public
-API at 0.2.0" and "Public API at 0.3.0").
+API at 0.2.0", "at 0.3.0" and "at 0.4.0").
 
 | Module | Public names |
 |---|---|
@@ -88,7 +88,7 @@ change.
 
 ## Extension points
 
-Public (frozen at 0.2.0 and 0.3.0):
+Public (frozen at 0.2.0, 0.3.0 and 0.4.0):
 
 - `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
 - `BackendCapabilities` returned from `faststudio_capabilities`: permissions

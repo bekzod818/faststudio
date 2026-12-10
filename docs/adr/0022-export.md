@@ -131,6 +131,9 @@ The maintainer decided (2026-12-06):
        `try/finally` around its ASGI `__call__`, not inside the body
        generator, so it is released however streaming ends: a client that
        disconnects before or during the stream, or a failed send.
+     - The clean-up after an interrupted export (closing the rows' cursor
+       and the body generator) is shielded from cancellation and waits at
+       most 10 seconds.
    - Tests: a `422 export_too_large` followed by a second export does not
      get `429`, and neither does a disconnect followed by a second
      export.
