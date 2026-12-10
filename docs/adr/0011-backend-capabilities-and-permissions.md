@@ -285,7 +285,7 @@ Frozen at 0.3.0, in addition to everything public in 0.2:
 
 `tests/unit/test_package.py` pins every `__all__`.
 
-## Public API at 0.4.0 (freeze review, maintainer approval pending)
+## Public API at 0.4.0 (freeze review, maintainer-approved 2026-12-10)
 
 The architect's release review (M41) found no new public modules or names
 and no renames. Frozen at 0.4.0, in addition to everything public in 0.3:
