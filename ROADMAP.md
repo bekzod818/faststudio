@@ -43,7 +43,7 @@ Plan: [docs/plans/v0.3.md](docs/plans/v0.3.md).
 - Public extension points: field type adapters and built-in widget hints
   *(ADR-0019)*
 
-## v0.4 — Data workflows
+## v0.4 — Data workflows (released)
 
 Plan: [docs/plans/v0.4.md](docs/plans/v0.4.md).
 

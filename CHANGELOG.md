@@ -9,6 +9,12 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Data workflows: composite primary keys, related panels and export. Upgrading
+from 0.3 needs no changes for most apps; see
+[docs/upgrading.md](docs/upgrading.md#03x--04).
+
 ### Added
 
 - Composite primary keys (ADR-0020). Models whose key spans several columns,
@@ -566,7 +572,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.4.0
 [0.3.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.1
