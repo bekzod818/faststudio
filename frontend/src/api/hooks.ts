@@ -355,3 +355,17 @@ export function forgetSession(queryClient: QueryClient): void {
   void queryClient.cancelQueries();
   queryClient.removeQueries();
 }
+
+/**
+ * Cancel and drop the queries no mounted page uses, except the signed-in
+ * admin. After an account switch, the page that was leaving may have fetched
+ * again before it unmounted; this runs once it is gone.
+ */
+export function forgetUnobserved(queryClient: QueryClient): void {
+  const filters = {
+    type: "inactive" as const,
+    predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== queryKeys.me[0],
+  };
+  void queryClient.cancelQueries(filters);
+  queryClient.removeQueries(filters);
+}

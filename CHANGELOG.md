@@ -66,6 +66,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Fixed
 
+- Signing in as another account from the "Sign in to continue" dialog could
+  leave a record in the UI's cache: the page being left could fetch it again
+  (with the new session) before it closed. The UI now drops whatever pages
+  that are gone fetched once the navigation to the dashboard completes.
 - The admin UI opened the wrong record (or none) when a key contained the
   text `%2F`: the router decoded it to `/`. Record pages now decode the key
   from the URL exactly once.

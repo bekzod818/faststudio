@@ -322,6 +322,36 @@ describe("a save that meets an ended session", () => {
     );
   });
 
+  it("forgets what the previous page fetched while it was leaving", async () => {
+    // CI once saw the record page refetch its record (with the new session)
+    // before the navigation unmounted it. Hold the navigation back until that
+    // refetch has landed, so the race happens every time.
+    const other = { user: { id: "2", username: "bob" } };
+    const { sent, router, queryClient } = setupForm(() => json(200, other));
+    const navigate = router.navigate.bind(router);
+    vi.spyOn(router, "navigate").mockImplementation(async (...args) => {
+      await waitFor(() => {
+        const reads = sent.filter((s) => s.method === "GET" && s.path === "/models/users/items/7");
+        expect(reads.length).toBeGreaterThan(1);
+      });
+      await waitFor(() => {
+        expect(queryClient.getQueryData(queryKeys.item("users", "7"))).toBeDefined();
+      });
+      return navigate(...args);
+    });
+    await editAndSave();
+    await screen.findByRole("dialog", { name: "Sign in to continue" });
+    await userEvent.clear(screen.getByLabelText("Username"));
+    await userEvent.type(screen.getByLabelText("Username"), "bob");
+    await userEvent.type(screen.getByLabelText("Password"), "bob's passphrase");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in and save" }));
+    expect(await screen.findByText("Dashboard")).toBeVisible();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(queryKeys.item("users", "7"))).toBeUndefined();
+    });
+    expect(queryClient.getQueryData(queryKeys.me)).toEqual(other);
+  });
+
   it("falls back to the usual sign-out when the admin discards", async () => {
     const { onUnauthorized, sent } = setupForm(() => json(200, ME));
     await editAndSave();
