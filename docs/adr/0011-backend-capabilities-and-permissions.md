@@ -284,3 +284,25 @@ Frozen at 0.3.0, in addition to everything public in 0.2:
   `StoredSession` gain fields only with defaults.
 
 `tests/unit/test_package.py` pins every `__all__`.
+
+## Public API at 0.4.0 (freeze review, maintainer approval pending)
+
+The architect's release review (M41) found no new public modules or names
+and no renames. Frozen at 0.4.0, in addition to everything public in 0.3:
+
+- **Options:** `ModelAdmin.related` (ADR-0021), `ModelAdmin.can_export` and
+  `ModelAdmin.export_fields` (ADR-0022); `Admin(max_export_rows)`, 1 to
+  1,000,000, default 10,000.
+- **Extra:** `faststudio[excel]` (openpyxl, imported only to build a
+  workbook).
+- **Values:** the composite-key wire form (ADR-0020 §2: each part encoded
+  and escaped for `%`, `,` and `/`, parts joined by `,`); the permission
+  codename `"<identity>.export"`; the audit action `export` with the
+  `changes` keys `format`, `rows`, `filters` and `search`; the error code
+  `export_too_large`; the export formats `csv` and `xlsx`; the list
+  parameters `related_to` and `parent`.
+- **HTTP contract** (`schema_version` "1"): `ModelMeta.pk_fields`,
+  `related` and `export_formats`, `RelatedMeta`,
+  `MetaResponse.max_export_rows`, and `GET /models/{identity}/export`.
+- **Evolution:** a `has_export_permission` hook, more export formats or
+  composite-key parents for related panels would be additive.
