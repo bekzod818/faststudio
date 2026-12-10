@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEven
 import { ApiError, LOGIN_PATH } from "@/api/client";
 import type { UserResponse } from "@/api/contract.gen";
 import { useApi } from "@/api/context";
-import { forgetSession, queryKeys } from "@/api/hooks";
+import { forgetSession, forgetUnobserved, queryKeys } from "@/api/hooks";
 import type { ReauthStore } from "@/app/reauth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,10 @@ import { toast } from "@/lib/toast";
 import { SKIP_GUARD } from "@/lib/unsaved";
 
 interface Navigator {
-  navigate: (to: string, options: { replace: boolean; state: unknown }) => Promise<void>;
+  navigate: (
+    to: string,
+    options: { replace: boolean; state: unknown; flushSync?: boolean },
+  ) => Promise<void>;
 }
 
 /**
@@ -85,7 +88,13 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
     queryClient.setQueryData(queryKeys.me, data);
     finish("discard");
     toast.info(`Signed in as ${data.user.username}. The unsaved changes were discarded.`);
-    void router().navigate("/", { replace: true, state: SKIP_GUARD });
+    // flushSync: the previous page is unmounted when the navigation resolves,
+    // so whatever it fetched meanwhile can be dropped.
+    void router()
+      .navigate("/", { replace: true, state: SKIP_GUARD, flushSync: true })
+      .then(() => {
+        forgetUnobserved(queryClient);
+      });
   };
 
   return (
