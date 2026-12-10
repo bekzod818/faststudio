@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import subprocess
 import sys
 from collections.abc import AsyncGenerator, MutableMapping
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -269,6 +271,24 @@ def test_core_never_imports_openpyxl() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_only_the_export_module_imports_openpyxl() -> None:
+    """No other module may import the `excel` extra, even lazily (plan v0.4, constraint 2)."""
+    package = Path(__file__).resolve().parents[2] / "src" / "faststudio"
+    importers = []
+    for path in sorted(package.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            if any(name.split(".")[0] == "openpyxl" for name in names):
+                importers.append(path.relative_to(package).as_posix())
+    assert importers, "the scan found no import at all"
+    assert set(importers) == {"api/_export.py"}
 
 
 def test_available_formats_follow_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
