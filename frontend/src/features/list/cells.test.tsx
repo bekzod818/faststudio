@@ -23,6 +23,11 @@ describe("CellValue", () => {
     expect(screen.getByText("Empty")).toHaveClass("sr-only");
   });
 
+  it("renders the name of a file, never anything else", () => {
+    cell(testField({ name: "photo", type: "image" }), { name: "photo.png" });
+    expect(screen.getByText("photo.png")).toBeInTheDocument();
+  });
+
   it("renders booleans as icons with text", () => {
     cell(testField({ name: "ok", type: "boolean" }), true);
     expect(screen.getByText("Yes")).toBeInTheDocument();

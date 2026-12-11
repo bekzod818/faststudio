@@ -135,6 +135,7 @@ def test_no_route_sets_time_or_bypasses_checks(
         "/api/v1/models/{identity}/actions/{name}",
         "/api/v1/models/{identity}/export",
         "/api/v1/models/{identity}/fields/{field}/choices",
+        "/api/v1/models/{identity}/fields/{field}/upload",
         "/api/v1/models/{identity}/items",
         "/api/v1/models/{identity}/items/{pk}",
         "/api/v1/models/{identity}/items/{pk}/links",

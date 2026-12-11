@@ -28,6 +28,15 @@ function asText(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** The name of a file field's value, `{"name": ...}` (ADR-0023). */
+function fileName(value: unknown): string {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const name: unknown = (value as Record<string, unknown>).name;
+    if (typeof name === "string") return name;
+  }
+  return asText(value);
+}
+
 function DateTimeValue({ value, aware }: { value: string; aware: boolean }) {
   // Offset-less values of timezone-aware columns are UTC (e.g. from SQLite),
   // as in the form; naive columns show their stored wall-clock time.
@@ -151,6 +160,16 @@ export function CellValue({ field, row }: { field: FieldMeta; row: Row }) {
     }
     case "uuid":
       return <span className="font-mono text-xs">{asText(value)}</span>;
+    case "file":
+    case "image": {
+      // `{"name": ...}` (ADR-0023): the name only; the key never reaches the client.
+      const name = fileName(value);
+      return (
+        <span className="block max-w-xs truncate" title={name}>
+          {name}
+        </span>
+      );
+    }
     case "text":
     case "string":
     case "unsupported": {

@@ -46,6 +46,8 @@ _Annotation: TypeAlias = Any
 
 #: Length cap for every string/text value, also when the column is longer.
 MAX_TEXT_LENGTH = 65_535
+#: Longest upload token accepted in a write (ADR-0023 §4).
+MAX_TOKEN_LENGTH = 2048
 _ASCII_INT = re.compile(r"-?[0-9]{1,19}")
 _CANONICAL_UUID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -161,6 +163,11 @@ def _datetime(spec: FieldSpec) -> _Annotation:
     ]
 
 
+# An upload token from `POST .../fields/{field}/upload` (ADR-0023 §4), never the
+# column's own value: its length does not follow the column's.
+_TOKEN = Annotated[
+    str, Strict(), Field(min_length=1, max_length=MAX_TOKEN_LENGTH), AfterValidator(_no_nul)
+]
 _SIMPLE: Mapping[FieldType, _Annotation] = {
     # Strict float still accepts JSON integers, but not booleans or strings.
     "float": Annotated[float, Strict(), AllowInfNan(False)],
@@ -173,6 +180,8 @@ _SIMPLE: Mapping[FieldType, _Annotation] = {
     ],
     "uuid": Annotated[uuid.UUID, BeforeValidator(_canonical_uuid)],
     "json": Annotated[JsonValue, AfterValidator(_json_value)],
+    "file": _TOKEN,
+    "image": _TOKEN,
 }
 _BUILDERS: Mapping[FieldType, Callable[[FieldSpec], _Annotation]] = {
     "string": _string,

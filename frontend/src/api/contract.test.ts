@@ -28,6 +28,9 @@ function widgetFor(type: FieldType): string {
       return "select";
     case "many_to_many":
       return "multiselect";
+    case "file":
+    case "image":
+      return "upload";
     case "unsupported":
       return "readonly";
     default: {

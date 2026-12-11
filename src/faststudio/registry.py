@@ -24,11 +24,13 @@ from sqlalchemy.exc import NoReferenceError
 from sqlalchemy.orm import Mapper, RelationshipDirection
 from sqlalchemy.orm.exc import UnmappedColumnError
 
+from faststudio._files import MAX_KEY_LENGTH
 from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
 from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import (
+    base_type,
     canonical_column,
     is_filterable,
     is_text,
@@ -52,9 +54,10 @@ from faststudio.introspection._many import (
     plain_many_to_many,
     references,
 )
-from faststudio.introspection._types import FieldType
+from faststudio.introspection._types import FieldType, value_type
 from faststudio.model_admin import OPTION_NAMES, PERMISSION_HOOKS, ModelAdmin
 from faststudio.schemas._dynamic import ManyKeys, WriteSchema, build_write_schemas
+from faststudio.storage import Upload
 
 logger = logging.getLogger("faststudio.registry")
 
@@ -177,6 +180,8 @@ class RegisteredModel:
     can_export: bool = False
     #: `ModelAdmin.export_fields`, defaulting to `list_display`.
     export_fields: tuple[str, ...] = ()
+    #: `ModelAdmin.uploads` (ADR-0023): file and image fields by name.
+    uploads: Mapping[str, Upload] = dataclasses.field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +398,22 @@ class _Validator:
                     f"ordering: {field!r} uses a field adapter that does not support "
                     "ordering (FieldAdapter.supports)."
                 )
+        uploads = self._uploads(visible, adapted, search_fields, ordering)
+        field_specs = {
+            key: (
+                dataclasses.replace(
+                    spec,
+                    type=upload.kind,
+                    upload=upload,
+                    max_length=None,
+                    default=None,
+                    widget=None,
+                )
+                if (upload := uploads.get(key)) is not None
+                else spec
+            )
+            for key, spec in field_specs.items()
+        }
         writable_many = [
             ManyKeys(
                 name=field.name,
@@ -433,6 +454,7 @@ class _Validator:
             can_delete=self._flag("can_delete"),
             can_export=can_export,
             export_fields=self._export_fields(list_display),
+            uploads=MappingProxyType(uploads),
             create_schema=create_schema,
             update_schema=update_schema,
         )
@@ -937,6 +959,54 @@ class _Validator:
             return ()
         return self.adapters
 
+    def _uploads(
+        self,
+        visible: Mapping[str, Column[Any]],
+        adapted: Mapping[str, FieldAdapter],
+        search_fields: Sequence[str],
+        ordering: Sequence[tuple[str, bool]],
+    ) -> dict[str, Upload]:
+        """Resolve `ModelAdmin.uploads` (ADR-0023 §1): string columns holding keys."""
+        value: object = self.cls.uploads
+        if not isinstance(value, Mapping):
+            raise self.fail("uploads must be a mapping of field name to faststudio.storage.Upload.")
+        widgets: object = self.cls.widgets
+        with_widget = set(widgets) if isinstance(widgets, Mapping) else set()
+        result: dict[str, Upload] = {}
+        for name, upload in value.items():
+            if not isinstance(name, str) or name not in visible:
+                raise self.fail(f"uploads: {name!r} is not a visible column field.")
+            if not isinstance(upload, Upload):
+                raise self.fail(
+                    f"uploads: {name!r} must be a faststudio.storage.Upload, "
+                    f"got {type(upload).__name__}."
+                )
+            column = visible[name]
+            if self._is_key(column):
+                raise self.fail(f"uploads: {name!r} is a primary key column.")
+            if column.foreign_keys:
+                raise self.fail(f"uploads: {name!r} is a foreign key column.")
+            if name in adapted:
+                raise self.fail(
+                    f"uploads: {name!r} uses a field adapter; upload fields hold FastStudio's keys."
+                )
+            if value_type(column) not in {"string", "text"}:
+                raise self.fail(f"uploads: {name!r} must be a string or text column.")
+            length = getattr(base_type(column.type), "length", None)
+            if isinstance(length, int) and length < MAX_KEY_LENGTH:
+                raise self.fail(
+                    f"uploads: {name!r} must be String({MAX_KEY_LENGTH}) or longer (or Text) "
+                    "to hold an upload key."
+                )
+            if name in with_widget:
+                raise self.fail(f"uploads: {name!r} cannot have a widget (ModelAdmin.widgets).")
+            if name in search_fields:
+                raise self.fail(f"uploads: {name!r} cannot be in search_fields.")
+            if any(field == name for field, _ in ordering):
+                raise self.fail(f"uploads: {name!r} cannot be in ordering.")
+            result[name] = upload
+        return result
+
     def _is_key(self, column: Column[Any]) -> bool:
         """Whether `column` is one of the mapper's key columns, flagged or not."""
         return any(column is key for key in self.mapper.primary_key)
@@ -1071,7 +1141,7 @@ def resolve_model_admin(
 
 
 # Values the database cannot order meaningfully (or portably).
-_UNSORTABLE: frozenset[FieldType] = frozenset({"json", "unsupported"})
+_UNSORTABLE: frozenset[FieldType] = frozenset({"json", "unsupported", "file", "image"})
 
 
 #: `ModelAdmin.widgets` choices and the field types each one fits (ADR-0019 §9).

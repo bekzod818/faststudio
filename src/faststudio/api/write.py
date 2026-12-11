@@ -27,6 +27,7 @@ from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, encode_value, key_of, to_row
+from faststudio.api._uploads import token_key
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
@@ -37,6 +38,7 @@ from faststudio.auth.guard import (
 )
 from faststudio.auth.permissions import cached_permissions
 from faststudio.introspection._fields import Relation
+from faststudio.query._files import key_stored_statement
 from faststudio.query._list import attribute
 from faststudio.query._many import (
     INSERT_CHUNK_SIZE,
@@ -125,6 +127,54 @@ def _to_python(registered: RegisteredModel, sent: dict[str, Any]) -> dict[str, A
                 type(exc).__name__,
             )
             raise ApiError(500, "internal_error") from None
+    if issues:
+        raise _invalid(issues)
+    return result
+
+
+async def _resolve_uploads(
+    request: Request,
+    session: AsyncSession,
+    registered: RegisteredModel,
+    user: AuthenticatedUser,
+    sent: dict[str, Any],
+    *,
+    obj: object | None = None,
+) -> dict[str, Any]:
+    """Replace upload tokens with the keys they carry (ADR-0023 §6).
+
+    A token must be valid, unexpired and issued to this admin for this model
+    and field (422 otherwise, never saying which check failed). The record's
+    own key again (a retried PATCH) leaves the field unchanged. A key that any
+    row already stores, visible or not, is refused: one key, one row.
+    """
+    files = {
+        name: token
+        for name, token in sent.items()
+        if token is not None
+        and (spec := registered.field_specs.get(name)) is not None
+        and spec.upload is not None
+    }
+    if not files:
+        return sent
+    context = get_context(request)
+    result = dict(sent)
+    issues: list[ValidationIssue] = []
+    for name, token in files.items():
+        key = token_key(context, token, user_id=user.id, identity=registered.identity, field=name)
+        if key is None:
+            msg = "The upload is invalid or has expired; upload the file again."
+            issues.append(ValidationIssue(loc=[name], msg=msg, type="upload_invalid"))
+            continue
+        if obj is not None and getattr(obj, name) == key:
+            del result[name]
+            continue
+        column = registered.field_specs[name].column
+        if bool((await session.execute(key_stored_statement(column, key))).scalar_one()):
+            msg = "This upload is already used by a record; upload the file again."
+            issues.append(ValidationIssue(loc=[name], msg=msg, type="upload_in_use"))
+            continue
+        result[name] = key
     if issues:
         raise _invalid(issues)
     return result
@@ -590,6 +640,7 @@ async def create_item(
     registry, visible = get_context(request).registry, await viewable(request)
     scope = Scope(request)
     sent = _to_python(registered, await _validated(request, registered.create_schema))
+    sent = await _resolve_uploads(request, session, registered, user, sent)
     _refuse_hidden_targets(registry, registered, sent, visible)
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope)
@@ -643,6 +694,7 @@ async def update_item(
     await require(request, registered, "edit", obj)
     registry, visible = get_context(request).registry, await viewable(request)
     sent = _to_python(registered, await _validated(request, registered.update_schema))
+    sent = await _resolve_uploads(request, session, registered, user, sent, obj=obj)
     _refuse_hidden_targets(registry, registered, sent, visible)
     values, many = _split_many(registered, sent)
     await _check_relations(session, registry, registered, values, scope=scope, obj=obj)

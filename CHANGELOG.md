@@ -9,10 +9,28 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- File and image uploads, backend part (ADR-0023, M43). `ModelAdmin.uploads`
+  (`{"photo": Upload(kind="image")}`, `faststudio.storage.Upload`) turns
+  string or text columns (`String(133)` or longer) into `file` and `image`
+  fields that store a key FastStudio generates; `Admin(storage=...)` takes a
+  `faststudio.storage.Storage`, such as the built-in `LocalStorage(root)`.
+  `POST {base_url}/api/v1/models/{identity}/fields/{field}/upload` takes the
+  raw file (its name in `X-FastStudio-Filename`), checks its size and type
+  (images by their bytes; known document types by extension and signature;
+  script-capable types never accepted) and answers a signed upload token,
+  valid for one hour, that create and update accept as the field's value.
+  A file field reads as `{"name": ...}`; the key never leaves the server, is
+  never in the audit log (file changes are recorded by name, compared by
+  key) and exports as the file's name. One stored file belongs to one row.
+  No new dependency (no `python-multipart`). Downloads, file clean-up and the
+  upload UI follow in M44 and M45; until then the UI shows file names only.
+
 ### Documentation
 
 - The v0.5 plan (`docs/plans/v0.5.md`) and ADRs 0023 (file and image
-  uploads with pluggable storage) and 0024 (dashboard widgets), proposed.
+  uploads with pluggable storage) and 0024 (dashboard widgets), accepted.
 
 ### Tests
 

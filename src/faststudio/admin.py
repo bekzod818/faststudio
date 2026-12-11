@@ -51,6 +51,7 @@ from faststudio.security.rate_limit import (
     RateLimiter,
 )
 from faststudio.sessions import InMemorySessionStore, SessionStore
+from faststudio.storage import Storage
 
 __all__ = ["Admin"]
 
@@ -129,6 +130,7 @@ class Admin:
         audit_log: AuditSink | None = None,
         session_store: SessionStore | None = None,
         field_adapters: Sequence[FieldAdapter] = (),
+        storage: Storage | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -189,6 +191,10 @@ class Admin:
             field_adapters: `faststudio.fields.FieldAdapter`s mapping column
                 types FastStudio does not know (or ``fields.TIME`` for
                 ``Time`` columns) to built-in field types (ADR-0019).
+            storage: Where files of ``ModelAdmin.uploads`` fields are kept,
+                e.g. ``faststudio.storage.LocalStorage("/srv/uploads")``
+                (ADR-0023). Needed by any model that declares uploads. A storage
+                must belong to this admin alone.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -223,6 +229,8 @@ class Admin:
         )
 
         self._field_adapters = _validate_field_adapters(field_adapters)
+        #: Read by `register()` and the CLI (`pruneuploads`).
+        self._storage = _validate_storage(storage)
         self._registry = Registry()
         context = AdminContext(
             settings=self._settings,
@@ -249,6 +257,7 @@ class Admin:
             audit_log=_validate_audit_log(audit_log),
             session_store=(store := _validate_session_store(session_store)),
             store_tokens=None if store is None else StoreTokens(self._settings.secret_key),
+            storage=self._storage,
         )
         #: Read by the CLI (`clearsessions`).
         self._session_store = store
@@ -330,6 +339,7 @@ class Admin:
         if self._escalation is not None:
             self._escalation.check_model(registered)
         self._check_actions(registered)
+        self._check_uploads(registered)
         self._registry.add(registered)
         return model_admin
 
@@ -340,20 +350,40 @@ class Admin:
         escalation rules (ADR-0011); only `delete_selected` goes through both.
         """
         custom = [a.name for a in registered.actions.values() if a.function is not None]
-        if not custom:
-            return
-        guard = self._capabilities.account_guard
-        guarded = guard is not None and guard.guards(registered.model)
-        schema = self._escalation is not None and (
-            self._escalation.side_of(registered.model) is not None
-        )
-        if guarded or schema:
+        if custom and self._is_account_or_schema(registered):
             msg = (
                 f"{registered.admin_class.__name__}: custom actions ({', '.join(custom)}) are "
                 "not allowed on admin accounts, groups or permissions: they would bypass the "
                 "account guard and the escalation rules. Only 'delete_selected' is."
             )
             raise ConfigurationError(msg)
+
+    def _check_uploads(self, registered: RegisteredModel) -> None:
+        """Require a storage for uploads; refuse them on account and permission models."""
+        if not registered.uploads:
+            return
+        name = registered.admin_class.__name__
+        if self._storage is None:
+            msg = (
+                f"{name}: uploads need Admin(storage=...), "
+                "e.g. faststudio.storage.LocalStorage(root)."
+            )
+            raise ConfigurationError(msg)
+        if self._is_account_or_schema(registered):
+            msg = (
+                f"{name}: uploads are not allowed on admin accounts, groups or permissions "
+                "in this version."
+            )
+            raise ConfigurationError(msg)
+
+    def _is_account_or_schema(self, registered: RegisteredModel) -> bool:
+        """Whether the account guard or the permission schema covers this model."""
+        guard = self._capabilities.account_guard
+        if guard is not None and guard.guards(registered.model):
+            return True
+        return self._escalation is not None and (
+            self._escalation.side_of(registered.model) is not None
+        )
 
     @property
     def base_url(self) -> str:
@@ -588,6 +618,26 @@ def _several_workers() -> bool:
     Pre-fork servers (gunicorn) are not detected; the docs say so.
     """
     return multiprocessing.parent_process() is not None
+
+
+def _validate_storage(storage: Storage | None) -> Storage | None:
+    if storage is None:
+        return None
+    candidate = cast("object", storage)
+    if (
+        isinstance(candidate, type)
+        or not isinstance(candidate, Storage)
+        or not all(
+            inspect.iscoroutinefunction(getattr(storage, name))
+            for name in ("save", "open", "delete")
+        )
+    ):
+        msg = (
+            "storage must implement faststudio.storage.Storage (async save(), open() and "
+            "delete()), e.g. LocalStorage(root)."
+        )
+        raise ConfigurationError(msg)
+    return storage
 
 
 def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:

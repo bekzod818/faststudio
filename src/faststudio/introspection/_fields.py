@@ -33,6 +33,7 @@ from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._types import FieldType, foreign_key_target, value_type
+from faststudio.storage import Upload
 
 JsonValue: TypeAlias = "str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None"
 
@@ -98,6 +99,8 @@ class FieldSpec:
     adapter: FieldAdapter | None = field(default=None, repr=False, compare=False)
     #: `ModelAdmin.widgets` choice, validated against `type`; None is the default.
     widget: str | None = None
+    #: `ModelAdmin.uploads` (ADR-0023): set exactly when `type` is `file` or `image`.
+    upload: Upload | None = None
 
 
 def build_field_spec(
