@@ -9,6 +9,17 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- The v0.5 plan (`docs/plans/v0.5.md`) and ADRs 0023 (file and image
+  uploads with pluggable storage) and 0024 (dashboard widgets), proposed.
+
+### Tests
+
+- `tests/compat/test_v0_4_0.py` runs a frozen copy of the v0.4.0 README
+  quickstart and `examples/basic` (composite keys, related panels, CSV
+  export) against the current code.
+
 ## [0.4.0] - 2026-12-10
 
 Data workflows: composite primary keys, related panels and export. Upgrading
