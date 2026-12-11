@@ -8,8 +8,8 @@ covers it), so this snapshot freezes `examples/basic`, which shows the v0.4
 features: a composite primary key, related panels and export.
 
 The only change from the tag: every `examples.basic.` occurrence in
-`basic/*.py` (the imports and two command lines in `app.py`'s docstring)
-became `tests.compat.v0_4_0.basic.`, so the snapshot imports itself. Two
+`basic/*.py` (the imports, two command lines in `app.py`'s docstring and
+one in a comment of `UserAdmin`) became `tests.compat.v0_4_0.basic.`, so the snapshot imports itself. Two
 docstring lines that say `python -m examples.basic` (no trailing dot) are
 unchanged. `__main__.py`, `create_admin.py` and the example's README were not
 vendored: they are CLI entry points and their instructions; the behaviour

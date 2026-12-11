@@ -129,6 +129,9 @@ async def _quickstart_admin_works(app: FastAPI, engine: AsyncEngine) -> None:
             assert users["pk_fields"] == ["id"]
             assert users["related"] == []
             assert users["export_formats"] == []  # export stays off unless turned on
+            # Features added after 0.4.0 stay off for an app that does not opt in.
+            assert meta.get("dashboard", []) == []
+            assert all(field.get("upload") is None for field in users["fields"])
             listed = (await s.client.get(f"{API}/models/users/items")).json()
             assert [item["data"]["username"] for item in listed["items"]] == ["admin"]
             assert "password_hash" not in str(listed)
@@ -160,11 +163,19 @@ async def test_v0_4_0_composite_keys_keep_their_wire_form(basic_app: FastAPI) ->
         assert listed.status_code == 200, listed.text
         pks = {row["pk"] for row in listed.json()["items"]}
         assert pks == {"1,Main", "1,A%2F1", "1,50%25", "2,north%2Ceast", "2,x%252Fy"}
-        opened = await s.client.get(
-            f"{API}/models/stock_levels/items/{'1,A%2F1'.replace('%', '%25')}"
-        )
+        item = f"{API}/models/stock_levels/items/{'1,A%2F1'.replace('%', '%25')}"
+        opened = await s.client.get(item)
         assert opened.status_code == 200, opened.text
         assert opened.json()["data"] == {"product_id": 1, "warehouse": "A/1", "quantity": 4}
+        edited = await s.client.patch(item, json={"quantity": 9}, headers=s.headers)
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["pk"] == "1,A%2F1"
+        assert edited.json()["data"]["quantity"] == 9
+        product = await s.client.patch(
+            f"{API}/models/products/items/1", json={"name": "Widget 01b"}, headers=s.headers
+        )
+        assert product.status_code == 200, product.text
+        assert product.json()["data"]["name"] == "Widget 01b"
 
 
 async def test_v0_4_0_related_panels_list_children(basic_app: FastAPI) -> None:
@@ -179,11 +190,11 @@ async def test_v0_4_0_related_panels_list_children(basic_app: FastAPI) -> None:
         )
         assert children.status_code == 200, children.text
         assert children.json()["total"] == 3
-        hidden = await s.client.get(
+        missing = await s.client.get(
             f"{API}/models/stock_levels/items",
             params={"related_to": "products.stock_levels", "parent": "999"},
         )
-        assert hidden.status_code == 404
+        assert missing.status_code == 404
 
 
 async def test_v0_4_0_products_export_as_csv(basic_app: FastAPI) -> None:
