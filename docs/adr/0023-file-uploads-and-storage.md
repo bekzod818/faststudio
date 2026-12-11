@@ -1,7 +1,7 @@
 # ADR-0023: File and image uploads with pluggable storage
 
-- Status: Proposed (M42, for maintainer approval; includes the M42 architect
-  review, docs/plans/v0.5.md §8)
+- Status: Accepted (2026-12-11, maintainer approval of PR #65, after the
+  M42 architect review, docs/plans/v0.5.md §8)
 - Date: 2026-12-11
 - Builds on: ADR-0004, ADR-0006, ADR-0008, ADR-0011, ADR-0014, ADR-0016,
   ADR-0019, ADR-0020, ADR-0022. Plan: docs/plans/v0.5.md
