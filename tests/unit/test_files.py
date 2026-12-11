@@ -48,6 +48,13 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
         ("name.verylongextension", "name.verylongextension"[:100]),
         ("".join(chr(c) for c in (0xFF26, 0xFF55, 0xFF4C, 0xFF4C)) + ".txt", "Full.txt"),
         ("x\x00y.txt", "x_y.txt"),
+        ("CON", "file_CON"),
+        ("nul.txt", "file_nul.txt"),
+        ("aux.tar.gz", "file_aux.tar.gz"),
+        ("COM1.png", "file_COM1.png"),
+        ("console.txt", "console.txt"),
+        ("name.", "name"),
+        ("name...", "name"),
     ],
 )
 def test_safe_name(original: str, expected: str) -> None:

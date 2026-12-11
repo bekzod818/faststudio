@@ -23,6 +23,12 @@ describe("isEditable", () => {
     expect(isEditable(f({ name: "id", readonly: true }), "create")).toBe(false);
   });
 
+  it("shows a file's name", () => {
+    expect(toFormValue(f({ name: "photo", type: "image" }), { name: "photo.png" })).toBe(
+      "photo.png",
+    );
+  });
+
   it("never sends file or image fields (they are uploaded)", () => {
     expect(isEditable(f({ name: "photo", type: "image" }), "create")).toBe(false);
     expect(isEditable(f({ name: "manual", type: "file" }), "edit")).toBe(false);

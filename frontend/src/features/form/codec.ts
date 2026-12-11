@@ -243,6 +243,11 @@ export function toFormValue(field: FieldMeta, value: unknown): FormValue {
   if (value === null || value === undefined) return "";
   if (field.type === "boolean") return value === true ? "true" : "false";
   if (field.type === "json") return JSON.stringify(value, null, 2);
+  if ((field.type === "file" || field.type === "image") && typeof value === "object") {
+    // `{"name": ...}` (ADR-0023): shown, never sent.
+    const name: unknown = (value as Record<string, unknown>).name;
+    if (typeof name === "string") return name;
+  }
   if (field.type === "datetime" && typeof value === "string") {
     if (field.timezone === true) {
       // Naive values from timezone-aware columns are UTC (e.g. SQLite).

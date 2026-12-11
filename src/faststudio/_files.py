@@ -51,6 +51,12 @@ OCTET_STREAM = "application/octet-stream"
 _ALLOWED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 _EXTENSION = re.compile(r"[A-Za-z0-9]{1,%d}" % MAX_EXTENSION_LENGTH)  # noqa: UP031
 
+#: Windows device names: never a file's stem (with any extension).
+_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{device}{n}" for device in ("COM", "LPT") for n in "0123456789"}
+)
+
 _ZIP = "zip"
 _OLE = "ole"
 
@@ -126,7 +132,9 @@ def safe_name(original: str) -> str:
     ``[A-Za-z0-9._-]`` becomes ``_``; an extension of 1 to 10 letters or
     digits after a stem that is not only dots is kept; leading characters
     that are not letters or digits are dropped; at most 100 characters;
-    ``file`` when nothing is left.
+    ``file`` when nothing is left. Trailing dots go, and Windows device names
+    (``CON``, ``NUL.txt``) get a ``file_`` prefix, so every platform stores
+    the name as given.
     """
     text = unicodedata.normalize("NFKC", original)
     text = re.split(r"[/\\]", text)[-1]
@@ -135,7 +143,9 @@ def safe_name(original: str) -> str:
     if not stem.strip(".") or _EXTENSION.fullmatch(extension) is None:  # ".png" has none
         stem, extension = text, ""
     suffix = f".{extension}" if extension else ""
-    stem = stem.lstrip("._-")[: MAX_NAME_LENGTH - len(suffix)]
+    stem = stem.lstrip("._-")[: MAX_NAME_LENGTH - len(suffix)].rstrip(".")
+    if stem.partition(".")[0].upper() in _RESERVED:
+        stem = f"file_{stem}"[: MAX_NAME_LENGTH - len(suffix)]  # CON, NUL.txt, aux.png ...
     return f"{stem or 'file'}{suffix}"
 
 

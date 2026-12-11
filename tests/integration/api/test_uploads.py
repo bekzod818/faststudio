@@ -12,7 +12,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 import httpx
@@ -79,6 +79,7 @@ USERS: dict[str, tuple[str, ...]] = {
     "editor": ("products.view", "products.create", "products.edit", "products.export"),
     "other": ("products.view", "products.create", "products.edit"),
     "viewer": ("products.view",),
+    "creator": ("products.create",),
 }
 PRODUCTS = ((1, "Widget", "alice"), (2, "Gadget", "alice"), (3, "Hidden", "secret"))
 
@@ -229,7 +230,7 @@ async def _stored(db: AsyncEngine, pk: int, field: str = "photo") -> str | None:
 
 def _files(storage: LocalStorage) -> list[str]:
     return sorted(
-        p.relative_to(storage.root).as_posix() for p in storage.root.rglob("*") if p.is_file()
+        p.relative_to(storage._root).as_posix() for p in storage._root.rglob("*") if p.is_file()
     )
 
 
@@ -267,7 +268,7 @@ async def test_upload_save_read_audit_and_export(
     _no_keys(response.text)
     [stored] = _files(storage)
     assert stored.endswith("/My_Photo.png")
-    assert (storage.root / stored).read_bytes() == PNG
+    assert (storage._root / stored).read_bytes() == PNG
 
     saved = await _patch(http, 1, photo=body["token"])
     assert saved.status_code == 200, saved.text
@@ -375,8 +376,14 @@ async def test_upload_needs_csrf(sign_in: SignIn) -> None:
 async def test_upload_needs_a_session(app: FastAPI, admin: Admin) -> None:
     del admin
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN) as http:
-        response = await http.post(f"{API}/models/products/fields/photo/upload", content=PNG)
-    assert response.status_code in {401, 403}
+        await http.get(f"{API}/auth/me")  # the CSRF cookie: only the session is missing
+        response = await http.post(
+            f"{API}/models/products/fields/photo/upload",
+            content=PNG,
+            headers={**_headers(http), "x-faststudio-filename": "a.png"},
+        )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "not_authenticated"
 
 
 @pytest.mark.parametrize("name", [None, "", "%FF%FE.png", "x" * 1025, "%D1.png"])
@@ -441,7 +448,7 @@ async def test_the_size_cap_while_streaming(sign_in: SignIn, storage: LocalStora
     response = await _upload(http, "photo", body())
     assert response.status_code == 413
     assert _files(storage) == []
-    assert list(storage.root.rglob("*")) == []  # no directory or temporary file either
+    assert list(storage._root.rglob("*")) == []  # no directory or temporary file either
 
 
 async def test_exactly_max_bytes_is_accepted(sign_in: SignIn) -> None:
@@ -623,6 +630,89 @@ async def test_a_client_that_disconnects_leaves_nothing(storage: LocalStorage) -
             yield PNG
             raise ClientDisconnect
 
+    request = cast("Request", _Request())  # only `stream()` is used
     with pytest.raises(ClientDisconnect):
-        await uploads._store(_Request(), storage, Upload(kind="image"), "a.png")  # type: ignore[arg-type]
+        await uploads._store(request, storage, Upload(kind="image"), "a.png")
     assert _files(storage) == []
+
+
+async def test_a_wrapped_size_cap_is_still_413(
+    sign_in: SignIn, storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = storage.save
+
+    async def wrapping(key: str, chunks: AsyncIterator[bytes]) -> None:
+        try:
+            await original(key, chunks)
+        except Exception as exc:  # like an SDK wrapping the iterator's error
+            raise StorageUnavailable from exc
+
+    async def body() -> AsyncIterator[bytes]:
+        yield PNG
+        yield b"\x00" * 2000
+
+    monkeypatch.setattr(storage, "save", wrapping)
+    http = await sign_in("editor")
+    assert (await _upload(http, "photo", body())).status_code == 413
+    assert _files(storage) == []
+
+
+async def test_redacted_file_changes_are_recorded_without_names(
+    sign_in: SignIn, sink: MemorySink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from faststudio.api import _audit  # noqa: PLC0415
+
+    monkeypatch.setattr(_audit, "redacted_fields", lambda *_: frozenset({"photo"}))
+    http = await sign_in("editor")
+    assert (await _patch(http, 1, photo=await _token(http))).status_code == 200
+    assert (await _patch(http, 1, photo=await _token(http))).status_code == 200  # same name
+    updates = [e for e in sink.events if e.action == "update"]
+    assert [e.changes for e in updates] == [{"photo": ["[redacted]", "[redacted]"]}] * 2
+    _no_keys(repr(updates))
+
+
+async def test_one_key_one_row_on_create(sign_in: SignIn) -> None:
+    http = await sign_in("editor")
+    token = await _token(http)
+    assert (await _patch(http, 1, photo=token)).status_code == 200
+    created = await http.post(
+        f"{API}/models/products/items",
+        json={"id": 11, "name": "Copy", "owner": "alice", "photo": token},
+        headers=_headers(http),
+    )
+    assert created.status_code == 422
+    assert created.json()["error"]["details"][0]["type"] == "upload_in_use"
+
+
+async def test_create_without_view_returns_the_name_only(sign_in: SignIn) -> None:
+    http = await sign_in("creator")
+    created = await http.post(
+        f"{API}/models/products/items",
+        json={"id": 12, "name": "Blind", "owner": "alice", "photo": await _token(http)},
+        headers=_headers(http),
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["data"].get("photo") in (None, {"name": "photo.png"})
+    _no_keys(created.text)
+
+
+async def test_a_cancelled_upload_leaves_nothing(storage: LocalStorage) -> None:
+    from faststudio.api import uploads  # noqa: PLC0415
+
+    started = asyncio.Event()
+
+    class _Request:
+        async def stream(self) -> AsyncIterator[bytes]:
+            yield PNG
+            started.set()
+            await asyncio.Event().wait()  # the client stalls until the server cancels
+            yield b""
+
+    request = cast("Request", _Request())  # only `stream()` is used
+    task = asyncio.create_task(uploads._store(request, storage, Upload(kind="image"), "a.png"))
+    await started.wait()
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert list(storage._root.rglob("*")) == []

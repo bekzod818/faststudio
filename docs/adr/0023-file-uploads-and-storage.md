@@ -266,6 +266,31 @@ Built in, no dependency.
   `img-src 'self'` allows it). Read-only upload fields show the name and a
   download link only. No new frontend dependency.
 
+## Amendment (M43)
+
+Clarifications from the M43 reviews; the design is unchanged.
+
+- **One key, one row is best effort.** The check reads without a lock and
+  FastStudio adds no unique constraint to host tables, so two concurrent
+  writes with the same token (the same admin, within its hour) can both
+  store the key. Therefore the delete path (§7) never assumes one row per
+  key: it always runs the unscoped `exists` reference check after the
+  commit. Hosts may add a unique index on upload columns.
+- **Keys are not secrets.** A token is signed, not encrypted, so its
+  holder can read the key in it. No route accepts a key from a client:
+  writes take only signed tokens, and downloads are addressed by record
+  and field.
+- **Safe names on every platform.** Trailing dots are dropped and Windows
+  device names (`CON`, `NUL.txt`, `COM1.png`, ...) get a `file_` prefix.
+- **Nothing remains after a failed upload,** also when the rename into
+  place fails or the request is cancelled (FastStudio still calls
+  `delete`). `LocalStorage` opens files non-blocking, so a planted FIFO
+  cannot hold a worker thread.
+- **Size cap first.** When the body passes `max_bytes`, the answer is `413`
+  even if a storage wraps the error.
+- `faststudio.storage` exports exactly its four names; `LocalStorage` has
+  no public `root`.
+
 ## Alternatives considered
 
 - **Multipart form writes.** Needs `python-multipart` as a required

@@ -9,6 +9,7 @@ held while bytes move. The JSON body limit does not apply: the field's
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from urllib.parse import unquote
@@ -86,36 +87,37 @@ async def _store(request: Request, storage: Storage, upload: Upload, name: str) 
     problem = check_upload(upload, name, head)
     if problem is not None:
         raise _invalid(["body"], problem, "file_type")
-    received = len(head)
+    received, exceeded = len(head), False
 
     async def chunks() -> AsyncIterator[bytes]:
-        nonlocal received
+        nonlocal received, exceeded
         yield head
         if finished:
             return
         async for chunk in stream:
             received += len(chunk)
             if received > upload.max_bytes:
+                exceeded = True
                 raise _TooLargeError
             yield chunk
 
     key = new_key(name)
     try:
         await storage.save(key, chunks())
-    except _TooLargeError:
-        await _discard(storage, key)
-        raise _too_large(upload) from None
-    except StorageUnavailable:
-        await _discard(storage, key)
-        logger.warning("Upload storage unavailable")
-        raise ApiError(503, "service_unavailable") from None
-    except ClientDisconnect:
-        await _discard(storage, key)
-        raise
     except Exception as exc:
         await _discard(storage, key)
+        if exceeded:  # a storage may wrap what the chunks raised: the cap decides first
+            raise _too_large(upload) from None
+        if isinstance(exc, ClientDisconnect):
+            raise  # answered quietly by the app's disconnect handler
+        if isinstance(exc, StorageUnavailable):
+            logger.warning("Upload storage unavailable")
+            raise ApiError(503, "service_unavailable") from None
         logger.error("Upload storage failed: %s", type(exc).__name__)
         raise ApiError(500, "internal_error") from None
+    except BaseException:  # cancelled (shutdown, disconnect): still leave nothing
+        await asyncio.shield(_discard(storage, key))
+        raise
     return key
 
 

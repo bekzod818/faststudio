@@ -34,12 +34,12 @@ from faststudio.exceptions import ConfigurationError, FastStudioError
 __all__ = ["LocalStorage", "Storage", "StorageUnavailable", "Upload"]
 
 #: Largest `Upload(max_bytes=...)`: 1 GiB.
-MAX_UPLOAD_BYTES = 2**30
-DEFAULT_UPLOAD_BYTES = 10 * 2**20
+_MAX_UPLOAD_BYTES = 2**30
+_DEFAULT_UPLOAD_BYTES = 10 * 2**20
 #: Bytes read from a stored file at a time.
-CHUNK_SIZE = 64 * 1024
+_CHUNK_SIZE = 64 * 1024
 
-UploadKind = Literal["file", "image"]
+_UploadKind = Literal["file", "image"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -59,8 +59,8 @@ class Upload:
 
     """
 
-    kind: UploadKind = "file"
-    max_bytes: int = DEFAULT_UPLOAD_BYTES
+    kind: _UploadKind = "file"
+    max_bytes: int = _DEFAULT_UPLOAD_BYTES
     accept: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
@@ -71,9 +71,9 @@ class Upload:
         if (
             not isinstance(max_bytes, int)
             or isinstance(max_bytes, bool)
-            or not 1 <= max_bytes <= MAX_UPLOAD_BYTES
+            or not 1 <= max_bytes <= _MAX_UPLOAD_BYTES
         ):
-            msg = f"Upload: max_bytes must be an integer from 1 to {MAX_UPLOAD_BYTES} (1 GiB)."
+            msg = f"Upload: max_bytes must be an integer from 1 to {_MAX_UPLOAD_BYTES} (1 GiB)."
             raise ConfigurationError(msg)
         if self.accept is not None:
             object.__setattr__(self, "accept", _accept(self.kind, self.accept))
@@ -148,7 +148,7 @@ def _supports_dir_fd() -> bool:
 _DIR_FD = _supports_dir_fd()
 _DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _TEMP_PREFIX = ".tmp-"
-_HEX_DIR = len("0" * 32)
+_HEX_DIR = 32
 
 
 def _split(key: str) -> tuple[str, str]:
@@ -180,7 +180,7 @@ class _Chunks:
         if fd is None:
             raise StopAsyncIteration
         try:
-            chunk = await asyncio.to_thread(os.read, fd, CHUNK_SIZE)
+            chunk = await asyncio.to_thread(os.read, fd, _CHUNK_SIZE)
         except BaseException:
             self._close()
             raise
@@ -221,11 +221,6 @@ class LocalStorage:
         self._root = path.resolve()
         self._dir_fd = _DIR_FD
 
-    @property
-    def root(self) -> Path:
-        """The resolved root directory."""
-        return self._root
-
     def __repr__(self) -> str:
         return f"LocalStorage({os.fspath(self._root)!r})"
 
@@ -242,15 +237,16 @@ class LocalStorage:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             fd = await asyncio.to_thread(os.open, temp, flags, 0o600, dir_fd=dir_fd)
             try:
-                async for chunk in chunks:
-                    await asyncio.to_thread(_write_all, fd, chunk)
-                await asyncio.to_thread(os.fsync, fd)
-            except BaseException:
-                os.close(fd)
+                try:
+                    async for chunk in chunks:
+                        await asyncio.to_thread(_write_all, fd, chunk)
+                    await asyncio.to_thread(os.fsync, fd)
+                finally:
+                    os.close(fd)
+                await asyncio.to_thread(os.rename, temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except BaseException:  # nothing may remain: not even the temporary file
                 _unlink_quietly(temp, dir_fd)
                 raise
-            os.close(fd)
-            await asyncio.to_thread(os.rename, temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         finally:
             os.close(dir_fd)
 
@@ -296,7 +292,9 @@ class LocalStorage:
         dir_fd = self._open_dir(directory, create=False)
         try:
             try:
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+                # O_NONBLOCK: a planted FIFO must not block the thread before the check.
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                fd = os.open(name, flags, dir_fd=dir_fd)
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise FileNotFoundError(errno.ENOENT, "not a stored file") from None
@@ -362,19 +360,21 @@ class LocalStorage:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
         fd = await asyncio.to_thread(os.open, temp, flags, 0o600)
         try:
-            async for chunk in chunks:
-                await asyncio.to_thread(_write_all, fd, chunk)
-            await asyncio.to_thread(os.fsync, fd)
-        except BaseException:
-            os.close(fd)
+            try:
+                async for chunk in chunks:
+                    await asyncio.to_thread(_write_all, fd, chunk)
+                await asyncio.to_thread(os.fsync, fd)
+            finally:
+                os.close(fd)
+            await asyncio.to_thread(os.replace, temp, self._checked(directory, name))
+        except BaseException:  # nothing may remain: not even the temporary file
             temp.unlink(missing_ok=True)
             raise
-        os.close(fd)
-        await asyncio.to_thread(os.replace, temp, self._checked(directory, name))
 
     def _open_file_by_path(self, directory: str, name: str) -> int:
         path = self._checked(directory, name)
-        return _regular(os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        return _regular(os.open(path, flags))
 
     def _delete_by_path(self, directory: str, name: str) -> None:
         try:
@@ -389,6 +389,8 @@ def _regular(fd: int) -> int:
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise FileNotFoundError(errno.ENOENT, "not a stored file")
+    if hasattr(os, "set_blocking"):
+        os.set_blocking(fd, True)  # opened non-blocking; regular files read normally
     return fd
 
 
