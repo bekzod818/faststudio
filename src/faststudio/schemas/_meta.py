@@ -20,7 +20,9 @@ from faststudio.schemas.contract import (
     PermissionsMeta,
     RelatedMeta,
     RelationMeta,
+    UploadMeta,
 )
+from faststudio.storage import Upload
 
 
 def build_models_meta(
@@ -208,6 +210,13 @@ def _safe_int(value: int | None) -> int | None:
     return value if value is not None and abs(value) <= MAX_SAFE_INTEGER else None
 
 
+def _upload_meta(upload: Upload) -> UploadMeta:
+    return UploadMeta(
+        max_bytes=upload.max_bytes,
+        accept=None if upload.accept is None else list(upload.accept),
+    )
+
+
 def _field_meta(spec: FieldSpec, registry: Registry, visible: frozenset[str] | None) -> FieldMeta:
     hidden = spec.relation is not None and hidden_target(spec.relation, registry, visible)
     return FieldMeta(
@@ -232,6 +241,7 @@ def _field_meta(spec: FieldSpec, registry: Registry, visible: frozenset[str] | N
         help_text=spec.help_text,
         max_items=None,
         widget=spec.widget,
+        upload=None if spec.upload is None else _upload_meta(spec.upload),
     )
 
 

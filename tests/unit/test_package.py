@@ -86,6 +86,7 @@ FROZEN_MODULES = {
     "faststudio.actions": ["ActionRefused", "action"],
     "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.fields": ["FieldAdapter", "TIME"],
+    "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],
     "faststudio.sessions": [
         "InMemorySessionStore",
         "SessionStore",

@@ -27,6 +27,8 @@ UNSCOPED_BUILDERS: dict[str, str] = {
     "touch_record_statement": "SQLite write lock on a record already loaded in scope",
     # internal reads (ADR-0014 point 7)
     "dependents_statements": "delete dependents check (documented residual, T9)",
+    # ADR-0023 §6-7: whether any row, visible or not, still stores a file key
+    "key_stored_statement": "upload reference check (one key, one row; never delete in use)",
 }
 
 

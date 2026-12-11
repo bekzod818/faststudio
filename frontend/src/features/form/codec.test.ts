@@ -22,6 +22,11 @@ describe("isEditable", () => {
   it("never edits readonly fields", () => {
     expect(isEditable(f({ name: "id", readonly: true }), "create")).toBe(false);
   });
+
+  it("never sends file or image fields (they are uploaded)", () => {
+    expect(isEditable(f({ name: "photo", type: "image" }), "create")).toBe(false);
+    expect(isEditable(f({ name: "manual", type: "file" }), "edit")).toBe(false);
+  });
 });
 
 describe("empty values", () => {

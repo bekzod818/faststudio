@@ -52,6 +52,8 @@ export type FieldType =
   | "enum"
   | "json"
   | "uuid"
+  | "file"
+  | "image"
   | "unsupported";
 
 /**
@@ -70,6 +72,7 @@ export interface FastStudioContract {
   Row?: Row;
   SetPasswordRequest?: SetPasswordRequest;
   SpaConfig?: SpaConfig;
+  UploadResponse?: UploadResponse;
   UserResponse?: UserResponse;
 }
 /**
@@ -332,6 +335,7 @@ export interface FieldMeta {
   scale: number | null;
   timezone: boolean | null;
   type: FieldType;
+  upload?: UploadMeta | null;
   widget?: string | null;
 }
 /**
@@ -347,6 +351,19 @@ export interface RelationMeta {
   target_field: string | null;
   target_identity: string | null;
   value_type: FieldType;
+}
+/**
+ * Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).
+ *
+ * `accept` lists the accepted media types; null accepts any type (images:
+ * PNG, JPEG, GIF and WebP).
+ *
+ * This interface was referenced by `FastStudioContract`'s JSON-Schema
+ * via the `definition` "UploadMeta".
+ */
+export interface UploadMeta {
+  accept: string[] | null;
+  max_bytes: number;
 }
 /**
  * A list filter. Boolean filters have no choices (true/false/null).
@@ -422,6 +439,16 @@ export interface SpaConfig {
   max_list_offset: number;
   schema_version: "1";
   title: string;
+}
+/**
+ * A stored upload (ADR-0023 §5): send `token` as the field's value within an hour.
+ *
+ * This interface was referenced by `FastStudioContract`'s JSON-Schema
+ * via the `definition` "UploadResponse".
+ */
+export interface UploadResponse {
+  name: string;
+  token: string;
 }
 /**
  * `POST /auth/login` and `GET /auth/me`.

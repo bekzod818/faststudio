@@ -392,6 +392,17 @@
         "type": {
           "$ref": "#/$defs/FieldType"
         },
+        "upload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UploadMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "widget": {
           "anyOf": [
             {
@@ -444,6 +455,8 @@
         "enum",
         "json",
         "uuid",
+        "file",
+        "image",
         "unsupported"
       ],
       "type": "string"
@@ -924,6 +937,50 @@
       ],
       "type": "object"
     },
+    "UploadMeta": {
+      "additionalProperties": false,
+      "description": "Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).\n\n`accept` lists the accepted media types; null accepts any type (images:\nPNG, JPEG, GIF and WebP).",
+      "properties": {
+        "accept": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_bytes",
+        "accept"
+      ],
+      "type": "object"
+    },
+    "UploadResponse": {
+      "additionalProperties": false,
+      "description": "A stored upload (ADR-0023 §5): send `token` as the field's value within an hour.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "name"
+      ],
+      "type": "object"
+    },
     "UserMeta": {
       "additionalProperties": false,
       "description": "The signed-in admin.",
@@ -1025,6 +1082,9 @@
     },
     "SpaConfig": {
       "$ref": "#/$defs/SpaConfig"
+    },
+    "UploadResponse": {
+      "$ref": "#/$defs/UploadResponse"
     },
     "UserResponse": {
       "$ref": "#/$defs/UserResponse"

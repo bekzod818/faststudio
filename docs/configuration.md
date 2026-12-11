@@ -24,6 +24,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
+| `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -917,6 +918,7 @@ read-only (see `docs/api-contract.md`).
 | `can_create` / `can_edit` / `can_delete` | `True` | static switches per model (`bool`); with a permission backend, the admin also needs the permission |
 | `can_export` | `False` | allow exporting the list as CSV (`bool`); adds the permission `"<identity>.export"`, needed with the view permission (see [Export](#export)) |
 | `export_fields` | `None` | exported columns; `None` exports `list_display`. Columns only, never excluded fields or many-to-many fields (see [Export](#export)) |
+| `uploads` | `{}` | file and image fields, e.g. `{"photo": Upload(kind="image")}` (`faststudio.storage.Upload`; ADR-0023). Each names a string or text column (`String(133)` or longer) that stores a key FastStudio generates; needs `Admin(storage=...)` |
 
 List options must be lists or tuples: `search_fields = "email"` is an error
 (use `["email"]`). Models with a composite primary key are supported

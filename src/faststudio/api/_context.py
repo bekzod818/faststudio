@@ -17,10 +17,14 @@ from faststudio.config import Settings
 from faststudio.registry import Registry
 from faststudio.security.rate_limit import RateLimiter
 from faststudio.sessions import SessionStore
+from faststudio.storage import Storage
 
 
-class ExportSlots:
-    """One export at a time per admin account, in this process (ADR-0022 §7)."""
+class AccountSlots:
+    """One running task per admin account, in this process.
+
+    Used for exports (ADR-0022 §7) and uploads (ADR-0023 §5).
+    """
 
     def __init__(self) -> None:
         self._running: set[str] = set()
@@ -62,4 +66,8 @@ class AdminContext:
     #: Store-mode cookie signer; set exactly when `session_store` is.
     store_tokens: StoreTokens | None = None
     #: Running exports by admin account (ADR-0022 §7).
-    export_slots: ExportSlots = field(default_factory=ExportSlots)
+    export_slots: AccountSlots = field(default_factory=AccountSlots)
+    #: `Admin(storage=...)` (ADR-0023); None without upload fields.
+    storage: Storage | None = None
+    #: Running uploads by admin account (ADR-0023 §5).
+    upload_slots: AccountSlots = field(default_factory=AccountSlots)

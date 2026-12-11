@@ -41,6 +41,8 @@ __all__ = [
     "Row",
     "SetPasswordRequest",
     "SpaConfig",
+    "UploadMeta",
+    "UploadResponse",
     "UserMeta",
     "UserResponse",
     "ValidationIssue",
@@ -105,6 +107,17 @@ class RelationMeta(_Contract):
     value_type: FieldType
 
 
+class UploadMeta(_Contract):
+    """Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).
+
+    `accept` lists the accepted media types; null accepts any type (images:
+    PNG, JPEG, GIF and WebP).
+    """
+
+    max_bytes: int
+    accept: list[str] | None
+
+
 class FieldMeta(_Contract):
     """Description of one visible field (see docs/api-contract.md, "Field flags").
 
@@ -137,6 +150,9 @@ class FieldMeta(_Contract):
     #: code; null is the type's default. Clients fall back to the default for
     #: values they do not know.
     widget: str | None = None
+    #: Set exactly for `file` and `image` fields (ADR-0023). Their value is
+    #: `{"name": str}` or null on read; on write, an upload token, or null to clear.
+    upload: UploadMeta | None = None
 
 
 class FilterMeta(_Contract):
@@ -323,6 +339,13 @@ class ActionRequest(_Contract):
     """`POST /models/{identity}/actions/{name}`: the selected primary keys (URL form)."""
 
     pks: list[str] = Field(min_length=1)
+
+
+class UploadResponse(_Contract):
+    """A stored upload (ADR-0023 §5): send `token` as the field's value within an hour."""
+
+    token: str
+    name: str
 
 
 class ActionResponse(_Contract):

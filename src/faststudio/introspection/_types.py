@@ -39,6 +39,8 @@ FieldType = Literal[
     "enum",
     "json",
     "uuid",
+    "file",
+    "image",
     "unsupported",
 ]
 

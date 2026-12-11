@@ -25,6 +25,7 @@ from sqlalchemy import event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio._files import is_key
 from faststudio.api._serialize import Key, encode_field, encode_key, encode_pk, encode_value
 from faststudio.api.errors import ApiError
 from faststudio.audit import REDACTED, TRUNCATED, AuditEvent, AuditSink, Effect
@@ -62,12 +63,26 @@ class _Hidden:
     digest: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class _File:
+    """A file field in a snapshot: compared by key, recorded as `{"name": ...}` (ADR-0023 §12).
+
+    Replacing `photo.png` with another `photo.png` changes the key, so it is
+    recorded although the names match. The key itself is never emitted.
+    """
+
+    key: str | None = field(repr=False)
+    wire: object
+
+
 def _hidden(value: object) -> _Hidden:
     text = json.dumps(value, separators=(",", ":"), sort_keys=True, default=str)
     return _Hidden(hashlib.sha256(text.encode()).hexdigest())
 
 
 def _public(value: object) -> object:
+    if isinstance(value, _File):
+        return value.wire
     return REDACTED if isinstance(value, _Hidden) else value
 
 
@@ -103,10 +118,14 @@ def _snapshot_sync(registered: RegisteredModel, redact: frozenset[str], obj: obj
     values: Snapshot = {}
     for name in _recorded_fields(registered):
         raw = getattr(obj, name)
+        spec = registered.field_specs[name]
+        key = raw if spec.upload is not None and is_key(raw) else None
         if name in redact:
-            values[name] = _hidden(_fingerprint(registered.field_specs[name], raw))
+            values[name] = _hidden(key if spec.upload is not None else _fingerprint(spec, raw))
+        elif spec.upload is not None:
+            values[name] = _File(key=key, wire=encode_field(spec, raw))
         else:
-            values[name] = encode_field(registered.field_specs[name], raw)
+            values[name] = encode_field(spec, raw)
     return values
 
 

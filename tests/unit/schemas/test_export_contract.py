@@ -38,6 +38,7 @@ def test_schema_exposes_every_top_level_shape(exporter: ModuleType) -> None:
     assert set(schema["properties"]) == {
         "ActionRequest",
         "ActionResponse",
+        "UploadResponse",
         "ChangePasswordRequest",
         "ChoicesResponse",
         "ErrorResponse",
