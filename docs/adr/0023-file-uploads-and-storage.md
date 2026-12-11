@@ -63,8 +63,10 @@ The maintainer decided (2026-12-11):
 An opaque key that FastStudio generates: `<32 lowercase hex>/<safe name>`.
 - The safe name is ASCII: from the original name (NFKC first), every
   character outside `[A-Za-z0-9._-]` becomes `_`; leading characters that
-  are not alphanumeric are dropped; at most 100 characters, keeping the
-  extension; an empty result becomes `file` plus the extension. So a key is
+  are not alphanumeric are dropped; the extension (after the last `.`) is
+  kept only if it has 1 to 10 characters; the name is cut to 100
+  characters keeping that extension; an empty result becomes `file` plus
+  the extension. So a key is
   at most 133 characters, fits any filesystem's 255-byte name limit, never
   depends on Unicode normalization (HFS+ NFD), never starts with a formula
   trigger, and fits a latin1 MySQL column.
@@ -86,7 +88,10 @@ machine).
 - `kind="image"` decides only by the leading bytes (at least 12 are
   buffered; WebP needs them), never by the name or the declared type.
 - At download, the type comes from the same table by the stored name's
-  extension; unknown extensions are `application/octet-stream`.
+  extension; unknown extensions are `application/octet-stream`. The table
+  holds no script-capable type, so `.html`, `.svg`, `.xml` or `.js` files
+  (accepted when `accept=None`) are always sent as
+  `application/octet-stream` attachments.
 
 ### 4. Contract (additive)
 
@@ -137,10 +142,11 @@ original name, percent-encoded UTF-8.
 - Create and update verify the token: signature, expiry, admin, model and
   field must match, and the key must have the right shape. Any failure is
   `422` on that field, with no detail about which check failed.
-- **One key, one row.** Inside the write's transaction, the server refuses
-  (`422`) a token whose key is already stored in that column by any row
-  (an unscoped internal read, §7). So a token cannot attach one file to two
-  rows.
+- **One key, one row.** If the token's key equals the record's current
+  value (a retried PATCH), the field is unchanged. Otherwise, inside the
+  write's transaction, the server refuses (`422`) a token whose key is
+  already stored in that column by any row (an unscoped internal read,
+  §7). So a token cannot attach one file to two rows.
 - The key is stored inside the write's transaction, with every existing
   check (permissions, `visible_rows`, escalation, account guard, audit).
 - A token replayed within its hour after its file was cleared and deleted

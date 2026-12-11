@@ -30,8 +30,8 @@ from the new public module `faststudio.dashboard`. Every argument after
 `title` is keyword-only, so the API can grow.
 
 - `Metric(model, title, *, aggregate="count", field=None, where=None)`:
-  one number, the count of rows, or the `sum`, `avg`, `min` or `max` of a
-  numeric field.
+  one number: the count of rows, the `sum` or `avg` of a numeric field, or
+  the `min` or `max` of a numeric, date or datetime field.
 - `RecentRecords(model, title, *, ordering, fields=None, limit=5)`: the
   first `limit` rows (1 to 20) in `ordering`, each linking to its record;
   `fields` defaults to the model's `list_display`.
@@ -57,6 +57,9 @@ validation happens in two places:
   rules. A failure is a `ConfigurationError` from that `register()`.
 - A widget whose model is never registered is left out of `/meta`, its
   route answers `404`, and a warning is logged once at the first `/meta`.
+- The widget list is stored on the `Admin` before backend capabilities
+  register their own admins (`register_admins`), so widgets on contrib
+  models are validated too.
 
 ### 3. `where`
 
@@ -100,10 +103,11 @@ request input reaches it. Example: `where={"status": "paid"}`.
   |---|---|
   | `count` | int |
   | `sum`/`min`/`max` of an integer field | int; a decimal string above 2**53 − 1 (the existing safe-integer rule) |
-  | `sum`/`avg`/`min`/`max` of a `Numeric` field | decimal string with the column's scale |
+  | `sum`/`avg`/`min`/`max` of a `Numeric` field | decimal string at the column's scale (`avg` rounded half-even, `Decimal.quantize`'s default) |
+  | `sum`/`avg`/`min`/`max` of a `Float` field | float |
   | `avg` of an integer field | float |
   | `min`/`max` of a date or datetime field | its wire string |
-  | `sum` of no rows | 0 (or `"0"` for `Numeric`) |
+  | `sum` of no rows | 0 (`0.0` for `Float`; `"0.00"` at the column's scale for `Numeric`) |
   | `avg`/`min`/`max` of no rows | null |
 
   Results are normalized in Python, so the dialects' different return
@@ -114,24 +118,35 @@ request input reaches it. Example: `where={"status": "paid"}`.
 
 - **Date buckets are UTC.** Weeks start on Monday (ISO). Labels and keys
   are ISO bucket starts: `YYYY-MM-DD` for days and weeks, `YYYY-MM` for
-  months; never locale strings (the SPA formats them).
-- The window is the last `limit` calendar buckets ending at the current
-  UTC bucket, so the query is bounded by `WHERE col >= window_start`.
+  months, normalized in Python from whatever the dialect returns; never
+  locale strings (the SPA formats them).
+- The window is the last `limit` calendar buckets ending with the current
+  UTC bucket, so the query is bounded by `window_start <= col <
+  end_of_current_bucket`; rows dated in the future are not counted.
   Buckets without rows are filled with 0 (count, sum) or null on the
   server.
 - Naive `DateTime` columns are taken as UTC (documented); `Date` columns as
   dates.
 - Per-dialect expressions, pinned and tested:
   - PostgreSQL: `date_trunc('day' | 'week' | 'month', col AT TIME ZONE
-    'UTC')` for `timestamptz`, `date_trunc(..., col)` for naive columns;
+    'UTC')` for `timestamptz`, `date_trunc(..., col)` for naive timestamps,
+    and `date_trunc(..., col::timestamp)` for `Date` columns (a bare `date`
+    would be truncated in the session time zone); tested with a non-UTC
+    session `TimeZone`;
   - MySQL: `DATE(CONVERT_TZ(col, @@session.time_zone, '+00:00'))` for
     `TIMESTAMP` columns, `DATE(col)` otherwise; weeks
     `DATE_SUB(d, INTERVAL WEEKDAY(d) DAY)`; months `DATE_FORMAT(d,
-    '%Y-%m-01')`;
+    '%Y-%m-01')`. `CONVERT_TZ` returns NULL for a named session time zone
+    when the server's time zone tables are not loaded: a NULL bucket from a
+    non-NULL column is an error (`500`, logged), never an empty chart. The
+    docs say `TIMESTAMP` buckets need an offset-style session `time_zone`
+    or the tables loaded; tested with a named zone;
   - SQLite: `date(col)`; weeks `date(col, '-6 days', 'weekday 1')`; months
     `strftime('%Y-%m-01', col)`.
 - **Category groups** (enum, boolean, foreign key) are kept top-N by value,
-  descending, with `limit` points.
+  descending, ties broken by `key`, with `limit` points; the null group
+  competes like any other. The "Other" point is extra (not counted in
+  `limit`).
   - For `count` and `sum`, the rest is summed into one point with
     `other: true` and the label "Other".
   - For `avg`, `min` and `max`, the rest is dropped and `truncated` is
