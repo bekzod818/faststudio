@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 
 import type { FieldMeta, Row } from "@/api/contract.gen";
+import { DEV_CONFIG } from "@/lib/config";
+import { ConfigProvider } from "@/lib/ConfigProvider";
 import { testField } from "@/test/fixtures";
 
 import { CellValue } from "./cells";
@@ -26,6 +28,27 @@ describe("CellValue", () => {
   it("renders the name of a file, never anything else", () => {
     cell(testField({ name: "photo", type: "image" }), { name: "photo.png" });
     expect(screen.getByText("photo.png")).toBeInTheDocument();
+  });
+
+  it("links a file's download when given the model", () => {
+    const row: Row = {
+      pk: "a,b%2Fc",
+      data: { manual: { name: "guide.pdf" } },
+      labels: {},
+      many_labels: {},
+      truncated: [],
+    };
+    render(
+      <ConfigProvider value={DEV_CONFIG}>
+        <CellValue field={testField({ name: "manual", type: "file" })} row={row} identity="docs" />
+      </ConfigProvider>,
+    );
+    const link = screen.getByRole("link", { name: "guide.pdf" });
+    expect(link).toHaveAttribute(
+      "href",
+      "/admin/api/v1/models/docs/items/a%2Cb%252Fc/files/manual",
+    );
+    expect(link).toHaveAttribute("download");
   });
 
   it("renders booleans as icons with text", () => {

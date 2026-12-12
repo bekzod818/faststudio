@@ -346,3 +346,141 @@ describe("api client", () => {
     expect(sent).toEqual(["/api/auth/password", "/api/auth/logout"]);
   });
 });
+
+/** A scripted XMLHttpRequest: the test answers, fails or watches aborts. */
+class FakeXhr {
+  method = "";
+  url = "";
+  headers: Record<string, string> = {};
+  body: unknown = null;
+  status = 0;
+  responseText = "";
+  aborted = false;
+  upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+  }
+  setRequestHeader(name: string, value: string) {
+    this.headers[name.toLowerCase()] = value;
+  }
+  send(body: unknown) {
+    this.body = body;
+  }
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+  }
+  progress(loaded: number, total: number, lengthComputable = true) {
+    this.upload.onprogress?.({ loaded, total, lengthComputable } as ProgressEvent);
+  }
+  answer(status: number, body: unknown) {
+    this.status = status;
+    this.responseText = typeof body === "string" ? body : JSON.stringify(body);
+    this.onload?.();
+  }
+}
+
+describe("api client uploads", () => {
+  const onUnauthorized = vi.fn();
+  let xhrs: FakeXhr[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  const client = createApiClient({
+    apiUrl: "/admin/api/v1",
+    fetch: fetchMock,
+    onUnauthorized,
+    createXhr: () => {
+      const xhr = new FakeXhr();
+      xhrs.push(xhr);
+      return xhr as unknown as XMLHttpRequest;
+    },
+  });
+  const file = new Blob(["0123456789"]);
+  const last = () => {
+    const xhr = xhrs.at(-1);
+    if (xhr === undefined) throw new Error("no upload was sent");
+    return xhr;
+  };
+
+  beforeEach(() => {
+    xhrs = [];
+    onUnauthorized.mockReset();
+    fetchMock.mockReset();
+    document.cookie = "faststudio_csrftoken=tok123; path=/";
+  });
+
+  it("sends the raw file with its encoded name and the CSRF token", async () => {
+    const progress = vi.fn();
+    const pending = client.upload("/models/p/fields/photo/upload", file, "Фото 1.png", {
+      onProgress: progress,
+    });
+    const xhr = last();
+    expect([xhr.method, xhr.url]).toEqual(["POST", "/admin/api/v1/models/p/fields/photo/upload"]);
+    expect(xhr.headers["x-faststudio-filename"]).toBe(encodeURIComponent("Фото 1.png"));
+    expect(xhr.headers["x-faststudio-csrf"]).toBe("tok123");
+    expect(xhr.headers["content-type"]).toBe("application/octet-stream");
+    expect(xhr.body).toBe(file);
+    xhr.progress(5, 10);
+    xhr.progress(7, 0, false); // no length: the file's size
+    expect(progress.mock.calls).toEqual([
+      [5, 10],
+      [7, 10],
+    ]);
+    xhr.answer(201, { token: "t", name: "Foto_1.png" });
+    await expect(pending).resolves.toEqual({ token: "t", name: "Foto_1.png" });
+  });
+
+  it("turns contract errors into ApiErrors", async () => {
+    const pending = client.upload("/u", file, "a.png");
+    last().answer(413, {
+      error: { code: "payload_too_large", message: "Too big.", details: null },
+    });
+    await expect(pending).rejects.toMatchObject({ status: 413, code: "payload_too_large" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("signs out on 401 without retrying", async () => {
+    const pending = client.upload("/u", file, "a.png");
+    last().answer(401, {
+      error: { code: "not_authenticated", message: "Sign in.", details: null },
+    });
+    await expect(pending).rejects.toMatchObject({ code: "not_authenticated" });
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+    expect(xhrs).toHaveLength(1);
+  });
+
+  it("reports unexpected answers and network failures", async () => {
+    const odd = client.upload("/u", file, "a.png");
+    last().answer(502, "<html>");
+    await expect(odd).rejects.toMatchObject({ code: "internal_error" });
+    const failed = client.upload("/u", file, "a.png");
+    last().onerror?.();
+    await expect(failed).rejects.toMatchObject({ code: "network_error" });
+  });
+
+  it("is cancelled by its signal", async () => {
+    const controller = new AbortController();
+    const pending = client.upload("/u", file, "a.png", { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(last().aborted).toBe(true);
+    const early = client.upload("/u", file, "a.png", { signal: controller.signal });
+    await expect(early).rejects.toMatchObject({ name: "AbortError" });
+    expect(xhrs).toHaveLength(1); // an already cancelled upload is never sent
+  });
+
+  it("is aborted when the session ends, and refused meanwhile", async () => {
+    const pending = client.upload("/u", file, "a.png");
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const ending = client.endSession("/auth/logout");
+    const refused = client.upload("/u", file, "b.png");
+    await expect(pending).rejects.toMatchObject({ code: "session_ending" });
+    await expect(refused).rejects.toMatchObject({ code: "session_ending" });
+    await ending;
+    expect(xhrs).toHaveLength(1);
+  });
+});

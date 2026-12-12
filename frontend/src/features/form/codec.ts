@@ -6,8 +6,20 @@ import type { FieldMeta, JsonValue } from "@/api/contract.gen";
 import { searchLength as characterCount } from "@/features/list/query";
 import { parseWireDateTime } from "@/lib/datetime";
 
-/** Text inputs hold strings, checkboxes booleans, many-to-many fields lists of keys. */
-export type FormValue = string | boolean | string[];
+/**
+ * A file or image field (ADR-0023): the file's name (null when empty), and
+ * the upload token once a new file is uploaded. The token is what is sent.
+ */
+export interface FileValue {
+  name: string | null;
+  token: string | null;
+}
+
+/**
+ * Text inputs hold strings, checkboxes booleans, many-to-many fields lists of
+ * keys, file fields a `FileValue`.
+ */
+export type FormValue = string | boolean | string[] | FileValue;
 export type FormValues = Record<string, FormValue>;
 export type Mode = "create" | "edit";
 export type Parsed =
@@ -35,9 +47,6 @@ export function isEditable(
   truncated: ReadonlySet<string> = new Set(),
 ): boolean {
   if (field.readonly || field.type === "unsupported") return false;
-  // File and image fields are uploaded, never typed in; their input arrives
-  // with the upload UI (ADR-0023, M45). Until then the form never sends them.
-  if (field.type === "file" || field.type === "image") return false;
   if (field.type === "many_to_many" && truncated.has(field.name)) return false;
   return mode === "create" || !field.create_only;
 }
@@ -208,10 +217,25 @@ function parseKeys(field: FieldMeta, keys: string[]): Parsed {
   return ok(values);
 }
 
+/** Whether a field holds a `FileValue` (an upload field). */
+export function isFileField(field: FieldMeta): boolean {
+  return field.type === "file" || field.type === "image";
+}
+
+/** A file field's value: a new upload sends its token, a removed file null. */
+function parseFile(field: FieldMeta, value: FileValue, mode: Mode): Parsed {
+  if (value.token !== null) return ok(value.token);
+  if (value.name !== null) return { kind: "omit" }; // the stored file, unchanged
+  if (mode === "create") return field.required ? error(REQUIRED) : { kind: "omit" };
+  return field.nullable ? ok(null) : error(REQUIRED);
+}
+
 /** Form value -> wire value (or an error / "leave it out"). */
 export function fromFormValue(field: FieldMeta, value: FormValue, mode: Mode): Parsed {
   if (typeof value === "boolean") return ok(value);
   if (Array.isArray(value)) return parseKeys(field, value);
+  if (typeof value === "object") return parseFile(field, value, mode);
+  if (isFileField(field)) return parseFile(field, { name: null, token: null }, mode);
   const isText = field.type === "string" || field.type === "text";
   const empty = isText ? value === "" : value.trim() === "";
   if (!empty) return parsePresent(field, value);
@@ -239,15 +263,18 @@ export function toFormValue(field: FieldMeta, value: unknown): FormValue {
       ? value.map((key) => (typeof key === "string" ? key : JSON.stringify(key)))
       : [];
   }
+  if (isFileField(field)) {
+    // `{"name": ...}` (ADR-0023); the stored key never reaches the client.
+    const name: unknown =
+      typeof value === "object" && value !== null
+        ? (value as Record<string, unknown>).name
+        : undefined;
+    return { name: typeof name === "string" ? name : null, token: null };
+  }
   if (field.type === "boolean" && !field.nullable) return value === true;
   if (value === null || value === undefined) return "";
   if (field.type === "boolean") return value === true ? "true" : "false";
   if (field.type === "json") return JSON.stringify(value, null, 2);
-  if ((field.type === "file" || field.type === "image") && typeof value === "object") {
-    // `{"name": ...}` (ADR-0023): shown, never sent.
-    const name: unknown = (value as Record<string, unknown>).name;
-    if (typeof name === "string") return name;
-  }
   if (field.type === "datetime" && typeof value === "string") {
     if (field.timezone === true) {
       // Naive values from timezone-aware columns are UTC (e.g. SQLite).
@@ -277,6 +304,7 @@ function sameValue(a: FormValue | undefined, b: FormValue | undefined): boolean 
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, index) => item === b[index]);
   }
+  if (isFile(a) && isFile(b)) return a.name === b.name && a.token === b.token;
   return a === b;
 }
 
@@ -307,4 +335,8 @@ export function buildBody(
     else if (parsed.kind === "value") body[field.name] = parsed.value;
   }
   return { body, errors };
+}
+
+function isFile(value: FormValue | undefined): value is FileValue {
+  return typeof value === "object" && !Array.isArray(value);
 }

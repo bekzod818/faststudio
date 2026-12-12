@@ -43,7 +43,19 @@ export interface ApiClientOptions {
    * other request blocked. Default 30 s.
    */
   sessionEndTimeoutMs?: number;
+  /** Builds the request for `upload()` (tests pass a fake). */
+  createXhr?: () => XMLHttpRequest;
 }
+
+export interface UploadOptions {
+  /** Cancels the upload (the promise rejects with an `AbortError`). */
+  signal?: AbortSignal;
+  /** Bytes sent so far, and the total. */
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+/** The header carrying an upload's original name, percent-encoded UTF-8 (ADR-0023 §5). */
+export const FILENAME_HEADER = "X-FastStudio-Filename";
 
 /** Query parameters; `undefined` values are skipped. */
 export type QueryParams = Record<string, string | number | undefined>;
@@ -68,6 +80,13 @@ export interface ApiClient {
    * (`network_error`). Callers cancel their query retries first.
    */
   endSession<T = undefined>(path: string, body?: unknown): Promise<T>;
+  /**
+   * POST a file as the raw body, its name in `X-FastStudio-Filename`, with
+   * upload progress (XMLHttpRequest: fetch reports none). A `401` signs the
+   * admin out like any request; it is never retried (the admin chooses the
+   * file again).
+   */
+  upload<T>(path: string, file: Blob, name: string, options?: UploadOptions): Promise<T>;
 }
 
 /** Writes that start or end a session: a 401 there is never retried. */
@@ -251,7 +270,78 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     throw new ApiError(response.status, "internal_error", "Unexpected server response.");
   }
 
+  function upload<T>(path: string, file: Blob, name: string, opts: UploadOptions = {}): Promise<T> {
+    if (closing > 0) {
+      return Promise.reject(new ApiError(0, "session_ending", "The session is ending."));
+    }
+    const { signal, onProgress } = opts;
+    if (signal?.aborted === true) {
+      return Promise.reject(new DOMException("The upload was cancelled.", "AbortError"));
+    }
+    const controller = new AbortController();
+    const follow = () => {
+      controller.abort(signal?.reason);
+    };
+    signal?.addEventListener("abort", follow, { once: true });
+    const xhr = (options.createXhr ?? (() => new XMLHttpRequest()))();
+    const pending = new Promise<T>((resolve, reject) => {
+      xhr.open("POST", `${options.apiUrl}${path}`);
+      xhr.setRequestHeader("accept", "application/json");
+      xhr.setRequestHeader("content-type", "application/octet-stream");
+      xhr.setRequestHeader(FILENAME_HEADER, encodeURIComponent(name));
+      const token = readCookie(CSRF_COOKIE);
+      if (token !== undefined) xhr.setRequestHeader(CSRF_HEADER, token);
+      xhr.upload.onprogress = (event) => {
+        onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
+      };
+      xhr.onload = () => {
+        let payload: unknown;
+        try {
+          payload = JSON.parse(xhr.responseText) as unknown;
+        } catch {
+          payload = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(payload as T);
+          return;
+        }
+        if (!isErrorBody(payload)) {
+          reject(new ApiError(xhr.status, "internal_error", "Unexpected server response."));
+          return;
+        }
+        const { code, message, details } = payload.error;
+        if (xhr.status === 401 && code === "not_authenticated") options.onUnauthorized?.();
+        reject(new ApiError(xhr.status, code, message, details));
+      };
+      xhr.onerror = () => {
+        reject(new ApiError(0, "network_error", "The server could not be reached."));
+      };
+      xhr.onabort = () => {
+        reject(
+          signal?.aborted === true
+            ? new DOMException("The upload was cancelled.", "AbortError")
+            : new ApiError(0, "session_ending", "The session is ending."),
+        );
+      };
+      controller.signal.addEventListener("abort", () => {
+        xhr.abort();
+      });
+      xhr.send(file);
+    });
+    const settled = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    inFlight.set(controller, settled);
+    void settled.then(() => {
+      inFlight.delete(controller);
+      signal?.removeEventListener("abort", follow);
+    });
+    return pending;
+  }
+
   return {
+    upload,
     get: (path, getOptions) => request("GET", path, undefined, getOptions),
     post: (path, body) => request("POST", path, body),
     patch: (path, body) => request("PATCH", path, body),
