@@ -1,6 +1,6 @@
 """Run the example: ``python -m examples.basic [--host H] [--port P] [--ephemeral]``.
 
-``--ephemeral`` uses a throwaway database that is deleted on exit and, when
+``--ephemeral`` uses a throwaway database and upload folder, deleted on exit, and, when
 FASTSTUDIO_EXAMPLE_ADMIN_USERNAME and FASTSTUDIO_EXAMPLE_ADMIN_PASSWORD are
 set, creates that admin at startup. It is meant for demos and the E2E suite.
 """
@@ -41,7 +41,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     with tempfile.TemporaryDirectory(prefix="faststudio-example-") as workdir:
-        app = create_app(f"sqlite+aiosqlite:///{workdir}/example.db", bootstrap_admin=bootstrap)
+        app = create_app(
+            f"sqlite+aiosqlite:///{workdir}/example.db",
+            bootstrap_admin=bootstrap,
+            uploads_dir=f"{workdir}/uploads",
+        )
         uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

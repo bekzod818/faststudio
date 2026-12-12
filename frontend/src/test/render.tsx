@@ -15,6 +15,7 @@ export function fakeClient(overrides: Partial<ApiClient> = {}): ApiClient {
     post: vi.fn().mockRejectedValue(new Error("unexpected POST")),
     patch: vi.fn().mockRejectedValue(new Error("unexpected PATCH")),
     delete: vi.fn().mockRejectedValue(new Error("unexpected DELETE")),
+    upload: vi.fn().mockRejectedValue(new Error("unexpected upload")),
     // Session-ending POSTs go through `post`, so tests can mock one method.
     endSession: (path, body) => client.post(path, body),
     ...overrides,

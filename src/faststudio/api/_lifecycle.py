@@ -44,8 +44,8 @@ async def release(
     cannot see still keeps its file. They all run first, then the read
     transaction ends, so no connection is held while the storage deletes.
     Failures are logged, never raised: the write has committed, and
-    `pruneuploads` collects what is left. When a check fails, every file is
-    kept.
+    `pruneuploads` collects what is left. When a check, or ending the read, fails,
+    every file is kept.
     """
     if storage is None or not files:
         return
@@ -59,7 +59,11 @@ async def release(
         logger.warning("Could not check a released file's references: %s", type(exc).__name__)
         unused = []
     finally:
-        await session.rollback()  # read only; also clears a failed transaction
+        try:
+            await session.rollback()  # read only; also clears a failed transaction
+        except SQLAlchemyError as exc:
+            logger.warning("Could not end a reference check: %s", type(exc).__name__)
+            unused = []
     for key in unused:
         try:
             await storage.delete(key)

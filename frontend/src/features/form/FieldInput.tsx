@@ -7,7 +7,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
 
-import type { FormValue } from "./codec";
+import type { FileValue, FormValue } from "./codec";
+import { FileField } from "./FileField";
 import { ManyPicker } from "./ManyPicker";
 import { RelationPicker } from "./RelationPicker";
 
@@ -30,7 +31,13 @@ export interface FieldInputProps {
   onBlur: () => void;
   /** Lets the form move focus to the first invalid field. */
   inputRef: (element: HTMLElement | null) => void;
+  /** The record's key (edit): file fields link the stored file. */
+  pk?: string | undefined;
+  /** File fields: an upload is running. */
+  onBusy?: ((busy: boolean) => void) | undefined;
 }
+
+const NO_FILE: FileValue = { name: null, token: null };
 
 /** The input widget for one field, chosen by its type (docs/api-contract.md). */
 export function FieldInput(props: FieldInputProps) {
@@ -176,6 +183,24 @@ export function FieldInput(props: FieldInputProps) {
           inputRef={props.inputRef}
           onChange={onChange}
           onBlur={onBlur}
+        />
+      );
+    case "file":
+    case "image":
+      return (
+        <FileField
+          id={id}
+          field={field}
+          identity={props.identity}
+          pk={props.pk}
+          value={typeof value === "object" && !Array.isArray(value) ? value : NO_FILE}
+          disabled={disabled}
+          allowEmpty={props.allowEmpty}
+          invalid={invalid}
+          describedBy={describedBy}
+          onChange={onChange}
+          onBusy={props.onBusy}
+          inputRef={props.inputRef}
         />
       );
     case "unsupported":

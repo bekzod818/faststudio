@@ -112,7 +112,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
               <CellValue field={field} row={row.original} />
             </Link>
           ) : (
-            <CellValue field={field} row={row.original} />
+            <CellValue field={field} row={row.original} identity={model.identity} />
           ),
       })),
     [fields, model.identity],

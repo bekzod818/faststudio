@@ -4,6 +4,8 @@ import type { FieldMeta, Row } from "@/api/contract.gen";
 import { Badge } from "@/components/ui/badge";
 import { parseWireDateTime } from "@/lib/datetime";
 import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
+import { fileUrl } from "@/features/form/files";
+import { useConfig } from "@/lib/config-context";
 
 const JSON_PREVIEW = 80;
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
@@ -108,8 +110,45 @@ export function WidgetText({ widget, text }: { widget: string | null; text: stri
   );
 }
 
-/** One table cell, rendered by field type. Values are always text, never HTML. */
-export function CellValue({ field, row }: { field: FieldMeta; row: Row }) {
+/** A stored file's name, linking its download. */
+function FileLink({
+  identity,
+  field,
+  row,
+  name,
+}: {
+  identity: string;
+  field: FieldMeta;
+  row: Row;
+  name: string;
+}) {
+  const { apiUrl } = useConfig();
+  return (
+    <a
+      href={fileUrl(apiUrl, identity, row.pk, field.name)}
+      download
+      title={`Download ${name}`}
+      className="block max-w-xs truncate text-primary underline-offset-4 hover:underline"
+    >
+      {name}
+    </a>
+  );
+}
+
+/**
+ * One table cell, rendered by field type. Values are always text, never HTML.
+ * With `identity`, file fields link their download (leave it out inside
+ * another link).
+ */
+export function CellValue({
+  field,
+  row,
+  identity,
+}: {
+  field: FieldMeta;
+  row: Row;
+  identity?: string | undefined;
+}) {
   const value = row.data[field.name];
   if (value === null || value === undefined) return <Empty />;
   const widget = widgetOf(field);
@@ -164,6 +203,9 @@ export function CellValue({ field, row }: { field: FieldMeta; row: Row }) {
     case "image": {
       // `{"name": ...}` (ADR-0023): the name only; the key never reaches the client.
       const name = fileName(value);
+      if (identity !== undefined) {
+        return <FileLink identity={identity} field={field} row={row} name={name} />;
+      }
       return (
         <span className="block max-w-xs truncate" title={name}>
           {name}

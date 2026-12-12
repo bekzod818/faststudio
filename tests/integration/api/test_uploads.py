@@ -90,6 +90,7 @@ USERS: dict[str, tuple[str, ...]] = {
     "other": ("products.view", "products.create", "products.edit"),
     "viewer": ("products.view",),
     "creator": ("products.create",),
+    "deleter": ("products.view", "products.delete"),
 }
 PRODUCTS = ((1, "Widget", "alice"), (2, "Gadget", "alice"), (3, "Hidden", "secret"))
 

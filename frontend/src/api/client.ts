@@ -43,7 +43,19 @@ export interface ApiClientOptions {
    * other request blocked. Default 30 s.
    */
   sessionEndTimeoutMs?: number;
+  /** Builds the request for `upload()` (tests pass a fake). */
+  createXhr?: () => XMLHttpRequest;
 }
+
+export interface UploadOptions {
+  /** Cancels the upload (the promise rejects with an `AbortError`). */
+  signal?: AbortSignal;
+  /** Bytes sent so far, and the total. */
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+/** The header carrying an upload's original name, percent-encoded UTF-8 (ADR-0023 §5). */
+export const FILENAME_HEADER = "X-FastStudio-Filename";
 
 /** Query parameters; `undefined` values are skipped. */
 export type QueryParams = Record<string, string | number | undefined>;
@@ -68,6 +80,13 @@ export interface ApiClient {
    * (`network_error`). Callers cancel their query retries first.
    */
   endSession<T = undefined>(path: string, body?: unknown): Promise<T>;
+  /**
+   * POST a file as the raw body, its name in `X-FastStudio-Filename`, with
+   * upload progress (XMLHttpRequest: fetch reports none). A `401` asks the
+   * admin to sign in again in place, like any write (`reauthenticate`), and
+   * the same file is sent once more on `retry`.
+   */
+  upload<T>(path: string, file: Blob, name: string, options?: UploadOptions): Promise<T>;
 }
 
 /** Writes that start or end a session: a 401 there is never retried. */
@@ -251,7 +270,106 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     throw new ApiError(response.status, "internal_error", "Unexpected server response.");
   }
 
+  /** One upload request; `retried` after an in-place sign-in, like `request()`. */
+  function sendUpload<T>(
+    path: string,
+    file: Blob,
+    name: string,
+    opts: UploadOptions,
+    retried: boolean,
+  ): Promise<T> {
+    if (closing > 0) {
+      return Promise.reject(new ApiError(0, "session_ending", "The session is ending."));
+    }
+    const { signal, onProgress } = opts;
+    if (signal?.aborted === true) {
+      return Promise.reject(new DOMException("The upload was cancelled.", "AbortError"));
+    }
+    const controller = new AbortController();
+    const follow = () => {
+      controller.abort(signal?.reason);
+    };
+    signal?.addEventListener("abort", follow, { once: true });
+    const xhr = (options.createXhr ?? (() => new XMLHttpRequest()))();
+    const pending = new Promise<T>((resolve, reject) => {
+      xhr.open("POST", `${options.apiUrl}${path}`);
+      xhr.setRequestHeader("accept", "application/json");
+      xhr.setRequestHeader("content-type", "application/octet-stream");
+      xhr.setRequestHeader(FILENAME_HEADER, encodeURIComponent(name));
+      const token = readCookie(CSRF_COOKIE);
+      if (token !== undefined) xhr.setRequestHeader(CSRF_HEADER, token);
+      xhr.upload.onprogress = (event) => {
+        onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
+      };
+      xhr.onload = () => {
+        let payload: unknown;
+        try {
+          payload = JSON.parse(xhr.responseText) as unknown;
+        } catch {
+          payload = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(payload as T);
+          return;
+        }
+        if (!isErrorBody(payload)) {
+          reject(new ApiError(xhr.status, "internal_error", "Unexpected server response."));
+          return;
+        }
+        const { code, message, details } = payload.error;
+        reject(new ApiError(xhr.status, code, message, details));
+      };
+      xhr.onerror = () => {
+        reject(new ApiError(0, "network_error", "The server could not be reached."));
+      };
+      xhr.onabort = () => {
+        reject(
+          signal?.aborted === true
+            ? new DOMException("The upload was cancelled.", "AbortError")
+            : new ApiError(0, "session_ending", "The session is ending."),
+        );
+      };
+      controller.signal.addEventListener("abort", () => {
+        xhr.abort();
+      });
+      xhr.send(file);
+    });
+    const settled = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    inFlight.set(controller, settled);
+    void settled.then(() => {
+      inFlight.delete(controller);
+      signal?.removeEventListener("abort", follow);
+    });
+    return pending.catch(async (error: unknown) => {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
+      if (error.code !== "not_authenticated") throw error;
+      // Like any other write: sign in again in place, so the form is kept.
+      const reauthenticate = options.reauthenticate;
+      if (!retried && reauthenticate) {
+        reauthing += 1;
+        let outcome: ReauthOutcome;
+        try {
+          outcome = await reauthenticate();
+        } finally {
+          reauthing -= 1;
+        }
+        if (outcome === "retry") return sendUpload<T>(path, file, name, opts, true);
+        if (outcome === "discard") throw error;
+      }
+      options.onUnauthorized?.();
+      throw error;
+    });
+  }
+
+  function upload<T>(path: string, file: Blob, name: string, opts: UploadOptions = {}): Promise<T> {
+    return sendUpload<T>(path, file, name, opts, false);
+  }
+
   return {
+    upload,
     get: (path, getOptions) => request("GET", path, undefined, getOptions),
     post: (path, body) => request("POST", path, body),
     patch: (path, body) => request("PATCH", path, body),

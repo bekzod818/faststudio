@@ -23,15 +23,65 @@ describe("isEditable", () => {
     expect(isEditable(f({ name: "id", readonly: true }), "create")).toBe(false);
   });
 
-  it("shows a file's name", () => {
-    expect(toFormValue(f({ name: "photo", type: "image" }), { name: "photo.png" })).toBe(
-      "photo.png",
-    );
+  it("edits writable file and image fields (through uploads)", () => {
+    expect(isEditable(f({ name: "photo", type: "image" }), "create")).toBe(true);
+    expect(isEditable(f({ name: "manual", type: "file" }), "edit")).toBe(true);
+    expect(isEditable(f({ name: "scan", type: "file", readonly: true }), "edit")).toBe(false);
+  });
+});
+
+describe("file fields", () => {
+  const photo = f({ name: "photo", type: "image", nullable: true });
+  const required = f({ name: "manual", type: "file", required: true });
+
+  it("reads the stored name, never more", () => {
+    expect(toFormValue(photo, { name: "photo.png" })).toEqual({ name: "photo.png", token: null });
+    expect(toFormValue(photo, null)).toEqual({ name: null, token: null });
+    expect(toFormValue(photo, "hand-written")).toEqual({ name: null, token: null });
   });
 
-  it("never sends file or image fields (they are uploaded)", () => {
-    expect(isEditable(f({ name: "photo", type: "image" }), "create")).toBe(false);
-    expect(isEditable(f({ name: "manual", type: "file" }), "edit")).toBe(false);
+  it("sends a new upload's token", () => {
+    expect(fromFormValue(photo, { name: "a.png", token: "t1" }, "edit")).toEqual({
+      kind: "value",
+      value: "t1",
+    });
+  });
+
+  it("leaves the stored file alone", () => {
+    expect(fromFormValue(photo, { name: "a.png", token: null }, "edit")).toEqual({
+      kind: "omit",
+    });
+  });
+
+  it("clears a removed file when the field may be empty", () => {
+    const removed = { name: null, token: null };
+    expect(fromFormValue(photo, removed, "edit")).toEqual({ kind: "value", value: null });
+    expect(fromFormValue(photo, removed, "create")).toEqual({ kind: "omit" });
+    expect(fromFormValue(required, removed, "create")).toEqual({
+      kind: "error",
+      message: "This field is required.",
+    });
+    expect(fromFormValue({ ...photo, nullable: false }, removed, "edit")).toEqual({
+      kind: "error",
+      message: "This field is required.",
+    });
+    expect(fromFormValue(photo, "", "create")).toEqual({ kind: "omit" });
+  });
+
+  it("counts a new upload or a removal as a change", () => {
+    const start = initialValues([photo], { photo: { name: "a.png" } });
+    expect(changedNames({ photo: { name: "a.png", token: null } }, start)).toEqual(new Set());
+    expect(changedNames({ photo: { name: "a.png", token: "t" } }, start)).toEqual(
+      new Set(["photo"]),
+    );
+    expect(changedNames({ photo: { name: null, token: null } }, start)).toEqual(new Set(["photo"]));
+    const { body } = buildBody(
+      [photo],
+      { photo: { name: "b.png", token: "t2" } },
+      "edit",
+      new Set(["photo"]),
+    );
+    expect(body).toEqual({ photo: "t2" });
   });
 });
 

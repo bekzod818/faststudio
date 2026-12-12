@@ -1,4 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useController, useForm, type Control } from "react-hook-form";
 import { NavigationType, useBlocker } from "react-router-dom";
 
@@ -62,14 +70,27 @@ export function RecordForm(props: RecordFormProps) {
     defaultValues: initialValues(fields, row?.data ?? presetData(fields, preset)),
   });
   const [formError, setFormError] = useState<string | null>(null);
+  // File fields with an upload running: the form is not saved meanwhile.
+  const [uploading, setUploading] = useState<ReadonlySet<string>>(new Set());
+  const busy = useCallback((name: string, running: boolean) => {
+    setUploading((current) => {
+      if (current.has(name) === running) return current;
+      const next = new Set(current);
+      if (running) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+  }, []);
   const alertRef = useRef<HTMLParagraphElement>(null);
   const { isDirty, isSubmitting } = form.formState;
 
   // Read at navigation time; cleared right before a successful save navigates.
   const guard = useRef(false);
+  // A running upload counts as an unsaved change: leaving would cancel it.
+  const unsaved = (isDirty || uploading.size > 0) && !readOnly;
   useLayoutEffect(() => {
-    guard.current = isDirty && !readOnly;
-  }, [isDirty, readOnly]);
+    guard.current = unsaved;
+  }, [unsaved]);
   // The skip flag lives in location state, which history keeps: honour it
   // only for the navigation that set it, never for back/forward ("POP").
   const blocker = useBlocker(
@@ -78,13 +99,13 @@ export function RecordForm(props: RecordFormProps) {
   );
   const formId = useId();
   useEffect(() => {
-    setUnsavedChanges(formId, isDirty && !readOnly);
+    setUnsavedChanges(formId, unsaved);
     return () => {
       setUnsavedChanges(formId, false);
     };
-  }, [formId, isDirty, readOnly]);
+  }, [formId, unsaved]);
   useEffect(() => {
-    if (!isDirty || readOnly) return;
+    if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -92,7 +113,7 @@ export function RecordForm(props: RecordFormProps) {
     return () => {
       window.removeEventListener("beforeunload", warn);
     };
-  }, [isDirty, readOnly]);
+  }, [unsaved]);
 
   const save = async (values: FormValues) => {
     setFormError(null);
@@ -156,6 +177,8 @@ export function RecordForm(props: RecordFormProps) {
           truncated={truncated.has(field.name)}
           relationLabel={row?.labels[field.name] ?? preset?.labels[field.name]}
           manyLabels={row?.many_labels[field.name]}
+          pk={row?.pk}
+          onBusy={busy}
           onEdit={() => {
             form.clearErrors(field.name);
             if (formError !== null) setFormError(null);
@@ -165,8 +188,11 @@ export function RecordForm(props: RecordFormProps) {
       {(!readOnly || props.actions !== undefined) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
           {!readOnly && (
-            <Button type="submit" disabled={isSubmitting || (mode === "edit" && !isDirty)}>
-              {isSubmitting ? "Saving…" : props.submitLabel}
+            <Button
+              type="submit"
+              disabled={isSubmitting || uploading.size > 0 || (mode === "edit" && !isDirty)}
+            >
+              {isSubmitting ? "Saving…" : uploading.size > 0 ? "Uploading…" : props.submitLabel}
             </Button>
           )}
           {props.actions}
@@ -242,6 +268,8 @@ function FieldRow({
   truncated,
   relationLabel,
   manyLabels,
+  pk,
+  onBusy,
   onEdit,
 }: {
   field: FieldMeta;
@@ -253,8 +281,17 @@ function FieldRow({
   truncated: boolean;
   relationLabel: string | undefined;
   manyLabels: Partial<Record<string, string>> | undefined;
+  pk: string | undefined;
+  onBusy: (name: string, running: boolean) => void;
   onEdit: () => void;
 }) {
+  const name = field.name;
+  const reportBusy = useCallback(
+    (running: boolean) => {
+      onBusy(name, running);
+    },
+    [name, onBusy],
+  );
   const { field: input, fieldState } = useController({ name: field.name, control });
   const id = `field-${field.name}`;
   const helpId = field.help_text !== null ? `${id}-help` : undefined;
@@ -295,6 +332,8 @@ function FieldRow({
           }}
           onBlur={input.onBlur}
           inputRef={input.ref}
+          pk={pk}
+          onBusy={reportBusy}
         />
       </div>
       {field.help_text !== null && (

@@ -57,6 +57,13 @@ rights and optionally reset its password), use
   create form with the parent filled in and locked. Deleting a task that
   still has assignments is refused (`409`). Demo rows have no assignments
   (users come from `faststudio createadmin`); add one from a task's page.
+- Uploads (`uploads`, `Admin(storage=LocalStorage(...))`): a product has a
+  `photo` (an image, up to 2 MB, previewed on its page) and a `manual` (a
+  PDF, up to 5 MB). Files are kept in `./example-uploads`
+  (`FASTSTUDIO_EXAMPLE_UPLOADS` overrides it; `--ephemeral` uses a
+  throwaway folder); the list and the record page link their downloads.
+  The columns are new: with an `example.db` from an older version, delete it
+  to get them.
 - Export (`can_export`, `export_fields`): the products list has "Export CSV"
   and, with `pip install "faststudio[excel]"`, "Export Excel" buttons. They
   download every row of the current search, filters and ordering, not just
