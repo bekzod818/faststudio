@@ -59,7 +59,11 @@ async def release(
         logger.warning("Could not check a released file's references: %s", type(exc).__name__)
         unused = []
     finally:
-        await session.rollback()  # read only; also clears a failed transaction
+        try:
+            await session.rollback()  # read only; also clears a failed transaction
+        except SQLAlchemyError as exc:
+            logger.warning("Could not end a reference check: %s", type(exc).__name__)
+            unused = []
     for key in unused:
         try:
             await storage.delete(key)

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Column
+from sqlalchemy.exc import SQLAlchemyError
 
 from faststudio._files import is_key
 from faststudio.admin import Admin
@@ -415,7 +416,7 @@ async def prune_uploads(admin: Admin, args: argparse.Namespace, io: CliIO) -> in
                 "pruneuploads",
                 changes={"older_than": cutoff.isoformat(), "deleted": deleted},
             )
-    except CliError:
+    except (CliError, SQLAlchemyError):
         msg = f"{deleted} file(s) were deleted, but the audit log could not record it."
         raise CliError(msg) from None
     return 0 if deleted == len(unused) else 1

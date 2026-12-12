@@ -12,7 +12,7 @@ from typing import ClassVar
 
 from fastapi import FastAPI
 from sqlalchemy import String
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend
@@ -398,3 +398,16 @@ def uploads_bad_keys() -> Admin:
 def uploads_audit_broken() -> Admin:
     """Deletes files, then cannot record `cli:pruneuploads`."""
     return _uploads(LocalStorage(STORAGE_ROOT), BrokenSink())
+
+
+class _CommitFailsSink:
+    """Records into the CLI's transaction something its commit refuses."""
+
+    async def record(self, session: AsyncSession, event: object) -> None:
+        del event
+        session.add(Doc(id=1))  # the test stores a doc with id 1 first
+
+
+def uploads_commit_fails() -> Admin:
+    """Deletes files, then the audit transaction fails to commit."""
+    return _uploads(LocalStorage(STORAGE_ROOT), _CommitFailsSink())
