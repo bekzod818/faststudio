@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio.api import _audit
+from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -705,6 +705,10 @@ async def update_item(
     plain = {name: keys for name, keys in many.items() if name not in scoped}
     await _check_many(session, registry, registered, plain, scope=None)
     sink = _audit.sink_of(request)
+    # Replaced or cleared files; the record's own key again was dropped above.
+    # Read without a lock: if another request replaces the file meanwhile, its
+    # new file may be left for pruneuploads (never one still in use).
+    released = _lifecycle.held(registered, obj, values)
     if sent:
         async with writing(session, registered.identity, "update"):
             # Lock and read the links first: the escalation rules need what is added,
@@ -762,6 +766,7 @@ async def update_item(
                     },
                 )
                 await _audit.record_change(session, sink, event)
+        await _lifecycle.release(session, get_context(request).storage, registered, released)
         await session.refresh(obj)
     # Edit implies view (ADR-0011 §2), so the full record is returned.
     return await detail_row(session, registry, registered, obj, visible, scope=scope)
@@ -787,6 +792,7 @@ async def delete_item(
     await _require_visible(request, registered, obj)
     await require(request, registered, "delete", obj)
     sink = _audit.sink_of(request)
+    released = _lifecycle.held(registered, obj)
     async with writing(session, registered.identity, "delete"):
         key = key_of(registered, obj)
         pk_value = getattr(obj, registered.pk_field)  # links: single-column keys only
@@ -810,6 +816,7 @@ async def delete_item(
                 },
             )
             await _audit.record_change(session, sink, event)
+    await _lifecycle.release(session, get_context(request).storage, registered, released)
     return Response(status_code=204)
 
 

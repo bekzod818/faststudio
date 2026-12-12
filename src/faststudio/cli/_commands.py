@@ -6,10 +6,13 @@ import argparse
 import inspect
 import re
 from collections import defaultdict
-from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import Column
+
+from faststudio._files import is_key
 from faststudio.admin import Admin
 from faststudio.api._audit import AuditFailedError, cli_event, record_cli_event
 from faststudio.api._audit import account_identity_in as _account_identity_in
@@ -22,10 +25,14 @@ from faststudio.api._permission_sync import (
 from faststudio.auth.capabilities import AccountManager, UsernameAudit
 from faststudio.auth.validators import validate_password
 from faststudio.cli._io import CliError, CliIO
+from faststudio.query._files import key_stored_statement
 from faststudio.schemas.contract import MAX_USERNAME_LENGTH, USERNAME_PATTERN
 from faststudio.sessions import StoreUnavailable
+from faststudio.storage import StorageUnavailable
 
 _USERNAME = re.compile(USERNAME_PATTERN)
+#: A storage's optional `keys()` (ADR-0023 §10).
+_Keys = Callable[[], AsyncIterator[tuple[str, datetime]]]
 #: `pruneaudit --older-than` upper bound (100 years; larger values overflow dates).
 MAX_PRUNE_DAYS = 36_500
 
@@ -277,10 +284,7 @@ async def prune_audit(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
         )
         raise CliError(msg, code=2)
     days: int = args.older_than
-    if not 1 <= days <= MAX_PRUNE_DAYS:
-        msg = f"--older-than must be between 1 and {MAX_PRUNE_DAYS} days."
-        raise CliError(msg, code=2)
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+    cutoff = _older_than(days)
     if not io.confirm(
         f"Delete audit events older than {days} day(s) (before {cutoff.isoformat()})?",
         yes=args.yes,
@@ -323,6 +327,100 @@ async def clear_sessions(admin: Admin, args: argparse.Namespace, io: CliIO) -> i
     return 0
 
 
+def _older_than(days: int) -> datetime:
+    if not 1 <= days <= MAX_PRUNE_DAYS:
+        msg = f"--older-than must be between 1 and {MAX_PRUNE_DAYS} days."
+        raise CliError(msg, code=2)
+    return datetime.now(UTC) - timedelta(days=days)
+
+
+def _upload_columns(admin: Admin) -> list[Column[Any]]:
+    """Every upload column of the registered models, once per table and column."""
+    columns: dict[tuple[str, str], Column[Any]] = {}
+    for registered in admin._registry:
+        for spec in registered.field_specs.values():
+            if spec.upload is not None:
+                column = spec.column
+                columns.setdefault((str(column.table), column.name), column)
+    return list(columns.values())
+
+
+async def _unused(admin: Admin, keys: _Keys, cutoff: datetime) -> list[str]:
+    """Return the stored keys older than `cutoff` no upload column holds (unscoped)."""
+    columns = _upload_columns(admin)
+    unused: list[str] = []
+    try:
+        async with admin._session_maker() as session:
+            async for key, modified in keys():
+                if modified >= cutoff or not is_key(key):
+                    continue
+                for column in columns:
+                    if (await session.execute(key_stored_statement(column, key))).scalar_one():
+                        break
+                else:
+                    unused.append(key)
+    except StorageUnavailable:
+        msg = "The storage is unavailable; nothing was changed."
+        raise CliError(msg) from None
+    return unused
+
+
+async def prune_uploads(admin: Admin, args: argparse.Namespace, io: CliIO) -> int:
+    """``pruneuploads --older-than DAYS``: delete old files no upload column references.
+
+    The age (at least a day) outlives every upload token, so a file waiting to
+    be saved is never deleted. Only registered models' upload columns count:
+    a storage root must belong to one `Admin` (ADR-0023 §8).
+    """
+    storage = admin._storage
+    if storage is None:
+        msg = "No storage is configured (Admin(storage=...))."
+        raise CliError(msg, code=2)
+    keys = getattr(storage, "keys", None)
+    if not callable(keys):
+        msg = (
+            "The configured storage has no `keys()` method "
+            "(faststudio.storage.LocalStorage has one)."
+        )
+        raise CliError(msg, code=2)
+    days: int = args.older_than
+    cutoff = _older_than(days)
+    unused = await _unused(admin, keys, cutoff)
+    io.write(f"{len(unused)} unreferenced file(s) older than {days} day(s).")
+    if args.dry_run:
+        for key in unused:
+            io.write(f"  {key}")
+        return 0
+    if not unused:
+        return 0
+    for key in unused:
+        io.write(f"  {key}")
+    if not io.confirm(f"Delete these {len(unused)} file(s)?", yes=args.yes):
+        io.error("Aborted: nothing was changed.")
+        return 1
+    deleted = 0
+    for key in unused:
+        try:
+            await storage.delete(key)
+        except Exception as exc:  # reported per file; the others are still deleted
+            io.error(f"Could not delete {key}: {type(exc).__name__}")
+        else:
+            deleted += 1
+    io.write(f"Deleted {deleted} file(s).")
+    try:
+        async with admin._session_maker() as session, session.begin():
+            await _record(
+                admin,
+                session,
+                "pruneuploads",
+                changes={"older_than": cutoff.isoformat(), "deleted": deleted},
+            )
+    except CliError:
+        msg = f"{deleted} file(s) were deleted, but the audit log could not record it."
+        raise CliError(msg) from None
+    return 0 if deleted == len(unused) else 1
+
+
 def _group(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
     grouped: defaultdict[str, list[str]] = defaultdict(list)
     for key, value in pairs:
@@ -337,4 +435,5 @@ COMMANDS: Mapping[str, Callable[[Admin, argparse.Namespace, CliIO], Coroutine[An
     "checkusers": check_users,
     "pruneaudit": prune_audit,
     "clearsessions": clear_sessions,
+    "pruneuploads": prune_uploads,
 }

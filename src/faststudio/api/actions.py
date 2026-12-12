@@ -26,7 +26,7 @@ from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio.actions import ActionRefused
-from faststudio.api import _audit
+from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -401,6 +401,7 @@ async def run_action(
         raise ApiError(403, "forbidden")
     keys = await _selected_keys(request, registered)
     scope = Scope(request)
+    released: _lifecycle.Held = []
     async with writing(session, registered.identity, f"action {name}"):
         objects = await _lock_selected(session, registered, keys, await scope.where(registered))
         if len(objects) != len(keys):
@@ -422,6 +423,7 @@ async def run_action(
             ]
         )
         if found.function is None:
+            released = [pair for o in objects for pair in _lifecycle.held(registered, o)]
             message: str | None = await _delete_selected(
                 request, session, registered, objects, user
             )
@@ -444,6 +446,8 @@ async def run_action(
             )
         if sink is not None:
             await _record_objects(request, session, sink, registered, found, objects, before, user)
+    # Only `delete_selected` deletes files; custom actions leave them to pruneuploads.
+    await _lifecycle.release(session, get_context(request).storage, registered, released)
     return ActionResponse(message=message, count=len(objects))
 
 
