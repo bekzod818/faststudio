@@ -458,7 +458,7 @@ admin = Admin(
 | `faststudio checkusers --app main:admin [--fix]` | `contrib.auth`: finds usernames whose normalized form drifted, and collisions |
 | `faststudio pruneaudit --app main:admin --older-than DAYS` | deletes audit events older than DAYS days, after confirmation |
 | `faststudio clearsessions --app main:admin` | deletes expired server-side sessions (`contrib.sessions`) |
-| `faststudio pruneuploads --app main:admin --older-than DAYS` | deletes stored files no record references, after confirmation (`--dry-run` lists them) |
+| `faststudio pruneuploads --app main:admin --older-than DAYS` | deletes stored files no record references, after confirmation (`--dry-run` lists them); exit code 1 can follow a partial deletion |
 
 Exit codes: 0 success, 1 refused or failed (nothing changed), 2 usage
 error, 130 interrupted. Full reference:

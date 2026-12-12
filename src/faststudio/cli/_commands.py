@@ -6,9 +6,11 @@ import argparse
 import inspect
 import re
 from collections import defaultdict
-from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from sqlalchemy import Column
 
 from faststudio._files import is_key
 from faststudio.admin import Admin
@@ -29,6 +31,8 @@ from faststudio.sessions import StoreUnavailable
 from faststudio.storage import StorageUnavailable
 
 _USERNAME = re.compile(USERNAME_PATTERN)
+#: A storage's optional `keys()` (ADR-0023 §10).
+_Keys = Callable[[], AsyncIterator[tuple[str, datetime]]]
 #: `pruneaudit --older-than` upper bound (100 years; larger values overflow dates).
 MAX_PRUNE_DAYS = 36_500
 
@@ -330,9 +334,9 @@ def _older_than(days: int) -> datetime:
     return datetime.now(UTC) - timedelta(days=days)
 
 
-def _upload_columns(admin: Admin) -> list[Any]:
+def _upload_columns(admin: Admin) -> list[Column[Any]]:
     """Every upload column of the registered models, once per table and column."""
-    columns: dict[tuple[str, str], Any] = {}
+    columns: dict[tuple[str, str], Column[Any]] = {}
     for registered in admin._registry:
         for spec in registered.field_specs.values():
             if spec.upload is not None:
@@ -341,7 +345,7 @@ def _upload_columns(admin: Admin) -> list[Any]:
     return list(columns.values())
 
 
-async def _unused(admin: Admin, keys: Any, cutoff: datetime) -> list[str]:  # noqa: ANN401
+async def _unused(admin: Admin, keys: _Keys, cutoff: datetime) -> list[str]:
     """Return the stored keys older than `cutoff` no upload column holds (unscoped)."""
     columns = _upload_columns(admin)
     unused: list[str] = []
@@ -369,8 +373,11 @@ async def prune_uploads(admin: Admin, args: argparse.Namespace, io: CliIO) -> in
     a storage root must belong to one `Admin` (ADR-0023 §8).
     """
     storage = admin._storage
+    if storage is None:
+        msg = "No storage is configured (Admin(storage=...))."
+        raise CliError(msg, code=2)
     keys = getattr(storage, "keys", None)
-    if storage is None or not callable(keys):
+    if not callable(keys):
         msg = (
             "The configured storage has no `keys()` method "
             "(faststudio.storage.LocalStorage has one)."
@@ -386,7 +393,9 @@ async def prune_uploads(admin: Admin, args: argparse.Namespace, io: CliIO) -> in
         return 0
     if not unused:
         return 0
-    if not io.confirm(f"Delete {len(unused)} file(s)?", yes=args.yes):
+    for key in unused:
+        io.write(f"  {key}")
+    if not io.confirm(f"Delete these {len(unused)} file(s)?", yes=args.yes):
         io.error("Aborted: nothing was changed.")
         return 1
     deleted = 0
@@ -397,14 +406,18 @@ async def prune_uploads(admin: Admin, args: argparse.Namespace, io: CliIO) -> in
             io.error(f"Could not delete {key}: {type(exc).__name__}")
         else:
             deleted += 1
-    async with admin._session_maker() as session, session.begin():
-        await _record(
-            admin,
-            session,
-            "pruneuploads",
-            changes={"older_than": cutoff.isoformat(), "deleted": deleted},
-        )
     io.write(f"Deleted {deleted} file(s).")
+    try:
+        async with admin._session_maker() as session, session.begin():
+            await _record(
+                admin,
+                session,
+                "pruneuploads",
+                changes={"older_than": cutoff.isoformat(), "deleted": deleted},
+            )
+    except CliError:
+        msg = f"{deleted} file(s) were deleted, but the audit log could not record it."
+        raise CliError(msg) from None
     return 0 if deleted == len(unused) else 1
 
 

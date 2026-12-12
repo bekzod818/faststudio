@@ -9,7 +9,7 @@ import asyncio
 import csv
 import io
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, cast
@@ -25,6 +25,7 @@ from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
 from faststudio._files import KEY_PATTERN
+from faststudio.actions import action
 from faststudio.api import _uploads
 from faststudio.audit import AuditEvent
 from faststudio.auth.permissions import current_admin
@@ -57,13 +58,21 @@ class Product(UpBase):
     scan: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
+@action(label="Forget photos", permission="edit")
+async def forget(request: Request, session: AsyncSession, objects: Sequence[Product]) -> None:
+    """A custom action: its changes leave files to pruneuploads (ADR-0023 §7)."""
+    del request, session
+    for product in objects:
+        product.photo = None
+
+
 class ProductAdmin(ModelAdmin, model=Product):
     identity = "products"
     list_display = ("id", "name", "photo")
     readonly_fields = ("scan",)
     can_export = True
     export_fields = ("id", "photo")
-    actions = ("delete_selected",)
+    actions = ("delete_selected", forget)
     uploads = {  # noqa: RUF012
         "photo": Upload(kind="image", max_bytes=1024),
         "manual": Upload(accept=("application/pdf",), max_bytes=4096),

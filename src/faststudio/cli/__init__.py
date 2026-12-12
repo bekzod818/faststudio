@@ -68,13 +68,25 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--fix", action="store_true", help="repair mismatches that do not collide")
     check.add_argument("--yes", action="store_true", help="do not ask before repairing")
     prune = command("pruneaudit", "Delete audit events older than a number of days.")
-    prune.add_argument("--older-than", type=int, required=True, metavar="DAYS")
+    prune.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="only events older than DAYS days (1 to 36500)",
+    )
     prune.add_argument("--yes", action="store_true", help="do not ask before deleting")
     command("clearsessions", "Delete expired server-side sessions (contrib.sessions).")
     files = command(
         "pruneuploads", "Delete stored files no record references, older than a number of days."
     )
-    files.add_argument("--older-than", type=int, required=True, metavar="DAYS")
+    files.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="only files older than DAYS days (1 to 36500)",
+    )
     files.add_argument("--dry-run", action="store_true", help="only report what would be deleted")
     files.add_argument("--yes", action="store_true", help="do not ask before deleting")
     return parser

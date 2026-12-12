@@ -191,9 +191,13 @@ async def _send(head: bytes, chunks: AsyncIterator[bytes]) -> AsyncIterator[byte
         async for chunk in chunks:
             yield chunk
     finally:
-        close = getattr(chunks, "aclose", None)
-        if close is not None:
-            await close()
+        await _close(chunks)
+
+
+async def _close(chunks: AsyncIterator[bytes]) -> None:
+    close = getattr(chunks, "aclose", None)
+    if close is not None:
+        await close()
 
 
 @router.get("/models/{identity}/items/{pk}/files/{field}")
@@ -214,9 +218,9 @@ async def download_file(
     image; everything else is an attachment. The response gets the download
     CSP from the security headers middleware.
     """
+    await require(request, registered, "view")
     if inline not in {None, "1"}:
         raise _invalid(["query", "inline"], "inline must be 1 or absent.", "inline")
-    await require(request, registered, "view")
     spec = registered.field_specs.get(field)
     storage = get_context(request).storage
     if spec is None or spec.upload is None or storage is None:
@@ -234,14 +238,21 @@ async def download_file(
     except StorageUnavailable:
         logger.warning("Download storage unavailable")
         raise ApiError(503, "service_unavailable") from None
-    # Nothing below needs the database: give the connection back before any byte moves.
-    await session.close()
-    name = name_of(key)
-    media_type, disposition, head = download_type(name), "attachment", b""
-    if inline is not None and spec.upload.kind == "image":
-        head = await _head(chunks)
-        if (sniffed := sniff_raster(head)) is not None:
-            media_type, disposition = sniffed, "inline"
+    try:
+        # Nothing below needs the database: give the connection back before any byte moves.
+        await session.close()
+        name = name_of(key)
+        media_type, disposition, head = download_type(name), "attachment", b""
+        if inline is not None and spec.upload.kind == "image":
+            head = await _head(chunks)
+            if (sniffed := sniff_raster(head)) is not None:
+                media_type, disposition = sniffed, "inline"
+    except BaseException as exc:
+        await _close(chunks)
+        if isinstance(exc, StorageUnavailable):
+            logger.warning("Download storage unavailable")
+            raise ApiError(503, "service_unavailable") from None
+        raise
     mark_download(request.scope)
     return StreamingResponse(
         _send(head, chunks),

@@ -706,6 +706,8 @@ async def update_item(
     await _check_many(session, registry, registered, plain, scope=None)
     sink = _audit.sink_of(request)
     # Replaced or cleared files; the record's own key again was dropped above.
+    # Read without a lock: if another request replaces the file meanwhile, its
+    # new file may be left for pruneuploads (never one still in use).
     released = _lifecycle.held(registered, obj, values)
     if sent:
         async with writing(session, registered.identity, "update"):

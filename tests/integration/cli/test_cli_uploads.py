@@ -142,3 +142,43 @@ def test_a_failed_delete_is_reported_and_the_rest_go(
     assert _keys(root) == {stuck}
     (event,) = (row[0] for row in _run(_query(db, select(AUDIT.event))))
     assert event.changes["deleted"] == 1
+
+
+def test_names_that_are_not_keys_are_never_deleted(
+    terminal: FakeTerminal, db: str, root: Path
+) -> None:
+    del db
+    old = _store(root, "old.txt", days=3)
+    argv = ["pruneuploads", "--app", f"{APP}:uploads_bad_keys", "--older-than", "1", "--yes"]
+    assert cli(terminal, *argv) == 0, terminal.text
+    assert "outside" not in terminal.text
+    assert old not in _keys(root)
+
+
+def test_no_storage_is_refused(terminal: FakeTerminal, db: str) -> None:
+    del db
+    argv = ["pruneuploads", "--app", f"{APP}:audited", "--older-than", "1", "--yes"]
+    assert cli(terminal, *argv) == 2
+    assert "No storage is configured" in terminal.text
+
+
+def test_an_audit_failure_after_deleting_says_so(
+    terminal: FakeTerminal, db: str, root: Path
+) -> None:
+    del db
+    old = _store(root, "old.txt", days=3)
+    argv = ["pruneuploads", "--app", f"{APP}:uploads_audit_broken", "--older-than", "1", "--yes"]
+    assert cli(terminal, *argv) == 1
+    assert "1 file(s) were deleted, but the audit log could not record it." in terminal.text
+    assert "nothing was changed" not in terminal.text
+    assert old not in _keys(root)
+
+
+def test_the_files_are_listed_before_the_question(
+    terminal: FakeTerminal, db: str, root: Path
+) -> None:
+    del db
+    old = _store(root, "old.txt", days=3)
+    terminal.lines = ["n"]
+    assert cli(terminal, "pruneuploads", "--app", f"{APP}:uploads", "--older-than", "1") == 1
+    assert old in terminal.text

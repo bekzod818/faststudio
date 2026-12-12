@@ -11,13 +11,13 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import event, update
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi.responses import StreamingResponse
+from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.requests import Request
 
 from faststudio._files import new_key
-from faststudio.api import _lifecycle, write
+from faststudio.api import _lifecycle, uploads, write
 from faststudio.api.errors import ApiError
 from faststudio.security.headers import (
     CONTENT_SECURITY_POLICY,
@@ -64,6 +64,15 @@ async def _set(db: AsyncEngine, pk: int, **values: object) -> None:
     async with AsyncSession(db) as session:
         await session.execute(update(Product).where(Product.id == pk).values(**values))
         await session.commit()
+
+
+async def _delete(http: httpx.AsyncClient, route: str, pks: list[str]) -> httpx.Response:
+    if route == "delete":
+        (pk,) = pks
+        return await http.delete(f"{API}/models/products/items/{pk}", headers=_headers(http))
+    return await http.post(
+        f"{API}/models/products/actions/delete_selected", json={"pks": pks}, headers=_headers(http)
+    )
 
 
 async def _chunks(data: bytes) -> AsyncIterator[bytes]:
@@ -184,7 +193,7 @@ async def test_download_needs_a_session(sign_in: SignIn, app: Any) -> None:
     assert response.status_code == 401
 
 
-async def test_hidden_rows_are_404(sign_in: SignIn, db: AsyncEngine) -> None:
+async def test_hidden_rows_are_404(sign_in: SignIn) -> None:
     root = await sign_in("root")
     await _saved(root, 3)  # owner "secret": outside the editor's visible rows
     assert (await root.get(_url(3))).status_code == 200
@@ -192,7 +201,6 @@ async def test_hidden_rows_are_404(sign_in: SignIn, db: AsyncEngine) -> None:
     response = await editor.get(_url(3))
     assert response.status_code == 404
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
-    del db
 
 
 async def test_the_view_hook_is_respected(sign_in: SignIn, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,6 +381,31 @@ async def test_a_file_another_row_holds_is_kept(
     assert _files(storage) == [shared]
 
 
+@pytest.mark.parametrize("route", ["delete", "delete_selected"])
+async def test_deleting_keeps_a_file_a_hidden_row_holds(
+    sign_in: SignIn, db: AsyncEngine, storage: LocalStorage, route: str
+) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1)
+    shared = await _stored(db, 1)
+    await _set(db, 3, photo=shared)  # a row the editor cannot see holds it too
+    root = await sign_in("root")
+    response = await _delete(root, route, ["1"])
+    assert response.status_code in {200, 204}, response.text
+    assert _files(storage) == [shared]
+
+
+async def test_two_deleted_rows_sharing_a_file_delete_it_once(
+    sign_in: SignIn, db: AsyncEngine, storage: LocalStorage
+) -> None:
+    http = await sign_in("root")
+    await _saved(http, 1)
+    await _set(db, 2, photo=await _stored(db, 1))
+    response = await _delete(http, "delete_selected", ["1", "2"])
+    assert response.status_code == 200, response.text
+    assert _files(storage) == []
+
+
 async def test_hand_written_values_are_never_deleted(
     sign_in: SignIn, db: AsyncEngine, storage: LocalStorage
 ) -> None:
@@ -417,10 +450,10 @@ async def test_a_failed_delete_is_logged_not_raised(
     with caplog.at_level(logging.WARNING, "faststudio.api"):
         assert (await _patch(http, 1, photo=None)).status_code == 200
     assert await _stored(db, 1) is None
-    assert "Could not delete a replaced file: PermissionError" in caplog.text
+    assert "Could not delete a released file: PermissionError" in caplog.text
 
 
-async def test_a_failed_reference_check_keeps_the_file(
+async def test_a_failed_reference_check_keeps_the_files_and_answers(
     sign_in: SignIn,
     storage: LocalStorage,
     monkeypatch: pytest.MonkeyPatch,
@@ -428,17 +461,91 @@ async def test_a_failed_reference_check_keeps_the_file(
 ) -> None:
     http = await sign_in("editor")
     await _saved(http, 1)
+    await _saved(http, 1, "manual", PDF)
     kept = _files(storage)
 
     def broken(*_: Any) -> Any:
-        raise SQLAlchemyError
+        # Fails in the database: on PostgreSQL the transaction is then aborted.
+        return select(text("1")).select_from(text("no_such_table"))
 
     monkeypatch.setattr(_lifecycle, "key_stored_statement", broken)
     with caplog.at_level(logging.WARNING, "faststudio.api"):
-        assert (await _patch(http, 1, photo=None)).status_code == 200
+        response = await _patch(http, 1, photo=None, manual=None)
+    assert response.status_code == 200, response.text  # committed: never a 500
+    assert response.json()["data"]["photo"] is None
     assert _files(storage) == kept
-    assert "Could not check a replaced file's references: SQLAlchemyError" in caplog.text
+    assert "Could not check a released file's references" in caplog.text
+
+
+async def test_a_custom_action_leaves_files(
+    sign_in: SignIn, db: AsyncEngine, storage: LocalStorage
+) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1)
+    kept = _files(storage)
+    response = await http.post(
+        f"{API}/models/products/actions/forget", json={"pks": ["1"]}, headers=_headers(http)
+    )
+    assert response.status_code == 200, response.text
+    assert await _stored(db, 1) is None
+    assert _files(storage) == kept  # pruneuploads collects it
+
+
+async def test_a_response_cannot_weaken_the_download_policy(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1)
+
+    class _Weak(StreamingResponse):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.headers["Content-Security-Policy"] = "default-src *"
+            self.headers["Cache-Control"] = "public, max-age=600"
+
+    monkeypatch.setattr(uploads, "StreamingResponse", _Weak)
+    response = await http.get(_url(1))
+    assert response.status_code == 200
+    assert response.headers["content-security-policy"] == DOWNLOAD_CSP
+    assert response.headers["cache-control"] == DOWNLOAD_CACHE
+
+
+@pytest.mark.parametrize(("error", "status"), [(StorageUnavailable(), 503), (OSError("disk"), 500)])
+async def test_a_failed_first_read_closes_the_file(
+    sign_in: SignIn,
+    storage: LocalStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    status: int,
+) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1)
+    closed: list[bool] = []
+
+    class _Failing:
+        def __aiter__(self) -> _Failing:
+            return self
+
+        async def __anext__(self) -> bytes:
+            raise error
+
+        async def aclose(self) -> None:
+            closed.append(True)
+
+    async def failing(key: str) -> _Failing:
+        del key
+        return _Failing()
+
+    monkeypatch.setattr(storage, "open", failing)
+    if status == 500:
+        with pytest.raises(OSError, match="disk"):  # the test client re-raises server errors
+            await http.get(_url(1, query="?inline=1"))
+    else:
+        assert (await http.get(_url(1, query="?inline=1"))).status_code == status
+    assert closed == [True]
 
 
 async def test_release_without_storage_does_nothing() -> None:
+    # Unreachable through the routes (uploads need a storage): nothing is touched,
+    # so no session or model is needed either.
     await _lifecycle.release(None, None, None, [("photo", "x")])  # type: ignore[arg-type]

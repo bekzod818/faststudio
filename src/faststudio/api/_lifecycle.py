@@ -40,22 +40,28 @@ async def release(
 ) -> None:
     """After the commit, delete each file that no row of its column stores any more.
 
-    The reference check is unscoped (ADR-0014 point 7): a row the admin cannot
-    see still keeps its file. Failures are logged, never raised: the write has
-    committed, and `pruneuploads` collects what is left.
+    The reference checks are unscoped (ADR-0014 point 7): a row the admin
+    cannot see still keeps its file. They all run first, then the read
+    transaction ends, so no connection is held while the storage deletes.
+    Failures are logged, never raised: the write has committed, and
+    `pruneuploads` collects what is left. When a check fails, every file is
+    kept.
     """
-    if storage is None:
+    if storage is None or not files:
         return
-    for name, key in files:
-        column = registered.field_specs[name].column
-        try:
-            in_use = bool((await session.execute(key_stored_statement(column, key))).scalar_one())
-        except SQLAlchemyError as exc:
-            logger.warning("Could not check a replaced file's references: %s", type(exc).__name__)
-            continue
-        if in_use:
-            continue
+    unused: list[str] = []
+    try:
+        for name, key in files:
+            column = registered.field_specs[name].column
+            if not (await session.execute(key_stored_statement(column, key))).scalar_one():
+                unused.append(key)
+    except SQLAlchemyError as exc:
+        logger.warning("Could not check a released file's references: %s", type(exc).__name__)
+        unused = []
+    finally:
+        await session.rollback()  # read only; also clears a failed transaction
+    for key in unused:
         try:
             await storage.delete(key)
         except Exception as exc:  # any storage error: logged, never raised
-            logger.warning("Could not delete a replaced file: %s", type(exc).__name__)
+            logger.warning("Could not delete a released file: %s", type(exc).__name__)

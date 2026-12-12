@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import ClassVar
 
 from fastapi import FastAPI
@@ -315,13 +315,13 @@ def router_mounted_app() -> FastAPI:
     return outer
 
 
-def _uploads(storage: Storage) -> Admin:
+def _uploads(storage: Storage, audit_log: object = None) -> Admin:
     admin = Admin(
         FastAPI(),
         engine=create_async_engine(DATABASE_URL),
         auth_backend=DatabaseAuthBackend(AUTH),
         secret_key=SECRET,
-        audit_log=DatabaseAuditSink(AUDIT),
+        audit_log=audit_log or DatabaseAuditSink(AUDIT),  # type: ignore[arg-type]  # BrokenSink
         storage=storage,
     )
     admin.register(DocAdmin)
@@ -374,3 +374,27 @@ def uploads_down() -> Admin:
 def uploads_stuck() -> Admin:
     """A `LocalStorage` that cannot delete files named ``stuck.txt``."""
     return _uploads(_CannotDelete(STORAGE_ROOT))
+
+
+class _BadKeys(LocalStorage):
+    """Also lists an old name that is not a key: it must never be deleted."""
+
+    async def keys(self) -> AsyncIterator[tuple[str, datetime]]:
+        yield "../outside.txt", datetime(2000, 1, 1, tzinfo=UTC)
+        async for found in super().keys():
+            yield found
+
+    async def delete(self, key: str) -> None:
+        if key == "../outside.txt":
+            raise AssertionError(key)
+        await super().delete(key)
+
+
+def uploads_bad_keys() -> Admin:
+    """A storage listing a name that is not a key."""
+    return _uploads(_BadKeys(STORAGE_ROOT))
+
+
+def uploads_audit_broken() -> Admin:
+    """Deletes files, then cannot record `cli:pruneuploads`."""
+    return _uploads(LocalStorage(STORAGE_ROOT), BrokenSink())
