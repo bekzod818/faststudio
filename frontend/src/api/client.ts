@@ -82,9 +82,9 @@ export interface ApiClient {
   endSession<T = undefined>(path: string, body?: unknown): Promise<T>;
   /**
    * POST a file as the raw body, its name in `X-FastStudio-Filename`, with
-   * upload progress (XMLHttpRequest: fetch reports none). A `401` signs the
-   * admin out like any request; it is never retried (the admin chooses the
-   * file again).
+   * upload progress (XMLHttpRequest: fetch reports none). A `401` asks the
+   * admin to sign in again in place, like any write (`reauthenticate`), and
+   * the same file is sent once more on `retry`.
    */
   upload<T>(path: string, file: Blob, name: string, options?: UploadOptions): Promise<T>;
 }
@@ -270,7 +270,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     throw new ApiError(response.status, "internal_error", "Unexpected server response.");
   }
 
-  function upload<T>(path: string, file: Blob, name: string, opts: UploadOptions = {}): Promise<T> {
+  /** One upload request; `retried` after an in-place sign-in, like `request()`. */
+  function sendUpload<T>(
+    path: string,
+    file: Blob,
+    name: string,
+    opts: UploadOptions,
+    retried: boolean,
+  ): Promise<T> {
     if (closing > 0) {
       return Promise.reject(new ApiError(0, "session_ending", "The session is ending."));
     }
@@ -310,7 +317,6 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           return;
         }
         const { code, message, details } = payload.error;
-        if (xhr.status === 401 && code === "not_authenticated") options.onUnauthorized?.();
         reject(new ApiError(xhr.status, code, message, details));
       };
       xhr.onerror = () => {
@@ -337,7 +343,29 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       inFlight.delete(controller);
       signal?.removeEventListener("abort", follow);
     });
-    return pending;
+    return pending.catch(async (error: unknown) => {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
+      if (error.code !== "not_authenticated") throw error;
+      // Like any other write: sign in again in place, so the form is kept.
+      const reauthenticate = options.reauthenticate;
+      if (!retried && reauthenticate) {
+        reauthing += 1;
+        let outcome: ReauthOutcome;
+        try {
+          outcome = await reauthenticate();
+        } finally {
+          reauthing -= 1;
+        }
+        if (outcome === "retry") return sendUpload<T>(path, file, name, opts, true);
+        if (outcome === "discard") throw error;
+      }
+      options.onUnauthorized?.();
+      throw error;
+    });
+  }
+
+  function upload<T>(path: string, file: Blob, name: string, opts: UploadOptions = {}): Promise<T> {
+    return sendUpload<T>(path, file, name, opts, false);
   }
 
   return {

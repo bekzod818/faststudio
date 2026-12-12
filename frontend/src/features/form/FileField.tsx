@@ -11,9 +11,13 @@ import { fileUrl, formatBytes } from "./files";
 
 /** The raster types FastStudio accepts for image fields (ADR-0023 §3). */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-/** How often an upload refused with `429` (another tab's upload) is tried again. */
-const BUSY_RETRIES = 5;
+/**
+ * An upload refused with `429` (another tab's upload holds the admin's slot)
+ * is tried again until that upload ends, waiting a little longer each time
+ * (at most `BUSY_MAX_DELAY_MS`); "Cancel upload" stops it.
+ */
 const BUSY_DELAY_MS = 1000;
+const BUSY_MAX_DELAY_MS = 5000;
 
 export interface FileFieldProps {
   id: string;
@@ -48,15 +52,15 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new DOMException("The upload was cancelled.", "AbortError"));
-      },
-      { once: true },
-    );
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(new DOMException("The upload was cancelled.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", cancel, { once: true });
   });
 }
 
@@ -84,9 +88,16 @@ export function FileField(props: FileFieldProps) {
   const upload = field.upload;
   const image = field.type === "image";
 
+  const running = progress !== null;
   useEffect(() => {
-    onBusy?.(progress !== null);
-  }, [progress, onBusy]);
+    onBusy?.(running);
+  }, [running, onBusy]);
+  useEffect(
+    () => () => {
+      onBusy?.(false); // a field that goes away no longer holds the form
+    },
+    [onBusy],
+  );
   useEffect(
     () => () => {
       controller.current?.abort(); // leaving the form cancels its upload
@@ -124,10 +135,10 @@ export function FileField(props: FileFieldProps) {
           try {
             return await send();
           } catch (error) {
-            // Another tab's upload holds the admin's slot: try again shortly.
+            // Another tab's upload holds the admin's slot: try again when it ends.
             const busy = error instanceof ApiError && error.status === 429;
-            if (!busy || attempt >= BUSY_RETRIES) throw error;
-            await wait(BUSY_DELAY_MS * (attempt + 1), abort.signal);
+            if (!busy) throw error;
+            await wait(Math.min(BUSY_DELAY_MS * (attempt + 1), BUSY_MAX_DELAY_MS), abort.signal);
           }
         }
       });
@@ -172,9 +183,9 @@ export function FileField(props: FileFieldProps) {
         ) : (
           <span>{value.name}</span>
         )}
-        {value.token !== null && (
-          <span className="text-xs text-muted-foreground">New file, saved with the form.</span>
-        )}
+        <span role="status" className="text-xs text-muted-foreground">
+          {value.token !== null ? "New file, saved with the form." : ""}
+        </span>
       </p>
       {!disabled && (
         <div className="flex flex-wrap items-center gap-2">
@@ -188,6 +199,7 @@ export function FileField(props: FileFieldProps) {
             accept={(upload?.accept ?? (image ? IMAGE_TYPES : [])).join(",") || undefined}
             disabled={progress !== null}
             aria-invalid={props.invalid}
+            aria-required={field.required}
             aria-describedby={props.describedBy}
             className="max-w-xs text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-1 file:text-sm"
             onChange={(event) => {
@@ -218,7 +230,7 @@ export function FileField(props: FileFieldProps) {
             aria-label={`Uploading ${progress.name}`}
             className="h-2 w-48"
           />
-          <span aria-live="polite">{`${String(percent)}%`}</span>
+          <span aria-hidden>{`${String(percent)}%`}</span>
           <Button
             type="button"
             variant="ghost"

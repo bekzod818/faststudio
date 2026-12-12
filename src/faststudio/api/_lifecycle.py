@@ -44,8 +44,8 @@ async def release(
     cannot see still keeps its file. They all run first, then the read
     transaction ends, so no connection is held while the storage deletes.
     Failures are logged, never raised: the write has committed, and
-    `pruneuploads` collects what is left. When a check fails, every file is
-    kept.
+    `pruneuploads` collects what is left. When a check, or ending the read, fails,
+    every file is kept.
     """
     if storage is None or not files:
         return

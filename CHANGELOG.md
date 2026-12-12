@@ -41,9 +41,11 @@ listed under **Changed** or **Removed** with migration notes.
 - Upload UI (ADR-0023 §13, M45). File and image fields get a file input on
   create and edit: choosing a file uploads it at once, with a progress bar
   and "Cancel upload"; "Remove" clears the field; the form is saved with
-  the upload's token and cannot be saved while an upload runs. Uploads of
-  one browser tab run one after the other, and one refused because another
-  tab's upload is running (`429`) is tried again. Stored files show their
+  the upload's token and cannot be saved, or left without a warning, while
+  an upload runs. Uploads of one browser tab run one after the other; one
+  refused because another tab's upload is running (`429`) is tried again
+  until that upload ends. An upload that meets an expired session asks for
+  a sign-in in place, like a save, and is sent again. Stored files show their
   name as a download link (also in list columns other than the first) and
   images a preview (`?inline=1`); read-only upload fields show the name and
   link only. Files over the field's limit are refused before uploading.

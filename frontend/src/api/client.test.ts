@@ -1,4 +1,4 @@
-import { ApiError, createApiClient } from "./client";
+import { ApiError, createApiClient, type ReauthOutcome } from "./client";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -443,7 +443,7 @@ describe("api client uploads", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("signs out on 401 without retrying", async () => {
+  it("signs out on 401 when it cannot sign in again in place", async () => {
     const pending = client.upload("/u", file, "a.png");
     last().answer(401, {
       error: { code: "not_authenticated", message: "Sign in.", details: null },
@@ -482,5 +482,82 @@ describe("api client uploads", () => {
     await expect(refused).rejects.toMatchObject({ code: "session_ending" });
     await ending;
     expect(xhrs).toHaveLength(1);
+  });
+});
+
+describe("api client uploads after the session expired", () => {
+  const unauthorized = {
+    error: { code: "not_authenticated", message: "Sign in.", details: null },
+  };
+  const file = new Blob(["x"]);
+
+  function setup(outcome: ReauthOutcome) {
+    const xhrs: FakeXhr[] = [];
+    const onUnauthorized = vi.fn();
+    const reauthenticate = vi.fn(() => Promise.resolve(outcome));
+    const client = createApiClient({
+      apiUrl: "/a",
+      fetch: vi.fn<typeof fetch>(),
+      onUnauthorized,
+      reauthenticate,
+      createXhr: () => {
+        const xhr = new FakeXhr();
+        xhrs.push(xhr);
+        return xhr as unknown as XMLHttpRequest;
+      },
+    });
+    return { client, xhrs, onUnauthorized, reauthenticate };
+  }
+
+  it("signs in again in place and sends the same file once more", async () => {
+    const { client, xhrs, onUnauthorized, reauthenticate } = setup("retry");
+    const pending = client.upload("/u", file, "a.png");
+    xhrs[0]?.answer(401, unauthorized);
+    await vi.waitFor(() => {
+      expect(xhrs).toHaveLength(2);
+    });
+    expect(reauthenticate).toHaveBeenCalledOnce();
+    expect(xhrs[1]?.body).toBe(file);
+    xhrs[1]?.answer(201, { token: "t", name: "a.png" });
+    await expect(pending).resolves.toEqual({ token: "t", name: "a.png" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("retries only once", async () => {
+    const { client, xhrs, onUnauthorized } = setup("retry");
+    const pending = client.upload("/u", file, "a.png");
+    xhrs[0]?.answer(401, unauthorized);
+    await vi.waitFor(() => {
+      expect(xhrs).toHaveLength(2);
+    });
+    xhrs[1]?.answer(401, unauthorized);
+    await expect(pending).rejects.toMatchObject({ code: "not_authenticated" });
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+    expect(xhrs).toHaveLength(2);
+  });
+
+  it("fails quietly when another account signed in", async () => {
+    const { client, xhrs, onUnauthorized } = setup("discard");
+    const pending = client.upload("/u", file, "a.png");
+    xhrs[0]?.answer(401, unauthorized);
+    await expect(pending).rejects.toMatchObject({ code: "not_authenticated" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(xhrs).toHaveLength(1);
+  });
+
+  it("ends the session when the admin cancels the sign-in", async () => {
+    const { client, xhrs, onUnauthorized } = setup("cancel");
+    const pending = client.upload("/u", file, "a.png");
+    xhrs[0]?.answer(401, unauthorized);
+    await expect(pending).rejects.toMatchObject({ code: "not_authenticated" });
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+  });
+
+  it("never asks for a sign-in on other 401s", async () => {
+    const { client, xhrs, reauthenticate } = setup("retry");
+    const pending = client.upload("/u", file, "a.png");
+    xhrs[0]?.answer(401, { error: { code: "invalid_credentials", message: "x", details: null } });
+    await expect(pending).rejects.toMatchObject({ code: "invalid_credentials" });
+    expect(reauthenticate).not.toHaveBeenCalled();
   });
 });

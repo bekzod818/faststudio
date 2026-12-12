@@ -6,6 +6,7 @@ import { ApiError, type ApiClient, type UploadOptions } from "@/api/client";
 import type { FieldMeta, JsonValue, Row } from "@/api/contract.gen";
 import { ApiProvider } from "@/api/provider";
 import { DEV_CONFIG } from "@/lib/config";
+import { hasUnsavedChanges } from "@/lib/unsaved";
 import { ConfigProvider } from "@/lib/ConfigProvider";
 import { testField, testModel } from "@/test/fixtures";
 import { fakeClient, renderRoutes } from "@/test/render";
@@ -51,9 +52,9 @@ function Harness({
   return (
     <ConfigProvider value={DEV_CONFIG}>
       <ApiProvider client={fakeClient({ upload })}>
-        <label htmlFor="file">{field.label}</label>
+        <label htmlFor={`file-${field.name}`}>{field.label}</label>
         <FileField
-          id="file"
+          id={`file-${field.name}`}
           field={field}
           identity="products"
           pk={creating ? undefined : "7"}
@@ -218,6 +219,89 @@ describe("FileField", () => {
     }
   });
 
+  it("keeps trying while another upload holds the slot, until cancelled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const upload = vi.fn().mockRejectedValue(new ApiError(429, "rate_limited", "Busy."));
+      render(<Harness field={photo} initial={{ name: null, token: null }} upload={upload} />);
+      await user.upload(screen.getByLabelText("Photo"), png());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(upload.mock.calls.length).toBeGreaterThan(6); // past the old limit of five
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      });
+      const calls = upload.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(upload).toHaveBeenCalledTimes(calls);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels its upload when it goes away", async () => {
+    const user = userEvent.setup();
+    const control = controlledUpload();
+    const { unmount } = render(
+      <Harness field={photo} initial={{ name: null, token: null }} upload={control.upload} />,
+    );
+    await user.upload(screen.getByLabelText("Photo"), png());
+    const signal = control.calls[0]?.[3]?.signal;
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("uploads one file at a time across fields", async () => {
+    const user = userEvent.setup();
+    const settles: ((value: unknown) => void)[] = [];
+    const upload = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          settles.push(resolve);
+        }),
+    );
+    render(
+      <>
+        <Harness
+          field={photo}
+          initial={{ name: null, token: null }}
+          upload={upload as unknown as Upload}
+        />
+        <Harness
+          field={manual}
+          initial={{ name: null, token: null }}
+          upload={upload as unknown as Upload}
+        />
+      </>,
+    );
+    await user.upload(screen.getByLabelText("Photo"), png());
+    const pdf = new File(["%PDF-"], "guide.pdf", { type: "application/pdf" });
+    await user.upload(screen.getByLabelText("Manual"), pdf);
+    expect(upload).toHaveBeenCalledTimes(1); // the second waits for the first
+    await act(async () => {
+      settles[0]?.({ name: "photo.png", token: "t1" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(upload).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      settles[1]?.({ name: "guide.pdf", token: "t2" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("New file, saved with the form.")).toHaveLength(2);
+    });
+  });
+
   it("removes the file", async () => {
     const user = userEvent.setup();
     render(<Harness field={photo} initial={{ name: "cat.png", token: null }} upload={vi.fn()} />);
@@ -319,6 +403,24 @@ describe("RecordForm with file fields", () => {
     await user.click(save);
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({ photo: "tok" });
+    });
+  });
+
+  it("counts a running upload as an unsaved change", async () => {
+    const user = userEvent.setup();
+    const control = controlledUpload();
+    setup(control.upload);
+    expect(hasUnsavedChanges()).toBe(false);
+    await user.upload(screen.getByLabelText("Photo"), png());
+    await waitFor(() => {
+      expect(hasUnsavedChanges()).toBe(true);
+    });
+    await act(async () => {
+      control.reject(new DOMException("cancelled", "AbortError"));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(hasUnsavedChanges()).toBe(false);
     });
   });
 

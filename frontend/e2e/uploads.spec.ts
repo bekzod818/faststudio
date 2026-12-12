@@ -58,8 +58,9 @@ test("uploads, previews, downloads, replaces and removes files", async ({ page }
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(toastText(page, "Changes saved.")).toBeVisible();
   await expect(page.getByRole("img", { name: "Photo: blue.png" })).toBeVisible();
-  const old = await page.request.get(href?.replace("/manual", "/photo") ?? "");
-  expect(old.status()).toBe(200); // the field now holds the new file
+  const replaced = await page.request.get(href?.replace("/manual", "/photo") ?? "");
+  expect(replaced.headers()["content-disposition"]).toBe("attachment; filename*=UTF-8''blue.png");
+  expect(await replaced.body()).toEqual(PNG);
 
   await page.getByRole("button", { name: "Remove" }).first().click();
   await page.getByRole("button", { name: "Save changes" }).click();

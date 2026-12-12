@@ -86,9 +86,11 @@ export function RecordForm(props: RecordFormProps) {
 
   // Read at navigation time; cleared right before a successful save navigates.
   const guard = useRef(false);
+  // A running upload counts as an unsaved change: leaving would cancel it.
+  const unsaved = (isDirty || uploading.size > 0) && !readOnly;
   useLayoutEffect(() => {
-    guard.current = isDirty && !readOnly;
-  }, [isDirty, readOnly]);
+    guard.current = unsaved;
+  }, [unsaved]);
   // The skip flag lives in location state, which history keeps: honour it
   // only for the navigation that set it, never for back/forward ("POP").
   const blocker = useBlocker(
@@ -97,13 +99,13 @@ export function RecordForm(props: RecordFormProps) {
   );
   const formId = useId();
   useEffect(() => {
-    setUnsavedChanges(formId, isDirty && !readOnly);
+    setUnsavedChanges(formId, unsaved);
     return () => {
       setUnsavedChanges(formId, false);
     };
-  }, [formId, isDirty, readOnly]);
+  }, [formId, unsaved]);
   useEffect(() => {
-    if (!isDirty || readOnly) return;
+    if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -111,7 +113,7 @@ export function RecordForm(props: RecordFormProps) {
     return () => {
       window.removeEventListener("beforeunload", warn);
     };
-  }, [isDirty, readOnly]);
+  }, [unsaved]);
 
   const save = async (values: FormValues) => {
     setFormError(null);
