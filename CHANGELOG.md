@@ -24,8 +24,21 @@ listed under **Changed** or **Removed** with migration notes.
   A file field reads as `{"name": ...}`; the key never leaves the server, is
   never in the audit log (file changes are recorded by name, compared by
   key) and exports as the file's name. One stored file belongs to one row.
-  No new dependency (no `python-multipart`). Downloads, file clean-up and the
-  upload UI follow in M44 and M45; until then the UI shows file names only.
+  No new dependency (no `python-multipart`). The upload UI follows in M45;
+  until then the UI shows file names only.
+- File downloads and clean-up (ADR-0023, M44).
+  `GET {base_url}/api/v1/models/{identity}/items/{pk}/files/{field}` sends a
+  stored file to admins who can view the record (hidden, missing or empty is
+  `404`), as an attachment; `?inline=1` shows images inline only when their
+  bytes are PNG, JPEG, GIF or WebP. Downloads get their own sandboxing
+  Content-Security-Policy and `Cache-Control: private, no-store`, set by the
+  security headers middleware, and no database connection is held while the
+  bytes stream. After a change commits, a replaced or cleared file, and the
+  files of records deleted through the admin (`delete_selected` included),
+  are deleted from storage unless another row still references them.
+  `faststudio pruneuploads --older-than DAYS [--dry-run] [--yes]` deletes
+  older files that nothing references (custom actions, other code and
+  database cascades leave files behind).
 
 ### Documentation
 

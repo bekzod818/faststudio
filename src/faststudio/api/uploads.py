@@ -1,10 +1,11 @@
-"""Upload route: store one file and answer an upload token (ADR-0023 §5).
+"""Upload and download routes for upload fields (ADR-0023 §5, §9).
 
-The body is the raw file; ``X-FastStudio-Filename`` carries its original
-name, percent-encoded UTF-8. Every check that needs the database runs first;
-then the request's database session is closed, so no pooled connection is
-held while bytes move. The JSON body limit does not apply: the field's
-``max_bytes`` does, on ``Content-Length`` and again while streaming.
+Upload: the body is the raw file; ``X-FastStudio-Filename`` carries its
+original name, percent-encoded UTF-8. The JSON body limit does not apply: the
+field's ``max_bytes`` does, on ``Content-Length`` and again while streaming.
+
+Both routes run every check that needs the database first, then close the
+request's database session, so no pooled connection is held while bytes move.
 """
 
 from __future__ import annotations
@@ -12,19 +13,32 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
-from faststudio._files import SNIFF_BYTES, check_upload, name_of, new_key, safe_name
-from faststudio.api._authz import allowed, resolve_permissions
+from faststudio._files import (
+    SNIFF_BYTES,
+    check_upload,
+    download_type,
+    is_key,
+    name_of,
+    new_key,
+    safe_name,
+    sniff_raster,
+)
+from faststudio.api._authz import allowed, require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
+from faststudio.api._records import load_or_404
+from faststudio.api._scope import Scope
 from faststudio.api._uploads import sign_token
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError
 from faststudio.schemas.contract import UploadResponse, ValidationIssue
+from faststudio.security.headers import mark_download
 from faststudio.storage import Storage, StorageUnavailable, Upload
 
 logger = logging.getLogger("faststudio.api")
@@ -158,3 +172,79 @@ async def upload_file(
         slots.release(user.id)
     token = sign_token(context, user_id=user.id, identity=registered.identity, field=field, key=key)
     return UploadResponse(token=token, name=name_of(key))
+
+
+async def _head(chunks: AsyncIterator[bytes]) -> bytes:
+    """Read at least SNIFF_BYTES from `chunks` (less only at the end of the file)."""
+    head = b""
+    async for chunk in chunks:
+        head += chunk
+        if len(head) >= SNIFF_BYTES:
+            break
+    return head
+
+
+async def _send(head: bytes, chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    try:
+        if head:
+            yield head
+        async for chunk in chunks:
+            yield chunk
+    finally:
+        close = getattr(chunks, "aclose", None)
+        if close is not None:
+            await close()
+
+
+@router.get("/models/{identity}/items/{pk}/files/{field}")
+async def download_file(
+    request: Request,
+    registered: ModelDep,
+    pk: str,
+    field: str,
+    session: DbSession,
+    *,
+    inline: str | None = None,
+) -> StreamingResponse:
+    """Send a record's stored file, as an attachment unless an image is shown inline.
+
+    The record is loaded like a retrieve (view permission and hook, visible
+    rows): missing, hidden, empty or a file that is gone are all 404.
+    ``inline=1`` is honoured only for image fields whose bytes are a raster
+    image; everything else is an attachment. The response gets the download
+    CSP from the security headers middleware.
+    """
+    if inline not in {None, "1"}:
+        raise _invalid(["query", "inline"], "inline must be 1 or absent.", "inline")
+    await require(request, registered, "view")
+    spec = registered.field_specs.get(field)
+    storage = get_context(request).storage
+    if spec is None or spec.upload is None or storage is None:
+        raise ApiError(404, "not_found")
+    obj = await load_or_404(session, registered, pk, await Scope(request).where(registered))
+    if not await allowed(request, registered, "view", obj):
+        raise ApiError(404, "not_found")
+    key = getattr(obj, field)
+    if not is_key(key):
+        raise ApiError(404, "not_found")  # empty, or not a key FastStudio wrote
+    try:
+        chunks = await storage.open(key)
+    except FileNotFoundError:
+        raise ApiError(404, "not_found") from None
+    except StorageUnavailable:
+        logger.warning("Download storage unavailable")
+        raise ApiError(503, "service_unavailable") from None
+    # Nothing below needs the database: give the connection back before any byte moves.
+    await session.close()
+    name = name_of(key)
+    media_type, disposition, head = download_type(name), "attachment", b""
+    if inline is not None and spec.upload.kind == "image":
+        head = await _head(chunks)
+        if (sniffed := sniff_raster(head)) is not None:
+            media_type, disposition = sniffed, "inline"
+    mark_download(request.scope)
+    return StreamingResponse(
+        _send(head, chunks),
+        media_type=media_type,
+        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(name)}"},
+    )

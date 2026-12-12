@@ -63,6 +63,7 @@ class ProductAdmin(ModelAdmin, model=Product):
     readonly_fields = ("scan",)
     can_export = True
     export_fields = ("id", "photo")
+    actions = ("delete_selected",)
     uploads = {  # noqa: RUF012
         "photo": Upload(kind="image", max_bytes=1024),
         "manual": Upload(accept=("application/pdf",), max_bytes=4096),

@@ -686,6 +686,7 @@ never runs, and the CLI never creates tables: run your migrations first.
 | `faststudio checkusers --app main:admin [--fix [--yes]]` | `contrib.auth`: reports usernames whose normalized form drifted and case-insensitive collisions; `--fix` repairs drift that does not collide, after confirmation or `--yes`. |
 | `faststudio pruneaudit --app main:admin --older-than DAYS [--yes]` | deletes audit events older than DAYS days (1 to 36 500) through the sink's `prune()` (`contrib.audit`), after confirmation or `--yes`, and records a `cli:pruneaudit` event. Exit code 2 when the sink has no `prune`. |
 | `faststudio clearsessions --app main:admin` | deletes expired and idle server-side sessions through the store's `clear_expired()` (`contrib.sessions`) and records a `cli:clearsessions` audit event. Exit code 2 when the store has no `clear_expired`. |
+| `faststudio pruneuploads --app main:admin --older-than DAYS [--dry-run] [--yes]` | deletes stored files older than DAYS days (1 to 36 500) that no upload column of a registered model references, through the storage's `keys()` (`LocalStorage` has one); `--dry-run` only lists them. Asks first unless `--yes`, and records a `cli:pruneuploads` audit event. Exit code 2 when the storage has no `keys()`; 1 when a file could not be deleted. A storage root must belong to one `Admin`. |
 
 - **Passwords** are only asked interactively, twice, and checked by the
   backend's validators. They are never read from arguments or environment

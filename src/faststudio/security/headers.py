@@ -19,10 +19,36 @@ STATIC_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 }
+#: Stored files (ADR-0023 §9): no script, no plugin, no form, never framed.
+DOWNLOAD_CSP = (
+    "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+DOWNLOAD_CACHE = "private, no-store"
 HSTS = "max-age=63072000"
 IMMUTABLE = "public, max-age=31536000, immutable"
 # Full, partial and revalidated asset responses keep the immutable policy (RFC 9111 4.3.4).
 _CACHEABLE_STATUSES = frozenset({200, 206, 304})
+_DOWNLOAD_KEY = "faststudio.download"
+
+
+class _Download:
+    """Put in the scope by the middleware; only the download route marks it."""
+
+    __slots__ = ("marked",)
+
+    def __init__(self) -> None:
+        self.marked = False
+
+
+def mark_download(scope: Scope) -> None:
+    """Give this response the download CSP (ADR-0023 §9).
+
+    The policy comes from the middleware, never from the response, so no route
+    can weaken it; outside the middleware (no marker) this does nothing.
+    """
+    marker = scope.get(_DOWNLOAD_KEY)
+    if isinstance(marker, _Download):
+        marker.marked = True
 
 
 class SecurityHeadersMiddleware:
@@ -45,6 +71,7 @@ class SecurityHeadersMiddleware:
         assets_prefix = f"{scope.get('root_path', '')}/assets/"
         is_asset = scope["path"].startswith(assets_prefix)
         https = scope.get("scheme") == "https"
+        download = scope[_DOWNLOAD_KEY] = _Download()
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -55,6 +82,9 @@ class SecurityHeadersMiddleware:
                     headers["Strict-Transport-Security"] = HSTS
                 cacheable = is_asset and message["status"] in _CACHEABLE_STATUSES
                 headers["Cache-Control"] = IMMUTABLE if cacheable else "no-store"
+                if download.marked:
+                    headers["Content-Security-Policy"] = DOWNLOAD_CSP
+                    headers["Cache-Control"] = DOWNLOAD_CACHE
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
