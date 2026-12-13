@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.responses import StreamingResponse
 from sqlalchemy import event, select, text, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.requests import Request
 
@@ -389,8 +390,8 @@ async def test_deleting_keeps_a_file_a_hidden_row_holds(
     await _saved(http, 1)
     shared = await _stored(db, 1)
     await _set(db, 3, photo=shared)  # a row the editor cannot see holds it too
-    root = await sign_in("root")
-    response = await _delete(root, route, ["1"])
+    deleter = await sign_in("deleter")  # scoped: row 3 is hidden from them too
+    response = await _delete(deleter, route, ["1"])
     assert response.status_code in {200, 204}, response.text
     assert _files(storage) == [shared]
 
@@ -543,6 +544,28 @@ async def test_a_failed_first_read_closes_the_file(
     else:
         assert (await http.get(_url(1, query="?inline=1"))).status_code == status
     assert closed == [True]
+
+
+async def test_a_failed_rollback_keeps_the_files(
+    sign_in: SignIn,
+    storage: LocalStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1)
+    kept = _files(storage)
+
+    async def broken(self: AsyncSession) -> None:
+        del self
+        raise SQLAlchemyError
+
+    monkeypatch.setattr(AsyncSession, "rollback", broken)
+    with caplog.at_level(logging.WARNING, "faststudio.api"):
+        response = await _patch(http, 1, photo=None)
+    assert response.status_code == 200, response.text
+    assert _files(storage) == kept
+    assert "Could not end a reference check: SQLAlchemyError" in caplog.text
 
 
 async def test_release_without_storage_does_nothing() -> None:

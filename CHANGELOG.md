@@ -24,8 +24,7 @@ listed under **Changed** or **Removed** with migration notes.
   A file field reads as `{"name": ...}`; the key never leaves the server, is
   never in the audit log (file changes are recorded by name, compared by
   key) and exports as the file's name. One stored file belongs to one row.
-  No new dependency (no `python-multipart`). The upload UI follows in M45;
-  until then the UI shows file names only.
+  No new dependency (no `python-multipart`).
 - File downloads and clean-up (ADR-0023, M44).
   `GET {base_url}/api/v1/models/{identity}/items/{pk}/files/{field}` sends a
   stored file to admins who can view the record (hidden, missing or empty is
@@ -39,6 +38,18 @@ listed under **Changed** or **Removed** with migration notes.
   `faststudio pruneuploads --older-than DAYS [--dry-run] [--yes]` deletes
   older files that nothing references (custom actions, other code and
   database cascades leave files behind).
+- Upload UI (ADR-0023 §13, M45). File and image fields get a file input on
+  create and edit: choosing a file uploads it at once, with a progress bar
+  and "Cancel upload"; "Remove" clears the field; the form is saved with
+  the upload's token and cannot be saved, or left without a warning, while
+  an upload runs. Uploads of one browser tab run one after the other; one
+  refused because another tab's upload is running (`429`) is tried again
+  until that upload ends. An upload that meets an expired session asks for
+  a sign-in in place, like a save, and is sent again. Stored files show their
+  name as a download link (also in list columns other than the first) and
+  images a preview (`?inline=1`); read-only upload fields show the name and
+  link only. Files over the field's limit are refused before uploading.
+  `examples/basic` has a product photo and a PDF manual.
 
 ### Documentation
 

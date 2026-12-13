@@ -182,3 +182,15 @@ def test_the_files_are_listed_before_the_question(
     terminal.lines = ["n"]
     assert cli(terminal, "pruneuploads", "--app", f"{APP}:uploads", "--older-than", "1") == 1
     assert old in terminal.text
+
+
+def test_a_database_error_after_deleting_says_so(
+    terminal: FakeTerminal, db: str, root: Path
+) -> None:
+    _hold(db, photo="not a key")  # row 1: the sink's duplicate makes the commit fail
+    old = _store(root, "old.txt", days=3)
+    argv = ["pruneuploads", "--app", f"{APP}:uploads_commit_fails", "--older-than", "1", "--yes"]
+    assert cli(terminal, *argv) == 1
+    assert "1 file(s) were deleted, but the audit log could not record it." in terminal.text
+    assert "othing was changed" not in terminal.text
+    assert old not in _keys(root)
