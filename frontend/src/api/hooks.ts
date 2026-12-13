@@ -30,6 +30,7 @@ import type {
   Row,
   SetPasswordRequest,
   UserResponse,
+  WidgetData,
 } from "./contract.gen";
 import { useApi } from "./context";
 
@@ -42,6 +43,7 @@ export const queryKeys = {
   choicePages: (identity: string, field: string, q: string) =>
     ["choices", identity, field, q, "pages"] as const,
   links: (identity: string, pk: string) => ["links", identity, pk] as const,
+  widget: (id: string) => ["dashboard", id] as const,
 };
 
 /** Options per page of the choices endpoint (docs/api-contract.md, "Choices"). */
@@ -269,6 +271,20 @@ export function useMe() {
   });
 }
 
+/**
+ * One dashboard widget's data (ADR-0024 §7): one request per widget, so a
+ * slow widget never holds the others. Always stale (`staleTime` 0), so a
+ * write elsewhere shows the next time the dashboard mounts.
+ */
+export function useWidgetData(id: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.widget(id),
+    queryFn: ({ signal }) =>
+      api.get<WidgetData>(`/dashboard/${encodeURIComponent(id)}`, { signal }),
+  });
+}
+
 /** Registered models and their fields. */
 export function useMeta() {
   const api = useApi();
@@ -354,4 +370,18 @@ export function useForgetSession(): () => void {
 export function forgetSession(queryClient: QueryClient): void {
   void queryClient.cancelQueries();
   queryClient.removeQueries();
+}
+
+/**
+ * Cancel and drop the queries no mounted page uses, except the signed-in
+ * admin. After an account switch, the page that was leaving may have fetched
+ * again before it unmounted; this runs once it is gone.
+ */
+export function forgetUnobserved(queryClient: QueryClient): void {
+  const filters = {
+    type: "inactive" as const,
+    predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== queryKeys.me[0],
+  };
+  void queryClient.cancelQueries(filters);
+  queryClient.removeQueries(filters);
 }

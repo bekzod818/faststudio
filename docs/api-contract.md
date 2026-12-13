@@ -247,7 +247,8 @@ byte of the file:
    record), export turned on for the model (`can_export`), and the export
    permission (`403`);
 2. parameters (`400`); `format=xlsx` without the `faststudio[excel]` extra is
-   `422 validation_error`;
+   `422 validation_error` with one issue at `["query", "format"]` (type
+   `extra_required`);
 3. one export at a time per admin account and process (`429 rate_limited`);
 4. the row count: more than `max_export_rows` is `422 export_too_large`;
 5. the audit event (action `export`, no key; fails open).

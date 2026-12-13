@@ -78,6 +78,9 @@ class Product(Base):
         JSON, nullable=True, comment='Free-form JSON, e.g. {"color": "red"}.'
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Upload fields (ADR-0023): FastStudio stores a generated key here.
+    photo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    manual: Mapped[str | None] = mapped_column(String(200), nullable=True)
     category: Mapped[Category | None] = relationship(back_populates="products")
     # Deleting a product that still has stock levels is refused (409).
     stock_levels: Mapped[list[StockLevel]] = relationship(back_populates="product")

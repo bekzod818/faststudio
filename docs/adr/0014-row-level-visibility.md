@@ -184,7 +184,8 @@ builders in `query/` and in `api/write.py`:
   inline selects (internal reads only).
 - **Known limits, documented in T9:**
   - plain-value foreign keys (non-primary-key or composite targets) are not
-    checked or scoped;
+    checked or scoped; ADR-0020 keeps foreign keys to composite-key models
+    plain values, so this limit still applies to them;
   - edits to a model that another model's criterion reads are not
     re-checked against that other model.
 - **Accepted edge cases (low impact, fail closed or stale-only):**
@@ -194,3 +195,19 @@ builders in `query/` and in `api/write.py`:
   - The B1 re-check compares primary keys as Python values. A database that
     returns a key in another form (for example a case-insensitive collation)
     refuses the write with `403 out_of_scope` rather than allowing it.
+
+## Cross-references (v0.4)
+
+- **Composite keys (ADR-0020).** `keys_in_scope_statement` and the B1
+  re-check compare whole keys (a row-value `IN` for composite keys,
+  unchanged for single-column keys). The audit's scoped visibility renders
+  each in-scope row's composite key in its canonical wire form in SQL and
+  compares it byte for byte with the stored key; a model with a key part
+  whose type has no SQL wire form there (as for single keys) keeps its
+  events hidden from scoped admins (fail closed).
+- **Related panels (ADR-0021).** Children are read through the child's own
+  scoped list with `fk == parent key` added; the parent is loaded through
+  its own `visible_rows`, so a hidden parent is `404`.
+- **Export (ADR-0022).** The exported rows are the scoped list's rows, and
+  foreign-key labels in the file follow the target model's `visible_rows`
+  (a hidden target shows its key only).

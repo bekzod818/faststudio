@@ -115,16 +115,6 @@ export function toApiParams(query: ListQuery): QueryParams {
   return params;
 }
 
-/** The export route's parameters for this view: the list's, without the page (ADR-0022). */
-export function toExportParams(
-  query: ListQuery,
-  format: ModelMeta["export_formats"][number],
-): QueryParams {
-  const params: QueryParams = { format, ...toApiParams(query) };
-  delete params.page;
-  return params;
-}
-
 /** The applied value of a filter, or "" when it is not set. */
 export function filterValue(query: ListQuery, field: string): string {
   return Object.hasOwn(query.filters, field) ? (query.filters[field] ?? "") : "";

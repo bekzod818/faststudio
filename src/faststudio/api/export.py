@@ -31,6 +31,7 @@ from faststudio.auth.permissions import has_perm
 from faststudio.query._list import export_statements
 from faststudio.query._params import parse_export_params
 from faststudio.registry import EXPORT_PERMISSION, RegisteredModel
+from faststudio.schemas.contract import ValidationIssue
 
 router = APIRouter(
     prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
@@ -59,7 +60,8 @@ async def export_items(
     file_format, params = parse_export_params(request.query_params.multi_items(), registered)
     if file_format not in available_formats():
         msg = "Excel export needs the faststudio[excel] extra."
-        raise ApiError(422, "validation_error", msg)
+        issue = ValidationIssue(loc=["query", "format"], msg=msg, type="extra_required")
+        raise ApiError(422, "validation_error", msg, details=[issue])
     context = get_context(request)
     limit = context.settings.max_export_rows
     slots = context.export_slots

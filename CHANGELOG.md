@@ -11,6 +11,94 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Added
 
+- File and image uploads, backend part (ADR-0023, M43). `ModelAdmin.uploads`
+  (`{"photo": Upload(kind="image")}`, `faststudio.storage.Upload`) turns
+  string or text columns (`String(133)` or longer) into `file` and `image`
+  fields that store a key FastStudio generates; `Admin(storage=...)` takes a
+  `faststudio.storage.Storage`, such as the built-in `LocalStorage(root)`.
+  `POST {base_url}/api/v1/models/{identity}/fields/{field}/upload` takes the
+  raw file (its name in `X-FastStudio-Filename`), checks its size and type
+  (images by their bytes; known document types by extension and signature;
+  script-capable types never accepted) and answers a signed upload token,
+  valid for one hour, that create and update accept as the field's value.
+  A file field reads as `{"name": ...}`; the key never leaves the server, is
+  never in the audit log (file changes are recorded by name, compared by
+  key) and exports as the file's name. One stored file belongs to one row.
+  No new dependency (no `python-multipart`).
+- File downloads and clean-up (ADR-0023, M44).
+  `GET {base_url}/api/v1/models/{identity}/items/{pk}/files/{field}` sends a
+  stored file to admins who can view the record (hidden, missing or empty is
+  `404`), as an attachment; `?inline=1` shows images inline only when their
+  bytes are PNG, JPEG, GIF or WebP. Downloads get their own sandboxing
+  Content-Security-Policy and `Cache-Control: private, no-store`, set by the
+  security headers middleware, and no database connection is held while the
+  bytes stream. After a change commits, a replaced or cleared file, and the
+  files of records deleted through the admin (`delete_selected` included),
+  are deleted from storage unless another row still references them.
+  `faststudio pruneuploads --older-than DAYS [--dry-run] [--yes]` deletes
+  older files that nothing references (custom actions, other code and
+  database cascades leave files behind).
+- Upload UI (ADR-0023 §13, M45). File and image fields get a file input on
+  create and edit: choosing a file uploads it at once, with a progress bar
+  and "Cancel upload"; "Remove" clears the field; the form is saved with
+  the upload's token and cannot be saved, or left without a warning, while
+  an upload runs. Uploads of one browser tab run one after the other; one
+  refused because another tab's upload is running (`429`) is tried again
+  until that upload ends. An upload that meets an expired session asks for
+  a sign-in in place, like a save, and is sent again. Stored files show their
+  name as a download link (also in list columns other than the first) and
+  images a preview (`?inline=1`); read-only upload fields show the name and
+  link only. Files over the field's limit are refused before uploading.
+  `examples/basic` has a product photo and a PDF manual.
+- Dashboard widgets, backend part (ADR-0024, M46). `Admin(dashboard=[...])`
+  takes up to 24 widgets from the new public module `faststudio.dashboard`:
+  `Metric` (a count, or the sum, average, minimum or maximum of a field),
+  `RecentRecords` (the first records in an ordering) and `Chart` (one series
+  per enum, boolean or foreign-key group, or per UTC day, week or month).
+  Widgets check their own options when created and their fields in the
+  `register()` call of their model (`ConfigurationError`); a widget of a
+  model that is never registered is left out with a warning.
+  `MetaResponse.dashboard` lists the widgets the admin may see (view
+  permission on the model) and `GET {base_url}/api/v1/dashboard/{id}`
+  returns one widget's data (`WidgetData`: `metric`, `records` or `chart`),
+  computed within the admin's row visibility; numbers have one JSON form on
+  PostgreSQL, MySQL and SQLite. The contract change is additive
+  (`schema_version` stays `"1"`). ADR-0024 gains an M46 amendment: rows dated
+  later within the current bucket are counted, `where` enum values are
+  member names, widgets compare by identity.
+- Dashboard UI (ADR-0024 §8, M47). Widgets show above the model list, in
+  declaration order, in a responsive grid; each loads with its own request,
+  in parallel, with its own loading, empty and error states. Metrics show
+  one number (decimal strings keep every digit; dates are formatted);
+  recent records are a compact table with the list's cells, the first
+  column linking to the record. Charts are FastStudio's own SVG bar and line
+  components (no chart library, no `style` attributes, so the CSP is
+  unchanged), with axis labels, a `role="img"` summary ("N points, highest
+  ... at ..."), and a "Show as table" toggle with the same data. Missing
+  values are gaps (and "—" in the table), the remainder is "Other" in a
+  muted colour, dropped categories get a note, and date buckets are
+  formatted from their ISO keys. With no widgets the dashboard is unchanged.
+  The example app (`examples/basic`) declares seven widgets.
+
+### Documentation
+
+- The v0.5 plan (`docs/plans/v0.5.md`) and ADRs 0023 (file and image
+  uploads with pluggable storage) and 0024 (dashboard widgets), accepted.
+
+### Tests
+
+- `tests/compat/test_v0_4_0.py` runs a frozen copy of the v0.4.0 README
+  quickstart and `examples/basic` (composite keys, related panels, CSV
+  export) against the current code.
+
+## [0.4.0] - 2026-12-10
+
+Data workflows: composite primary keys, related panels and export. Upgrading
+from 0.3 needs no changes for most apps; see
+[docs/upgrading.md](docs/upgrading.md#03x--04).
+
+### Added
+
 - Composite primary keys (ADR-0020). Models whose key spans several columns,
   such as association objects, can be registered, listed, opened, edited,
   deleted and used in actions and the audit log. A record's key is one string
@@ -57,7 +145,7 @@ listed under **Changed** or **Removed** with migration notes.
   whose cells are all string cells, so no value runs as a formula; control
   characters are removed and cells are cut to Excel's 32,767 characters.
   Without the extra, `export_formats` lists CSV only and `xlsx` is refused
-  with `422`.
+  with `422 validation_error` (one issue at `query.format`).
 - Export buttons on the list page: one download link per format that
   `/meta` allows, carrying the current search, filters and ordering (every
   page). Over `max_export_rows` the buttons are disabled with a message
@@ -66,12 +154,19 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Fixed
 
+- Signing in as another account from the "Sign in to continue" dialog could
+  leave a record in the UI's cache: the page being left could fetch it again
+  (with the new session) before it closed. The UI now drops whatever pages
+  that are gone fetched once the navigation to the dashboard completes.
 - The admin UI opened the wrong record (or none) when a key contained the
   text `%2F`: the router decoded it to `/`. Record pages now decode the key
   from the URL exactly once.
 - Key columns declared only on the mapper (`__mapper_args__["primary_key"]`)
-  are now create-only like flagged key columns; before, an update could
-  change them.
+  are now treated like flagged key columns: create-only, or read-only when
+  they have a default or are generated, with `FieldMeta.primary_key` true;
+  before, they were writable on create and update.
+  `ModelUserBackend(session_token_field=...)` naming such a column is now
+  refused at startup, as a flagged key column already was.
 
 ### Documentation
 
@@ -81,6 +176,13 @@ listed under **Changed** or **Removed** with migration notes.
   two-server Redis test lives, the `503` after saving one's own password
   during an outage, and the `max_length` of adapted string fields. ROADMAP: uploads
   and dashboard widgets move to v0.5, the ecosystem release to v0.6.
+- Upgrading from 0.3 to 0.4 (`docs/upgrading.md`): what API clients may
+  see, the mapper-declared key columns, the new `export` audit action, and
+  what to check before turning on composite keys, related panels and export.
+- `auth.md` states which models need a single-column key; configuration
+  notes that field adapters' `to_wire` runs in a worker thread during Excel
+  exports; ADR-0010 and ADR-0014 point to the v0.4 ADRs; the README and
+  architecture overview list the v0.4 features.
 
 ### Tests
 
@@ -552,7 +654,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.4.0
 [0.3.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.2.1

@@ -195,8 +195,10 @@ composite side, stay as they are.
 - Association classes can be registered, listed, edited, deleted and used
   in actions and the audit log. With ADR-0021 they appear as related panels
   on both parents.
-- No v0.3 app sees a change. Single keys keep their wire form, proven by the
-  v0.1.0, v0.2.1 and v0.3.1 compat snapshots.
+- No v0.3 app sees a change, with one exception: single key columns declared
+  only in `__mapper_args__["primary_key"]` are now treated as keys (see the
+  amendment and docs/upgrading.md). Single keys keep their wire form, proven
+  by the v0.1.0, v0.2.1 and v0.3.1 compat snapshots.
 - An FK to a composite-key model is shown as a plain value. Picking such a
   target with labels is left for a later ADR.
 - More query paths now carry tuples. The codec gets property tests:

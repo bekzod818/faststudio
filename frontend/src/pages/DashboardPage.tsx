@@ -1,8 +1,10 @@
 import { Link } from "react-router-dom";
 
+import type { MetaResponse } from "@/api/contract.gen";
 import { useMeta } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+import { DashboardWidgets } from "@/features/dashboard/DashboardWidgets";
 
 export function DashboardPage() {
   return (
@@ -17,7 +19,29 @@ function DashboardBody() {
   const meta = useMeta();
   if (meta.isPending) return <p role="status">Loading…</p>;
   if (meta.isError) return <p role="alert">Could not load the models.</p>;
-  if (meta.data.models.length === 0) {
+  const widgets = meta.data.dashboard ?? [];
+  return (
+    <>
+      {widgets.length > 0 ? (
+        <>
+          <DashboardWidgets widgets={widgets} />
+          {/* Its own heading, so heading navigation tells widgets from models. */}
+          <section aria-labelledby="dashboard-models" className="mt-8">
+            <h2 id="dashboard-models" className="mb-4 text-lg font-semibold">
+              Models
+            </h2>
+            <ModelGrid models={meta.data.models} heading="h3" />
+          </section>
+        </>
+      ) : (
+        <ModelGrid models={meta.data.models} heading="h2" />
+      )}
+    </>
+  );
+}
+
+function ModelGrid({ models, heading }: { models: MetaResponse["models"]; heading: "h2" | "h3" }) {
+  if (models.length === 0) {
     return (
       <p>
         No models are registered yet. Use <code>admin.register(...)</code>.
@@ -26,7 +50,7 @@ function DashboardBody() {
   }
   return (
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {meta.data.models.map((model) => {
+      {models.map((model) => {
         const Icon = modelIcon(model.icon);
         return (
           <li key={model.identity}>
@@ -34,7 +58,7 @@ function DashboardBody() {
               <Card className="transition-colors hover:bg-muted">
                 <CardHeader className="flex-row items-center gap-3">
                   <Icon aria-hidden className="size-5" />
-                  <CardTitle>{model.name_plural}</CardTitle>
+                  <CardTitle as={heading}>{model.name_plural}</CardTitle>
                 </CardHeader>
               </Card>
             </Link>

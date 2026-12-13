@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, is_plain_json
 from faststudio.introspection._types import FieldType
@@ -65,6 +66,9 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         return value.name if isinstance(value, enum.Enum) else str(value)
     if field_type == "json":
         return _safe_json(value) if is_plain_json(value) else None
+    if field_type in {"file", "image"}:
+        # The key never leaves the server; a value FastStudio did not generate is no file.
+        return {"name": name_of(value)} if is_key(value) else None
     if field_type in {"string", "text", "uuid"} or (
         field_type == "boolean" and isinstance(value, bool)
     ):

@@ -57,10 +57,25 @@ rights and optionally reset its password), use
   create form with the parent filled in and locked. Deleting a task that
   still has assignments is refused (`409`). Demo rows have no assignments
   (users come from `faststudio createadmin`); add one from a task's page.
+- Uploads (`uploads`, `Admin(storage=LocalStorage(...))`): a product has a
+  `photo` (an image, up to 2 MB, previewed on its page) and a `manual` (a
+  PDF, up to 5 MB). Files are kept in `./example-uploads`
+  (`FASTSTUDIO_EXAMPLE_UPLOADS` overrides it; `--ephemeral` uses a
+  throwaway folder); the list and the record page link their downloads.
+  The columns are new: with an `example.db` from an older version, delete it
+  to get them.
 - Export (`can_export`, `export_fields`): the products list has "Export CSV"
   and, with `pip install "faststudio[excel]"`, "Export Excel" buttons. They
   download every row of the current search, filters and ordering, not just
   the page shown.
+- Dashboard (`dashboard()` in `app.py`, passed as `Admin(dashboard=...)`):
+  the home page shows three metrics (the number of products, those in stock
+  with `where={"in_stock": True}`, and the average price, a decimal), the
+  five latest products, products per category and per status (products
+  without a status are the "(none)" bar) and a line of products added per
+  month over the last 36 months. The demo products are dated January 2026,
+  so after December 2028 the line shows only empty months. Each chart has a
+  "Show as table" button.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through

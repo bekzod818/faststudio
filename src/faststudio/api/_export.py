@@ -96,6 +96,8 @@ def _text(spec: FieldSpec, value: object) -> tuple[str, bool]:
     wire = encode_field(spec, value)
     if wire is None:
         return "", False
+    if spec.upload is not None and isinstance(wire, dict):
+        wire = wire["name"]  # a file field exports its name (ADR-0023 §12)
     if isinstance(wire, bool):
         return ("true" if wire else "false"), False
     if isinstance(wire, int | float):

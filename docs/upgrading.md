@@ -1,5 +1,80 @@
 # Upgrading
 
+## 0.3.x → 0.4
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** An app written for 0.3 starts and behaves as
+before: the same routes and responses (apart from the additions below), the same
+session cookie, the same database schema and no new required dependency.
+Records with a single-column key keep their exact key form in `Row.pk`,
+URLs, action requests and the audit log. `tests/compat/` runs frozen copies
+of the v0.1.0, v0.2.1 and v0.3.1 README quickstarts and `examples/rbac`
+against the current code on every change.
+
+### Check these if they apply to you
+
+- **API clients** (not the bundled UI) may see new, additive things:
+  - `/meta` gains `max_export_rows`, and each model gains `pk_fields` (one
+    entry unless the key is composite), `related` (empty unless the model
+    sets `related`) and `export_formats` (empty unless the model sets
+    `can_export`);
+  - the error code `422 export_too_large`, only for models that turn
+    export on;
+  - one new route, `GET /models/{identity}/export`, which answers `403`
+    for models that do not turn export on, and the list route's
+    `related_to` and `parent` parameters;
+  - changed field flags for key columns declared only on the mapper (next
+    item).
+- **Key columns declared only on the mapper**
+  (`__mapper_args__["primary_key"]`, not `primary_key=True` on the column)
+  are now treated like flagged key columns: create-only, or read-only when
+  they have a default or are generated, and `FieldMeta.primary_key` is true
+  for them. Before 0.4 they were writable on create and update.
+- **`ModelUserBackend(session_token_field=...)`** naming a key column
+  declared only on the mapper is now refused at startup, as a flagged key
+  column already was. Use a non-key string column.
+- **Models with a composite primary key**, refused at startup before 0.4,
+  now register. If you kept one out of the admin for that reason only, you
+  can register it now; account, group and permission models still need a
+  single-column key (see [auth.md](auth.md#your-own-permission-backend)).
+- **Imports from private modules** stay private. 0.4 adds no public module
+  or name; its features are `ModelAdmin` options and one `Admin` argument.
+
+### New in 0.4, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| Composite primary keys | register the model | [configuration.md](configuration.md#modeladmin-options), [api-contract.md](api-contract.md#record-keys) |
+| Related panels | `ModelAdmin.related = ("lines",)` | [configuration.md](configuration.md#related-panels) |
+| CSV export | `ModelAdmin.can_export = True`, `export_fields`, `Admin(max_export_rows=...)` | [configuration.md](configuration.md#export), [auth.md](auth.md#export) |
+| Excel export | `pip install "faststudio[excel]"` with export turned on | [configuration.md](configuration.md#export) |
+
+### Before you turn things on
+
+- **Export needs a permission.** With a permission backend, `can_export`
+  adds `"<identity>.export"`: run `faststudio syncpermissions` (or set
+  `sync_permissions_on_startup=True`) and grant it to the groups that may
+  take data out of the admin. `contrib.auth` superusers (or any admin your
+  backend grants every permission) can export at once, and so can every
+  admin when there is no permission backend.
+- **A custom `AuditSink`** receives a new action, `export`, with the model
+  set and no record key. Recording fails open: a sink that refuses it only
+  logs an error.
+- **Export volume.** One export holds up to `max_export_rows` rows
+  (default 10,000) and keeps the request's database connection, plus a
+  second one for foreign-key labels, until the file is sent. Size the pool
+  for concurrent exports; each admin runs one at a time per process.
+- **Excel exports and field adapters.** Building a workbook runs adapters'
+  `to_wire` in a worker thread; keep it a pure function of its value (see
+  [configuration.md](configuration.md#field-adapters-and-widgets)).
+- **Related panels need the child registered** with its foreign key shown
+  and writable on create; registration explains what is missing.
+- **Foreign keys to a composite-key model** stay plain values, and
+  `visible_rows` does not check them (ADR-0014, ADR-0020).
+
 ## 0.2.x → 0.3
 
 ```bash

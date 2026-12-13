@@ -11,6 +11,7 @@ from starlette.requests import Request
 
 from faststudio.auth.permissions import model_permission
 from faststudio.exceptions import ConfigurationError
+from faststudio.storage import Upload
 
 __all__ = ["ModelAdmin"]
 
@@ -97,6 +98,11 @@ class ModelAdmin:
     #: Exported columns, e.g. ``("id", "name", "team_id")``; ``None``: ``list_display``.
     #: Columns only (no many-to-many fields), never excluded ones.
     export_fields: ClassVar[Sequence[str] | None] = None
+    #: File and image fields (ADR-0023), e.g. ``{"photo": Upload(kind="image")}``
+    #: (``faststudio.storage.Upload``). Each names a string or text column
+    #: (``String(133)`` or longer) that stores a key FastStudio generates; the
+    #: admin needs ``Admin(storage=...)``.
+    uploads: ClassVar[Mapping[str, Upload]] = MappingProxyType({})
 
     # Permission hooks (ADR-0011 §4). Override them as async classmethods.
     # Object-level checks (`obj`) run on retrieve, edit and delete only; use
@@ -189,6 +195,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "can_delete",
         "can_export",
         "export_fields",
+        "uploads",
     }
 )
 

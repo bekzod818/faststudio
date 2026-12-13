@@ -8,9 +8,9 @@ removing or changing a field is breaking and needs an ADR.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel
 
 from faststudio.introspection._types import FieldType
 
@@ -21,6 +21,8 @@ __all__ = [
     "ActionResponse",
     "CapabilitiesMeta",
     "ChangePasswordRequest",
+    "ChartData",
+    "ChartPoint",
     "ChoiceMeta",
     "ChoicesResponse",
     "ErrorBody",
@@ -35,15 +37,21 @@ __all__ = [
     "ListResponse",
     "LoginRequest",
     "MetaResponse",
+    "MetricData",
     "ModelMeta",
     "PermissionsMeta",
+    "RecordsData",
     "RelationMeta",
     "Row",
     "SetPasswordRequest",
     "SpaConfig",
+    "UploadMeta",
+    "UploadResponse",
     "UserMeta",
     "UserResponse",
     "ValidationIssue",
+    "WidgetData",
+    "WidgetMeta",
 ]
 
 SCHEMA_VERSION: Literal["1"] = "1"
@@ -105,6 +113,17 @@ class RelationMeta(_Contract):
     value_type: FieldType
 
 
+class UploadMeta(_Contract):
+    """Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).
+
+    `accept` lists the accepted media types; null accepts any type (images:
+    PNG, JPEG, GIF and WebP).
+    """
+
+    max_bytes: int
+    accept: list[str] | None
+
+
 class FieldMeta(_Contract):
     """Description of one visible field (see docs/api-contract.md, "Field flags").
 
@@ -137,6 +156,9 @@ class FieldMeta(_Contract):
     #: code; null is the type's default. Clients fall back to the default for
     #: values they do not know.
     widget: str | None = None
+    #: Set exactly for `file` and `image` fields (ADR-0023). Their value is
+    #: `{"name": str}` or null on read; on write, an upload token, or null to clear.
+    upload: UploadMeta | None = None
 
 
 class FilterMeta(_Contract):
@@ -258,6 +280,32 @@ class CapabilitiesMeta(_Contract):
     sign_out_everywhere: bool
 
 
+class WidgetMeta(_Contract):
+    """A dashboard widget the admin may see (ADR-0024 §5); its data: `GET /dashboard/{id}`.
+
+    Listed only when the admin may view the model (`identity`). Kind-specific
+    fields are null for the other kinds.
+    """
+
+    #: The widget's position in `Admin(dashboard=...)`, as a string.
+    id: str
+    kind: Literal["metric", "records", "chart"]
+    title: str
+    identity: str
+    #: records: the columns to render (fields of the model).
+    fields: list[str] | None = None
+    #: chart: bars, or a line over date buckets.
+    chart_kind: Literal["bar", "line"] | None = None
+    #: chart: the UTC date bucket; null for category charts.
+    bucket: Literal["day", "week", "month"] | None = None
+    #: chart: what each point aggregates.
+    aggregate: Literal["count", "sum", "avg", "min", "max"] | None = None
+    #: chart: the group field's label (the category or date axis).
+    group_label: str | None = None
+    #: chart: the aggregated field's label, or "Count".
+    value_label: str | None = None
+
+
 class MetaResponse(_Contract):
     """`GET /meta`."""
 
@@ -273,6 +321,8 @@ class MetaResponse(_Contract):
     max_action_keys: int = Field(ge=1)
     #: Most rows one export may hold (`Admin(max_export_rows=...)`, ADR-0022).
     max_export_rows: int = Field(ge=1)
+    #: Dashboard widgets the admin may see, in declaration order (ADR-0024).
+    dashboard: list[WidgetMeta] = Field(default_factory=list)
 
 
 class Row(_Contract):
@@ -285,6 +335,50 @@ class Row(_Contract):
     many_labels: dict[str, dict[str, str]]
     #: Detail rows: many-to-many fields with more than `max_items` links (read-only there).
     truncated: list[str]
+
+
+class MetricData(_Contract):
+    """A metric's number (ADR-0024 §5): an int, a float, a decimal string or null."""
+
+    kind: Literal["metric"]
+    value: int | float | str | None
+
+
+class RecordsData(_Contract):
+    """A recent-records widget's rows, in the list's `Row` shape."""
+
+    kind: Literal["records"]
+    rows: list[Row]
+
+
+class ChartPoint(_Contract):
+    """One point of a chart.
+
+    `key` is the group's wire value (null for the null group, "(none)", and for
+    the remainder point, which has `other` set), or the ISO bucket start
+    (`YYYY-MM-DD`, or `YYYY-MM` for months). `label` is for display.
+    """
+
+    key: str | int | float | bool | None
+    label: str
+    value: int | float | str | None
+    other: bool
+
+
+class ChartData(_Contract):
+    """A chart's points; `truncated` when categories beyond `limit` were dropped."""
+
+    kind: Literal["chart"]
+    points: list[ChartPoint]
+    truncated: bool
+
+
+class WidgetData(
+    RootModel[Annotated[MetricData | RecordsData | ChartData, Field(discriminator="kind")]]
+):
+    """`GET /dashboard/{id}`: one widget's data, tagged by `kind` (ADR-0024 §5)."""
+
+    model_config = ConfigDict(frozen=True)
 
 
 class ListResponse(_Contract):
@@ -323,6 +417,13 @@ class ActionRequest(_Contract):
     """`POST /models/{identity}/actions/{name}`: the selected primary keys (URL form)."""
 
     pks: list[str] = Field(min_length=1)
+
+
+class UploadResponse(_Contract):
+    """A stored upload (ADR-0023 §5): send `token` as the field's value within an hour."""
+
+    token: str
+    name: str
 
 
 class ActionResponse(_Contract):

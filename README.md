@@ -39,6 +39,9 @@ inside the Python wheel.
   choices, records and writes.
 - **Actions and an audit log**: bulk and row actions with confirmation, and
   an optional audit log of who changed what (`contrib.audit`).
+- **Data workflows**: composite primary keys, related panels that show a
+  record's children (association objects included), and opt-in CSV and Excel
+  export (`faststudio[excel]`) with its own permission and a row cap.
 - **Production options**: server-side sessions with real logout, shared rate
   limits and sessions in Redis or Valkey (`faststudio[redis]`), and field
   adapters for custom column types.
@@ -139,6 +142,8 @@ app covering every field type:
 | `audit_log` | – | `None` | Audit log sink, e.g. `faststudio.contrib.audit.DatabaseAuditSink`. |
 | `session_store` | – | `None` | Server-side sessions, e.g. `faststudio.contrib.sessions.DatabaseSessionStore` (logout revokes copies of a cookie). |
 | `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |
+| `storage` | – | `None` | Where uploaded files are kept, e.g. `faststudio.storage.LocalStorage(root)`. |
+| `dashboard` | – | `()` | Home page widgets (`faststudio.dashboard`: `Metric`, `RecentRecords`, `Chart`), at most 24. |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |
@@ -190,9 +195,8 @@ need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: composite primary keys,
-related panels for association objects, and CSV/Excel export (v0.4); then file uploads and dashboard widgets
-(v0.5), and i18n (English, Uzbek, Russian) in v0.6.
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: file uploads and
+dashboard widgets (v0.5), then i18n (English, Uzbek, Russian) in v0.6.
 
 ## Contributing
 
