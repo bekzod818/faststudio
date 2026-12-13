@@ -40,7 +40,8 @@ export function formatNumber(value: number | string, locale?: string): string {
 }
 
 function utcDate(year: string, month: string, day: string): Date | null {
-  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day)); // Date.UTC maps 0-99 to 19xx
   // Reject rolled-over dates such as 2026-02-31.
   if (date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return null;
   return date;

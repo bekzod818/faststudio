@@ -166,11 +166,12 @@ export function chartSummary(widget: WidgetMeta, data: ChartData, locale?: strin
   const describe = (point: ChartPoint) =>
     `${displayPointValue(point.value, locale) ?? ""} at ${pointLabel(point, widget.bucket, locale)}`;
   const count = data.points.length;
-  const parts = [
-    `${head}, ${String(count)} ${count === 1 ? "point" : "points"}.`,
-    `Highest: ${describe(highest)}.`,
-    `Lowest: ${describe(lowest)}.`,
-  ];
+  const parts = [`${head}, ${String(count)} ${count === 1 ? "point" : "points"}.`];
+  if (numeric(highest.value) === numeric(lowest.value)) {
+    parts.push(`Every value is ${displayPointValue(highest.value, locale) ?? ""}.`);
+  } else {
+    parts.push(`Highest: ${describe(highest)}.`, `Lowest: ${describe(lowest)}.`);
+  }
   const missing = count - valued.length;
   if (missing > 0) parts.push(`${String(missing)} without a value.`);
   if (data.truncated) parts.push("More categories are not shown.");

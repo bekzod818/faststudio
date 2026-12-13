@@ -54,6 +54,10 @@ describe("pointLabel", () => {
 });
 
 describe("valueRange", () => {
+  it("keeps zero as the top of an all-negative series", () => {
+    expect(valueRange([point("a", -5), point("b", -2)])).toEqual({ low: -5, high: 0 });
+  });
+
   it("always includes zero and never collapses", () => {
     expect(valueRange([point("a", 5), point("b", 10)])).toEqual({ low: 0, high: 10 });
     expect(valueRange([point("a", -5), point("b", 10)])).toEqual({ low: -5, high: 10 });
@@ -119,7 +123,7 @@ describe("chartSummary", () => {
       "en-US",
     );
     expect(summary).toBe(
-      "Bar chart of Total by Status, 2 points. Highest: 10.50 at Paid. Lowest: 10.50 at Paid. " +
+      "Bar chart of Total by Status, 2 points. Every value is 10.50. " +
         "1 without a value. More categories are not shown.",
     );
   });

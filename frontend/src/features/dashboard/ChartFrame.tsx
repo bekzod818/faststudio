@@ -35,7 +35,8 @@ export function ChartFrame({
   children: ReactNode;
 }) {
   const { low, high } = valueRange(points);
-  const ticks = low < 0 ? [low, 0, high] : [0, high];
+  // Distinct values only: an all-negative or all-zero series has `high` 0.
+  const ticks = [...new Set(low < 0 ? [low, 0, high] : [0, high])];
   const step = labelStep(points.length);
   const baseline = PLOT.top + PLOT_HEIGHT;
   return (
@@ -46,7 +47,7 @@ export function ChartFrame({
       className="h-auto w-full overflow-visible"
     >
       {ticks.map((tick) => (
-        <g key={tick}>
+        <g key={tick} data-tick>
           <line
             x1={PLOT.left}
             x2={PLOT.left + PLOT_WIDTH}

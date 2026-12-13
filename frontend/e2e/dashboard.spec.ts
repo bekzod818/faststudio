@@ -31,7 +31,7 @@ test("dashboard widgets render, charts toggle to tables, records link", async ({
     const byCategory = page.getByRole("region", { name: "Products by category" });
     await expect(byCategory.getByRole("img")).toHaveAttribute(
       "aria-label",
-      /^Bar chart of Count by .+, 2 points\. Highest: 15 at Hardware\. Lowest: 15 at Hardware\.$/,
+      /^Bar chart of Count by .+, 2 points\. Every value is 15\.$/,
     );
     await expect(byCategory.locator("[data-bar]")).toHaveCount(2);
     const perMonth = page.getByRole("region", { name: "Products added per month" });

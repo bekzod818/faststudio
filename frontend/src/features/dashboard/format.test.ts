@@ -61,6 +61,7 @@ describe("formatBucket", () => {
     expect(formatBucket("2026-06-15", "day", "short", "en-US")).toBe("Jun 15");
     expect(formatBucket("2026-06", "month", "long", "en-US")).toBe("Jun 2026");
     expect(formatBucket("2026-01", "month", "short", "en-US")).toBe("Jan 2026");
+    expect(formatBucket("0050-01-01", "day", "long", "en-US")).toBe("Jan 1, 50"); // not 1950
   });
 
   it("returns keys it does not recognise unchanged", () => {

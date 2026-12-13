@@ -106,12 +106,17 @@ describe("DashboardPage widgets", () => {
       ],
       { "0": pending, "1": pending, "2": pending },
     );
-    const regions = await screen.findAllByRole("region");
-    expect(regions.map((r) => within(r).getByRole("heading").textContent)).toEqual([
+    const all = await screen.findAllByRole("region");
+    const regions = all.slice(0, -1);
+    expect(all.map((r) => within(r).getAllByRole("heading")[0]?.textContent)).toEqual([
       "Users",
       "Active users",
       "By status",
+      "Models", // after the widgets, with the model cards as h3
     ]);
+    expect(
+      within(present(all.at(-1))).getByRole("heading", { level: 3, name: "Users" }),
+    ).toBeVisible();
     // Loaded in parallel: every widget asked before any answered.
     await waitFor(() => {
       expect(widgetCalls()).toEqual(["/dashboard/0", "/dashboard/1", "/dashboard/2"]);
@@ -183,6 +188,48 @@ describe("DashboardPage widgets", () => {
     await user.click(link);
     expect(await screen.findByText("Record page")).toBeVisible();
     expect(router.state.location.pathname).toBe("/models/users/items/1");
+  });
+
+  it("encodes record keys in links", async () => {
+    setup([widget("0", "records", "New users", { fields: ["email"] })], {
+      "0": { kind: "records", rows: [{ ...row(1, "ann@example.com"), pk: "a/b%2F" }] },
+    });
+    const table = await within(await region("New users")).findByRole("table");
+    expect(within(table).getByRole("link", { name: "ann@example.com" })).toHaveAttribute(
+      "href",
+      "/models/users/items/a%2Fb%252F",
+    );
+  });
+
+  it("renders markup from titles, labels and cells as text", async () => {
+    const markup = '<img src=x onerror="alert(1)">';
+    const { container } = setup(
+      [
+        widget("0", "chart", markup, CHART),
+        widget("1", "records", "New users", { fields: ["email"] }),
+      ],
+      {
+        "0": {
+          kind: "chart",
+          points: [
+            { key: "x", label: markup, value: 2, other: false },
+            { key: "y", label: "Plain", value: 1, other: false },
+          ],
+          truncated: false,
+        },
+        "1": { kind: "records", rows: [row(1, markup)] },
+      },
+    );
+    expect(await screen.findByRole("heading", { name: markup })).toBeVisible();
+    expect(await screen.findByRole("link", { name: markup })).toBeVisible();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("img", {
+          name: new RegExp(`at ${markup.replace(/[()]/gu, "\\$&")}`, "u"),
+        }),
+      ).toBeInTheDocument();
+    });
+    expect(container.querySelector("img")).toBeNull();
   });
 
   it("says when there are no recent records", async () => {

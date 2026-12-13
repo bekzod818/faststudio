@@ -82,6 +82,29 @@ describe("ChartWidget", () => {
     expect(within(svg as unknown as HTMLElement).getByText("(none)")).toBeInTheDocument();
   });
 
+  it("draws an all-negative series with distinct ticks and no React warnings", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { container } = renderChart(
+        { ...BAR, aggregate: "sum", value_label: "Balance" },
+        {
+          kind: "chart",
+          truncated: false,
+          points: [
+            { key: "A", label: "A", value: -5, other: false },
+            { key: "B", label: "B", value: -2, other: false },
+          ],
+        },
+      );
+      const ticks = [...container.querySelectorAll("[data-tick]")].map((t) => t.textContent);
+      expect(ticks.length).toBeGreaterThan(0);
+      expect(new Set(ticks).size).toBe(ticks.length);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("never uses style attributes (strict CSP)", () => {
     const { container } = renderChart(BAR, CATEGORIES);
     expect(container.querySelectorAll("[style]")).toHaveLength(0);

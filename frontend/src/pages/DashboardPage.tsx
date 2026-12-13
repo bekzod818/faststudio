@@ -22,13 +22,25 @@ function DashboardBody() {
   const widgets = meta.data.dashboard ?? [];
   return (
     <>
-      {widgets.length > 0 && <DashboardWidgets widgets={widgets} />}
-      <ModelGrid models={meta.data.models} />
+      {widgets.length > 0 ? (
+        <>
+          <DashboardWidgets widgets={widgets} />
+          {/* Its own heading, so heading navigation tells widgets from models. */}
+          <section aria-labelledby="dashboard-models" className="mt-8">
+            <h2 id="dashboard-models" className="mb-4 text-lg font-semibold">
+              Models
+            </h2>
+            <ModelGrid models={meta.data.models} heading="h3" />
+          </section>
+        </>
+      ) : (
+        <ModelGrid models={meta.data.models} heading="h2" />
+      )}
     </>
   );
 }
 
-function ModelGrid({ models }: { models: MetaResponse["models"] }) {
+function ModelGrid({ models, heading }: { models: MetaResponse["models"]; heading: "h2" | "h3" }) {
   if (models.length === 0) {
     return (
       <p>
@@ -46,7 +58,7 @@ function ModelGrid({ models }: { models: MetaResponse["models"] }) {
               <Card className="transition-colors hover:bg-muted">
                 <CardHeader className="flex-row items-center gap-3">
                   <Icon aria-hidden className="size-5" />
-                  <CardTitle>{model.name_plural}</CardTitle>
+                  <CardTitle as={heading}>{model.name_plural}</CardTitle>
                 </CardHeader>
               </Card>
             </Link>
