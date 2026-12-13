@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
-from faststudio.api._export import AVAILABLE_FORMATS
+from faststudio.api._export import available_formats
 from faststudio.api._many import link_counts
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
@@ -16,13 +16,14 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import encode_pk, format_label, relation_labels, to_row
 from faststudio.api.actions import action_allowed
 from faststudio.api.auth import CurrentUser, current_user, get_context
+from faststudio.api.dashboard import visible_widgets
 from faststudio.api.errors import ApiError
 from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
 from faststudio.query._list import children_criterion, choices_statements, list_statements
 from faststudio.query._params import parse_choices_params, parse_list_params
 from faststudio.registry import RegisteredModel
-from faststudio.schemas._meta import build_models_meta
+from faststudio.schemas._meta import build_models_meta, build_widgets_meta
 from faststudio.schemas.contract import (
     SCHEMA_VERSION,
     CapabilitiesMeta,
@@ -44,11 +45,12 @@ router = APIRouter(
 
 @router.get("/meta", response_model=MetaResponse)
 async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaResponse:
-    """Describe the models the admin may view, with their permissions on each."""
+    """Describe the models the admin may view, with their permissions on each, and the widgets."""
     # Imported here: `faststudio/__init__.py` (the version's single source) imports the app.
     from faststudio import __version__  # noqa: PLC0415
 
     context = get_context(request)
+    context.dashboard.warn_unregistered_once()
     guard = context.capabilities.account_guard
     password_endpoints = context.capabilities.password_endpoints
     permissions = {
@@ -85,7 +87,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             set_password=password_endpoints and perms is ALL,
             actions=actions,
             export_formats={
-                registered.identity: list(AVAILABLE_FORMATS)
+                registered.identity: list(available_formats())
                 for registered in context.registry
                 if registered.identity in permissions and await export_allowed(request, registered)
             },
@@ -94,6 +96,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             change_password=password_endpoints,
             sign_out_everywhere=context.capabilities.session_revocation is not None,
         ),
+        dashboard=build_widgets_meta(await visible_widgets(request)),
     )
 
 

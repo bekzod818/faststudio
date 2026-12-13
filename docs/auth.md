@@ -458,6 +458,7 @@ admin = Admin(
 | `faststudio checkusers --app main:admin [--fix]` | `contrib.auth`: finds usernames whose normalized form drifted, and collisions |
 | `faststudio pruneaudit --app main:admin --older-than DAYS` | deletes audit events older than DAYS days, after confirmation |
 | `faststudio clearsessions --app main:admin` | deletes expired server-side sessions (`contrib.sessions`) |
+| `faststudio pruneuploads --app main:admin --older-than DAYS` | deletes stored files no record references, after confirmation (`--dry-run` lists them); exit code 1 can follow a partial deletion |
 
 Exit codes: 0 success, 1 refused or failed (nothing changed), 2 usage
 error, 130 interrupted. Full reference:
@@ -478,6 +479,13 @@ enables `checkusers`. See
 [configuration.md, "Permissions"](configuration.md#permissions) and
 ADR-0011; `faststudio.contrib.auth` is a complete implementation that uses
 only the public API.
+
+The user, group and permission models of a `permission_schema`, and the
+models an `AccountGuard` guards, need a single-column primary key.
+Composite keys are supported elsewhere (ADR-0020), but these models are
+refused at startup when their key spans several columns, and so is a
+composite-key model whose key references two of them (an association class
+over a user–group or other schema link that the schema does not declare).
 
 **Your own `AccountGuard`:** `guards(model)` says which model holds the
 admin accounts, and `check_model(model)` refuses other mappings of its

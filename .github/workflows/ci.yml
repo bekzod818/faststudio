@@ -196,7 +196,8 @@ jobs:
       - name: Install faststudio with the lowest allowed direct dependencies
         run: |
           uv venv /tmp/lowest --python 3.11
-          uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e .
+          # With the excel extra: its floor (openpyxl 3.1.3) must work too.
+          uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e ".[excel]"
           # aiosqlite range: keep in sync with the dev group (tests/_leaks.py relies on it).
           uv pip install --python /tmp/lowest/bin/python pytest pytest-asyncio httpx "aiosqlite>=0.22.1,<0.23" uvicorn alembic
       - run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider

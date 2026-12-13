@@ -151,6 +151,85 @@
       ],
       "type": "object"
     },
+    "ChartData": {
+      "additionalProperties": false,
+      "description": "A chart's points; `truncated` when categories beyond `limit` were dropped.",
+      "properties": {
+        "kind": {
+          "const": "chart",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/ChartPoint"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "points",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "ChartPoint": {
+      "additionalProperties": false,
+      "description": "One point of a chart.\n\n`key` is the group's wire value (null for the null group, \"(none)\", and for\nthe remainder point, which has `other` set), or the ISO bucket start\n(`YYYY-MM-DD`, or `YYYY-MM` for months). `label` is for display.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "other": {
+          "type": "boolean"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "value",
+        "other"
+      ],
+      "type": "object"
+    },
     "ChoiceMeta": {
       "additionalProperties": false,
       "description": "One allowed value: wire `value` and display `label`.",
@@ -392,6 +471,17 @@
         "type": {
           "$ref": "#/$defs/FieldType"
         },
+        "upload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UploadMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "widget": {
           "anyOf": [
             {
@@ -444,6 +534,8 @@
         "enum",
         "json",
         "uuid",
+        "file",
+        "image",
         "unsupported"
       ],
       "type": "string"
@@ -575,6 +667,12 @@
         "capabilities": {
           "$ref": "#/$defs/CapabilitiesMeta"
         },
+        "dashboard": {
+          "items": {
+            "$ref": "#/$defs/WidgetMeta"
+          },
+          "type": "array"
+        },
         "max_action_keys": {
           "minimum": 1,
           "type": "integer"
@@ -616,6 +714,37 @@
         "capabilities",
         "max_action_keys",
         "max_export_rows"
+      ],
+      "type": "object"
+    },
+    "MetricData": {
+      "additionalProperties": false,
+      "description": "A metric's number (ADR-0024 §5): an int, a float, a decimal string or null.",
+      "properties": {
+        "kind": {
+          "const": "metric",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "value"
       ],
       "type": "object"
     },
@@ -773,6 +902,27 @@
       ],
       "type": "object"
     },
+    "RecordsData": {
+      "additionalProperties": false,
+      "description": "A recent-records widget's rows, in the list's `Row` shape.",
+      "properties": {
+        "kind": {
+          "const": "records",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "rows"
+      ],
+      "type": "object"
+    },
     "RelatedMeta": {
       "additionalProperties": false,
       "description": "A panel of child records on the record page (ADR-0021).\n\nList the children with `GET /models/{target_identity}/items` plus\n`related_to=<identity>.<name>` and `parent=<pk>`; create one with\n`fk_field` set to the parent's key.",
@@ -924,6 +1074,50 @@
       ],
       "type": "object"
     },
+    "UploadMeta": {
+      "additionalProperties": false,
+      "description": "Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).\n\n`accept` lists the accepted media types; null accepts any type (images:\nPNG, JPEG, GIF and WebP).",
+      "properties": {
+        "accept": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_bytes",
+        "accept"
+      ],
+      "type": "object"
+    },
+    "UploadResponse": {
+      "additionalProperties": false,
+      "description": "A stored upload (ADR-0023 §5): send `token` as the field's value within an hour.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "name"
+      ],
+      "type": "object"
+    },
     "UserMeta": {
       "additionalProperties": false,
       "description": "The signed-in admin.",
@@ -984,6 +1178,143 @@
         "type"
       ],
       "type": "object"
+    },
+    "WidgetData": {
+      "description": "`GET /dashboard/{id}`: one widget's data, tagged by `kind` (ADR-0024 §5).",
+      "discriminator": {
+        "mapping": {
+          "chart": "#/$defs/ChartData",
+          "metric": "#/$defs/MetricData",
+          "records": "#/$defs/RecordsData"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MetricData"
+        },
+        {
+          "$ref": "#/$defs/RecordsData"
+        },
+        {
+          "$ref": "#/$defs/ChartData"
+        }
+      ]
+    },
+    "WidgetMeta": {
+      "additionalProperties": false,
+      "description": "A dashboard widget the admin may see (ADR-0024 §5); its data: `GET /dashboard/{id}`.\n\nListed only when the admin may view the model (`identity`). Kind-specific\nfields are null for the other kinds.",
+      "properties": {
+        "aggregate": {
+          "anyOf": [
+            {
+              "enum": [
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "chart_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "bar",
+                "line"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "group_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "metric",
+            "records",
+            "chart"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "identity"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1026,8 +1357,14 @@
     "SpaConfig": {
       "$ref": "#/$defs/SpaConfig"
     },
+    "UploadResponse": {
+      "$ref": "#/$defs/UploadResponse"
+    },
     "UserResponse": {
       "$ref": "#/$defs/UserResponse"
+    },
+    "WidgetData": {
+      "$ref": "#/$defs/WidgetData"
     }
   },
   "title": "FastStudioContract",

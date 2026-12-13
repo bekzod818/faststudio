@@ -1,0 +1,40 @@
+import type { ChartPoint, WidgetMeta } from "@/api/contract.gen";
+
+import { barGeometry, displayPointValue, pointHint } from "./chart";
+import { ChartFrame } from "./ChartFrame";
+
+/** One bar per point; no bar for a missing value; "Other" in a muted colour. */
+export function BarChart({
+  widget,
+  points,
+  summary,
+}: {
+  widget: WidgetMeta;
+  points: readonly ChartPoint[];
+  summary: string;
+}) {
+  const bars = barGeometry(points);
+  return (
+    <ChartFrame widget={widget} points={points} summary={summary}>
+      {bars.map((bar, index) => {
+        const point = points[index];
+        if (bar.empty || point === undefined) return null;
+        return (
+          <rect
+            key={index}
+            data-bar=""
+            data-other={String(bar.other)}
+            x={bar.x}
+            y={bar.y}
+            width={bar.width}
+            height={bar.height}
+            rx={2}
+            className={bar.other ? "fill-muted-foreground/50" : "fill-primary"}
+          >
+            <title>{pointHint(point, widget, displayPointValue(point.value))}</title>
+          </rect>
+        );
+      })}
+    </ChartFrame>
+  );
+}

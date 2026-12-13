@@ -37,6 +37,8 @@ RESPONSES: tuple[type[BaseModel], ...] = (
     contract.ChoicesResponse,
     contract.LinkCountsResponse,
     contract.ActionResponse,
+    contract.UploadResponse,
+    contract.WidgetData,
     contract.ErrorResponse,
     contract.SpaConfig,
 )

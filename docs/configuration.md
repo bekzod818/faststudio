@@ -24,6 +24,8 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
+| `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
+| `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -280,6 +282,9 @@ admin = Admin(app, engine=engine, auth_backend=backend, field_adapters=[MONEY, T
   Without it, `Time` columns stay read-only, as before.
 - An adapter that decrypts values puts plain text in the audit log: list
   such fields in `ModelAdmin.audit_redact`.
+- Keep `to_wire` a pure function of its value. During an Excel export it
+  runs in a worker thread, not on the event loop, so it must not rely on
+  context variables, the request, or anything that is not thread-safe.
 
 `ModelAdmin.widgets` picks a built-in widget per field; widgets are UI
 hints and change no validation:
@@ -500,7 +505,7 @@ permission, the `has_view_permission` hook and `export`; superusers pass as
 usual. `ModelMeta.export_formats` lists the formats the signed-in admin may
 use, so the UI offers export only where it is allowed.
 
-`GET {base_url}/api/v1/models/{identity}/export?format=csv` takes the list's
+`GET {base_url}/api/v1/models/{identity}/export?format=csv|xlsx` takes the list's
 `q`, `ordering` and `filter[...]` parameters (paging parameters are refused
 with `400`) and returns the matching rows as one file:
 
@@ -514,6 +519,21 @@ with `400`) and returns the matching rows as one file:
   spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab
   or a carriage return) is prefixed with `'`, whatever the field type;
   numbers, booleans and plain negative decimals are not changed.
+- Excel (`format=xlsx`) needs `pip install "faststudio[excel]"`, which adds
+  `openpyxl`. Without it the UI offers CSV only and the route refuses `xlsx`
+  with `422`. Every cell is a text cell, so nothing is run as a formula and
+  no `'` is added; characters Excel refuses are removed and cells are cut to
+  32,767 characters. A workbook is complete only when saved, so it is built
+  (in memory up to 8 MiB, then in a temporary file) before the download
+  starts. Building a large workbook takes a while; the admin's export slot
+  and both connections are held until it is sent. For xlsx, rows are
+  converted to text in a worker thread, so field adapters' `to_wire` runs
+  there (see [Field adapters and widgets](#field-adapters-and-widgets)).
+
+The list page shows **Export** buttons where export is allowed. It downloads
+the rows the list currently shows (search, filters and ordering, every
+page), and explains instead of downloading when the list holds more rows
+than `max_export_rows`.
 
 Limits:
 
@@ -522,9 +542,9 @@ Limits:
   it with search or filters. The cap is published in `/meta`.
 - Each admin account runs one export at a time per process; a second one
   gets `429`. With several worker processes an admin can run one per worker.
-- While it streams, an export holds the request's database connection and,
-  for foreign-key labels, a second pooled connection. Size the pool for
-  concurrent exports.
+- While it streams (or, for Excel, while the workbook is built), an export
+  holds the request's database connection and, for foreign-key labels, a
+  second pooled connection. Size the pool for concurrent exports.
 
 Each export is recorded in the audit log (`Admin(audit_log=...)`) with action
 `export` before the first row is sent: the format, the row count, the names
@@ -533,6 +553,121 @@ Recording fails open (an error is logged), as for sign-ins, because an
 export changes no data. Export events have no record key: an admin whom the
 exported model's `visible_rows` limits does not see that model's export
 events in the audit log; unscoped admins and superusers do.
+
+## Dashboard
+
+`Admin(dashboard=[...])` puts widgets above the model list on the home page
+(at most 24, in this order). FastStudio computes their data; there is no
+host code to write:
+
+```python
+from faststudio.dashboard import Chart, Metric, RecentRecords
+
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=backend,
+    dashboard=[
+        Metric(Order, "Paid orders", where={"status": "paid"}),
+        Metric(Order, "Revenue", aggregate="sum", field="total"),
+        RecentRecords(User, "New users", ordering=["-created_at"], limit=5),
+        Chart(Order, "Orders per day", group_by="created_at", bucket="day", kind="line"),
+        Chart(Order, "Orders by status", group_by="status"),
+    ],
+)
+```
+
+Every argument after the title is keyword-only.
+
+| Widget | Options |
+|---|---|
+| `Metric(model, title, *, aggregate="count", field=None, where=None)` | One number: `"count"` of rows, `"sum"` or `"avg"` of a numeric field, `"min"` or `"max"` of a numeric, date or datetime field. |
+| `RecentRecords(model, title, *, ordering, fields=None, limit=5)` | The first `limit` records (1 to 20) in `ordering` (`"field"` / `"-field"`, fields the list can sort by: `list_display` and `ordering`), with the columns `fields` (default `list_display`), each linking to its record. |
+| `Chart(model, title, *, group_by, bucket=None, aggregate="count", field=None, where=None, kind="bar", limit=12)` | One series. `group_by` is an enum, boolean or foreign-key field (categories), or a date or datetime field with `bucket` `"day"`, `"week"` or `"month"`. `kind` is `"bar"` or `"line"` (`"line"` needs a `bucket`). `limit` (1 to 60) is the number of buckets or of categories. |
+
+Checks:
+
+- Each widget checks its own options when it is created (ranges, names,
+  `sum`/`avg`/`min`/`max` need `field`, `count` takes none).
+- The `register()` call that registers a widget's model checks the fields:
+  they exist, are not excluded, have no field adapter (`field`, `group_by`)
+  and have the right type; `ordering` uses sortable list fields; `fields`
+  follow `list_display`'s rules; `where` keys are in `list_filter`.
+  A failure is a `ConfigurationError` from that `register()`.
+- A widget whose model is never registered is left out, its route answers
+  `404`, and a warning is logged at the first `/meta` request.
+
+`where` is a fixed filter, `{field: value}`, combined with AND: each field
+must be in the model's `list_filter`, and each value is one that filter
+accepts, as in `?filter[field]=value`: an enum member's name (the value the
+API sends, e.g. `"PAID"` for `Status.PAID`), `True`/`False` (or `"true"` /
+`"false"`) for booleans, `None` (or `"null"`) for "empty" on a nullable field.
+
+**Permissions and scope.** An admin sees a widget only if they may view its
+model (permission and `has_view_permission` without an object), exactly like
+the model list; `GET {base_url}/api/v1/dashboard/{id}` answers `404`
+otherwise. The data is computed with the model's `visible_rows`, so admins
+with different scopes see different numbers. Like list totals, widget numbers
+do **not** apply the per-object `has_view_permission(obj)` hook. Foreign-key
+labels in charts and recent records follow the list's rules: the key itself
+when the admin may not view the target model or row.
+
+**Numbers.** `count` is an int. Sums, minimums and maximums of integer
+fields are ints (a decimal string beyond ±(2**53 − 1)); averages of integers
+are floats. `Numeric` fields give decimal strings at the column's scale
+(averages rounded half to even; a `Numeric` column without a scale gives
+averages to 28 significant digits); `Float` fields give floats. Minimums and
+maximums of dates and datetimes are their API strings. Over no rows, a sum is
+0 (`0.0`, or `"0.00"` at the column's scale) and the others are `null`. The
+results are the same on PostgreSQL, MySQL and SQLite (averages are computed
+from the sum and the count, so MySQL's rounding of `AVG` does not show).
+
+**Date buckets.** Buckets are in UTC; weeks start on Monday. A chart shows
+the last `limit` buckets up to and including the current one (today, this
+week or this month in UTC), with 0 (count, sum) or `null` (avg, min, max) for
+buckets without rows; rows after the current bucket are not counted. Keys
+and labels are ISO dates (`2026-06-15`), or `2026-06` for months; the UI
+formats them.
+
+- Naive `DateTime` columns are taken as UTC; `Date` columns as dates.
+  `DateTime(timezone=True)` is converted to UTC on PostgreSQL. MySQL
+  `DATETIME` and SQLite store no offset, so their values are taken as UTC.
+- MySQL `TIMESTAMP` columns are converted from the session `time_zone` to
+  UTC with `CONVERT_TZ`. With a named session time zone (`Europe/Berlin`)
+  this needs the server's time zone tables (`mysql_tzinfo_to_sql`); without
+  them MySQL returns NULL and the chart fails with `500` (logged), never
+  shows an empty chart. An offset-style `time_zone` such as `'+00:00'`
+  needs no tables.
+
+**Categories.** The top `limit` groups by value, descending, ties broken by
+key; the group of empty values (`null`, labelled "(none)") competes like any
+other. For `count` and `sum` the rest is one extra point, labelled "Other"
+(`other: true`, key `null`); for `avg`, `min` and `max` the rest is dropped
+and `truncated` is true. Enum groups are labelled with their choice labels,
+booleans "Yes" and "No". A client tells the "Other" point from the
+"(none)" group by `other`. For foreign-key groups the cut to `limit` groups
+is made by the database (its own `AVG` and collation), so near-ties at the
+cut, or ties between text keys, may be decided differently on different
+databases; enum and boolean groups are ranked in Python, ties by API value.
+
+**In the UI.** Widgets are shown above the model list, in this order:
+metrics as one number, recent records as a small table whose first column
+opens the record, charts as bars (or a line for `kind="line"`) with the
+group field's label under the axis and the aggregated field's label (or
+"Count") beside it. Every chart has a "Show as table" button with the same
+data; screen readers get a summary of it (number of points, highest and
+lowest). Missing values are gaps in the chart and "—" in the table, and a
+chart whose categories were cut (`avg`, `min`, `max`) says so. Date buckets
+are shown in the browser's locale (days and weeks as dates, months as month
+and year), computed in UTC. Each widget loads on its own: a failing widget
+shows an error without hiding the others.
+
+**Cost.** Every widget is one request, run each time the dashboard is shown
+(results are not cached), within the admin's scope. Charts of foreign-key
+groups read at most `limit + 1` groups; prefer indexed columns for `where`,
+`group_by` and `ordering` on large tables. A chart's "Other" point is read
+by a second query, so under concurrent writes the numbers of one widget are
+not a single snapshot.
 
 ## Permissions
 
@@ -667,6 +802,7 @@ never runs, and the CLI never creates tables: run your migrations first.
 | `faststudio checkusers --app main:admin [--fix [--yes]]` | `contrib.auth`: reports usernames whose normalized form drifted and case-insensitive collisions; `--fix` repairs drift that does not collide, after confirmation or `--yes`. |
 | `faststudio pruneaudit --app main:admin --older-than DAYS [--yes]` | deletes audit events older than DAYS days (1 to 36 500) through the sink's `prune()` (`contrib.audit`), after confirmation or `--yes`, and records a `cli:pruneaudit` event. Exit code 2 when the sink has no `prune`. |
 | `faststudio clearsessions --app main:admin` | deletes expired and idle server-side sessions through the store's `clear_expired()` (`contrib.sessions`) and records a `cli:clearsessions` audit event. Exit code 2 when the store has no `clear_expired`. |
+| `faststudio pruneuploads --app main:admin --older-than DAYS [--dry-run] [--yes]` | deletes stored files older than DAYS days (1 to 36 500) that no upload column of a registered model references, through the storage's `keys()` (`LocalStorage` has one); `--dry-run` only lists them. Asks first unless `--yes`, and records a `cli:pruneuploads` audit event. Exit code 2 when no storage is configured or it has no `keys()`; 1 when a file could not be deleted or the audit log could not record the run, in which case other files may already be deleted (each failure is printed). A storage root must belong to one `Admin`. |
 
 - **Passwords** are only asked interactively, twice, and checked by the
   backend's validators. They are never read from arguments or environment
@@ -899,6 +1035,7 @@ read-only (see `docs/api-contract.md`).
 | `can_create` / `can_edit` / `can_delete` | `True` | static switches per model (`bool`); with a permission backend, the admin also needs the permission |
 | `can_export` | `False` | allow exporting the list as CSV (`bool`); adds the permission `"<identity>.export"`, needed with the view permission (see [Export](#export)) |
 | `export_fields` | `None` | exported columns; `None` exports `list_display`. Columns only, never excluded fields or many-to-many fields (see [Export](#export)) |
+| `uploads` | `{}` | file and image fields, e.g. `{"photo": Upload(kind="image")}` (`faststudio.storage.Upload`; ADR-0023). Each names a string or text column (`String(133)` or longer) that stores a key FastStudio generates; needs `Admin(storage=...)` |
 
 List options must be lists or tuples: `search_fields = "email"` is an error
 (use `["email"]`). Models with a composite primary key are supported

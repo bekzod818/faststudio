@@ -1,10 +1,11 @@
 """The ``faststudio`` command line (ADR-0012).
 
-Commands: ``createadmin``, ``changepassword``, ``syncpermissions`` and
-``checkusers``, each with ``--app module.path:attr`` naming an `Admin`, a
-FastAPI application with one `Admin` mounted, or a zero-argument factory
-returning either. Passwords are only ever read from an
-interactive prompt, twice; ``--yes`` answers confirmations, never passwords.
+Commands: ``createadmin``, ``changepassword``, ``syncpermissions``,
+``checkusers``, ``pruneaudit``, ``clearsessions`` and ``pruneuploads``,
+each with ``--app module.path:attr`` naming an `Admin`, a FastAPI
+application with one `Admin` mounted, or a zero-argument factory returning
+either. Passwords are only ever read from an interactive prompt, twice;
+``--yes`` answers confirmations, never passwords.
 
 Exit codes: 0 success, 1 the command refused or failed, 2 usage error (bad
 arguments, ``--app`` not found, input needed without a terminal), 130
@@ -67,9 +68,27 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--fix", action="store_true", help="repair mismatches that do not collide")
     check.add_argument("--yes", action="store_true", help="do not ask before repairing")
     prune = command("pruneaudit", "Delete audit events older than a number of days.")
-    prune.add_argument("--older-than", type=int, required=True, metavar="DAYS")
+    prune.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="only events older than DAYS days (1 to 36500)",
+    )
     prune.add_argument("--yes", action="store_true", help="do not ask before deleting")
     command("clearsessions", "Delete expired server-side sessions (contrib.sessions).")
+    files = command(
+        "pruneuploads", "Delete stored files no record references, older than a number of days."
+    )
+    files.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="only files older than DAYS days (1 to 36500)",
+    )
+    files.add_argument("--dry-run", action="store_true", help="only report what would be deleted")
+    files.add_argument("--yes", action="store_true", help="do not ask before deleting")
     return parser
 
 
