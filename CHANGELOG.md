@@ -66,6 +66,19 @@ listed under **Changed** or **Removed** with migration notes.
   (`schema_version` stays `"1"`). ADR-0024 gains an M46 amendment: rows dated
   later within the current bucket are counted, `where` enum values are
   member names, widgets compare by identity.
+- Dashboard UI (ADR-0024 §8, M47). Widgets show above the model list, in
+  declaration order, in a responsive grid; each loads with its own request,
+  in parallel, with its own loading, empty and error states. Metrics show
+  one number (decimal strings keep every digit; dates are formatted);
+  recent records are a compact table with the list's cells, the first
+  column linking to the record. Charts are FastStudio's own SVG bar and line
+  components (no chart library, no `style` attributes, so the CSP is
+  unchanged), with axis labels, a `role="img"` summary ("N points, highest
+  ... at ..."), and a "Show as table" toggle with the same data. Missing
+  values are gaps (and "—" in the table), the remainder is "Other" in a
+  muted colour, dropped categories get a note, and date buckets are
+  formatted from their ISO keys. With no widgets the dashboard is unchanged.
+  The example app (`examples/basic`) declares seven widgets.
 
 ### Documentation
 

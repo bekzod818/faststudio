@@ -32,6 +32,7 @@ from examples.basic.models import (
     User,
 )
 from faststudio import Admin, ModelAdmin, ModelUserBackend
+from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.storage import LocalStorage, Upload
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./example.db"
@@ -113,6 +114,36 @@ class TaskAssignmentAdmin(ModelAdmin, model=TaskAssignment):
     list_filter = ("role",)
 
 
+def dashboard() -> list[Metric | RecentRecords | Chart]:
+    """The home page widgets (ADR-0024), computed by FastStudio, in this order."""
+    return [
+        Metric(Product, "Products"),
+        # `where` keys must be in the model's list_filter.
+        Metric(Product, "In stock", where={"in_stock": True}),
+        # A Numeric(10, 2) column: a decimal string at the column's scale.
+        Metric(Product, "Average price", aggregate="avg", field="price"),
+        RecentRecords(
+            Product,
+            "Latest products",
+            ordering=["-created_at"],
+            fields=["name", "price", "status", "category_id"],
+        ),
+        Chart(Product, "Products by category", group_by="category_id"),
+        # Products without a status are the "(none)" bar.
+        Chart(Product, "Products by status", group_by="status"),
+        # The demo products are dated January 2026; months without rows show 0.
+        # 36 months keep them in view until the end of 2028.
+        Chart(
+            Product,
+            "Products added per month",
+            group_by="created_at",
+            bucket="month",
+            kind="line",
+            limit=36,
+        ),
+    ]
+
+
 def create_app(
     database_url: str | None = None,
     *,
@@ -158,6 +189,7 @@ def create_app(
         session_maker=session_maker,
         auth_backend=ModelUserBackend(User),
         storage=LocalStorage(root),
+        dashboard=dashboard(),
     )
     for model_admin in (
         UserAdmin,

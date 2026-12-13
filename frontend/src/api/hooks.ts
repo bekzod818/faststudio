@@ -30,6 +30,7 @@ import type {
   Row,
   SetPasswordRequest,
   UserResponse,
+  WidgetData,
 } from "./contract.gen";
 import { useApi } from "./context";
 
@@ -42,6 +43,7 @@ export const queryKeys = {
   choicePages: (identity: string, field: string, q: string) =>
     ["choices", identity, field, q, "pages"] as const,
   links: (identity: string, pk: string) => ["links", identity, pk] as const,
+  widget: (id: string) => ["dashboard", id] as const,
 };
 
 /** Options per page of the choices endpoint (docs/api-contract.md, "Choices"). */
@@ -266,6 +268,20 @@ export function useMe() {
     queryKey: queryKeys.me,
     queryFn: () => api.get<UserResponse>("/auth/me"),
     staleTime: 60_000,
+  });
+}
+
+/**
+ * One dashboard widget's data (ADR-0024 §7): one request per widget, so a
+ * slow widget never holds the others. Always stale (`staleTime` 0), so a
+ * write elsewhere shows the next time the dashboard mounts.
+ */
+export function useWidgetData(id: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.widget(id),
+    queryFn: ({ signal }) =>
+      api.get<WidgetData>(`/dashboard/${encodeURIComponent(id)}`, { signal }),
   });
 }
 
