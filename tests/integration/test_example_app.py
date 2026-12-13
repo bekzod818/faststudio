@@ -153,6 +153,34 @@ async def test_bootstrapped_admin_can_use_every_model(database_url: str) -> None
 
 
 @pytest.mark.usefixtures("secret")
+async def test_dashboard_widgets_show_the_demo_data(database_url: str) -> None:
+    """The example's dashboard (ADR-0024): one request per widget."""
+    app = create_app(database_url, bootstrap_admin=(USERNAME, PASSWORD))
+    async with _started(app) as client:
+        await _sign_in(client)
+        widgets = (await client.get("/admin/api/v1/meta")).json()["dashboard"]
+        assert [(w["kind"], w["title"]) for w in widgets] == [
+            ("metric", "Products"),
+            ("metric", "In stock"),
+            ("metric", "Average price"),
+            ("records", "Latest products"),
+            ("chart", "Products by category"),
+            ("chart", "Products by status"),
+            ("chart", "Products added per month"),
+        ]
+        data = [(await client.get(f"/admin/api/v1/dashboard/{w['id']}")).json() for w in widgets]
+        assert [d["value"] for d in data[:3]] == [PRODUCT_COUNT, 20, "78.49"]
+        assert [row["pk"] for row in data[3]["rows"]] == ["30", "29", "28", "27", "26"]
+        assert widgets[3]["fields"] == ["name", "price", "status", "category_id"]
+        by_category = [(p["label"], p["value"]) for p in data[4]["points"]]
+        assert by_category == [("Hardware", 15), ("Books", 15)]
+        by_status = {(p["key"], p["value"]) for p in data[5]["points"]}
+        assert by_status == {("DRAFT", 7), ("PUBLISHED", 8), ("ARCHIVED", 8), (None, 7)}
+        assert widgets[6]["chart_kind"] == "line"
+        assert len(data[6]["points"]) == 36  # the last 36 months, empty ones included
+
+
+@pytest.mark.usefixtures("secret")
 async def test_demo_data_is_seeded_once(database_url: str) -> None:
     for _ in range(2):
         app = create_app(database_url, bootstrap_admin=(USERNAME, PASSWORD))

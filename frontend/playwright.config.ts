@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./e2e/credentials";
-import { IDLE_PORT, PORT, RBAC_PORT, WIDGETS_PORT } from "./e2e/ports";
+import { DASHBOARD_PORT, IDLE_PORT, PORT, RBAC_PORT, WIDGETS_PORT } from "./e2e/ports";
 
 // E2E drives the example app (examples/basic) with the built SPA through the
 // real FastStudio mount, so the production CSP and security headers apply.
@@ -11,6 +11,8 @@ import { IDLE_PORT, PORT, RBAC_PORT, WIDGETS_PORT } from "./e2e/ports";
 // The idle-timeout test also gets its own server, IDLE_PORT: tests/e2e/idle_server.py,
 // a test-only launcher that injects an advanceable session clock (never packaged).
 // The RBAC test drives examples/rbac (contrib.auth) on RBAC_PORT, also --ephemeral.
+// The dashboard test drives a second examples/basic on DASHBOARD_PORT, so its
+// sign-in does not count against the login budget of the server on PORT.
 const ENV = {
   FASTSTUDIO_SECRET_KEY: randomBytes(48).toString("base64url"),
   FASTSTUDIO_EXAMPLE_ADMIN_USERNAME: USERNAME,
@@ -33,6 +35,13 @@ export default defineConfig({
       command: `uv run python -m examples.basic --ephemeral --port ${PORT}`,
       cwd: "..",
       url: `http://127.0.0.1:${PORT}/admin/`,
+      reuseExistingServer: !process.env.CI,
+      env: ENV,
+    },
+    {
+      command: `uv run python -m examples.basic --ephemeral --port ${DASHBOARD_PORT}`,
+      cwd: "..",
+      url: `http://127.0.0.1:${DASHBOARD_PORT}/admin/`,
       reuseExistingServer: !process.env.CI,
       env: ENV,
     },

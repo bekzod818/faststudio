@@ -2,9 +2,13 @@ import type { HTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
-export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function Card({
+  as: Element = "div",
+  className,
+  ...props
+}: HTMLAttributes<HTMLElement> & { as?: "div" | "section" }) {
   return (
-    <div
+    <Element
       className={cn(
         "rounded-lg border border-border bg-card text-card-foreground shadow-sm",
         className,

@@ -68,6 +68,14 @@ rights and optionally reset its password), use
   and, with `pip install "faststudio[excel]"`, "Export Excel" buttons. They
   download every row of the current search, filters and ordering, not just
   the page shown.
+- Dashboard (`dashboard()` in `app.py`, passed as `Admin(dashboard=...)`):
+  the home page shows three metrics (the number of products, those in stock
+  with `where={"in_stock": True}`, and the average price, a decimal), the
+  five latest products, products per category and per status (products
+  without a status are the "(none)" bar) and a line of products added per
+  month over the last 36 months. The demo products are dated January 2026,
+  so after December 2028 the line shows only empty months. Each chart has a
+  "Show as table" button.
 - Deleting a tag removes it from every task; the confirmation says how many
   links go.
 - `models.py`: the admin's sign-in uses the app's own `User` model through

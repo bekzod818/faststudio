@@ -650,6 +650,18 @@ is made by the database (its own `AVG` and collation), so near-ties at the
 cut, or ties between text keys, may be decided differently on different
 databases; enum and boolean groups are ranked in Python, ties by API value.
 
+**In the UI.** Widgets are shown above the model list, in this order:
+metrics as one number, recent records as a small table whose first column
+opens the record, charts as bars (or a line for `kind="line"`) with the
+group field's label under the axis and the aggregated field's label (or
+"Count") beside it. Every chart has a "Show as table" button with the same
+data; screen readers get a summary of it (number of points, highest and
+lowest). Missing values are gaps in the chart and "—" in the table, and a
+chart whose categories were cut (`avg`, `min`, `max`) says so. Date buckets
+are shown in the browser's locale (days and weeks as dates, months as month
+and year), computed in UTC. Each widget loads on its own: a failing widget
+shows an error without hiding the others.
+
 **Cost.** Every widget is one request, run each time the dashboard is shown
 (results are not cached), within the admin's scope. Charts of foreign-key
 groups read at most `limit + 1` groups; prefer indexed columns for `where`,
