@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 
+from faststudio._dashboard import ResolvedWidget
 from faststudio.auth.guard import AccountGuard
+from faststudio.dashboard import Chart, Metric
 from faststudio.introspection._fields import FieldSpec, JsonValue, Relation
 from faststudio.introspection._many import ManyToManyField
 from faststudio.registry import RegisteredModel, Registry
@@ -21,6 +23,7 @@ from faststudio.schemas.contract import (
     RelatedMeta,
     RelationMeta,
     UploadMeta,
+    WidgetMeta,
 )
 from faststudio.storage import Upload
 
@@ -273,3 +276,33 @@ def _many_meta(
         help_text=None,
         max_items=field.max_items,
     )
+
+
+def build_widgets_meta(widgets: Sequence[ResolvedWidget]) -> list[WidgetMeta]:
+    """Describe dashboard widgets the admin may see (ADR-0024 §5), in the given order."""
+    result: list[WidgetMeta] = []
+    for resolved in widgets:
+        widget, registered = resolved.widget, resolved.registered
+        common = {
+            "id": str(resolved.index),
+            "title": widget.title,
+            "identity": registered.identity,
+        }
+        if isinstance(widget, Metric):
+            result.append(WidgetMeta(kind="metric", **common))
+        elif isinstance(widget, Chart):
+            specs = registered.field_specs
+            result.append(
+                WidgetMeta(
+                    kind="chart",
+                    chart_kind=widget.kind,
+                    bucket=widget.bucket,
+                    aggregate=widget.aggregate,
+                    group_label=specs[widget.group_by].label,
+                    value_label="Count" if widget.field is None else specs[widget.field].label,
+                    **common,
+                )
+            )
+        else:
+            result.append(WidgetMeta(kind="records", fields=list(resolved.fields), **common))
+    return result

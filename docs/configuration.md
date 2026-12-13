@@ -25,6 +25,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
 | `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
+| `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -552,6 +553,109 @@ Recording fails open (an error is logged), as for sign-ins, because an
 export changes no data. Export events have no record key: an admin whom the
 exported model's `visible_rows` limits does not see that model's export
 events in the audit log; unscoped admins and superusers do.
+
+## Dashboard
+
+`Admin(dashboard=[...])` puts widgets above the model list on the home page
+(at most 24, in this order). FastStudio computes their data; there is no
+host code to write:
+
+```python
+from faststudio.dashboard import Chart, Metric, RecentRecords
+
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=backend,
+    dashboard=[
+        Metric(Order, "Paid orders", where={"status": "paid"}),
+        Metric(Order, "Revenue", aggregate="sum", field="total"),
+        RecentRecords(User, "New users", ordering=["-created_at"], limit=5),
+        Chart(Order, "Orders per day", group_by="created_at", bucket="day", kind="line"),
+        Chart(Order, "Orders by status", group_by="status"),
+    ],
+)
+```
+
+Every argument after the title is keyword-only.
+
+| Widget | Options |
+|---|---|
+| `Metric(model, title, *, aggregate="count", field=None, where=None)` | One number: `"count"` of rows, `"sum"` or `"avg"` of a numeric field, `"min"` or `"max"` of a numeric, date or datetime field. |
+| `RecentRecords(model, title, *, ordering, fields=None, limit=5)` | The first `limit` records (1 to 20) in `ordering` (`"field"` / `"-field"`, fields the list can sort by: `list_display` and `ordering`), with the columns `fields` (default `list_display`), each linking to its record. |
+| `Chart(model, title, *, group_by, bucket=None, aggregate="count", field=None, where=None, kind="bar", limit=12)` | One series. `group_by` is an enum, boolean or foreign-key field (categories), or a date or datetime field with `bucket` `"day"`, `"week"` or `"month"`. `kind` is `"bar"` or `"line"` (`"line"` needs a `bucket`). `limit` (1 to 60) is the number of buckets or of categories. |
+
+Checks:
+
+- Each widget checks its own options when it is created (ranges, names,
+  `sum`/`avg`/`min`/`max` need `field`, `count` takes none).
+- The `register()` call that registers a widget's model checks the fields:
+  they exist, are not excluded, have no field adapter (`field`, `group_by`)
+  and have the right type; `ordering` uses sortable list fields; `fields`
+  follow `list_display`'s rules; `where` keys are in `list_filter`.
+  A failure is a `ConfigurationError` from that `register()`.
+- A widget whose model is never registered is left out, its route answers
+  `404`, and a warning is logged at the first `/meta` request.
+
+`where` is a fixed filter, `{field: value}`, combined with AND: each field
+must be in the model's `list_filter`, and each value is one that filter
+accepts, as in `?filter[field]=value`: an enum member's name (the value the
+API sends, e.g. `"PAID"` for `Status.PAID`), `True`/`False` (or `"true"` /
+`"false"`) for booleans, `None` (or `"null"`) for "empty" on a nullable field.
+
+**Permissions and scope.** An admin sees a widget only if they may view its
+model (permission and `has_view_permission` without an object), exactly like
+the model list; `GET {base_url}/api/v1/dashboard/{id}` answers `404`
+otherwise. The data is computed with the model's `visible_rows`, so admins
+with different scopes see different numbers. Like list totals, widget numbers
+do **not** apply the per-object `has_view_permission(obj)` hook. Foreign-key
+labels in charts and recent records follow the list's rules: the key itself
+when the admin may not view the target model or row.
+
+**Numbers.** `count` is an int. Sums, minimums and maximums of integer
+fields are ints (a decimal string beyond ±(2**53 − 1)); averages of integers
+are floats. `Numeric` fields give decimal strings at the column's scale
+(averages rounded half to even; a `Numeric` column without a scale gives
+averages to 28 significant digits); `Float` fields give floats. Minimums and
+maximums of dates and datetimes are their API strings. Over no rows, a sum is
+0 (`0.0`, or `"0.00"` at the column's scale) and the others are `null`. The
+results are the same on PostgreSQL, MySQL and SQLite (averages are computed
+from the sum and the count, so MySQL's rounding of `AVG` does not show).
+
+**Date buckets.** Buckets are in UTC; weeks start on Monday. A chart shows
+the last `limit` buckets up to and including the current one (today, this
+week or this month in UTC), with 0 (count, sum) or `null` (avg, min, max) for
+buckets without rows; rows after the current bucket are not counted. Keys
+and labels are ISO dates (`2026-06-15`), or `2026-06` for months; the UI
+formats them.
+
+- Naive `DateTime` columns are taken as UTC; `Date` columns as dates.
+  `DateTime(timezone=True)` is converted to UTC on PostgreSQL. MySQL
+  `DATETIME` and SQLite store no offset, so their values are taken as UTC.
+- MySQL `TIMESTAMP` columns are converted from the session `time_zone` to
+  UTC with `CONVERT_TZ`. With a named session time zone (`Europe/Berlin`)
+  this needs the server's time zone tables (`mysql_tzinfo_to_sql`); without
+  them MySQL returns NULL and the chart fails with `500` (logged), never
+  shows an empty chart. An offset-style `time_zone` such as `'+00:00'`
+  needs no tables.
+
+**Categories.** The top `limit` groups by value, descending, ties broken by
+key; the group of empty values (`null`, labelled "(none)") competes like any
+other. For `count` and `sum` the rest is one extra point, labelled "Other"
+(`other: true`, key `null`); for `avg`, `min` and `max` the rest is dropped
+and `truncated` is true. Enum groups are labelled with their choice labels,
+booleans "Yes" and "No". A client tells the "Other" point from the
+"(none)" group by `other`. For foreign-key groups the cut to `limit` groups
+is made by the database (its own `AVG` and collation), so near-ties at the
+cut, or ties between text keys, may be decided differently on different
+databases; enum and boolean groups are ranked in Python, ties by API value.
+
+**Cost.** Every widget is one request, run each time the dashboard is shown
+(results are not cached), within the admin's scope. Charts of foreign-key
+groups read at most `limit + 1` groups; prefer indexed columns for `where`,
+`group_by` and `ordering` on large tables. A chart's "Other" point is read
+by a second query, so under concurrent writes the numbers of one widget are
+not a single snapshot.
 
 ## Permissions
 

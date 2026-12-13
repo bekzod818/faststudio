@@ -84,6 +84,7 @@ FROZEN_MODULES = {
         "verify_password_async",
     ],
     "faststudio.actions": ["ActionRefused", "action"],
+    "faststudio.dashboard": ["Chart", "Metric", "RecentRecords"],
     "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.fields": ["FieldAdapter", "TIME"],
     "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],

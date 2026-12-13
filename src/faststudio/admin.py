@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from faststudio._dashboard import Dashboard, validate_dashboard
 from faststudio.api._app import create_admin_app, wrap_admin_app
 from faststudio.api._context import AdminContext
 from faststudio.api._escalation import EscalationRules
@@ -39,6 +40,7 @@ from faststudio.config import (
     Settings,
     resolve_settings,
 )
+from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.model_admin import ModelAdmin
@@ -131,6 +133,7 @@ class Admin:
         session_store: SessionStore | None = None,
         field_adapters: Sequence[FieldAdapter] = (),
         storage: Storage | None = None,
+        dashboard: Sequence[Metric | RecentRecords | Chart] = (),
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -195,6 +198,10 @@ class Admin:
                 e.g. ``faststudio.storage.LocalStorage("/srv/uploads")``
                 (ADR-0023). Needed by any model that declares uploads. A storage
                 must belong to this admin alone.
+            dashboard: Widgets on the home page (ADR-0024), at most 24, from
+                ``faststudio.dashboard``: ``Metric``, ``RecentRecords`` and
+                ``Chart``. Each is checked by the ``register()`` call of its
+                model; a widget whose model is never registered is left out.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -231,6 +238,8 @@ class Admin:
         self._field_adapters = _validate_field_adapters(field_adapters)
         #: Read by `register()` and the CLI (`pruneuploads`).
         self._storage = _validate_storage(storage)
+        #: Read by `register()`; stored before the backend registers its own admins.
+        self._dashboard = Dashboard(validate_dashboard(dashboard))
         self._registry = Registry()
         context = AdminContext(
             settings=self._settings,
@@ -258,6 +267,7 @@ class Admin:
             session_store=(store := _validate_session_store(session_store)),
             store_tokens=None if store is None else StoreTokens(self._settings.secret_key),
             storage=self._storage,
+            dashboard=self._dashboard,
         )
         #: Read by the CLI (`clearsessions`).
         self._session_store = store
@@ -309,7 +319,8 @@ class Admin:
                 used elsewhere, a composite primary key on an account model, a
                 duplicate identity or model, or another mapping of the auth backend's user table,
                 including sibling subclasses sharing that table (only the user
-                model or a subclass is allowed; ADR-0009).
+                model or a subclass is allowed; ADR-0009), or a dashboard widget of
+                this model naming fields it cannot use (ADR-0024).
 
         """
         registered = resolve_model_admin(
@@ -340,7 +351,9 @@ class Admin:
             self._escalation.check_model(registered)
         self._check_actions(registered)
         self._check_uploads(registered)
+        widgets = self._dashboard.resolve(registered)
         self._registry.add(registered)
+        self._dashboard.store(widgets)
         return model_admin
 
     def _check_actions(self, registered: RegisteredModel) -> None:
