@@ -225,7 +225,7 @@ describe("DashboardPage widgets", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("img", {
-          name: new RegExp(`at ${markup.replace(/[()]/gu, "\\$&")}`, "u"),
+          name: (accessibleName) => accessibleName.includes(`Highest: 2 at ${markup}.`),
         }),
       ).toBeInTheDocument();
     });
