@@ -131,6 +131,7 @@ def test_no_route_sets_time_or_bypasses_checks(
         "/api/v1/auth/me",
         "/api/v1/auth/password",
         "/api/v1/auth/sign-out-everywhere",
+        "/api/v1/dashboard/{id}",
         "/api/v1/meta",
         "/api/v1/models/{identity}/actions/{name}",
         "/api/v1/models/{identity}/export",

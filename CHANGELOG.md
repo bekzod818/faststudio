@@ -50,6 +50,20 @@ listed under **Changed** or **Removed** with migration notes.
   images a preview (`?inline=1`); read-only upload fields show the name and
   link only. Files over the field's limit are refused before uploading.
   `examples/basic` has a product photo and a PDF manual.
+- Dashboard widgets, backend part (ADR-0024, M46). `Admin(dashboard=[...])`
+  takes up to 24 widgets from the new public module `faststudio.dashboard`:
+  `Metric` (a count, or the sum, average, minimum or maximum of a field),
+  `RecentRecords` (the first records in an ordering) and `Chart` (one series
+  per enum, boolean or foreign-key group, or per UTC day, week or month).
+  Widgets check their own options when created and their fields in the
+  `register()` call of their model (`ConfigurationError`); a widget of a
+  model that is never registered is left out with a warning.
+  `MetaResponse.dashboard` lists the widgets the admin may see (view
+  permission on the model) and `GET {base_url}/api/v1/dashboard/{id}`
+  returns one widget's data (`WidgetData`: `metric`, `records` or `chart`),
+  computed within the admin's row visibility; numbers have one JSON form on
+  PostgreSQL, MySQL and SQLite. The contract change is additive
+  (`schema_version` stays `"1"`).
 
 ### Documentation
 

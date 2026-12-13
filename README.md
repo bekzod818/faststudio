@@ -143,6 +143,7 @@ app covering every field type:
 | `session_store` | – | `None` | Server-side sessions, e.g. `faststudio.contrib.sessions.DatabaseSessionStore` (logout revokes copies of a cookie). |
 | `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |
 | `storage` | – | `None` | Where uploaded files are kept, e.g. `faststudio.storage.LocalStorage(root)`. |
+| `dashboard` | – | `()` | Home page widgets (`faststudio.dashboard`: `Metric`, `RecentRecords`, `Chart`), at most 24. |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |

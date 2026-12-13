@@ -11,7 +11,7 @@ Every builder that reads rows of a registered model takes a required
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import (
@@ -68,15 +68,24 @@ def search_condition(
     return or_(*(column.ilike(pattern, escape="\\") for column in targets))
 
 
+def filter_conditions(
+    registered: RegisteredModel, filters: Mapping[str, object]
+) -> list[ColumnElement[bool]]:
+    """`field = value` (or `IS NULL`) per validated `list_filter` value, combined by the caller."""
+    conditions: list[ColumnElement[bool]] = []
+    for name, value in filters.items():
+        column = attribute(registered, name)
+        conditions.append(column.is_(None) if value is None else column == value)
+    return conditions
+
+
 def _conditions(registered: RegisteredModel, params: ListParams) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     columns = (attribute(registered, name) for name in registered.search_fields)
     search = search_condition(columns, params.q)
     if search is not None:
         conditions.append(search)
-    for name, value in params.filters.items():
-        column = attribute(registered, name)
-        conditions.append(column.is_(None) if value is None else column == value)
+    conditions.extend(filter_conditions(registered, params.filters))
     return conditions
 
 
@@ -127,11 +136,18 @@ def export_statements(
 
 
 def _order(registered: RegisteredModel, params: ListParams) -> list[ColumnElement[Any]]:
+    return order_clauses(registered, params.ordering)
+
+
+def order_clauses(
+    registered: RegisteredModel, ordering: Sequence[tuple[str, bool]]
+) -> list[ColumnElement[Any]]:
+    """`ORDER BY` terms for validated `(field, descending)` pairs, then the key columns."""
     order: list[ColumnElement[Any]] = [
         attribute(registered, name).desc() if descending else attribute(registered, name).asc()
-        for name, descending in params.ordering
+        for name, descending in ordering
     ]
-    ordered = {name for name, _ in params.ordering}
+    ordered = {name for name, _ in ordering}
     order.extend(  # a stable order: every key column not already ordered on
         attribute(registered, name).asc() for name in registered.pk_fields if name not in ordered
     )

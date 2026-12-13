@@ -50,9 +50,31 @@ def test_schema_exposes_every_top_level_shape(exporter: ModuleType) -> None:
         "SetPasswordRequest",
         "SpaConfig",
         "UserResponse",
+        "WidgetData",
     }
-    for name in ("FieldMeta", "ModelMeta", "RelationMeta", "FilterMeta", "ErrorBody"):
+    for name in (
+        "FieldMeta",
+        "ModelMeta",
+        "RelationMeta",
+        "FilterMeta",
+        "ErrorBody",
+        "WidgetMeta",
+        "MetricData",
+        "RecordsData",
+        "ChartData",
+        "ChartPoint",
+    ):
         assert name in schema["$defs"]
+
+
+def test_widget_data_is_a_union_tagged_by_kind(exporter: ModuleType) -> None:
+    widget = exporter.build_schema()["$defs"]["WidgetData"]
+    assert widget["discriminator"]["propertyName"] == "kind"
+    assert [ref["$ref"] for ref in widget["oneOf"]] == [
+        "#/$defs/MetricData",
+        "#/$defs/RecordsData",
+        "#/$defs/ChartData",
+    ]
 
 
 def test_schema_documents_closed_objects_and_enums(exporter: ModuleType) -> None:
