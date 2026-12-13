@@ -18,6 +18,8 @@ from faststudio.api.errors import ApiError
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
 from faststudio.introspection._fields import FieldSpec
+
+# The list filter's own parser, so `where` accepts exactly the `?filter[...]` values.
 from faststudio.query._params import _filter_value
 from faststudio.registry import RegisteredModel
 

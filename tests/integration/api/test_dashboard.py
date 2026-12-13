@@ -169,7 +169,7 @@ class Dash:
             engine=self.db,
             auth_backend=PermBackend(),
             secret_key=self.secret_key,
-            dashboard=widgets,  # type: ignore[arg-type]
+            dashboard=widgets,  # type: ignore[arg-type]  # some tests pass invalid widgets
         )
         for admin_class in admins:
             admin.register(admin_class)
@@ -431,6 +431,23 @@ async def test_scoped_admins_see_their_own_numbers(dash: Dash) -> None:
         (1, "1", 1, False),
         (2, "2", 1, False),
         (3, "3", 1, False),
+    ]
+
+
+async def test_the_other_point_stays_in_scope(dash: Dash) -> None:
+    dash.start(Chart(Order, "By region", group_by="region_id", limit=1))
+    await dash.add(
+        _order(1, region_id=1),
+        _order(2, region_id=1),
+        _order(3, region_id=2),
+        _order(4, region_id=3, level=HIDDEN),
+    )
+    root_c, editor_c = await dash.sign_in("root"), await dash.sign_in("editor")
+    assert _points(await root_c.widget(0)) == [(1, "North", 2, False), (None, "Other", 2, True)]
+    # The hidden order is not in the editor's remainder either.
+    assert _points(await editor_c.widget(0)) == [
+        (1, "North", 2, False),
+        (None, "Other", 1, True),
     ]
 
 

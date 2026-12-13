@@ -65,6 +65,11 @@ def test_every_statement_builder_takes_the_criterion_or_is_listed() -> None:
         "record_statement",
         "keys_in_scope_statement",
         "exists_statement",
+        "metric_statement",
+        "date_chart_statement",
+        "category_chart_statement",
+        "category_rest_statement",
+        "records_statement",
     ):
         assert "criterion" in builders[name], name
     assert "criterion" in builders["existing_keys_statement"]

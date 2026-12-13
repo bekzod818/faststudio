@@ -407,3 +407,18 @@ def test_where_on_adapted_fields_is_converted_like_a_filter(  # noqa: PLR0917 - 
     resolved = admin._dashboard.resolved(0)
     assert resolved is not None
     assert dict(resolved.filters) == result
+
+
+def test_widgets_compare_and_hash_by_identity() -> None:
+    """Widgets are identified by position, never by value (ADR-0024 §1)."""
+    widgets: list[Metric | Chart | RecentRecords] = [
+        Metric(Order, "Paid", where={"status": "PAID"}),
+        Chart(Order, "By status", group_by="status", where={"status": "PAID"}),
+        RecentRecords(Order, "Latest", ordering=("-id",)),
+    ]
+    for widget in widgets:
+        twin = dataclasses.replace(widget)
+        assert widget in {widget}
+        assert widget != twin
+        assert hash(widget) != hash(twin)
+        assert {widget, twin} == {twin, widget}

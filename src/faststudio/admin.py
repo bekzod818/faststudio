@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from faststudio._dashboard import Dashboard, Widget, validate_dashboard
+from faststudio._dashboard import Dashboard, validate_dashboard
 from faststudio.api._app import create_admin_app, wrap_admin_app
 from faststudio.api._context import AdminContext
 from faststudio.api._escalation import EscalationRules
@@ -40,6 +40,7 @@ from faststudio.config import (
     Settings,
     resolve_settings,
 )
+from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
 from faststudio.model_admin import ModelAdmin
@@ -132,7 +133,7 @@ class Admin:
         session_store: SessionStore | None = None,
         field_adapters: Sequence[FieldAdapter] = (),
         storage: Storage | None = None,
-        dashboard: Sequence[Widget] = (),
+        dashboard: Sequence[Metric | RecentRecords | Chart] = (),
     ) -> None:
         """Configure FastStudio for ``app``.
 

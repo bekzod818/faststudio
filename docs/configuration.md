@@ -615,7 +615,8 @@ when the admin may not view the target model or row.
 **Numbers.** `count` is an int. Sums, minimums and maximums of integer
 fields are ints (a decimal string beyond ±(2**53 − 1)); averages of integers
 are floats. `Numeric` fields give decimal strings at the column's scale
-(averages rounded half to even); `Float` fields give floats. Minimums and
+(averages rounded half to even; a `Numeric` column without a scale gives
+averages to 28 significant digits); `Float` fields give floats. Minimums and
 maximums of dates and datetimes are their API strings. Over no rows, a sum is
 0 (`0.0`, or `"0.00"` at the column's scale) and the others are `null`. The
 results are the same on PostgreSQL, MySQL and SQLite (averages are computed
@@ -643,12 +644,18 @@ key; the group of empty values (`null`, labelled "(none)") competes like any
 other. For `count` and `sum` the rest is one extra point, labelled "Other"
 (`other: true`, key `null`); for `avg`, `min` and `max` the rest is dropped
 and `truncated` is true. Enum groups are labelled with their choice labels,
-booleans "Yes" and "No".
+booleans "Yes" and "No". A client tells the "Other" point from the
+"(none)" group by `other`. For foreign-key groups the cut to `limit` groups
+is made by the database (its own `AVG` and collation), so near-ties at the
+cut, or ties between text keys, may be decided differently on different
+databases; enum and boolean groups are ranked in Python, ties by API value.
 
 **Cost.** Every widget is one request, run each time the dashboard is shown
 (results are not cached), within the admin's scope. Charts of foreign-key
 groups read at most `limit + 1` groups; prefer indexed columns for `where`,
-`group_by` and `ordering` on large tables.
+`group_by` and `ordering` on large tables. A chart's "Other" point is read
+by a second query, so under concurrent writes the numbers of one widget are
+not a single snapshot.
 
 ## Permissions
 

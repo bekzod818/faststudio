@@ -23,6 +23,8 @@ Number = int | float | str | None
 
 #: Decimal arithmetic never rounds before the final quantize.
 _EXACT = Context(prec=200)
+#: Significant digits of an `avg` over a `Numeric` column without a scale.
+_UNSCALED_DIGITS = Context(prec=28)
 _WEEK = 7
 
 
@@ -75,6 +77,8 @@ def normalize(aggregate: Aggregate, spec: FieldSpec | None, value: object) -> Nu
             exact = exact.quantize(
                 Decimal(1).scaleb(-spec.scale), rounding=ROUND_HALF_EVEN, context=_EXACT
             )
+        elif aggregate == "avg":  # no scale to round to: 28 significant digits, half-even
+            exact = _UNSCALED_DIGITS.plus(exact)
         return str(exact)
     wire = encode_value(spec.type, value)  # min/max of a date or datetime
     return wire if isinstance(wire, str) else None

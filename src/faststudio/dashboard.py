@@ -10,7 +10,7 @@ with each admin's permissions and row visibility::
         engine=engine,
         auth_backend=backend,
         dashboard=[
-            Metric(Order, "Paid orders", where={"status": "paid"}),
+            Metric(Order, "Paid orders", where={"status": "PAID"}),
             Metric(Order, "Revenue", aggregate="sum", field="total"),
             RecentRecords(User, "New users", ordering=["-created_at"]),
             Chart(Order, "Orders per day", group_by="created_at", bucket="day", kind="line"),
@@ -58,7 +58,7 @@ def _check_model(widget: object, model: object) -> None:
 def _title(widget: object, value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _fail(widget, "title must be a non-empty str.")
-    if len(value) > _MAX_TITLE_LENGTH:
+    if len(value.strip()) > _MAX_TITLE_LENGTH:
         raise _fail(widget, f"title must be at most {_MAX_TITLE_LENGTH} characters.")
     if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
         raise _fail(widget, "title must not contain control or invisible formatting characters.")
@@ -113,7 +113,7 @@ def _names(widget: object, option: str, value: object) -> tuple[object, ...]:
     return tuple(value)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
 class Metric:
     """One number: the count of rows, or an aggregate of a field.
 
@@ -125,8 +125,9 @@ class Metric:
         field: The aggregated field (not for ``"count"``).
         where: A fixed filter, ``{field: value}``, combined with AND. Each field
             must be in the model's ``list_filter`` and each value a value that
-            filter accepts: an enum value, ``True``/``False`` (or ``"true"`` /
-            ``"false"``), or ``None`` (``"null"``) for a nullable field.
+            filter accepts: an enum member name (the list filter's wire value,
+            e.g. ``"PAID"``), ``True``/``False`` (or ``"true"``/``"false"``), or
+            ``None`` (``"null"``) for a nullable field.
 
     """
 
@@ -144,7 +145,7 @@ class Metric:
         object.__setattr__(self, "where", _where(self, self.where))
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
 class RecentRecords:
     """The first ``limit`` records in ``ordering``, each linking to its record.
 
@@ -190,7 +191,7 @@ class RecentRecords:
         _limit(self, self.limit, _MAX_RECORDS)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
 class Chart:
     """One series: an aggregate per category or per date bucket.
 

@@ -21,6 +21,7 @@ from faststudio.api._dashboard import (
     as_bucket_date,
     bucket_key,
     bucket_window,
+    mean,
     normalize,
     utc_now,
 )
@@ -104,6 +105,9 @@ def test_a_numeric_without_scale_keeps_the_database_digits(orders: RegisteredMod
     spec = dataclasses.replace(orders.field_specs["price"], scale=None)
     assert normalize("avg", spec, Decimal("2.50")) == "2.50"
     assert normalize("sum", spec, None) == "0"
+    # An average that does not divide evenly keeps 28 significant digits.
+    assert normalize("avg", spec, mean(spec, Decimal(4), 3)) == "1.333333333333333333333333333"
+    assert normalize("avg", spec, mean(spec, Decimal(5), 2)) == "2.5"
 
 
 # --------------------------------------------------------------------------- buckets (§6)
@@ -351,6 +355,19 @@ def test_the_rest_of_the_categories(
         criterion=true(),
     )
     assert expected in " ".join(_sql(statement, LITE).split())
+
+
+def test_the_rest_of_the_categories_is_scoped(orders: RegisteredModel) -> None:
+    statement = category_rest_statement(
+        orders,
+        group_by="region_id",
+        aggregate="count",
+        field=None,
+        filters={},
+        top=[1],
+        criterion=Order.level < 5,
+    )
+    assert "d_orders.level < 5" in " ".join(_sql(statement, LITE).split())
 
 
 def test_recent_records_load_only_their_fields(orders: RegisteredModel) -> None:
