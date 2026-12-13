@@ -1,7 +1,8 @@
 # ADR-0024: Dashboard widgets
 
 - Status: Accepted (2026-12-11, maintainer approval of PR #65, after the
-  M42 architect review, docs/plans/v0.5.md §8)
+  M42 architect review, docs/plans/v0.5.md §8); amended in M46
+  (2026-12-13, maintainer approval), see "Amendment (M46)"
 - Date: 2026-12-11
 - Builds on: ADR-0003, ADR-0006, ADR-0011, ADR-0014, ADR-0019, ADR-0020,
   ADR-0021. Plan: docs/plans/v0.5.md
@@ -65,7 +66,8 @@ validation happens in two places:
 
 A static filter: a mapping of field name to one wire value, each validated
 like a `list_filter` value, combined with AND. It is fixed in code; no
-request input reaches it. Example: `where={"status": "paid"}`.
+request input reaches it. Example: `where={"status": "PAID"}` (enum values
+are member names; see "Amendment (M46)").
 
 ### 4. Scope and permissions
 
@@ -122,7 +124,9 @@ request input reaches it. Example: `where={"status": "paid"}`.
   locale strings (the SPA formats them).
 - The window is the last `limit` calendar buckets ending with the current
   UTC bucket, so the query is bounded by `window_start <= col <
-  end_of_current_bucket`; rows dated in the future are not counted.
+  end_of_current_bucket`. Rows dated after the end of the current bucket
+  are not counted; rows dated later within the current bucket (later
+  today, this week, this month) are counted in it (amended in M46).
   Buckets without rows are filled with 0 (count, sum) or null on the
   server.
 - Naive `DateTime` columns are taken as UTC (documented); `Date` columns as
@@ -174,6 +178,37 @@ request input reaches it. Example: `where={"status": "paid"}`.
   table" toggle with the same data.
 - Loading, empty and error states per widget; an error in one widget does
   not hide the others.
+
+## Amendment (M46, 2026-12-13)
+
+Clarifications from the M46 implementation and reviews (architect, code
+and security), approved by the maintainer. They describe the shipped
+behaviour; nothing above is reversed.
+
+- **§1 Widgets.** Widgets are immutable dataclasses; their constructor
+  arguments are readable attributes after normalization (`title`
+  stripped, `where` a read-only mapping, `ordering` and `fields` tuples).
+  Equality and hashing are by identity.
+- **§3 `where`.** Enum values are the list filter's wire values, i.e.
+  member names (`OrderStatus.paid` is `"paid"`), not `.value`; booleans
+  are `True`/`False` or `"true"`/`"false"`, and `None` (or `"null"`)
+  selects NULL on a nullable field.
+- **§5 Numbers.** `avg` is computed as `SUM`/`COUNT` of the non-null
+  values and divided in Python (exact for integer and `Numeric` fields,
+  since MySQL rounds `AVG` of integers to four decimals). An `avg` of a
+  `Numeric` column without a scale is a decimal string rounded to 28
+  significant digits, half-even.
+- **§6 Window.** Rows dated after the end of the current bucket are not
+  counted; rows dated later within the current bucket are counted in it
+  (this replaces "rows dated in the future are not counted", which
+  contradicted the window bound).
+- **§6 Category groups.** The remainder point has `key: null` and
+  `other: true`, so it shares `key: null` with the null group; clients
+  identify a point by `(other, key)`. For foreign-key groups the
+  top-`limit` cut is made in SQL (by the database's aggregate, ties by key
+  in the database's collation); enum and boolean groups are ranked in
+  Python, ties by wire key. The remainder is read by a second query, so a
+  chart is not a single snapshot under concurrent writes.
 
 ## Alternatives considered
 

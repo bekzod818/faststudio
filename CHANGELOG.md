@@ -63,7 +63,9 @@ listed under **Changed** or **Removed** with migration notes.
   returns one widget's data (`WidgetData`: `metric`, `records` or `chart`),
   computed within the admin's row visibility; numbers have one JSON form on
   PostgreSQL, MySQL and SQLite. The contract change is additive
-  (`schema_version` stays `"1"`).
+  (`schema_version` stays `"1"`). ADR-0024 gains an M46 amendment: rows dated
+  later within the current bucket are counted, `where` enum values are
+  member names, widgets compare by identity.
 
 ### Documentation
 

@@ -421,4 +421,11 @@ def test_widgets_compare_and_hash_by_identity() -> None:
         assert widget in {widget}
         assert widget != twin
         assert hash(widget) != hash(twin)
-        assert {widget, twin} == {twin, widget}
+        assert len({widget, twin}) == 2
+
+
+def test_a_padded_title_is_measured_after_stripping() -> None:
+    title = "x" * 100
+    assert Metric(Order, f"  {title}  ").title == title
+    with pytest.raises(ConfigurationError, match="at most 100"):
+        Metric(Order, "x" * 101)
