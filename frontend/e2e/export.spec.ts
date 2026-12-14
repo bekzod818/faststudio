@@ -2,7 +2,11 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Download, type Page } from "@playwright/test";
 
-import { expectClean, signIn, watch } from "./helpers";
+import { expectClean, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // examples/basic exports products (can_export, export_fields); its server
 // runs with the `excel` extra installed (a dev dependency).
@@ -46,9 +50,8 @@ async function download(page: Page, name: string): Promise<Download> {
 }
 
 test("exports the filtered, sorted list as CSV and Excel", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./models/products?filter[in_stock]=false&ordering=-price");
-  await signIn(page, state);
   await expect(page.getByRole("table", { name: "Products" })).toBeVisible();
   const counted = await page.getByText(/^\d+ records$/).textContent();
   const total = Number(counted?.split(" ")[0]);
@@ -82,9 +85,8 @@ test("exports the filtered, sorted list as CSV and Excel", async ({ page }) => {
 });
 
 test("models without export show no export buttons", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./models/tags");
-  await signIn(page, state);
   await expect(page.getByRole("table", { name: "Tags" })).toBeVisible();
   await expect(page.getByRole("group", { name: /^Export/ })).toHaveCount(0);
   await expectClean(page, state);

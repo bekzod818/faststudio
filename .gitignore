@@ -21,6 +21,7 @@ node_modules/
 frontend/coverage/
 frontend/test-results/
 frontend/playwright-report/
+**/playwright/.auth/
 frontend/blob-report/
 *.tsbuildinfo
 

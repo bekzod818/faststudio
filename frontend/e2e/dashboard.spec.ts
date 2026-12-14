@@ -1,19 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-import { expectClean, signIn, watch } from "./helpers";
+import { expectClean, watchSignedIn } from "./helpers";
+import { DASHBOARD_SESSION } from "./sessions";
 import { DASHBOARD_PORT } from "./ports";
 
 // examples/basic declares dashboard widgets (ADR-0024) over its deterministic
 // demo products: 30 products, 20 in stock, an average price of 78.49,
 // 15 per category. Charts are SVG drawn under the production CSP.
-// Its own examples/basic (DASHBOARD_PORT): the server on PORT has no login
-// budget to spare. One test, one sign-in.
-test.use({ baseURL: `http://127.0.0.1:${DASHBOARD_PORT}/admin/` });
+// Its own examples/basic (DASHBOARD_PORT), so other specs' writes never
+// change the numbers; signed in with its saved session (sessions.ts).
+test.use({
+  baseURL: `http://127.0.0.1:${DASHBOARD_PORT}/admin/`,
+  storageState: DASHBOARD_SESSION,
+});
 
 test("dashboard widgets render, charts toggle to tables, records link", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./");
-  await signIn(page, state);
   await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
 
   await test.step("metrics", async () => {

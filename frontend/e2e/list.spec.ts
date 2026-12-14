@@ -1,13 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { expectClean, signIn, watch, type Watch } from "./helpers";
+import { expectClean, type Watch, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // Data seeded by examples/basic (db.py): 30 products, 10 per page, ordered by id.
 
 async function openProducts(page: Page, path = "./models/products"): Promise<Watch> {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto(path);
-  await signIn(page, state);
   await expect(page.getByRole("table", { name: "Products" })).toBeVisible();
   return state;
 }

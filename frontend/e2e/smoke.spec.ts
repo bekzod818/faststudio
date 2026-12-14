@@ -45,9 +45,11 @@ test("deep links survive login (history fallback + next)", async ({ page }) => {
 
 test("an expired session returns to login and back", async ({ page, context }) => {
   const state = await watch(page);
-  await page.goto("./");
+  // Not the dashboard: its widget requests may still be in flight when the
+  // cookie goes, and their 401 would end the session before the click.
+  await page.goto("./models/tags");
   await signIn(page, state);
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Tags" })).toBeVisible();
   await context.clearCookies({ name: "faststudio_session" });
   state.sessionEnded = true; // the next 401s are the point of this test
   // Mid-use: the list request gets a 401 and the app returns to login.

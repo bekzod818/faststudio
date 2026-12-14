@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { expectClean, signIn, toastText, watch, type Watch } from "./helpers";
+import { expectClean, signIn, toastText, watch, type Watch, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // Writes go to the Task model only (products stay untouched for list.spec).
 
@@ -9,9 +13,8 @@ function uniqueTitle(): string {
 }
 
 async function open(page: Page, path: string): Promise<Watch> {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto(path);
-  await signIn(page, state);
   await expect(page).not.toHaveURL(/\/login/); // signed in before navigating on
   return state;
 }
@@ -154,22 +157,30 @@ test("a refused delete is explained and nothing changes", async ({ page }) => {
   expect(state.problems.filter((problem) => !problem.includes("409"))).toEqual([]);
 });
 
-test("signing out with unsaved changes asks first, then reaches the login page", async ({
-  page,
-}) => {
-  const state = await open(page, "./models/tasks");
-  await createTask(page, uniqueTitle());
-  await page.getByLabel("Priority").fill("5");
-  await page.getByRole("button", { name: "Sign out" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sign out?" });
-  await expect(dialog).toContainText("unsaved changes");
-  await dialog.getByRole("button", { name: "Stay" }).click();
-  await expect(page.getByLabel("Priority")).toHaveValue("5");
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await dialog.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/admin\/login/);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-  await expectClean(page, state); // no stray 401s from the signed-out page
+test.describe(() => {
+  // Ends its session, so it signs in on its own (sessions.ts).
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("signing out with unsaved changes asks first, then reaches the login page", async ({
+    page,
+  }) => {
+    const state = await watch(page);
+    await page.goto("./models/tasks");
+    await signIn(page, state);
+    await expect(page).not.toHaveURL(/\/login/);
+    await createTask(page, uniqueTitle());
+    await page.getByLabel("Priority").fill("5");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    const dialog = page.getByRole("dialog", { name: "Sign out?" });
+    await expect(dialog).toContainText("unsaved changes");
+    await dialog.getByRole("button", { name: "Stay" }).click();
+    await expect(page.getByLabel("Priority")).toHaveValue("5");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await dialog.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/admin\/login/);
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expectClean(page, state); // no stray 401s from the signed-out page
+  });
 });
 
 test("edits many-to-many tags with the multi-select", async ({ page }) => {

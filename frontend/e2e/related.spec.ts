@@ -1,15 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { expectClean, signIn, toastText, USERNAME, watch, type Watch } from "./helpers";
+import { expectClean, toastText, USERNAME, type Watch, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // examples/basic declares related panels (ADR-0021): categories → products,
 // products → stock levels, tasks → task assignments (an association object
 // with a role column).
 
 async function signedIn(page: Page, path = "./"): Promise<Watch> {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto(path);
-  await signIn(page, state);
   await expect(page).not.toHaveURL(/\/login/);
   return state;
 }

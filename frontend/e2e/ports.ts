@@ -7,8 +7,7 @@ export const RBAC_PORT = "4175";
 /** Port of tests/e2e/widgets_server.py (widget hints and the TIME adapter). */
 export const WIDGETS_PORT = "4176";
 /**
- * A second examples/basic for the dashboard spec: every sign-in counts against
- * a server's per-client login budget (30 per 15 minutes), which the specs on
- * PORT already use up.
+ * A second examples/basic for the dashboard spec, so the other specs' writes
+ * never change the numbers its widgets show.
  */
 export const DASHBOARD_PORT = "4177";

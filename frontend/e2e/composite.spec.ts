@@ -1,14 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { expectClean, signIn, toastText, watch, type Watch } from "./helpers";
+import { expectClean, toastText, type Watch, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // examples/basic seeds stock levels keyed by (product_id, warehouse), with
 // warehouse codes holding the characters a composite key escapes (ADR-0020).
 
 async function signedIn(page: Page, path = "./"): Promise<Watch> {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto(path);
-  await signIn(page, state);
   await expect(page).not.toHaveURL(/\/login/);
   return state;
 }

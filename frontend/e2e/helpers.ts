@@ -46,6 +46,16 @@ export async function watch(page: Page, { allowLogin401 = false } = {}): Promise
   return state;
 }
 
+/**
+ * Start watching a page that uses a saved session (sessions.ts): signed in
+ * from the first request, so any 401 is unexpected.
+ */
+export async function watchSignedIn(page: Page): Promise<Watch> {
+  const state = await watch(page);
+  state.signedIn = true;
+  return state;
+}
+
 export async function expectClean(page: Page, state: Watch): Promise<void> {
   const violations: unknown = await page.evaluate("window.__cspViolations ?? []");
   expect(violations, "CSP violations").toEqual([]);
