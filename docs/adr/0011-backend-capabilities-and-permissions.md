@@ -306,3 +306,98 @@ and no renames. Frozen at 0.4.0, in addition to everything public in 0.3:
   `MetaResponse.max_export_rows`, and `GET /models/{identity}/export`.
 - **Evolution:** a `has_export_permission` hook, more export formats or
   composite-key parents for related panels would be additive.
+
+## Public API at 0.5.0 (freeze review, pending maintainer approval)
+
+The architect's release review (M49, on `release/0.5.0rc1`, head
+`d280eeb`) found two new public modules, exactly as ADR-0023 and ADR-0024
+name them, no other new public name, and no rename or removal of 0.4 API.
+No new required runtime dependency and no new extra. Frozen at 0.5.0, in
+addition to everything public in 0.4:
+
+- **Modules and names** (pinned in `FROZEN_MODULES`):
+  `faststudio.storage` (exactly `Storage`, `LocalStorage`, `Upload`,
+  `StorageUnavailable`) and `faststudio.dashboard` (exactly `Metric`,
+  `RecentRecords`, `Chart`). The top-level `faststudio.__all__` is
+  unchanged.
+- **Signatures:**
+  - `Upload(*, kind="file", max_bytes=10 * 2**20, accept=None)`, a frozen
+    keyword-only dataclass; `kind` `"file"` or `"image"`, `max_bytes` 1 to
+    2**30, `accept` normalized to a tuple.
+  - `Storage`, a `runtime_checkable` protocol of three coroutines:
+    `save(key, chunks)`, `open(key)` (raises `FileNotFoundError` when
+    awaited, before any byte) and `delete(key)` (missing is not an error);
+    the optional `keys()` yielding `(key, aware UTC datetime)`.
+    `Admin(storage=...)` requires `save`, `open` and `delete` to be
+    `async def` methods.
+  - `StorageUnavailable(FastStudioError)`: routes answer `503
+    service_unavailable`.
+  - `LocalStorage(root)`: public members are exactly `save`, `open`,
+    `delete` and `keys`; no public `root` or other attribute.
+  - `Metric(model, title, *, aggregate="count", field=None, where=None)`,
+    `RecentRecords(model, title, *, ordering, fields=None, limit=5)`,
+    `Chart(model, title, *, group_by, bucket=None, aggregate="count",
+    field=None, where=None, kind="bar", limit=12)`: frozen dataclasses,
+    every argument after `title` keyword-only, the arguments readable as
+    normalized attributes, equality and hashing by identity (ADR-0024,
+    amendment M46).
+- **Options:** `Admin(storage=None, dashboard=())` (at most 24 widgets);
+  `ModelAdmin.uploads` (default empty), in `OPTION_NAMES`.
+- **CLI:** `pruneuploads --app ... --older-than DAYS [--dry-run] [--yes]`
+  (DAYS 1 to 36500); exit code 2 without a storage or without `keys()`, 1
+  when aborted or when a delete failed, under the 0.2 exit codes.
+- **Values:**
+  - the stored key `<32 lowercase hex>/<safe name>`, validated by
+    `^[0-9a-f]{32}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$` (at most 133
+    characters, hence `String(133)` or longer); the safe-name rules of
+    ADR-0023 §2 and its M43 amendment; keys are not secrets but never leave
+    the server;
+  - the field types `file` and `image`; a file field reads as `{"name":
+    str}` or null and is written as an upload token, null (clear) or
+    omitted (unchanged); upload tokens are opaque and valid for one hour;
+  - the request header `X-FastStudio-Filename` (percent-encoded UTF-8, at
+    most 1024 characters) and the query parameter `inline` (absent or `1`);
+  - the validation issue types `filename`, `file_type`, `inline`,
+    `upload_invalid` and `upload_in_use`;
+  - downloads: `Content-Disposition` attachment (inline only for sniffed
+    PNG, JPEG, GIF or WebP with `inline=1`), `X-Content-Type-Options:
+    nosniff`, `Cache-Control: private, no-store` and the policy `sandbox;
+    default-src 'none'; frame-ancestors 'none'; base-uri 'none';
+    form-action 'none'`, set by the security headers middleware and never
+    taken from a response. The behaviour is frozen; the Python constant
+    `DOWNLOAD_CSP` stays private;
+  - script-capable types are never accepted or served as themselves; the
+    type table only grows (an `accept` entry valid in 0.5 stays valid);
+  - the audit action `cli:pruneuploads` with the `changes` keys
+    `older_than` and `deleted`; file field changes recorded as `{"name":
+    ...}`, never the key or the token;
+  - widget kinds `metric`, `records`, `chart`; aggregates `count`, `sum`,
+    `avg`, `min`, `max`; buckets `day`, `week` (ISO, Monday), `month`, in
+    UTC, with keys `YYYY-MM-DD` / `YYYY-MM`; chart kinds `bar`, `line`;
+    limits 1–20 records and 1–60 points; the number table of ADR-0024 §5;
+    the "Other" (`other: true`, `key: null`) and "(none)" points; `where`
+    values as list-filter wire values.
+- **HTTP contract** (`schema_version` "1", additive): `FieldMeta.upload`
+  (`UploadMeta`, default null), `UploadResponse`,
+  `MetaResponse.dashboard` (`WidgetMeta`, default empty), `WidgetData`
+  (`MetricData`, `RecordsData`, `ChartData`, `ChartPoint`), and the routes
+  `POST /models/{identity}/fields/{field}/upload` (`201`),
+  `GET /models/{identity}/items/{pk}/files/{field}` and
+  `GET /dashboard/{id}`. No new error code (`413`, `429`, `503` reuse
+  existing codes). `WidgetMeta.id` is an opaque string to clients (today
+  the declaration position).
+- **Forward compatibility** (extends §9): clients skip widgets whose `kind`
+  they do not know, and ignore unknown `chart_kind`, `bucket`, `aggregate`
+  values, `ValidationIssue.type` values and `UploadMeta.accept` entries.
+  docs/api-contract.md, "Forward compatibility", states this before the tag.
+- **Not public:** `faststudio._files` (type table, key and safe-name
+  helpers), `faststudio._dashboard`, `faststudio.api.uploads`,
+  `faststudio.api.dashboard`, `faststudio.security.headers`, and every
+  name in `faststudio.storage` or `faststudio.dashboard` outside `__all__`.
+- **Evolution:** these would be additive: optional `Storage` members
+  (signed URLs, `exists`, `size`) that FastStudio looks for; per-field
+  storage (`Upload(storage=...)`); contrib or extra storages (S3);
+  thumbnails behind an extra; new file types in the table; new widget kinds,
+  aggregates or buckets; a keyword `period=` on `Metric`; host widget data
+  functions on the same `WidgetData` schema; uploads on account and
+  permission models.

@@ -1,3 +1,4 @@
+import dataclasses
 import importlib
 import re
 
@@ -143,3 +144,34 @@ def test_public_modules_declare_their_frozen_names(module: str) -> None:
 def test_write_intent_is_keyword_only() -> None:
     with pytest.raises(TypeError):
         WriteIntent(object, object(), "create", {})  # type: ignore[call-arg]  # keyword-only
+
+
+#: Fields of the v0.5 public dataclasses: (positional, keyword-only), ADR-0011
+#: "Public API at 0.5.0". `__all__` alone does not pin them.
+V0_5_SIGNATURES: dict[str, tuple[list[str], list[str]]] = {
+    "faststudio.storage.Upload": ([], ["kind", "max_bytes", "accept"]),
+    "faststudio.dashboard.Metric": (["model", "title"], ["aggregate", "field", "where"]),
+    "faststudio.dashboard.RecentRecords": (["model", "title"], ["ordering", "fields", "limit"]),
+    "faststudio.dashboard.Chart": (
+        ["model", "title"],
+        ["group_by", "bucket", "aggregate", "field", "where", "kind", "limit"],
+    ),
+}
+
+
+@pytest.mark.parametrize("path", sorted(V0_5_SIGNATURES))
+def test_v0_5_dataclasses_keep_their_fields(path: str) -> None:
+    module, _, name = path.rpartition(".")
+    cls = getattr(importlib.import_module(module), name)
+    fields = dataclasses.fields(cls)
+    positional = [f.name for f in fields if not f.kw_only]
+    keyword = [f.name for f in fields if f.kw_only]
+    assert (positional, keyword) == V0_5_SIGNATURES[path]
+
+
+def test_local_storage_exposes_only_the_protocol() -> None:
+    from faststudio.storage import LocalStorage  # noqa: PLC0415
+
+    public = {name for name in dir(LocalStorage) if not name.startswith("_")}
+    assert public == {"save", "open", "delete", "keys"}
+    assert not hasattr(LocalStorage("."), "root")
