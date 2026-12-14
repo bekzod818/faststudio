@@ -16,6 +16,10 @@ listed under **Changed** or **Removed** with migration notes.
   server's login budget (30 sign-ins per 15 minutes, unchanged). The
   expired-session test starts from a page with no requests in flight, so a
   late dashboard widget request can no longer end the session early.
+- The idle-timeout E2E test waits until the server has answered the record
+  page's reads before moving the session clock; a read handled after the
+  jump refreshed the session, so the save succeeded instead of asking to
+  sign in.
 
 ## [0.5.0] - 2026-12-14
 

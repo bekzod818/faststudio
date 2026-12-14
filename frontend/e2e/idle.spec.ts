@@ -17,8 +17,24 @@ test("an idle session asks to sign in and saves the original input", async ({ pa
   await expect(page).not.toHaveURL(/\/login/);
   const title = `Idle ${String(Date.now())}`;
   await page.getByLabel("Title").fill(title);
+  // The record page reads the record and its related panel. Wait until the
+  // server has answered both: a read it handles after the clock moves would
+  // refresh the session at the new time and the save below would succeed.
+  const pathOf = (url: string) => new URL(url).pathname;
+  const recordRead = page.waitForResponse(
+    (r) =>
+      r.request().method() === "GET" &&
+      /\/api\/v1\/models\/tasks\/items\/\d+$/.test(pathOf(r.url())),
+  );
+  const panelRead = page.waitForResponse((r) =>
+    pathOf(r.url()).endsWith("/api/v1/models/task_assignments/items"),
+  );
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page).toHaveURL(/\/models\/tasks\/items\/\d+$/);
+  await Promise.all([recordRead, panelRead]);
+  await expect(page.getByRole("region", { name: "Task assignments" })).toContainText(
+    "No task assignments yet.",
+  );
 
   const edited = `${title} (edited after a break)`;
   await page.getByLabel("Title").fill(edited);
