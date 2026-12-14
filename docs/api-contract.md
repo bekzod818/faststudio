@@ -359,8 +359,9 @@ declared order. Each is a `WidgetMeta`:
   "value_label": "Count" }            // chart: the aggregated field's label, or "Count"
 ```
 
-`id` is the widget's position in `Admin(dashboard=...)` (`"0"` to `"23"`;
-ids of hidden widgets are skipped, never renumbered). The per-kind keys are
+`id` is opaque to clients; today it is the widget's position in
+`Admin(dashboard=...)` (`"0"` to `"23"`; ids of hidden widgets are skipped,
+never renumbered). The per-kind keys are
 `null` for other kinds.
 
 `GET /dashboard/{id}` answers one widget's data, a `WidgetData` tagged by
@@ -573,6 +574,10 @@ for create without view; see Authorization).
 `schema_version` stays `"1"` while changes are additive (ADR-0011): new keys
 and new `FieldType` values may appear. Clients must ignore keys they do not
 know and treat an unknown `FieldType` as `unsupported` (read-only text).
+They skip dashboard widgets whose `kind` they do not know, and ignore
+unknown `chart_kind`, `bucket` and `aggregate` values, unknown
+`ValidationIssue.type` values and unknown `UploadMeta.accept` entries:
+new values of these may appear under `"1"`.
 Removing or renaming a key, or changing its meaning, requires `"2"`.
 
 ## Errors

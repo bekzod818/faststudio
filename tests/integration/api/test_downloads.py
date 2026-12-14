@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -34,12 +35,14 @@ from tests.integration.api.test_uploads import (
     SVG,
     Product,
     ProductAdmin,
+    Shelf,
     SignIn,
     _files,
     _headers,
     _patch,
     _stored,
     _token,
+    _upload,
     admin,
     db,
     sign_in,
@@ -572,3 +575,46 @@ async def test_release_without_storage_does_nothing() -> None:
     # Unreachable through the routes (uploads need a storage): nothing is touched,
     # so no session or model is needed either.
     await _lifecycle.release(None, None, None, [("photo", "x")])  # type: ignore[arg-type]
+
+
+# ------------------------------------------------------------ composite keys
+
+
+def _shelf_url(code: str, slot: int, suffix: str = "") -> str:
+    """The record URL of a shelf: the wire key escapes "/" and is one path segment."""
+    wire = f"{quote(code, safe='')},{slot}"
+    return f"{API}/models/shelves/items/{quote(wire, safe='')}{suffix}"
+
+
+async def test_composite_keys_save_download_and_delete_files(
+    sign_in: SignIn, db: AsyncEngine, storage: LocalStorage
+) -> None:
+    http = await sign_in("editor")
+    uploaded = await _upload(http, "photo", PNG, model="shelves")
+    assert uploaded.status_code == 201, uploaded.text
+    saved = await http.patch(
+        _shelf_url("a/b", 1), json={"photo": uploaded.json()["token"]}, headers=_headers(http)
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["photo"] == {"name": "photo.png"}
+    response = await http.get(_shelf_url("a/b", 1, "/files/photo"))
+    assert response.status_code == 200
+    assert response.content == PNG
+
+    async with AsyncSession(db) as session:  # the hidden row gets a file too
+        key = await session.scalar(select(Shelf.photo).where(Shelf.slot == 1))
+        await session.execute(update(Shelf).where(Shelf.slot == 2).values(photo=key))
+        await session.commit()
+    assert (await http.get(_shelf_url("a/b", 2, "/files/photo"))).status_code == 404
+
+    deleted = await http.post(
+        f"{API}/models/shelves/actions/delete_selected",
+        json={"pks": [f"{quote('a/b', safe='')},1"]},
+        headers=_headers(http),
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert _files(storage) == [key]  # the hidden row still holds it
+    root = await sign_in("root")
+    gone = await root.delete(_shelf_url("a/b", 2), headers=_headers(root))
+    assert gone.status_code == 204, gone.text
+    assert _files(storage) == []

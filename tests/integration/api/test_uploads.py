@@ -86,14 +86,47 @@ class ProductAdmin(ModelAdmin, model=Product):
 
 USERS: dict[str, tuple[str, ...]] = {
     "root": (),
-    "editor": ("products.view", "products.create", "products.edit", "products.export"),
+    "editor": (
+        "products.view",
+        "products.create",
+        "products.edit",
+        "products.export",
+        "shelves.view",
+        "shelves.edit",
+        "shelves.delete",
+    ),
     "other": ("products.view", "products.create", "products.edit"),
     "viewer": ("products.view",),
     "creator": ("products.create",),
     "deleter": ("products.view", "products.delete"),
     "updater": ("products.view", "products.edit"),
 }
+
+
+class Shelf(UpBase):
+    """A composite-key model with an upload field (ADR-0020 x ADR-0023)."""
+
+    __tablename__ = "up_shelves"
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    slot: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    owner: Mapped[str] = mapped_column(String(20), default="alice")
+    photo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class ShelfAdmin(ModelAdmin, model=Shelf):
+    identity = "shelves"
+    list_display = ("code", "slot", "photo")
+    actions = ("delete_selected",)
+    uploads = {"photo": Upload(kind="image", max_bytes=1024)}  # noqa: RUF012
+
+    @classmethod
+    async def visible_rows(cls, request: Request) -> ColumnElement[bool] | None:
+        return None if current_admin(request).username == "root" else Shelf.owner != "secret"
+
+
 PRODUCTS = ((1, "Widget", "alice"), (2, "Gadget", "alice"), (3, "Hidden", "secret"))
+#: Composite keys with a "/" in a part, so the wire key needs its escapes.
+SHELVES = (("a/b", 1, "alice"), ("a/b", 2, "secret"))
 
 
 @pytest.fixture(params=["sqlite", postgres_param("postgres"), mysql_param("mysql")])
@@ -118,6 +151,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
             for i, name in enumerate(USERS, 1)
         )
         session.add_all(Product(id=i, name=n, owner=o) for i, n, o in PRODUCTS)
+        session.add_all(Shelf(code=c, slot=n, owner=o) for c, n, o in SHELVES)
         await session.flush()
         names = list(USERS)
         await session.execute(
@@ -172,6 +206,7 @@ def admin(
         storage=storage,
     )
     instance.register(ProductAdmin)
+    instance.register(ShelfAdmin)
     return instance
 
 
@@ -358,6 +393,31 @@ async def test_hand_written_values_read_as_no_file(sign_in: SignIn, db: AsyncEng
     http = await sign_in("editor")
     row = (await http.get(f"{API}/models/products/items/2")).json()
     assert row["data"]["photo"] is None
+
+
+@pytest.mark.parametrize("redact", [False, True])
+async def test_clearing_a_hand_written_value_is_audited(
+    sign_in: SignIn,
+    db: AsyncEngine,
+    sink: MemorySink,
+    monkeypatch: pytest.MonkeyPatch,
+    redact: bool,
+) -> None:
+    """The value is not a key, so it reads as null, but clearing it is a change."""
+    from faststudio.api import _audit  # noqa: PLC0415
+
+    if redact:
+        monkeypatch.setattr(_audit, "redacted_fields", lambda *_: frozenset({"photo"}))
+    async with AsyncSession(db) as session:
+        await session.execute(update(Product).where(Product.id == 2).values(photo="legacy.png"))
+        await session.commit()
+    http = await sign_in("editor")
+    assert (await _patch(http, 2, photo=None)).status_code == 200
+    assert await _stored(db, 2) is None
+    updates = [e for e in sink.events if e.action == "update"]
+    shown = ["[redacted]", "[redacted]"] if redact else [None, None]
+    assert [e.changes for e in updates] == [{"photo": shown}]
+    assert "legacy" not in repr(updates)
 
 
 # ------------------------------------------------------------------ the route
