@@ -1,14 +1,16 @@
 # Architecture
 
-> Status: v0.2.0 released. v0.1 milestones are listed below; v0.2's are in
-> [plans/v0.2.md](plans/v0.2.md).
+> Status: v0.4.0 released; v0.5 (uploads and dashboard widgets) is complete
+> on `main` and not yet released. v0.1 milestones are listed below; later
+> ones are in [plans/](plans/) ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
+> [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md)).
 
 ## Overview
 
 ```
 Browser ──► {base_url}/            SPA shell (index.html + config JSON)  ┐
         ──► {base_url}/assets/*    hashed static assets (immutable)      │ isolated FastAPI
-        ──► {base_url}/api/v1/*    JSON API (auth, meta, CRUD)           │ sub-application
+        ──► {base_url}/api/v1/*    JSON API (auth, meta, CRUD, files)    │ sub-application
                                                                          ┘ (ADR-0006)
             Host FastAPI app  ── unchanged; FastStudio only adds one mount
 ```
@@ -37,6 +39,16 @@ FastStudio is two halves joined by a versioned JSON contract:
    guard (ADR-0009, ADR-0011; [auth.md](auth.md)).
 4. List queries are built only in `query/` from allowlisted field names
    mapped to SQLAlchemy column objects. User input never becomes SQL text.
+   Every builder that reads rows takes the model's `visible_rows` criterion
+   (ADR-0014); the few unscoped internal reads are listed in a structure
+   test.
+5. The upload and download routes (ADR-0023) run every database check
+   first, then close the request's database session before any file byte
+   moves; files go through the admin's `Storage`, never a public URL.
+   Downloads get a sandboxing CSP from the security-headers middleware.
+6. Dashboard widgets (ADR-0024) are declared on `Admin`, checked by the
+   `register()` of their model, and computed per request through
+   `query/_dashboard.py` within the admin's scope.
 
 ## Package layout
 
@@ -47,16 +59,18 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `exceptions.py` | `FastStudioError` hierarchy (`ConfigurationError`, ...) |
 | `model_admin.py` | `ModelAdmin` declarative options |
 | `actions.py`, `audit.py`, `sessions.py`, `fields.py` | v0.3 public building blocks: `@action` (ADR-0015), audit events and sinks (ADR-0016), session stores (ADR-0017), field adapters (ADR-0019) |
+| `storage.py`, `_files.py` | v0.5: the `Storage` protocol, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023); keys, safe names and the fixed file type table (private) |
+| `dashboard.py`, `_dashboard.py` | v0.5: the widgets `Metric`, `RecentRecords`, `Chart` (ADR-0024); their per-model checks and resolution at `register()` (private) |
 | `registry.py` | validates `ModelAdmin` classes into frozen `RegisteredModel`s; identity → model (private) |
 | `introspection/` | SQLAlchemy column → `FieldSpec` (`_types.py` type mapping, `_fields.py` flags; see `api-contract.md`) |
 | `schemas/` | Pydantic API contract `contract.py` (exported to JSON Schema / TypeScript) and `_meta.py` (registered model → `ModelMeta`) |
-| `query/` | strict parameter parsing (`_params.py`) and statement building (`_list.py`); the only place request input meets SQL |
-| `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list with related-panel filtering, retrieve, choices, link counts), `write.py` (create, update, delete), `actions.py`, `export.py` (the streamed CSV/Excel download, built by `_export.py`, ADR-0022), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
-| `cli/` | the `faststudio` command (`argparse`): createadmin, changepassword, syncpermissions, checkusers |
+| `query/` | strict parameter parsing (`_params.py`) and statement building (`_list.py`, widget aggregates and buckets in `_dashboard.py`, the upload reference check in `_files.py`); the only place request input meets SQL |
+| `api/` | sub-app factory (`_app.py`), shared deps, routers `auth.py` (login/logout/me), `models.py` (meta, list with related-panel filtering, retrieve, choices, link counts), `write.py` (create, update, delete), `actions.py`, `export.py` (the streamed CSV/Excel download, built by `_export.py`, ADR-0022), `uploads.py` (upload and download, tokens in `_uploads.py`, file deletion after commit in `_lifecycle.py`, ADR-0023), `dashboard.py` (widget data, numbers normalized in `_dashboard.py`, ADR-0024), authorization (`_authz.py`) and escalation rules (`_escalation.py`), serialization, error handling |
+| `cli/` | the `faststudio` command (`argparse`): createadmin, changepassword, syncpermissions, checkusers, pruneaudit, clearsessions, pruneuploads |
 | `contrib/auth/` | optional: `AuthModels`, `DatabaseAuthBackend`, default admins. Core never imports it, and it uses only the public API (a test checks both) |
 | `contrib/audit/`, `contrib/sessions/`, `contrib/redis/` | optional: the audit table and read-only admin, the database session store, and Redis rate limiting and sessions (the `redis` extra, imported lazily); the same import rules |
 | `auth/` | `AuthBackend` protocol, `ModelUserBackend`, passwords, session, CSRF; backend capabilities (`capabilities.py`), the account guard (`guard.py`, ADR-0009/0011) and `has_perm` (`permissions.py`) |
-| `security/` | security headers, same-origin API guard, secret validation, rate limiting |
+| `security/` | security headers (and the download CSP), same-origin API guard, secret validation, rate limiting |
 | `_spa.py` | index.html rendering, runtime config injection, history fallback |
 
 ## Public API
@@ -79,6 +93,8 @@ API at 0.2.0", "at 0.3.0" and "at 0.4.0").
 | `faststudio.audit` | `AuditEvent`, `AuditSink`, `visible_events` (ADR-0016) |
 | `faststudio.sessions` | `SessionStore`, `StoredSession`, `StoreUnavailable`, `InMemorySessionStore` (ADR-0017) |
 | `faststudio.fields` | `FieldAdapter`, `TIME` (ADR-0019) |
+| `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; v0.5, frozen at release) |
+| `faststudio.dashboard` | `Metric`, `RecentRecords`, `Chart` (ADR-0024; v0.5, frozen at release) |
 | `faststudio.contrib.audit`, `.contrib.sessions` (and their modules), `.contrib.redis` (the package only) | `AuditModels`, `DatabaseAuditSink`, `audit_admin`, `AuditEventMixin` (type hints); `SessionModels`, `DatabaseSessionStore`, `SessionMixin` (type hints); `RedisRateLimiter`, `RedisSessionStore` |
 
 The HTTP API is public as documented in `api-contract.md`; the Python module
@@ -105,6 +121,12 @@ Public (frozen at 0.2.0, 0.3.0 and 0.4.0):
   `ModelAdmin.related` (ADR-0021), and `ModelAdmin.can_export` /
   `export_fields` with `Admin(max_export_rows=...)` and the
   `faststudio[excel]` extra (ADR-0022).
+- v0.5: `Storage` with `Admin(storage=...)` and `ModelAdmin.uploads`
+  (ADR-0023): hosts plug in their own file backend (object stores, virus
+  scanning by wrapping `save`). Like `AuditSink` and `SessionStore`, the
+  protocol grows only through optional members (today `keys()`, used by
+  `pruneuploads`). Dashboard widgets (ADR-0024) are declarations, not
+  hooks: FastStudio computes their data; hosts supply no query or function.
 
 Not public:
 

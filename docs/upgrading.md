@@ -1,5 +1,75 @@
 # Upgrading
 
+## 0.4.x → 0.5
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** An app written for 0.4 starts and behaves as
+before: the same routes and responses (apart from the additions below), the
+same session cookie, the same database schema, the same home page, and no
+new required dependency (uploads need no `python-multipart`).
+`tests/compat/` runs frozen copies of the v0.1.0, v0.2.1, v0.3.1 and v0.4.0
+README quickstarts and examples against the current code on every change.
+
+### Check these if they apply to you
+
+- **API clients** (not the bundled UI) may see new, additive things:
+  - `/meta` gains `dashboard` (empty without `Admin(dashboard=...)`), and
+    each field gains `upload` (null except on upload fields);
+  - two field types, `file` and `image`, only on fields listed in
+    `ModelAdmin.uploads`; clients that do not know them must show them as
+    `unsupported` (read-only), as the contract already requires;
+  - three routes: `POST /models/{identity}/fields/{field}/upload`,
+    `GET /models/{identity}/items/{pk}/files/{field}` and
+    `GET /dashboard/{id}`. Until a model declares uploads or the admin
+    declares widgets they do nothing and answer `404` (or `403` where the
+    admin lacks the model permission they check first);
+  - validation issue types `filename`, `file_type`, `inline`,
+    `upload_invalid` and `upload_in_use`, and the existing codes
+    `413 payload_too_large`, `429 rate_limited` and `503
+    service_unavailable` on the upload routes.
+- **A custom `AuditSink`** receives changes of file fields as
+  `{"name": ...}` values, and `faststudio pruneuploads` records a
+  `cli:pruneuploads` event. Nothing changes until you use uploads.
+- **Imports from private modules** stay private. 0.5 adds two public
+  modules, `faststudio.storage` and `faststudio.dashboard`, and changes no
+  existing public name.
+
+### New in 0.5, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| File and image uploads | `Admin(storage=LocalStorage(root))`, `ModelAdmin.uploads = {"photo": Upload(kind="image")}` | [configuration.md](configuration.md#uploads), [auth.md](auth.md#files-and-the-dashboard) |
+| Clean-up of unused files | `faststudio pruneuploads --app main:admin --older-than 7` | [configuration.md](configuration.md#command-line-faststudio) |
+| Dashboard widgets | `Admin(dashboard=[Metric(...), RecentRecords(...), Chart(...)])` | [configuration.md](configuration.md#dashboard), [auth.md](auth.md#files-and-the-dashboard) |
+
+### Before you turn things on
+
+- **Uploads need a column per field.** Use a `String(n)` with `n >= 133`,
+  or `Text`, that FastStudio may own: it stores a key FastStudio generates,
+  and values it did not write read as no file. Add the column with your
+  own migration; FastStudio creates no tables or columns.
+- **Plan the storage root.** Keep it outside anything a web server serves,
+  use one root per admin, back it up with the database, and allow the
+  largest `max_bytes` and slow transfers in your reverse proxy (see
+  [Deploying with uploads](configuration.md#deploying-with-uploads)).
+  Several servers need shared storage or your own `Storage`.
+- **Schedule `pruneuploads`.** Files replaced or removed through the admin
+  are deleted after the change commits; files left by custom actions, your
+  own code, database cascades or abandoned uploads stay until
+  `pruneuploads` removes them.
+- **Uploading needs `create` or `edit`** on the model, and downloading the
+  same access as opening the record; there is no new permission to sync.
+- **Widgets follow the model's permissions and `visible_rows`,** not
+  per-object view hooks. Each widget is one query per dashboard visit
+  (not cached); prefer indexed columns for `where`, `group_by` and
+  `ordering` on large tables.
+- **Date charts are in UTC.** On MySQL with a named session `time_zone`,
+  `TIMESTAMP` buckets need the server's time zone tables (see
+  [Dashboard](configuration.md#dashboard)).
+
 ## 0.3.x → 0.4
 
 ```bash

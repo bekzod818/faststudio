@@ -42,6 +42,10 @@ inside the Python wheel.
 - **Data workflows**: composite primary keys, related panels that show a
   record's children (association objects included), and opt-in CSV and Excel
   export (`faststudio[excel]`) with its own permission and a row cap.
+- **Files and a dashboard**: file and image fields with pluggable storage
+  (served only through the admin, with permissions and row visibility), and
+  home-page metrics, recent records and accessible SVG charts declared in
+  Python.
 - **Production options**: server-side sessions with real logout, shared rate
   limits and sessions in Redis or Valkey (`faststudio[redis]`), and field
   adapters for custom column types.
