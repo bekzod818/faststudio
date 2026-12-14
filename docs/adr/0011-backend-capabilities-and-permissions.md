@@ -307,7 +307,7 @@ and no renames. Frozen at 0.4.0, in addition to everything public in 0.3:
 - **Evolution:** a `has_export_permission` hook, more export formats or
   composite-key parents for related panels would be additive.
 
-## Public API at 0.5.0 (freeze review, pending maintainer approval)
+## Public API at 0.5.0 (freeze review, maintainer-approved 2026-12-14)
 
 The architect's release review (M49, on `release/0.5.0rc1`, head
 `d280eeb`) found two new public modules, exactly as ADR-0023 and ADR-0024

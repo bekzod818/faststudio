@@ -78,7 +78,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 The public names of a public module are exactly its `__all__`; any other
 name, and every module not listed here, is private and may change without
 notice. `tests/unit/test_package.py` pins each `__all__` (ADR-0011 "Public
-API at 0.2.0", "at 0.3.0" and "at 0.4.0").
+API at 0.2.0", "at 0.3.0", "at 0.4.0" and "at 0.5.0").
 
 | Module | Public names |
 |---|---|
@@ -93,8 +93,8 @@ API at 0.2.0", "at 0.3.0" and "at 0.4.0").
 | `faststudio.audit` | `AuditEvent`, `AuditSink`, `visible_events` (ADR-0016) |
 | `faststudio.sessions` | `SessionStore`, `StoredSession`, `StoreUnavailable`, `InMemorySessionStore` (ADR-0017) |
 | `faststudio.fields` | `FieldAdapter`, `TIME` (ADR-0019) |
-| `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; v0.5, frozen at release) |
-| `faststudio.dashboard` | `Metric`, `RecentRecords`, `Chart` (ADR-0024; v0.5, frozen at release) |
+| `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; frozen at 0.5.0) |
+| `faststudio.dashboard` | `Metric`, `RecentRecords`, `Chart` (ADR-0024; frozen at 0.5.0) |
 | `faststudio.contrib.audit`, `.contrib.sessions` (and their modules), `.contrib.redis` (the package only) | `AuditModels`, `DatabaseAuditSink`, `audit_admin`, `AuditEventMixin` (type hints); `SessionModels`, `DatabaseSessionStore`, `SessionMixin` (type hints); `RedisRateLimiter`, `RedisSessionStore` |
 
 The HTTP API is public as documented in `api-contract.md`; the Python module
@@ -104,7 +104,7 @@ change.
 
 ## Extension points
 
-Public (frozen at 0.2.0, 0.3.0 and 0.4.0):
+Public (frozen at 0.2.0, 0.3.0, 0.4.0 and 0.5.0):
 
 - `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
 - `BackendCapabilities` returned from `faststudio_capabilities`: permissions
