@@ -9,6 +9,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Security:** the sliding idle timeout records activity at the time a
+  request's session was validated. Before, the refresh read the clock again
+  after the user lookup, so a slow lookup could make a refresh due and stamp
+  a later time, keeping the session alive slightly longer than the idle
+  timeout allows. This affected both stateless cookies and session stores.
+
 ### Tests
 
 - Playwright specs that do not test signing in reuse one saved session per

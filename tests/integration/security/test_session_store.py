@@ -440,6 +440,47 @@ async def test_idle_and_absolute_expiry_are_checked_by_core(
     assert await _me(bob) == 401  # 3600 s: past session_max_age, however active
 
 
+class SeenRecording(InMemorySessionStore):
+    def __init__(self, clock: Clock) -> None:
+        super().__init__(clock=clock)
+        self.seen: list[int] = []
+
+    async def touch(self, token_hash: str, seen: int) -> None:
+        self.seen.append(seen)
+        await super().touch(token_hash, seen)
+
+
+async def test_store_activity_is_recorded_at_the_validation_time(
+    app: FastAPI,
+    engine: AsyncEngine,
+    secret_key: str,
+    clients: Clients,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    store = SeenRecording(Clock())
+    admin = _store_admin(app, engine, secret_key, store, clock)
+    ann = await clients.login("ann")
+    backend = admin._sub_app.state.faststudio.auth_backend
+    original = backend.get_user
+
+    async def slow(request: object, user_id: str) -> object:  # a slow user lookup
+        user = await original(request, user_id)
+        clock.now += 120
+        return user
+
+    monkeypatch.setattr(backend, "get_user", slow)
+    clock.now += 149  # the refresh window (idle 600 s / 4) is not reached
+    assert await _me(ann) == 200
+    assert store.seen == []  # the lookup's 120 s do not make it due
+    clock.now += 31  # 300 s since sign-in by the time of this check
+    checked = int(clock.now)
+    assert await _me(ann) == 200
+    assert store.seen == [checked]
+    clock.now = checked + 601
+    assert await _me(ann) == 401  # idle from the validation time
+
+
 async def test_without_a_store_the_cookie_is_the_v0_2_cookie(
     app: FastAPI, engine: AsyncEngine, secret_key: str, clients: Clients
 ) -> None:

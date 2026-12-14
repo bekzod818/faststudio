@@ -39,7 +39,7 @@ def test_without_idle_timeout_the_cookie_is_the_v0_1_format() -> None:
         SECRET, salt="faststudio.session", signer_kwargs={"digest_method": hashlib.sha256}
     ).dumps(["7", "av", data.session_id, 1_000_000])
     assert value == v01
-    assert manager.refresh_due(data) is False
+    assert manager.refresh_due(data, now=clock.now) is False
 
 
 def test_with_idle_timeout_the_cookie_carries_last_seen() -> None:
@@ -69,10 +69,10 @@ def test_idle_expiry_boundary_and_sliding_refresh() -> None:
     manager = SessionManager(SECRET, max_age=8 * HOUR, idle_timeout=HOUR, clock=clock)
     value, data = manager.issue(user_id="7", auth_version="av")
     clock.now += 5 * 60 - 1
-    assert manager.refresh_due(data) is False  # min(timeout / 4, 5 min) not reached
+    assert manager.refresh_due(data, now=clock.now) is False  # min(timeout / 4, 5 min) not reached
     clock.now += 1
-    assert manager.refresh_due(data) is True
-    refreshed = manager.refresh(data)
+    assert manager.refresh_due(data, now=clock.now) is True
+    refreshed = manager.refresh(data, now=clock.now)
     again = manager.load(refreshed)
     assert again is not None
     assert (again.session_id, again.issued_at, again.seen) == (
@@ -92,9 +92,9 @@ def test_short_timeouts_refresh_after_a_quarter() -> None:
     manager = SessionManager(SECRET, max_age=HOUR, idle_timeout=120, clock=clock)
     _, data = manager.issue(user_id="7", auth_version="av")
     clock.now += 29
-    assert manager.refresh_due(data) is False
+    assert manager.refresh_due(data, now=clock.now) is False
     clock.now += 1
-    assert manager.refresh_due(data) is True
+    assert manager.refresh_due(data, now=clock.now) is True
 
 
 def test_absolute_expiry_still_applies_after_refreshes() -> None:
@@ -104,7 +104,7 @@ def test_absolute_expiry_still_applies_after_refreshes() -> None:
     value = ""
     for _ in range(5):
         clock.now += 30 * 60
-        value = manager.refresh(data)
+        value = manager.refresh(data, now=clock.now)
         loaded = manager.load(value)
         if loaded is None:
             break
@@ -158,3 +158,22 @@ def test_five_item_cookies_still_load_when_the_timeout_is_turned_off() -> None:
     clock.now += 2 * HOUR
     plain = SessionManager(SECRET, max_age=8 * HOUR, clock=clock)
     assert plain.load(value) is not None  # only the absolute expiry applies
+
+
+def test_an_explicit_time_is_used_instead_of_the_clock() -> None:
+    # A request validates, decides and records activity at one time (its
+    # `instant()`), however far the clock moves in between.
+    clock = Clock()
+    manager = SessionManager(SECRET, max_age=8 * HOUR, idle_timeout=600, clock=clock)
+    value, data = manager.issue(user_id="1", auth_version="v")
+    checked = manager.instant()
+    assert checked == clock.now
+    clock.now += 10 * 600  # far past the idle timeout
+    assert manager.load(value) is None
+    assert manager.load(value, now=checked + 600) is not None
+    assert manager.refresh_due(data, now=checked + 149) is False
+    assert manager.refresh_due(data, now=checked + 150) is True
+    assert manager.refresh_due_since(data.seen, 600, now=checked + 150) is True
+    refreshed = manager.load(manager.refresh(data, now=checked + 150), now=checked + 150)
+    assert refreshed is not None
+    assert refreshed.seen == int(checked + 150)

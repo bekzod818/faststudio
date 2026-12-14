@@ -86,20 +86,25 @@ async def current_user(request: Request) -> AuthenticatedUser:
         cookies = ended_session_cookies(request) if raw is not None else []
         raise ApiError(401, "not_authenticated", set_cookies=cookies)
     sessions = context.sessions
+    # Activity is recorded at the time the session was validated, never after
+    # the user lookup: a slow lookup must not extend the idle timeout.
+    checked_at = session.checked_at
     if session.stored is not None and session.token_hash is not None:
         # Store mode: the cookie never changes; activity is recorded in the
         # store at most once per refresh window (ADR-0017 §5).
         store = context.session_store
         idle = effective_idle(session.stored.idle_timeout, sessions.idle_timeout)
-        if store is not None and sessions.refresh_due_since(session.stored.seen, idle):
-            await store.touch(session.token_hash, sessions.now())
-    elif session.data is not None and sessions.refresh_due(session.data):
+        if store is not None and sessions.refresh_due_since(
+            session.stored.seen, idle, now=checked_at
+        ):
+            await store.touch(session.token_hash, int(checked_at))
+    elif session.data is not None and sessions.refresh_due(session.data, now=checked_at):
         # Sliding idle timeout: same session id (CSRF stays bound) and issue
         # time, so the absolute expiry is unchanged; Max-Age is what is left.
         offer_refresh(
             request.scope,
             session_cookie(
-                sessions.refresh(session.data),
+                sessions.refresh(session.data, now=checked_at),
                 path=cookie_path(request),
                 max_age=sessions.remaining(session.data),
                 secure=context.settings.secure_cookies,

@@ -93,6 +93,61 @@ async def test_refresh_slides_the_session_once_per_window(
     assert (await https_client.post(LOGOUT, headers={CSRF_HEADER: token})).status_code == 204
 
 
+def _slow_user_lookup(
+    admin: Admin, clock: Clock, monkeypatch: pytest.MonkeyPatch, delay: float
+) -> None:
+    """Make the backend's user lookup take `delay` seconds of the session clock."""
+    backend = admin._sub_app.state.faststudio.auth_backend
+    original = backend.get_user
+
+    async def slow(request: object, user_id: str) -> object:
+        user = await original(request, user_id)
+        clock.now += delay
+        return user
+
+    monkeypatch.setattr(backend, "get_user", slow)
+
+
+async def test_refresh_is_decided_at_the_validation_time(
+    make_auth_admin: AuthAdminFactory,
+    https_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The refresh window (5 min) is not reached when the request is checked;
+    # time spent loading the user must not make it due.
+    admin = make_auth_admin(session_idle_timeout=timedelta(hours=1))
+    clock = Clock()
+    _with_clock(admin, clock)
+    await _login(https_client)
+    _slow_user_lookup(admin, clock, monkeypatch, delay=120)
+    clock.now += 5 * 60 - 1
+    response = await https_client.get(ME)
+    assert response.status_code == 200
+    assert _session_headers(response) == []
+
+
+async def test_refresh_records_the_validation_time(
+    make_auth_admin: AuthAdminFactory,
+    https_client: httpx.AsyncClient,
+    secret_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = make_auth_admin(session_idle_timeout=600)
+    clock = Clock()
+    _with_clock(admin, clock)
+    await _login(https_client)
+    _slow_user_lookup(admin, clock, monkeypatch, delay=120)
+    clock.now += 300  # a refresh is due
+    checked = int(clock.now)
+    response = await https_client.get(ME)
+    assert response.status_code == 200
+    [_header] = _session_headers(response)
+    assert _items(secret_key, https_client.cookies.get(SESSION_COOKIE))[4] == checked
+    # Idle is measured from the validation time, not from when the lookup ended.
+    clock.now = checked + 601
+    assert (await https_client.get(ME)).status_code == 401
+
+
 async def test_idle_session_is_refused_and_not_refreshed(
     make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient
 ) -> None:
