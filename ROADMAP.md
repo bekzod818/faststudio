@@ -53,9 +53,9 @@ Plan: [docs/plans/v0.4.md](docs/plans/v0.4.md).
 - Opt-in export to CSV, and to Excel with the `faststudio[excel]` extra
   *(ADR-0022)*
 
-## v0.5 — Data workflows II
+## v0.5 — Data workflows II (released)
 
-Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md) (approved 2026-12-11; features done, release pending).
+Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md).
 
 - File and image uploads with pluggable storage *(ADR-0023)* (moved from v0.4)
 - Dashboard widgets and charts *(ADR-0024)* (moved from v0.4)

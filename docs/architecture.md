@@ -1,7 +1,6 @@
 # Architecture
 
-> Status: v0.4.0 released; v0.5 (uploads and dashboard widgets) is complete
-> on `main` and not yet released. v0.1 milestones are listed below; later
+> Status: v0.5.0 released (uploads and dashboard widgets). v0.1 milestones are listed below; later
 > ones are in [plans/](plans/) ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md)).
 

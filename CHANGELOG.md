@@ -9,6 +9,12 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Data workflows II: file and image uploads with pluggable storage, and
+dashboard widgets. Upgrading from 0.4 needs no changes; see
+[docs/upgrading.md](docs/upgrading.md#04x--05).
+
 ### Added
 
 - File and image uploads, backend part (ADR-0023, M43). `ModelAdmin.uploads`
@@ -670,7 +676,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.5.0
 [0.4.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.4.0
 [0.3.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.1
 [0.3.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.0
