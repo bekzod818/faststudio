@@ -9,6 +9,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Tests
+
+- Playwright specs that do not test signing in reuse one saved session per
+  server (`e2e/auth.setup.ts`), so retries no longer use up the example
+  server's login budget (30 sign-ins per 15 minutes, unchanged). The
+  expired-session test starts from a page with no requests in flight, so a
+  late dashboard widget request can no longer end the session early.
+
 ## [0.5.0] - 2026-12-14
 
 Data workflows II: file and image uploads with pluggable storage, and

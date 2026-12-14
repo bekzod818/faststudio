@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { expectClean, signIn, toastText, watch } from "./helpers";
+import { expectClean, toastText, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // examples/basic: products have `photo` (image, 2 MB) and `manual` (PDF, 5 MB).
 
@@ -16,9 +20,8 @@ async function choose(page: Page, label: string, name: string, mimeType: string,
 }
 
 test("uploads, previews, downloads, replaces and removes files", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./models/products/items/3");
-  await signIn(page, state);
   await expect(page.getByText("No file").first()).toBeVisible();
 
   // Two fields chosen right after each other upload one after the other.
@@ -72,9 +75,8 @@ test("uploads, previews, downloads, replaces and removes files", async ({ page }
 });
 
 test("refuses a file of the wrong type, next to its field", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./models/products/items/4");
-  await signIn(page, state);
   await choose(page, "Manual", "notes.pdf", "application/pdf", Buffer.from("not a pdf"));
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByText("New file, saved with the form.")).toHaveCount(0);

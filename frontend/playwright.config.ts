@@ -11,8 +11,11 @@ import { DASHBOARD_PORT, IDLE_PORT, PORT, RBAC_PORT, WIDGETS_PORT } from "./e2e/
 // The idle-timeout test also gets its own server, IDLE_PORT: tests/e2e/idle_server.py,
 // a test-only launcher that injects an advanceable session clock (never packaged).
 // The RBAC test drives examples/rbac (contrib.auth) on RBAC_PORT, also --ephemeral.
-// The dashboard test drives a second examples/basic on DASHBOARD_PORT, so its
-// sign-in does not count against the login budget of the server on PORT.
+// The dashboard test drives a second examples/basic on DASHBOARD_PORT, so the
+// other specs' writes never change its numbers.
+// Specs that are not about signing in reuse one saved session per server
+// (e2e/auth.setup.ts, e2e/sessions.ts): every sign-in counts against the
+// server's per-client login budget, which tests never loosen.
 const ENV = {
   FASTSTUDIO_SECRET_KEY: randomBytes(48).toString("base64url"),
   FASTSTUDIO_EXAMPLE_ADMIN_USERNAME: USERNAME,
@@ -29,7 +32,11 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}/admin/`,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    // Signs in once per server and saves the session (e2e/sessions.ts).
+    { name: "setup", testMatch: /auth\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"] },
+  ],
   webServer: [
     {
       command: `uv run python -m examples.basic --ephemeral --port ${PORT}`,

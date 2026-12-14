@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { expectClean, signIn, watch } from "./helpers";
+import { expectClean, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Signed in with the saved session (sessions.ts).
+test.use({ storageState: SESSION });
 
 // ADR-0009: an admin cannot lock themselves out from their own user record.
 test("own account: sign-in flags are locked and delete is hidden", async ({ page }) => {
-  const state = await watch(page);
+  const state = await watchSignedIn(page);
   await page.goto("./models/users");
-  await signIn(page, state);
   await expect(page).not.toHaveURL(/\/login/);
 
   const me = await page.request.get("./api/v1/auth/me");

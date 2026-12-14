@@ -4,3 +4,4 @@ playwright-report
 test-results
 pnpm-lock.yaml
 src/api/contract.gen.ts
+playwright/.auth
