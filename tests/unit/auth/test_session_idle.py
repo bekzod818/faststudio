@@ -39,7 +39,7 @@ def test_without_idle_timeout_the_cookie_is_the_v0_1_format() -> None:
         SECRET, salt="faststudio.session", signer_kwargs={"digest_method": hashlib.sha256}
     ).dumps(["7", "av", data.session_id, 1_000_000])
     assert value == v01
-    assert manager.refresh_due(data) is False
+    assert manager.refresh_due(data, now=clock.now) is False
 
 
 def test_with_idle_timeout_the_cookie_carries_last_seen() -> None:
@@ -69,10 +69,10 @@ def test_idle_expiry_boundary_and_sliding_refresh() -> None:
     manager = SessionManager(SECRET, max_age=8 * HOUR, idle_timeout=HOUR, clock=clock)
     value, data = manager.issue(user_id="7", auth_version="av")
     clock.now += 5 * 60 - 1
-    assert manager.refresh_due(data) is False  # min(timeout / 4, 5 min) not reached
+    assert manager.refresh_due(data, now=clock.now) is False  # min(timeout / 4, 5 min) not reached
     clock.now += 1
-    assert manager.refresh_due(data) is True
-    refreshed = manager.refresh(data)
+    assert manager.refresh_due(data, now=clock.now) is True
+    refreshed = manager.refresh(data, now=clock.now)
     again = manager.load(refreshed)
     assert again is not None
     assert (again.session_id, again.issued_at, again.seen) == (
@@ -92,9 +92,9 @@ def test_short_timeouts_refresh_after_a_quarter() -> None:
     manager = SessionManager(SECRET, max_age=HOUR, idle_timeout=120, clock=clock)
     _, data = manager.issue(user_id="7", auth_version="av")
     clock.now += 29
-    assert manager.refresh_due(data) is False
+    assert manager.refresh_due(data, now=clock.now) is False
     clock.now += 1
-    assert manager.refresh_due(data) is True
+    assert manager.refresh_due(data, now=clock.now) is True
 
 
 def test_absolute_expiry_still_applies_after_refreshes() -> None:
@@ -104,7 +104,7 @@ def test_absolute_expiry_still_applies_after_refreshes() -> None:
     value = ""
     for _ in range(5):
         clock.now += 30 * 60
-        value = manager.refresh(data)
+        value = manager.refresh(data, now=clock.now)
         loaded = manager.load(value)
         if loaded is None:
             break
