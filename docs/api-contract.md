@@ -310,7 +310,8 @@ is `null`. They are never searchable, filterable or sortable.
   bytes (`422`, one issue at `["body"]`, type `file_type`, an empty file
   included); the size again while streaming (`413`).
 - A storage that cannot be reached is `503 service_unavailable`. Nothing is
-  kept after any failure.
+  kept after any failure (a failing storage delete is logged, and
+  `pruneuploads` collects what remains).
 
 A token is accepted only by a create or update of the same admin account,
 model and field, within one hour. Otherwise the write is `422
