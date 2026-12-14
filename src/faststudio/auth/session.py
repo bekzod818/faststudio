@@ -87,12 +87,16 @@ class SessionManager:
         data = SessionData(user_id, auth_version, secrets.token_urlsafe(16), now, now)
         return self._dumps(data), data
 
-    def load(self, value: str | None) -> SessionData | None:
-        """Return the session if `value` is authentic and not expired, else None."""
+    def load(self, value: str | None, *, now: float | None = None) -> SessionData | None:
+        """Return the session if `value` is authentic and not expired at `now`, else None.
+
+        `now` defaults to the clock; a request passes the time it was validated
+        at, so its refresh decision uses the same time (see `instant`).
+        """
         data = self._parse(value)
         if data is None:
             return None
-        now = self._clock()
+        now = self._clock() if now is None else now
         expired = (
             data.issued_at > now + _MAX_SKEW_SECONDS
             or now - data.issued_at > self.max_age
@@ -121,30 +125,37 @@ class SessionManager:
         seen = payload[4] if len(payload) == _IDLE_ITEMS else issued_at
         return SessionData(user_id, auth_version, session_id, issued_at, seen)
 
-    def refresh_due(self, data: SessionData) -> bool:
+    def refresh_due(self, data: SessionData, *, now: float | None = None) -> bool:
         """Return True if the cookie should slide (idle timeout only, never every request)."""
-        if self.idle_timeout is None:
-            return False
-        interval = min(self.idle_timeout / 4, _MAX_REFRESH_INTERVAL)
-        return self._clock() - data.seen >= interval
+        return self.refresh_due_since(data.seen, self.idle_timeout, now=now)
 
-    def refresh(self, data: SessionData) -> str:
-        """Return the cookie value with `seen` set to now (same session id and issue time)."""
-        now = int(self._clock())
+    def refresh(self, data: SessionData, *, now: float | None = None) -> str:
+        """Return the cookie value with `seen` set to `now` (same session id and issue time)."""
+        seen = int(self._clock() if now is None else now)
         return self._dumps(
-            SessionData(data.user_id, data.auth_version, data.session_id, data.issued_at, now)
+            SessionData(data.user_id, data.auth_version, data.session_id, data.issued_at, seen)
         )
 
     def now(self) -> int:
         """Return the current time in epoch seconds (this manager's clock)."""
         return int(self._clock())
 
-    def refresh_due_since(self, seen: int, idle_timeout: int | None) -> bool:
+    def instant(self) -> float:
+        """Return the clock's current time, unrounded.
+
+        Read once per request: the session is validated, and its activity
+        recorded, at this time, however long the user lookup in between takes.
+        """
+        return self._clock()
+
+    def refresh_due_since(
+        self, seen: int, idle_timeout: int | None, *, now: float | None = None
+    ) -> bool:
         """Return True if activity last recorded at `seen` should be recorded again."""
         if idle_timeout is None:
             return False
         interval = min(idle_timeout / 4, _MAX_REFRESH_INTERVAL)
-        return self._clock() - seen >= interval
+        return (self._clock() if now is None else now) - seen >= interval
 
     def remaining(self, data: SessionData) -> int:
         """Return the seconds left before the absolute expiry (the cookie's Max-Age)."""

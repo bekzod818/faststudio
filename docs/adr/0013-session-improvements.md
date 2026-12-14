@@ -21,6 +21,10 @@ planned for v0.3. v0.2 should narrow the gap without adding storage.
    - **Sliding refresh:** the cookie is re-issued with a new `seen` only when
      `now - seen ≥ refresh_after`, where `refresh_after = min(timeout / 4,
      5 minutes)`. It is not re-issued on every request.
+   - `now` is read once per request, when the session is validated: the
+     refresh decision and the new `seen` use that time, never a later one
+     (clarified after 0.5.0; the same holds for `touch` in store mode,
+     ADR-0017).
    - It is never re-issued on a 401 response.
    - `sid` is kept, so the CSRF binding survives.
    - The SPA does no background polling, which would defeat the timeout.

@@ -46,6 +46,8 @@ class Resolved:
     #: Store mode: the token's hash and the stored session.
     token_hash: str | None = field(default=None, repr=False)
     stored: StoredSession | None = None
+    #: When the session was validated; its activity is recorded at this time.
+    checked_at: float = field(kw_only=True)
 
 
 def is_resolved(scope: Scope) -> bool:
@@ -84,10 +86,13 @@ async def resolve(scope: Scope, context: AdminContext) -> Resolved | None:
 async def _lookup(raw: str | None, context: AdminContext) -> Resolved | None:
     store, tokens = context.session_store, context.store_tokens
     if store is None or tokens is None:
-        data = context.sessions.load(raw)
+        checked_at = context.sessions.instant()
+        data = context.sessions.load(raw, now=checked_at)
         if data is None:
             return None
-        return Resolved(data.user_id, data.auth_version, data.session_id, data=data)
+        return Resolved(
+            data.user_id, data.auth_version, data.session_id, data=data, checked_at=checked_at
+        )
     token = tokens.load(raw)
     if token is None:
         return None
@@ -95,7 +100,8 @@ async def _lookup(raw: str | None, context: AdminContext) -> Resolved | None:
     stored = await store.get(hashed)
     if stored is None:
         return None
-    now = context.sessions.now()
+    checked_at = context.sessions.instant()
+    now = int(checked_at)
     idle = effective_idle(stored.idle_timeout, context.sessions.idle_timeout)
     expired = (
         now >= stored.expires_at
@@ -112,6 +118,7 @@ async def _lookup(raw: str | None, context: AdminContext) -> Resolved | None:
         stored.session_id,
         token_hash=hashed,
         stored=stored,
+        checked_at=checked_at,
     )
 
 
