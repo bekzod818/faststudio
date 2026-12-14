@@ -91,6 +91,7 @@ USERS: dict[str, tuple[str, ...]] = {
     "viewer": ("products.view",),
     "creator": ("products.create",),
     "deleter": ("products.view", "products.delete"),
+    "updater": ("products.view", "products.edit"),
 }
 PRODUCTS = ((1, "Widget", "alice"), (2, "Gadget", "alice"), (3, "Hidden", "secret"))
 
@@ -365,6 +366,16 @@ async def test_hand_written_values_read_as_no_file(sign_in: SignIn, db: AsyncEng
 async def test_upload_needs_create_or_edit(sign_in: SignIn) -> None:
     http = await sign_in("viewer")
     assert (await _upload(http, "photo", PNG)).status_code == 403
+    http = await sign_in("deleter")
+    assert (await _upload(http, "photo", PNG)).status_code == 403
+
+
+@pytest.mark.parametrize("username", ["creator", "updater"])
+async def test_create_or_edit_alone_may_upload(sign_in: SignIn, username: str) -> None:
+    http = await sign_in(username)
+    response = await _upload(http, "photo", PNG)
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == "photo.png"
 
 
 @pytest.mark.parametrize("field", ["name", "missing", "id"])

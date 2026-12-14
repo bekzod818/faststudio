@@ -307,7 +307,8 @@ is `null`. They are never searchable, filterable or sortable.
   and the admin has a storage (`404` otherwise); `Content-Length` over
   `max_bytes` (`413 payload_too_large`); the name; one upload at a time per
   admin account and process (`429 rate_limited`); the type of the first
-  bytes (`422`, one issue at `["body"]`, type `file_type`); the size again
+  bytes (`422`, one issue at `["body"]`, type `file_type`, an empty file
+  included); the size again
   while streaming (`413`).
 - A storage that cannot be reached is `503 service_unavailable`. Nothing is
   kept after any failure.
@@ -316,7 +317,7 @@ A token is accepted only by a create or update of the same admin account,
 model and field, within one hour. Otherwise the write is `422
 validation_error` with an issue at `[field]` of type `upload_invalid`
 (tampered, expired or foreign token; which check failed is not said). A
-token whose file another row of the table already stores is `422`, type
+token whose key another row already stores in that column is `422`, type
 `upload_in_use`; sending a token for the file the record already holds
 changes nothing.
 

@@ -63,8 +63,8 @@ README quickstarts and examples against the current code on every change.
 - **Uploading needs `create` or `edit`** on the model, and downloading the
   same access as opening the record; there is no new permission to sync.
 - **Widgets follow the model's permissions and `visible_rows`,** not
-  per-object view hooks. Each widget is one query per dashboard visit
-  (not cached); prefer indexed columns for `where`, `group_by` and
+  per-object view hooks. Each widget is one request per dashboard visit
+  (not cached), with one or a few queries; prefer indexed columns for `where`, `group_by` and
   `ordering` on large tables.
 - **Date charts are in UTC.** On MySQL with a named session `time_zone`,
   `TIMESTAMP` buckets need the server's time zone tables (see

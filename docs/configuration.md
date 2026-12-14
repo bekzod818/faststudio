@@ -596,17 +596,21 @@ Checks at `register()` (`ConfigurationError` otherwise):
 - each name is a mapped `String`/`Text` column of this model, not a key or
   foreign key, not excluded, without a field adapter and not in `widgets`;
   a `String(n)` needs `n >= 133` (the longest key);
-- upload fields are not in `search_fields`, `list_filter`, `ordering` or
-  used as labels. They can be in `list_display` and `export_fields` (the
+- upload fields are not in `search_fields` or `ordering` (and, not being
+  booleans or enums, never in `list_filter`); they are never chosen as a
+  record's label. They can be in `list_display` and `export_fields` (the
   file name) and in `readonly_fields` (shown and downloadable, never
   written);
 - models of an account guard or a permission schema (users, groups,
   permissions) declare no uploads.
 
 **What is stored.** The column holds a key FastStudio generates:
-`<32 hex characters>/<safe name>`. The safe name is the original name made
-ASCII (other characters become `_`, at most 100 characters, extensions of
-1 to 10 characters kept); the original name is not kept. A value that is
+`<32 hex characters>/<safe name>`. The safe name keeps the original name's
+letters, digits, `.`, `_` and `-` and turns everything else into `_` (so
+`My Photo.png` is stored as `My_Photo.png`), drops leading characters that
+are not letters or digits, is cut to 100 characters keeping an extension of
+1 to 10 characters, and prefixes Windows device names with `file_`. The
+original name is not kept. A value that is
 not such a key (written by other code) reads as no file, cannot be
 downloaded and is never deleted by FastStudio.
 
@@ -643,7 +647,7 @@ read-only fields show the name with a download link.
 **Lifecycle.** After an admin write commits, the file a field held before
 (replaced or cleared) is deleted, and deleting a record through the admin
 (the delete button or `delete_selected`) deletes its files, unless another
-row of that table still stores the key. Failures to delete are logged, not
+row still stores the key in that column. Failures to delete are logged, not
 raised. Custom actions, your own code, Core statements and database
 cascades leave files behind, as do uploads that were never saved. Remove
 them with `faststudio pruneuploads --app main:admin --older-than 7` (see
@@ -673,7 +677,7 @@ class Storage(Protocol):
   missing key before any byte, and returns an async iterator of chunks.
 - `delete` of a missing key is not an error.
 - Optional: `def keys(self) -> AsyncIterator[tuple[str, datetime]]`, each
-  key with its modification time (UTC); `pruneuploads` needs it.
+  key with its modification time as a timezone-aware datetime (UTC); `pruneuploads` needs it.
 - Raise `faststudio.storage.StorageUnavailable` when the backend cannot be
   reached: the routes answer `503 service_unavailable`.
 
