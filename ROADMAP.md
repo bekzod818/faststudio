@@ -55,7 +55,7 @@ Plan: [docs/plans/v0.4.md](docs/plans/v0.4.md).
 
 ## v0.5 — Data workflows II
 
-Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md) (proposed).
+Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md) (approved 2026-12-11; features done, release pending).
 
 - File and image uploads with pluggable storage *(ADR-0023)* (moved from v0.4)
 - Dashboard widgets and charts *(ADR-0024)* (moved from v0.4)

@@ -107,6 +107,22 @@ above, and each one is recorded in the audit log before the file is sent.
 Grant it only to groups that may take the data out of the admin. Like any
 extra permission, `"export"` can also be named as an action's `permission`.
 
+### Files and the dashboard
+
+Uploads and dashboard widgets add no permission of their own:
+
+- **Uploading** a file (ADR-0023) needs `create` or `edit` on the model;
+  saving it on a record is an ordinary create or edit, with every check.
+  **Downloading** needs what opening the record needs: `view`, the
+  `has_view_permission(request, obj)` hook and `visible_rows`. A record the
+  admin cannot open answers `404` for its files too.
+- **Dashboard widgets** (ADR-0024) appear only for admins who may view their
+  model (`view` and `has_view_permission` without an object). Their numbers
+  are computed within the model's `visible_rows`, so scoped admins see
+  numbers of their own rows. Like list totals, they do not apply the
+  per-object `has_view_permission(request, obj)` hook: use `visible_rows`
+  to hide rows from widgets.
+
 ### Escalation rules
 
 When users, groups or permissions are edited in the admin, FastStudio

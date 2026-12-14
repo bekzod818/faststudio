@@ -98,6 +98,9 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | GET | `/models/{identity}/fields/{field}/choices` | yes | – | 200 `ChoicesResponse` |
 | GET | `/models/{identity}/items/{pk}/links` | yes | – | 200 `LinkCountsResponse` |
 | GET | `/models/{identity}/export?format=csv` | yes | – | 200 file (see [Export](#export)) |
+| POST | `/models/{identity}/fields/{field}/upload` | yes | yes | 201 `UploadResponse` (see [Uploads](#uploads)) |
+| GET | `/models/{identity}/items/{pk}/files/{field}` | yes | – | 200 file (see [Uploads](#uploads)) |
+| GET | `/dashboard/{id}` | yes | – | 200 `WidgetData` (see [Dashboard](#dashboard)) |
 | POST | `/models/{identity}/items/{pk}/password` | yes | yes | 204 |
 
 ### List query parameters
@@ -272,6 +275,126 @@ string cell (never a formula, no `'` added), control characters removed and
 cells cut to 32,767 characters. The workbook is built before the answer
 starts, so a failure is an ordinary `500`.
 
+### Uploads
+
+File and image fields (`ModelAdmin.uploads`, ADR-0023) have the field type
+`file` or `image` and a `FieldMeta.upload` object `{max_bytes, accept}`
+(`accept` is a list of media types or `null` for any); their `max_length`
+is `null`. They are never searchable, filterable or sortable.
+
+- **Read:** a file field's value in `Row.data` is `{"name": "<safe name>"}`
+  or `null`. The stored key never leaves the server; a stored value that is
+  not a key FastStudio wrote reads as `null`.
+- **Write** (create and `PATCH`): omit the field to keep the file, send
+  `null` to clear it, or send an upload token (a string) to set or replace
+  it. The read form is refused like any other value (`422`).
+
+`POST /models/{identity}/fields/{field}/upload` stores one file and answers
+`201` with `UploadResponse`:
+
+```json
+{ "token": "<opaque, valid one hour>", "name": "photo.png" }
+```
+
+- The body is the raw file (any `Content-Type`; the JSON body rules and the
+  1 MiB cap do not apply). The original name, percent-encoded UTF-8, goes in
+  `X-FastStudio-Filename` (at most 1024 characters); missing, non-ASCII or
+  not UTF-8 after decoding is `422` with one issue at
+  `["header", "X-FastStudio-Filename"]` (type `filename`). The answer's
+  `name` is the safe ASCII name that will be stored.
+- Checks, in order: the create or edit permission on the model, hooks
+  without a record (`403`); `field` is an upload field the admin may write
+  and the admin has a storage (`404` otherwise); `Content-Length` over
+  `max_bytes` (`413 payload_too_large`); the name; one upload at a time per
+  admin account and process (`429 rate_limited`); the type of the first
+  bytes (`422`, one issue at `["body"]`, type `file_type`, an empty file
+  included); the size again while streaming (`413`).
+- A storage that cannot be reached is `503 service_unavailable`. Nothing is
+  kept after any failure (a failing storage delete is logged, and
+  `pruneuploads` collects what remains).
+
+A token is accepted only by a create or update of the same admin account,
+model and field, within one hour. Otherwise the write is `422
+validation_error` with an issue at `[field]` of type `upload_invalid`
+(tampered, expired or foreign token; which check failed is not said). A
+token whose key another row already stores in that column is `422`, type
+`upload_in_use`; sending a token for the file the record already holds
+changes nothing.
+
+`GET /models/{identity}/items/{pk}/files/{field}[?inline=1]` sends a
+record's file:
+
+- the record is checked like `GET /models/{identity}/items/{pk}` (view
+  permission `403`; missing, hidden or refused by the view hook `404`); an
+  unknown or non-upload field, an empty field, a stored value that is not a
+  key and a file missing from storage are `404 not_found`; an unreachable
+  storage is `503`;
+- `inline` must be absent or `1` (`422`, one issue at `["query",
+  "inline"]`, type `inline`);
+- the answer is `Content-Disposition: attachment; filename*=UTF-8''<safe
+  name>` with the media type from FastStudio's type table by extension
+  (`application/octet-stream` for other extensions). With `inline=1`, an
+  `image` field whose bytes are PNG, JPEG, GIF or WebP is sent `inline` with
+  the sniffed type; everything else stays an attachment;
+- headers: `X-Content-Type-Options: nosniff`, `Cache-Control: private,
+  no-store`, and `Content-Security-Policy: sandbox; default-src 'none';
+  frame-ancestors 'none'; base-uri 'none'; form-action 'none'` instead of
+  the admin's CSP. The body streams: a storage failure after the first
+  byte ends the download early.
+
+### Dashboard
+
+`MetaResponse.dashboard` lists the widgets of `Admin(dashboard=...)`
+(ADR-0024) that the admin may see: those whose model is registered and
+viewable (permission and `has_view_permission` without a record), in their
+declared order. Each is a `WidgetMeta`:
+
+```jsonc
+{ "id": "2", "kind": "chart", "title": "Orders per day", "identity": "orders",
+  "fields": null,                     // records: the columns, in order
+  "chart_kind": "line",               // chart: "bar" or "line"
+  "bucket": "day",                    // chart: "day", "week", "month", or null for categories
+  "aggregate": "count",               // chart: count, sum, avg, min or max
+  "group_label": "Created at",        // chart: the group field's label
+  "value_label": "Count" }            // chart: the aggregated field's label, or "Count"
+```
+
+`id` is the widget's position in `Admin(dashboard=...)` (`"0"` to `"23"`;
+ids of hidden widgets are skipped, never renumbered). The per-kind keys are
+`null` for other kinds.
+
+`GET /dashboard/{id}` answers one widget's data, a `WidgetData` tagged by
+`kind`. `id` is the decimal position without leading zeros; any other
+spelling, an unknown id and a widget the admin may not see are `404
+not_found`. Data is computed within the model's `visible_rows`.
+
+```jsonc
+// metric: count is an int; sum/min/max of integers an int (a decimal string
+// beyond ±(2^53 − 1)); avg of integers a float; Numeric a decimal string at
+// the column's scale; Float a float; min/max of dates their API strings;
+// over no rows sum is 0 ("0.00" at the scale) and the others null.
+{ "kind": "metric", "value": 42 }
+
+// records: rows in the list's Row shape, with the widget's fields
+{ "kind": "records", "rows": [Row] }
+
+// chart: points in order; `other` marks the "Other" point of count and sum
+// category charts (key null, label "Other"); "(none)" is the group of null
+// values (key null, other false). `truncated` is true when avg, min or max
+// category groups beyond `limit` were dropped.
+{ "kind": "chart", "truncated": false,
+  "points": [{ "key": "2026-12-01", "label": "2026-12-01", "value": 3, "other": false }] }
+```
+
+Date charts have exactly `limit` points, oldest first, ending with the
+current UTC bucket; keys and labels are `YYYY-MM-DD` (day; week: its Monday)
+or `YYYY-MM` (month), and empty buckets are `0` (count, sum) or `null` (avg,
+min, max). Category keys are the group's wire value (enum member name,
+boolean, foreign key); labels are choice labels, "Yes" / "No", or the
+foreign-key label (the key when the target model or row is hidden). The
+number forms are those of `metric`. See configuration.md, "Dashboard", for
+ranking and dialect notes.
+
 ### Choices
 
 `GET /models/{identity}/fields/{field}/choices?page=&q=` works only for
@@ -425,7 +548,9 @@ for create without view; see Authorization).
     // permission may change (403 otherwise); null when not shown.
     "account": { "protected_fields": ["is_active", "is_admin"], "admin_flag": "is_admin",
                  "set_password": false }
-  }]
+  }],
+  // Dashboard widgets this admin may see (ADR-0024); [] without widgets.
+  "dashboard": [WidgetMeta]
 }
 
 // FieldMeta
@@ -439,6 +564,7 @@ for create without view; see Authorization).
   "timezone": null, "precision": null, "scale": null, "help_text": null,
   "widget": null
   // max_items: many_to_many fields only (the key limit), null otherwise
+  // upload: file and image fields only, { "max_bytes": 10485760, "accept": null }, else null
 }
 ```
 
@@ -476,11 +602,11 @@ characters, and at most 50 issues are returned.
 | 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
 | 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account |
 | 409 | `last_admin` | the write would leave no active admin |
-| 413 | `payload_too_large` | request body over 1 MiB |
+| 413 | `payload_too_large` | request body over 1 MiB, or an upload over its field's `max_bytes` |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
 | 422 | `export_too_large` | an export would hold more than `max_export_rows` rows; the message states the cap |
-| 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set), or an export of the same admin is still running |
-| 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes) cannot be reached; logout still clears the session cookie |
+| 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set), or an export or upload of the same admin is still running |
+| 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes), or the upload storage (`StorageUnavailable`, ADR-0023: the upload and download routes) cannot be reached; logout still clears the session cookie |
 | 500 | `internal_error` | unexpected error (details logged server-side only) |
 
 ## Type mapping
@@ -503,6 +629,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Enum` (Python enum or strings) | `enum` | member name (string enums: the string) | one of names | select | badge |
 | `JSON`, `JSONB` | `json` | any JSON | JSON value | JSON editor | code |
 | `Uuid`, `postgresql.UUID` | `uuid` | string | UUID | text | monospace |
+| `String(n >= 133)`, `Text` listed in `ModelAdmin.uploads` (ADR-0023) | `file` or `image` | `{"name": str}` or `null`; written as an upload token | a token for this admin, model and field | file input | name, linked to the download |
 | `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
 | `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
 
@@ -536,12 +663,13 @@ clients render unknown values with the type's default widget.
 | `create_only` | natural primary keys only: a PK with no default that is not generated (e.g. `code: String(2)`). Accepted on create, never on update. A PK with a default (`uuid4`) is `readonly`: clients never choose it. |
 | `required` | not nullable ∧ no default ∧ not generated/managed ∧ not readonly |
 | `min_value`, `max_value` | `integer` fields (adapted fields: the adapter's values): portable ranges for `SmallInteger` (16-bit), `Integer` (32-bit), `BigInteger` (64-bit). The same ranges bound integer keys in URLs, so a plain `Integer` primary key above 2^31 − 1 (possible on SQLite) is not addressable: declare it `BigInteger` |
-| `max_length` | `String(n)` length, else `null`; adapted string/text fields: the smaller of the adapter's and the stored column's length |
+| `max_length` | `String(n)` length (`null` for upload fields), else `null`; adapted string/text fields: the smaller of the adapter's and the stored column's length |
 | `choices` | enums: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress"); adapted fields: the adapter's `(value, label)` pairs |
 | `relation` | single-column many-to-one foreign keys **to the target table's single-column primary key** only: `{target_identity, target_field, value_type}`; `target_identity` is `null` when the target model is not registered. Composite foreign keys and foreign keys to non-key columns are plain values. A foreign key to a table missing from the metadata is a `ConfigurationError`. |
 | `timezone` | `DateTime(timezone=True)` → `true`; other datetimes (adapted ones included) `false`; non-datetimes `null` |
 | `precision`, `scale` | `decimal` fields only |
 | `help_text` | the column `comment`, **published to the browser** |
+| `upload` | file and image fields: `{max_bytes, accept}` from `Upload` (ADR-0023); `null` otherwise |
 | `widget` | `ModelAdmin.widgets` hint (ADR-0019): `textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`, or `null` for the type's default; clients treat unknown values as `null` |
 
 `exclude`d fields never appear in metadata, responses or accepted input.

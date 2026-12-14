@@ -84,6 +84,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 - The v0.5 plan (`docs/plans/v0.5.md`) and ADRs 0023 (file and image
   uploads with pluggable storage) and 0024 (dashboard widgets), accepted.
+- v0.5 documentation (M48): an "Uploads" section in configuration.md with
+  the `Storage` protocol and deployment notes (storage root, one root per
+  admin, proxy body size and timeouts); "Files and the dashboard" in
+  auth.md; the upload, download and dashboard routes, `UploadMeta`,
+  `WidgetMeta`, `WidgetData` and the new validation issue types in
+  api-contract.md; threat model T12 (uploaded files) and the widget rows
+  of T4 and T9; architecture.md brought up to v0.5; the 0.4 → 0.5
+  upgrading guide.
 
 ### Tests
 

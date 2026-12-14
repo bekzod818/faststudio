@@ -554,6 +554,174 @@ export changes no data. Export events have no record key: an admin whom the
 exported model's `visible_rows` limits does not see that model's export
 events in the audit log; unscoped admins and superusers do.
 
+## Uploads
+
+File and image fields store a file in a storage and a key in a string or
+text column of the record (ADR-0023). Set a storage on the admin and name
+the fields with `ModelAdmin.uploads`:
+
+```python
+from faststudio.storage import LocalStorage, Upload
+
+admin = Admin(app, engine=engine, auth_backend=backend, storage=LocalStorage("/srv/uploads"))
+
+
+class ProductAdmin(ModelAdmin, model=Product):
+    list_display = ("id", "name", "photo")
+    uploads = {
+        "photo": Upload(kind="image", max_bytes=5 * 2**20),
+        "manual": Upload(accept=("application/pdf",)),
+    }
+```
+
+`Upload(*, kind="file", max_bytes=10 * 2**20, accept=None)`:
+
+| Option | Meaning |
+|---|---|
+| `kind` | `"file"`, or `"image"`: a PNG, JPEG, GIF or WebP image, judged by its bytes alone. |
+| `max_bytes` | The largest file accepted, 1 byte to 1 GiB (default 10 MiB). |
+| `accept` | Media types accepted, from FastStudio's type table below; `None` accepts every type in the table and files of other types (sent back as `application/octet-stream`). For images, a subset of the four raster types. |
+
+The type table: PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX, XLSX, PPTX, ODT, ODS,
+ODP, DOC, XLS, PPT, TXT and CSV. A file whose extension is in the table must
+start with that type's signature (where FastStudio knows one), so an SVG
+renamed `photo.png` is refused. Script-capable types (`text/html`,
+`image/svg+xml`, XML, JavaScript) cannot be named in `accept`; with
+`accept=None` such files are accepted but always downloaded as
+`application/octet-stream`, never shown.
+
+Checks at `register()` (`ConfigurationError` otherwise):
+
+- the admin has a storage;
+- each name is a mapped `String`/`Text` column of this model, not a key or
+  foreign key, not excluded, without a field adapter and not in `widgets`;
+  a `String(n)` needs `n >= 133` (the longest key);
+- upload fields are not in `search_fields` or `ordering` (and, not being
+  booleans or enums, never in `list_filter`); they are never chosen as a
+  record's label. They can be in `list_display` and `export_fields` (the
+  file name) and in `readonly_fields` (shown and downloadable, never
+  written);
+- models of an account guard or a permission schema (users, groups,
+  permissions) declare no uploads.
+
+**What is stored.** The column holds a key FastStudio generates:
+`<32 hex characters>/<safe name>`. The safe name keeps the original name's
+letters, digits, `.`, `_` and `-` and turns everything else into `_` (so
+`My Photo.png` is stored as `My_Photo.png`), drops leading characters that
+are not letters or digits, is cut to 100 characters keeping an extension of
+1 to 10 characters, and prefixes Windows device names with `file_`. The
+original name is not kept. A value that is
+not such a key (written by other code) reads as no file, cannot be
+downloaded and is never deleted by FastStudio.
+
+**In the API.** A file field reads as `{"name": "photo.png"}` or `null`;
+the key never leaves the server. Uploading is two steps:
+
+1. `POST {base_url}/api/v1/models/{identity}/fields/{field}/upload` with the
+   raw file as the body and its name, percent-encoded UTF-8, in
+   `X-FastStudio-Filename`. It needs `create` or `edit` permission on the
+   model and answers `201` with `{"token": ..., "name": ...}`.
+2. Create or update the record with the token as the field's value, within
+   one hour. Omitting the field keeps the file; `null` clears it.
+
+A token works only for the admin, model and field it was issued for, and
+only on one record: saving it on a second record is refused (`422
+upload_in_use`; best effort, two concurrent saves of one token can both
+succeed). Each admin account uploads one file at a time per process
+(`429` while another upload of theirs runs).
+
+`GET {base_url}/api/v1/models/{identity}/items/{pk}/files/{field}` sends the
+file as an attachment. It needs the same access as opening the record
+(view permission and hook, `visible_rows`); a hidden record, an empty field
+and a file missing from storage are all `404`. `?inline=1` shows images of
+`kind="image"` fields in the browser when their bytes are PNG, JPEG, GIF or
+WebP; everything else, SVG included, is downloaded. Downloads get a
+sandboxing Content Security Policy and `Cache-Control: private, no-store`.
+They are not recorded in the audit log, like opening a record.
+
+**In the UI.** Create and edit forms show a file input per upload field.
+Choosing a file uploads it at once, with a progress bar and "Cancel
+upload"; "Remove" clears the field. The form cannot be saved while an
+upload runs. Images get a preview, other files a download link; lists and
+read-only fields show the name with a download link.
+
+**Lifecycle.** After an admin write commits, the file a field held before
+(replaced or cleared) is deleted, and deleting a record through the admin
+(the delete button or `delete_selected`) deletes its files, unless another
+row still stores the key in that column. Failures to delete are logged, not
+raised. Custom actions, your own code, Core statements and database
+cascades leave files behind, as do uploads that were never saved. Remove
+them with `faststudio pruneuploads --app main:admin --older-than 7` (see
+[Command line](#command-line-faststudio)), for example from a daily cron
+job.
+
+**Audit and export.** File changes are recorded as `{"name": ...}`, also
+when a file is replaced by another with the same name (`audit_redact`
+hides them as usual). Exports hold the file name.
+
+### Storage
+
+`LocalStorage(root)` keeps files under a local directory, as
+`root/<hex>/<name>`, with `0700` directories and `0600` files. The root must
+be an existing directory when `LocalStorage` is created. A host storage implements the
+`faststudio.storage.Storage` protocol:
+
+```python
+class Storage(Protocol):
+    async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None: ...
+    async def open(self, key: str) -> AsyncIterator[bytes]: ...
+    async def delete(self, key: str) -> None: ...
+```
+
+- `save` consumes `chunks`; if they raise, nothing may remain at `key`.
+- `open` is a coroutine: awaiting it raises `FileNotFoundError` for a
+  missing key before any byte, and returns an async iterator of chunks.
+- `delete` of a missing key is not an error.
+- Optional: `def keys(self) -> AsyncIterator[tuple[str, datetime]]`, each
+  key with its modification time as a timezone-aware datetime (UTC);
+  `pruneuploads` needs it.
+- Raise `faststudio.storage.StorageUnavailable` when the backend cannot be
+  reached: the routes answer `503 service_unavailable`.
+
+FastStudio does not scan files for malware. To scan, wrap a storage and
+check the chunks in `save`: an exception there refuses the upload (`500`,
+or `503` for `StorageUnavailable`) and nothing is kept.
+
+### Deploying with uploads
+
+- **Keep the root private.** It must not be inside any directory a web
+  server or the host app serves: files must leave only through the admin's
+  download route, which applies permissions, scope and the download headers.
+  Give the root to the app's user only and include it in backups together
+  with the database.
+- **One root per admin.** Two `Admin`s (or two apps) sharing a root would
+  delete each other's files in `pruneuploads`. Every worker process of one
+  admin shares its root.
+- **One host.** `LocalStorage` suits a single server (several workers on one
+  host are fine). Several servers need a shared filesystem or a host
+  `Storage` for an object store.
+- **Proxy body size.** A reverse proxy must accept bodies as large as the
+  largest `max_bytes`, for example nginx `client_max_body_size 10m;` for the
+  admin's location (the default 1 MiB refuses larger uploads with the
+  proxy's own `413`).
+- **Timeouts.** Uploads and downloads take as long as the transfer: raise
+  the proxy's read and send timeouts (`proxy_read_timeout`,
+  `proxy_send_timeout`, `client_body_timeout`) for the admin's location if
+  large files go over slow links. Buffering the request body in the proxy
+  (nginx's default) shields the app from slow clients.
+- **Connections.** Neither route holds a database connection while bytes
+  move, so slow transfers do not use up the pool. Uploads run one at a time
+  per admin account and process; downloads are not capped, so limit
+  concurrent connections in the proxy if needed.
+- **Disk space.** There is no storage quota: watch the free space of the
+  root (abandoned uploads count until `pruneuploads` removes them), or
+  enforce a quota in a `Storage` that wraps `save`.
+- **Prune with the app's configuration.** `pruneuploads` keeps only files
+  that an upload field of a model registered by its `--app` references.
+  Point it at the same `Admin` the app uses; after removing a field from
+  `uploads` or unregistering a model, its files count as unused. Run it
+  with `--dry-run` first after such changes.
+
 ## Dashboard
 
 `Admin(dashboard=[...])` puts widgets above the model list on the home page
