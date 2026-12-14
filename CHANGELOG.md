@@ -80,6 +80,14 @@ listed under **Changed** or **Removed** with migration notes.
   formatted from their ISO keys. With no widgets the dashboard is unchanged.
   The example app (`examples/basic`) declares seven widgets.
 
+### Fixed
+
+- Clearing an upload field whose stored value FastStudio did not write
+  (it reads as no file) is now recorded in the audit log (`[null, null]`,
+  or `"[redacted]"`); before, the change was left out because both sides
+  read as null. The stored value is still never recorded (M49 release
+  review).
+
 ### Documentation
 
 - The v0.5 plan (`docs/plans/v0.5.md`) and ADRs 0023 (file and image
