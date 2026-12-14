@@ -308,8 +308,7 @@ is `null`. They are never searchable, filterable or sortable.
   `max_bytes` (`413 payload_too_large`); the name; one upload at a time per
   admin account and process (`429 rate_limited`); the type of the first
   bytes (`422`, one issue at `["body"]`, type `file_type`, an empty file
-  included); the size again
-  while streaming (`413`).
+  included); the size again while streaming (`413`).
 - A storage that cannot be reached is `503 service_unavailable`. Nothing is
   kept after any failure.
 

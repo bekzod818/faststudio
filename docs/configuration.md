@@ -626,7 +626,8 @@ the key never leaves the server. Uploading is two steps:
 
 A token works only for the admin, model and field it was issued for, and
 only on one record: saving it on a second record is refused (`422
-upload_in_use`). Each admin account uploads one file at a time per process
+upload_in_use`; best effort, two concurrent saves of one token can both
+succeed). Each admin account uploads one file at a time per process
 (`429` while another upload of theirs runs).
 
 `GET {base_url}/api/v1/models/{identity}/items/{pk}/files/{field}` sends the
@@ -677,7 +678,8 @@ class Storage(Protocol):
   missing key before any byte, and returns an async iterator of chunks.
 - `delete` of a missing key is not an error.
 - Optional: `def keys(self) -> AsyncIterator[tuple[str, datetime]]`, each
-  key with its modification time as a timezone-aware datetime (UTC); `pruneuploads` needs it.
+  key with its modification time as a timezone-aware datetime (UTC);
+  `pruneuploads` needs it.
 - Raise `faststudio.storage.StorageUnavailable` when the backend cannot be
   reached: the routes answer `503 service_unavailable`.
 
@@ -708,7 +710,17 @@ or `503` for `StorageUnavailable`) and nothing is kept.
   large files go over slow links. Buffering the request body in the proxy
   (nginx's default) shields the app from slow clients.
 - **Connections.** Neither route holds a database connection while bytes
-  move, so slow transfers do not use up the pool.
+  move, so slow transfers do not use up the pool. Uploads run one at a time
+  per admin account and process; downloads are not capped, so limit
+  concurrent connections in the proxy if needed.
+- **Disk space.** There is no storage quota: watch the free space of the
+  root (abandoned uploads count until `pruneuploads` removes them), or
+  enforce a quota in a `Storage` that wraps `save`.
+- **Prune with the app's configuration.** `pruneuploads` keeps only files
+  that an upload field of a model registered by its `--app` references.
+  Point it at the same `Admin` the app uses; after removing a field from
+  `uploads` or unregistering a model, its files count as unused. Run it
+  with `--dry-run` first after such changes.
 
 ## Dashboard
 
