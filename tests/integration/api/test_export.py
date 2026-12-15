@@ -713,13 +713,17 @@ async def test_the_request_session_outlives_the_stream(
     """The rows' session closes only after the last body chunk (ADR-0022 §6)."""
     root = await sign_in("root")
     events: list[tuple[str, int]] = []
+    # Keep every session alive so no two of them share an id() during the test.
+    seen: list[AsyncSession] = []
     real_stream, real_close = AsyncSession.stream_scalars, AsyncSession.close
 
     async def stream_scalars(self: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        seen.append(self)
         events.append(("stream", id(self)))
         return await real_stream(self, *args, **kwargs)
 
     async def close(self: AsyncSession) -> None:
+        seen.append(self)
         events.append(("close", id(self)))
         await real_close(self)
 
