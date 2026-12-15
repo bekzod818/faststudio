@@ -154,8 +154,9 @@ not uploaded by admins, so an SVG logo is allowed:
 A Playwright test checks that an SVG logo using a `style=` attribute and a
 `<style>` element renders in Chromium, the only Playwright project today.
 Firefox is the engine most likely to apply the CSP to SVG images, so if a
-Firefox project is added, the same check runs there. The docs recommend presentation
-attributes, in case some engines apply the CSP to SVG images.
+Firefox project is added, the same check runs there. The docs recommend
+presentation attributes, in case some engines apply the CSP to SVG
+images.
 
 **Public access**
 
