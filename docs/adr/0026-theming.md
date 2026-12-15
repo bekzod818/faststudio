@@ -1,7 +1,7 @@
 # ADR-0026: Theming (colors, logo, favicon, font)
 
-- Status: Proposed (2026-12-15, M50), revised after the M50 architect
-  review (docs/plans/v0.6.md §8)
+- Status: Accepted (2026-12-15, maintainer approval of PR #82, after the
+  M50 architect review, docs/plans/v0.6.md §8)
 - Date: 2026-12-15
 - Builds on: ADR-0002, ADR-0005, ADR-0006, ADR-0023.
 - Amends: ADR-0023 §9, for host-configured branding files only (SVG

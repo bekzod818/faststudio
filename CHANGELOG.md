@@ -13,7 +13,7 @@ listed under **Changed** or **Removed** with migration notes.
 
 - The v0.6 plan (`docs/plans/v0.6.md`) and ADRs 0025 (internationalization:
   English, Uzbek and Russian) and 0026 (theming: colors, logo, favicon and
-  font), proposed, with the M50 architect review folded in. The ROADMAP moves synchronous sessions, SQLModel and
+  font), accepted after the M50 architect review. The ROADMAP moves synchronous sessions, SQLModel and
   ORM support, and the documentation website to v0.7.
 
 ### Fixed

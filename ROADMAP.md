@@ -60,7 +60,7 @@ Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md).
 - File and image uploads with pluggable storage *(ADR-0023)* (moved from v0.4)
 - Dashboard widgets and charts *(ADR-0024)* (moved from v0.4)
 
-## v0.6 — Internationalization and theming (planned)
+## v0.6 — Internationalization and theming (in progress)
 
 Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
 

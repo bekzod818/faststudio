@@ -1,7 +1,7 @@
 # ADR-0025: Internationalization (English, Uzbek, Russian)
 
-- Status: Proposed (2026-12-15, M50), revised after the M50 architect
-  review (docs/plans/v0.6.md §8)
+- Status: Accepted (2026-12-15, maintainer approval of PR #82, after the
+  M50 architect review, docs/plans/v0.6.md §8)
 - Date: 2026-12-15
 - Builds on: ADR-0003, ADR-0005, ADR-0006, ADR-0007, ADR-0015, ADR-0022,
   ADR-0024. Plan: docs/plans/v0.6.md
