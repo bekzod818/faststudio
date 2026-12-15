@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from faststudio._i18n import Text, translate
 from faststudio.api._authz import viewable
 from faststudio.api._context import AdminContext
 from faststudio.api._scope import Scope as RowScope
@@ -121,19 +122,26 @@ def filename(registered: RegisteredModel, file_format: str) -> str:
 
 
 class _Columns:
-    """The exported columns: each field, and a label column after each relation."""
+    """The exported columns: each field, and a label column after each relation.
 
-    def __init__(self, registered: RegisteredModel, labelled: frozenset[str]) -> None:
+    Headers are in `locale`, the admin's `default_locale` (ADR-0025 §6).
+    """
+
+    def __init__(
+        self, registered: RegisteredModel, labelled: frozenset[str], locale: str = "en"
+    ) -> None:
         self.specs = [registered.field_specs[name] for name in registered.export_fields]
         self.labelled = [spec.name for spec in self.specs if spec.name in labelled]
+        self.locale = locale
 
     def raw_header(self) -> list[str]:
         """Return the header labels, unescaped (Excel cells are typed as strings instead)."""
         names: list[str] = []
         for spec in self.specs:
-            names.append(spec.label)
+            label = translate(spec.label, self.locale)
+            names.append(label)
             if spec.name in self.labelled:
-                names.append(f"{spec.label} (label)")
+                names.append(Text("export.label_column", label=label).render(self.locale))
         return names
 
     def header(self) -> list[str]:
@@ -188,7 +196,9 @@ async def plan_export(request: Request, registered: RegisteredModel) -> ExportPl
     """Resolve the columns, the viewable models and the row scope of an export."""
     context = get_context(request)
     scope = RowScope(request)
-    columns = _Columns(registered, _labelled_fields(context, registered))
+    columns = _Columns(
+        registered, _labelled_fields(context, registered), context.settings.default_locale
+    )
     visible = await viewable(request)
     for name in columns.labelled:  # run each label target's visible_rows hook now
         relation = registered.field_specs[name].relation

@@ -11,6 +11,7 @@ from starlette.requests import Request
 
 from faststudio.auth.permissions import model_permission
 from faststudio.exceptions import ConfigurationError
+from faststudio.i18n import LocalizedText
 from faststudio.storage import Upload
 
 __all__ = ["ModelAdmin"]
@@ -38,10 +39,12 @@ class ModelAdmin:
     model: ClassVar[type[Any]]
     #: URL slug used in API paths. Defaults to the table name.
     identity: ClassVar[str | None] = None
-    #: Singular display name. Defaults to the humanized model class name.
-    name: ClassVar[str | None] = None
-    #: Plural display name. Defaults to ``name`` with a simple English plural.
-    name_plural: ClassVar[str | None] = None
+    #: Singular display name. Defaults to the humanized model class name. A str or a
+    #: mapping of locale to text (`faststudio.i18n.LocalizedText`).
+    name: ClassVar[LocalizedText | None] = None
+    #: Plural display name. Defaults to ``name`` with a simple English plural; required
+    #: when ``name`` is a mapping with texts for other locales than ``"en"``.
+    name_plural: ClassVar[LocalizedText | None] = None
     #: A lucide icon name such as ``"users"``.
     icon: ClassVar[str | None] = None
     #: Columns shown in the list view. Defaults to the primary key and the next 4 columns.
@@ -58,8 +61,8 @@ class ModelAdmin:
     readonly_fields: ClassVar[Sequence[str]] = ()
     #: Never shown, searched, filtered, sorted or writable. Always exclude secrets.
     exclude: ClassVar[Sequence[str]] = ()
-    #: Display labels per field.
-    column_labels: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    #: Display labels per field; each a str or a mapping of locale to text.
+    column_labels: ClassVar[Mapping[str, LocalizedText]] = MappingProxyType({})
     #: Many-to-many relationships shown as editable fields, e.g. ``("tags",)``.
     #: Each must be a ``relationship()`` over a plain association table (two
     #: foreign keys to the single-column primary keys, no custom join

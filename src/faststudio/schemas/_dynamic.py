@@ -6,6 +6,9 @@ excluded, primary-key and misspelled fields are rejected with 422 instead
 of being silently ignored or written. Values are validated at least as
 strictly as the database will check them.
 
+Validators raise `ValueError(_i18n.Text(...))`: Pydantic keeps the `Text`
+in the issue's `ctx`, so the API layer can translate it (ADR-0025 §4).
+
 Field names never clash with pydantic internals: every field gets a
 generated attribute name (`f0`, `f1`, ...) and the model attribute name as
 its JSON alias, so columns such as `model_config`, `json` or `_hidden`
@@ -36,6 +39,7 @@ from pydantic import (
 )
 from sqlalchemy import Enum
 
+from faststudio._i18n import Text
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
 from faststudio.introspection._types import FieldType
@@ -69,7 +73,7 @@ class WriteSchema(BaseModel):
 
 def _no_nul(value: str) -> str:
     if "\x00" in value:
-        msg = "must not contain NUL characters"
+        msg = Text("issue.no_nul")
         raise ValueError(msg)
     return value
 
@@ -83,7 +87,7 @@ def _int_from_digits(value: object) -> object:
 
 def _canonical_uuid(value: object) -> object:
     if isinstance(value, str) and not _CANONICAL_UUID.fullmatch(value):
-        msg = "must be a UUID in the form 8-4-4-4-12 hexadecimal digits"
+        msg = Text("issue.uuid_format")
         raise ValueError(msg)
     return value
 
@@ -91,10 +95,10 @@ def _canonical_uuid(value: object) -> object:
 def _json_value(value: JsonValue) -> JsonValue:
     """Reject what JSON columns cannot store faithfully (NaN, NUL) or the SPA cannot read back."""
     if isinstance(value, float) and not math.isfinite(value):
-        msg = "JSON numbers must be finite"
+        msg = Text("issue.json_finite")
         raise ValueError(msg)
     if isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_SAFE_INTEGER:
-        msg = "JSON integers must be within ±(2**53 - 1); send larger numbers as strings"
+        msg = Text("issue.json_safe_integer")
         raise ValueError(msg)
     if isinstance(value, str):
         _no_nul(value)
@@ -110,7 +114,7 @@ def _json_value(value: JsonValue) -> JsonValue:
 
 def _naive_only(value: datetime) -> datetime:
     if value.tzinfo is not None:
-        msg = "this field stores local time without a timezone"
+        msg = Text("issue.naive_datetime")
         raise ValueError(msg)
     return value
 
@@ -216,7 +220,7 @@ class ManyKeys:
 
 def _distinct_keys(keys: list[object]) -> list[object]:
     if len(set(keys)) != len(keys):
-        msg = "must not contain duplicate keys"
+        msg = Text("issue.duplicate_keys")
         raise ValueError(msg)
     return keys
 

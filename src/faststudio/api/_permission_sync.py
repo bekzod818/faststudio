@@ -18,6 +18,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio._i18n import english_text
 from faststudio.api._escalation import EscalationRules
 from faststudio.api._many import bind_to
 from faststudio.auth.capabilities import ACTIONS
@@ -32,7 +33,8 @@ def expected_permissions(registry: Registry) -> dict[str, str]:
     """Return every codename the registered models produce, with a readable name."""
     expected: dict[str, str] = {}
     for registered in registry:
-        plural = registered.name_plural.lower()
+        # English, like the built-in wording: stored names must not follow a locale.
+        plural = english_text(registered.name_plural).lower()
         for action in ACTIONS:
             expected[f"{registered.identity}.{action}"] = f"Can {action} {plural}"
         for key, description in registered.extra_permissions.items():

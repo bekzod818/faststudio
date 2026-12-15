@@ -19,6 +19,7 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from faststudio._i18n import Text
 from faststudio.api import _audit
 from faststudio.api._authz import allowed, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
@@ -37,13 +38,13 @@ from faststudio.api.auth import (
     rate_limit_keys,
     reset_rate_limits,
 )
-from faststudio.api.errors import ApiError
+from faststudio.api.errors import ApiError, Issue
 from faststudio.api.write import writing
 from faststudio.auth.capabilities import AccountManager, AllPermissions
 from faststudio.auth.cookies import csrf_cookie, session_cookie
 from faststudio.auth.permissions import cached_permissions
 from faststudio.auth.validators import validate_password
-from faststudio.schemas.contract import ChangePasswordRequest, SetPasswordRequest, ValidationIssue
+from faststudio.schemas.contract import ChangePasswordRequest, SetPasswordRequest
 
 logger = logging.getLogger("faststudio.auth")
 
@@ -63,7 +64,8 @@ def _accounts(request: Request) -> AccountManager:
 
 
 def _invalid(field: str, messages: list[str], kind: str) -> ApiError:
-    issues = [ValidationIssue(loc=[field], msg=message, type=kind) for message in messages]
+    # `Issue`, not the Pydantic model, keeps built-in `Text` until it is translated.
+    issues = [Issue(loc=[field], msg=message, type=kind) for message in messages]
     return ApiError(422, "validation_error", details=issues)
 
 
@@ -89,9 +91,9 @@ async def change_password(
     await check_rate_limits(context, client, keys, "Password change")
     if not await accounts.check_password(session, user.id, body.current_password):
         logger.info("Wrong current password on a password change from client %s", client)
-        raise _invalid("current_password", ["The current password is incorrect."], "invalid")
+        raise _invalid("current_password", [Text("issue.current_incorrect")], "invalid")
     if body.new_password == body.current_password:
-        raise _invalid("new_password", ["Choose a password you have not used here."], "password")
+        raise _invalid("new_password", [Text("issue.password_reused")], "password")
     await _check_new(accounts, session, user.id, body.new_password)
     # Database errors and lost races map like any write (409, never 500).
     async with writing(session, "accounts", "password change"):
@@ -161,7 +163,7 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
         raise ApiError(403, "forbidden")
     account_id = str(getattr(obj, registered.pk_field))
     if account_id == user.id:
-        raise ApiError(403, "forbidden", "Use POST /auth/password to change your own password.")
+        raise ApiError(403, "forbidden", Text("error.set_own"))
     await _check_new(accounts, session, account_id, body.new_password)
     async with writing(session, registered.identity, "set password"):
         try:

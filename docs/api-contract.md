@@ -260,7 +260,9 @@ The answer is `text/csv; charset=utf-8`, UTF-8 with a byte-order mark,
 `Content-Disposition: attachment; filename="<identity>-<UTC date>.csv"`. The
 header row holds the `export_fields` labels; a foreign key column whose
 target model is registered is followed by a `<label> (label)` column (the
-key when the target model or row is hidden from the admin). Values have
+key when the target model or row is hidden from the admin). Headers and every
+error of the route (401 and 404 included) are in the admin's
+`default_locale`; no export response varies by `Accept-Language` (ADR-0025 §6). Values have
 their API form; booleans are `true` / `false`, JSON is compact JSON, nulls
 are empty. Text cells starting with `=`, `+`, `-`, `@`, a tab or a carriage
 return get a leading `'` (formula injection), whatever the field type;

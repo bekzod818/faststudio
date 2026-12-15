@@ -1,9 +1,19 @@
-"""Security headers for every admin response (threat model T6)."""
+"""Security headers for every admin response (threat model T6), and the request locale.
+
+The locale is negotiated here, once per request (ADR-0025 §2, threat model T13a).
+"""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
+
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from faststudio._i18n import LOCALE_KEY
+from faststudio._i18n.negotiate import negotiate
+from faststudio.api._paths import API_PREFIX
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -29,15 +39,24 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 # Full, partial and revalidated asset responses keep the immutable policy (RFC 9111 4.3.4).
 _CACHEABLE_STATUSES = frozenset({200, 206, 304})
 _DOWNLOAD_KEY = "faststudio.download"
+_LOCALE_FREE_KEY = "faststudio.locale_independent"
+#: The export route, relative to the admin root, by exact segments (ADR-0025 §6).
+_EXPORT_PATH = re.compile(rf"{re.escape(API_PREFIX)}/models/[^/]+/export")
 
 
-class _Download:
-    """Put in the scope by the middleware; only the download route marks it."""
+class _Mark:
+    """Put in the scope by the middleware; only the route it belongs to marks it."""
 
     __slots__ = ("marked",)
 
     def __init__(self) -> None:
         self.marked = False
+
+
+def _mark(scope: Scope, key: str) -> None:
+    marker = scope.get(key)
+    if isinstance(marker, _Mark):
+        marker.marked = True
 
 
 def mark_download(scope: Scope) -> None:
@@ -46,9 +65,26 @@ def mark_download(scope: Scope) -> None:
     The policy comes from the middleware, never from the response, so no route
     can weaken it; outside the middleware (no marker) this does nothing.
     """
-    marker = scope.get(_DOWNLOAD_KEY)
-    if isinstance(marker, _Download):
-        marker.marked = True
+    _mark(scope, _DOWNLOAD_KEY)
+
+
+def mark_locale_independent(scope: Scope) -> None:
+    """Leave `Vary: Accept-Language` and `Content-Language` off this response (ADR-0025 §2).
+
+    For bodies that never depend on the request locale. Downloads, assets and
+    the export route (matched by path) are covered already. Outside the
+    middleware this does nothing.
+    """
+    _mark(scope, _LOCALE_FREE_KEY)
+
+
+def _add_vary(headers: MutableHeaders) -> None:
+    """Append `Accept-Language` to `Vary`, keeping every existing value."""
+    tokens = {
+        token.strip().lower() for value in headers.getlist("vary") for token in value.split(",")
+    }
+    if not tokens & {"accept-language", "*"}:
+        headers.append("Vary", "Accept-Language")
 
 
 class SecurityHeadersMiddleware:
@@ -58,9 +94,17 @@ class SecurityHeadersMiddleware:
     Starlette's own error middleware (500s) and the trailing-slash redirect.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
-        """Wrap `app`."""
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        locales: Sequence[str] = ("en",),
+        default_locale: str | None = None,
+    ) -> None:
+        """Wrap `app`; `locales` are the admin's validated locales (`Settings`)."""
         self.app = app
+        self.locales = tuple(locales)
+        self.default_locale = default_locale or self.locales[0]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Add headers to the response start message."""
@@ -71,7 +115,21 @@ class SecurityHeadersMiddleware:
         assets_prefix = f"{scope.get('root_path', '')}/assets/"
         is_asset = scope["path"].startswith(assets_prefix)
         https = scope.get("scheme") == "https"
-        download = scope[_DOWNLOAD_KEY] = _Download()
+        download = scope[_DOWNLOAD_KEY] = _Mark()
+        locale_free = scope[_LOCALE_FREE_KEY] = _Mark()
+        several = len(self.locales) > 1
+        if _is_export(scope):
+            # Every export response, the errors of its dependencies (401, 404, ...)
+            # included, is in default_locale and never varies (ADR-0025 §6).
+            locale = scope[LOCALE_KEY] = self.default_locale
+            locale_free.marked = True
+        else:
+            # One configured locale: the header is never read (ADR-0025 §2).
+            locale = scope[LOCALE_KEY] = (
+                negotiate(_accept_language(scope), self.locales, self.default_locale)
+                if several
+                else self.locales[0]
+            )
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -85,6 +143,24 @@ class SecurityHeadersMiddleware:
                 if download.marked:
                     headers["Content-Security-Policy"] = DOWNLOAD_CSP
                     headers["Cache-Control"] = DOWNLOAD_CACHE
+                if several and not (is_asset or download.marked or locale_free.marked):
+                    _add_vary(headers)
+                    headers["Content-Language"] = locale
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+def _is_export(scope: Scope) -> bool:
+    """Whether the request path, relative to the admin root, is the export route."""
+    root: str = scope.get("root_path", "")
+    path: str = scope["path"]
+    if not path.startswith(root):
+        return False
+    return _EXPORT_PATH.fullmatch(path[len(root) :]) is not None
+
+
+def _accept_language(scope: Scope) -> bytes | None:
+    """All `Accept-Language` field lines, joined as one list (RFC 9110 §5.3)."""
+    values = [value for name, value in scope.get("headers", ()) if name == b"accept-language"]
+    return b",".join(values) if values else None

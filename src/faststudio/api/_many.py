@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio._i18n import translate
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import encode_pk, encode_value, format_label
 from faststudio.introspection._fields import JsonValue
@@ -129,11 +130,14 @@ async def link_counts(
     registered: RegisteredModel,
     pk: object,
     visible: frozenset[str] | None = None,
+    *,
+    locale: str = "en",
 ) -> list[LinkCount]:
     """How many links each affected field loses when the record `pk` is deleted.
 
     Fields of models outside `visible` are left out (the delete still removes
-    their links: it needs only the delete permission on this model).
+    their links: it needs only the delete permission on this model). Labels
+    are in `locale`.
     """
     counts = []
     for item in affected_fields(registry, registered):
@@ -145,7 +149,7 @@ async def link_counts(
             LinkCount(
                 identity=item.owner.identity,
                 field=item.name,
-                label=item.many.label,
+                label=translate(item.many.label, locale),
                 count=count.scalar_one(),
             )
         )

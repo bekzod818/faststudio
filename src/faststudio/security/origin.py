@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from faststudio._i18n import Text, scope_locale
 from faststudio._spa import ADMIN_ROOT_KEY
 from faststudio.api.errors import error_response
 
@@ -73,7 +74,8 @@ class SameOriginGuard:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Return 403 `csrf_failed` for cross-origin API requests."""
         if scope["type"] == "http" and self._is_api(scope) and is_cross_origin(scope):
-            response = error_response(403, "csrf_failed", "Cross-origin request rejected.")
+            message = Text("error.cross_origin")
+            response = error_response(403, "csrf_failed", message, locale=scope_locale(scope))
             await response(scope, receive, send)
             return
         await self.app(scope, receive, send)
