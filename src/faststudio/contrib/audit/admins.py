@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement
@@ -9,11 +11,43 @@ from starlette.requests import Request
 
 from faststudio import ModelAdmin
 from faststudio.audit import visible_events
+from faststudio.contrib._labels import LabelledAdmin
+from faststudio.i18n import LocalizedText
 
 if TYPE_CHECKING:
     from faststudio.contrib.audit.models import AuditModels
 
 __all__ = ["audit_admin"]
+
+# Texts per built-in locale (ADR-0025 §5); uz and ru are English until translated (M53).
+
+EVENT_NAME: LocalizedText = MappingProxyType(
+    {"en": "Audit event", "uz": "Audit event", "ru": "Audit event"}
+)
+EVENTS: LocalizedText = MappingProxyType({"en": "Audit log", "uz": "Audit log", "ru": "Audit log"})
+
+_LABELS: Mapping[str, LocalizedText] = MappingProxyType(
+    {
+        "id": {"en": "ID", "uz": "ID", "ru": "ID"},
+        "occurred_at": {"en": "Occurred at", "uz": "Occurred at", "ru": "Occurred at"},
+        "source": {"en": "Source", "uz": "Source", "ru": "Source"},
+        "actor_id": {"en": "Actor ID", "uz": "Actor ID", "ru": "Actor ID"},
+        "actor_label": {"en": "Actor label", "uz": "Actor label", "ru": "Actor label"},
+        "client": {"en": "Client", "uz": "Client", "ru": "Client"},
+        "action": {"en": "Action", "uz": "Action", "ru": "Action"},
+        "effect": {"en": "Effect", "uz": "Effect", "ru": "Effect"},
+        "subject_id": {"en": "Subject ID", "uz": "Subject ID", "ru": "Subject ID"},
+        "subject_label": {"en": "Subject label", "uz": "Subject label", "ru": "Subject label"},
+        "submitted_username": {
+            "en": "Submitted username",
+            "uz": "Submitted username",
+            "ru": "Submitted username",
+        },
+        "model": {"en": "Model", "uz": "Model", "ru": "Model"},
+        "key": {"en": "Key", "uz": "Key", "ru": "Key"},
+        "changes": {"en": "Changes", "uz": "Changes", "ru": "Changes"},
+    }
+)
 
 
 def audit_admin(models: AuditModels) -> type[ModelAdmin]:
@@ -27,9 +61,11 @@ def audit_admin(models: AuditModels) -> type[ModelAdmin]:
     """
     event = models.event
 
-    class AuditEventAdmin(ModelAdmin, model=event):
-        name = "Audit event"
-        name_plural = "Audit log"
+    class AuditEventAdmin(LabelledAdmin, model=event):
+        name = EVENT_NAME
+        name_plural = EVENTS
+        column_labels = _LABELS
+        _contrib_labels = _LABELS
         icon = "history"
         list_display = ("occurred_at", "actor_label", "action", "model", "key", "effect")
         search_fields = ("actor_label", "action", "model", "key")

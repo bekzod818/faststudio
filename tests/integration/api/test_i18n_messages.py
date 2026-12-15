@@ -6,6 +6,7 @@ catalog entries to see the lookup; English output must stay byte-identical.
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -13,6 +14,7 @@ import pytest
 
 from faststudio import Admin, ModelAdmin
 from faststudio._i18n import CATALOGS
+from faststudio.actions import action
 from tests.factories.models import Tag
 
 BASE = "/admin/api/v1/models"
@@ -20,11 +22,20 @@ BASE = "/admin/api/v1/models"
 
 @pytest.fixture
 def admin_options() -> dict[str, Any]:
-    return {"locales": ("en", "uz", "ru")}
+    return {"locales": ("en", "uz", "ru"), "title": {"en": "Studio", "ru": "Studiya"}}
+
+
+@action(label={"en": "Pin", "ru": "Zakrepit"}, permission="edit", confirm={"en": "Pin them?"})
+async def pin(request: object, session: object, objects: list[Any]) -> str:
+    del request, session
+    return f"{len(objects)} pinned"
 
 
 class TagAdmin(ModelAdmin, model=Tag):
-    actions = ("delete_selected",)
+    name = MappingProxyType({"en": "Tag", "ru": "Metka"})
+    name_plural = MappingProxyType({"en": "Tags", "ru": "Metki"})
+    column_labels = MappingProxyType({"label": {"en": "Text", "ru": "Nadpis"}})
+    actions = ("delete_selected", pin)
 
 
 @pytest.fixture
@@ -162,3 +173,76 @@ async def test_the_key_limit_is_a_plural(
     assert response.json()["error"]["details"][0]["msg"] == "Ne bolee 2 zapisey."
     response = await api.post(url, json=pks, headers=_headers(api, "en"))
     assert response.json()["error"]["details"][0]["msg"] == "At most 2 records per action."
+
+
+# --------------------------------------------------------------------------- part B: labels
+
+
+def _tags(meta: dict[str, Any]) -> dict[str, Any]:
+    found: dict[str, Any] = next(m for m in meta["models"] if m["identity"] == "tags")
+    return found
+
+
+async def test_meta_is_in_the_request_locale(
+    api: httpx.AsyncClient, tags: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del tags
+    _russian(
+        monkeypatch,
+        action__delete_selected__label="Udalit vybrannye",
+        action__delete_selected__confirm="Udalit?",
+    )
+    meta = (await api.get("/admin/api/v1/meta", headers={"accept-language": "ru"})).json()
+    assert meta["title"] == "Studiya"
+    found = _tags(meta)
+    assert (found["name"], found["name_plural"]) == ("Metka", "Metki")
+    assert next(f for f in found["fields"] if f["name"] == "label")["label"] == "Nadpis"
+    assert [(a["label"], a["confirm"]) for a in found["actions"]] == [
+        ("Udalit vybrannye", "Udalit?"),
+        ("Zakrepit", "Pin them?"),
+    ]
+    english = _tags((await api.get("/admin/api/v1/meta", headers={"accept-language": "en"})).json())
+    assert (english["name"], english["name_plural"]) == ("Tag", "Tags")
+    assert [(a["label"], a["confirm"]) for a in english["actions"]] == [
+        ("Delete selected", "Delete the selected records? This cannot be undone."),
+        ("Pin", "Pin them?"),
+    ]
+    uzbek = (await api.get("/admin/api/v1/meta", headers={"accept-language": "uz"})).json()
+    assert uzbek["title"] == "Studio"  # default locale, then en
+    assert _tags(uzbek)["name"] == "Tag"
+
+
+async def test_delete_selected_reports_a_count(
+    api: httpx.AsyncClient, tags: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "action.delete_selected.result",
+        {
+            category: f"Udaleno ({category}): {{count}}"
+            for category in ("one", "few", "many", "other")
+        },
+    )
+    pks = []
+    for label in ("a", "b", "c"):
+        created = await api.post(
+            f"{BASE}/tags/items", json={"label": label}, headers=_headers(api, "en")
+        )
+        assert created.status_code == 201, created.text
+        pks.append(created.json()["pk"])
+    english = await api.post(tags, json={"pks": pks[:1]}, headers=_headers(api, "en"))
+    assert english.json() == {"message": "Deleted: 1", "count": 1}
+    russian = await api.post(tags, json={"pks": pks[1:]}, headers=_headers(api, "ru"))
+    assert russian.json() == {"message": "Udaleno (few): 2", "count": 2}
+
+
+async def test_query_messages_are_translated(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _russian(monkeypatch, query__unknown_parameter="Neizvestnyy parametr.")
+    url = f"{BASE}/notes/items"
+    russian = await api.get(url, params={"bogus": "1"}, headers={"accept-language": "ru"})
+    assert russian.status_code == 400
+    assert russian.json()["error"]["message"] == "Neizvestnyy parametr."
+    english = await api.get(url, params={"bogus": "1"}, headers={"accept-language": "en"})
+    assert english.json()["error"]["message"] == "Unknown query parameter."

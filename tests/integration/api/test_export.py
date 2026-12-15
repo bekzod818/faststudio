@@ -26,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
+from faststudio._i18n import CATALOGS
 from faststudio.api import _export as _export_module
 from faststudio.api import _serialize
 from faststudio.api import export as export_route
@@ -334,7 +335,50 @@ async def test_exports_do_not_vary_by_locale(sign_in: SignIn) -> None:
     assert "content-language" not in response.headers
     refused = await http.get(f"{API}/models/plain/export", params={"format": "csv"})
     assert refused.status_code == 403
-    assert refused.headers["content-language"] == "en"
+    assert "vary" not in refused.headers  # the route's refusals do not vary either
+    assert "content-language" not in refused.headers
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "ru"), "max_export_rows": 3}])
+async def test_exports_use_the_default_locale(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOGS["ru"], "export.label_column", "{label} (nadpis)")
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "error.export_rows",
+        dict.fromkeys(("one", "few", "many", "other"), "Ne bolee {limit} strok."),
+    )
+    http = await sign_in("root")
+    http.headers["accept-language"] = "ru"
+    header = _table(await _export(http, q="apple"))[0]
+    assert header[-1] == "'@Shop (label)"
+    refused = await _export(http)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["message"] == (
+        "At most 3 rows can be exported; narrow the list with search or filters."
+    )
+    assert "content-language" not in refused.headers
+
+
+@pytest.mark.parametrize(
+    "options", [{"locales": ("en", "ru"), "default_locale": "ru", "max_export_rows": 3}]
+)
+async def test_exports_in_a_russian_default(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOGS["ru"], "export.label_column", "{label} (nadpis)")
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "error.export_rows",
+        dict.fromkeys(("one", "few", "many", "other"), "Ne bolee {limit} strok."),
+    )
+    http = await sign_in("root")
+    http.headers["accept-language"] = "en"
+    header = _table(await _export(http, q="apple"))[0]
+    assert header[-1] == "'@Shop (nadpis)"
+    refused = await _export(http)
+    assert refused.json()["error"]["message"] == "Ne bolee 3 strok."
 
 
 async def test_rows_and_labels_follow_the_admins_scope(sign_in: SignIn) -> None:

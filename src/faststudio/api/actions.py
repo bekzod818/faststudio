@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio._i18n import Text
+from faststudio._i18n import Text, scope_locale, translate
 from faststudio.actions import ActionRefused
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, resolve_permissions, viewable
@@ -89,11 +89,16 @@ class HostCommitError(RuntimeError):
     """Raised when action code commits the request's transaction (it must not)."""
 
 
-def plain_message(message: str | None) -> str | None:
-    """Remove control and formatting characters (bidi overrides too); at most 500 chars."""
+def plain_message(message: str | None, locale: str = "en") -> str | None:
+    """Translate into `locale`, then drop control and formatting characters; cap at 500.
+
+    Bidi overrides go too. Translation comes first: cleaning a `Text` would give
+    its plain English `str`.
+    """
     if message is None:
         return None
-    cleaned = "".join(ch for ch in message if unicodedata.category(ch) not in {"Cc", "Cf"})
+    text = translate(message, locale)
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf"})
     cleaned = cleaned.strip()[:MAX_MESSAGE_LENGTH]
     return cleaned or None
 
@@ -200,8 +205,8 @@ async def _delete_selected(
     await session.flush()
     for check in checks:
         await check()
-    noun = registered.name if len(objects) == 1 else registered.name_plural
-    return f"{len(objects)} {noun} deleted."
+    result = Text("action.delete_selected.result", count=len(objects))
+    return result.render(scope_locale(request.scope))
 
 
 async def _run_host_action(
@@ -219,7 +224,8 @@ async def _run_host_action(
             result: object = await function(request, session, objects)
     except ActionRefused as exc:
         raw: object = exc.message  # host code may pass anything
-        message = plain_message(raw if isinstance(raw, str) else None)
+        locale = scope_locale(request.scope)
+        message = plain_message(raw if isinstance(raw, str) else None, locale)
         raise ApiError(409, "action_refused", message) from None
     except (ApiError, WriteRefused, StatementError, StaleDataError):
         raise  # mapped by `writing`
@@ -236,7 +242,7 @@ async def _run_host_action(
             type(result).__name__,
         )
         raise ApiError(500, "internal_error")
-    return plain_message(result)
+    return plain_message(result, scope_locale(request.scope))
 
 
 @contextmanager

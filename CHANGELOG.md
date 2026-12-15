@@ -34,6 +34,35 @@ listed under **Changed** or **Removed** with migration notes.
   gains `locale`, `locales` and `titles` (additive, with defaults;
   `schema_version` stays `"1"`). A custom `index.html` must start with
   `<html lang="...">` (after the doctype), as the bundled one does.
+- **Localized host text** (ADR-0025 §5): `Admin(title=)`, `ModelAdmin.name`,
+  `name_plural` and `column_labels` values, `@action(label=, confirm=)` and
+  dashboard widget titles accept `LocalizedText`, a str or a mapping such as
+  `{"en": "Order", "ru": "Заказ"}`. Keys must be built-in locales (else
+  `ConfigurationError`), keys of unconfigured locales are ignored, each text
+  passes the option's usual checks, and a mapping needs a text for
+  `default_locale` or `"en"`; `name_plural` is required when `name` has
+  non-English texts. `/meta`, link counts and dashboard data use the request
+  locale (fallback: `default_locale`, then `en`). `Admin.title` stays a str
+  (the `default_locale` text); `SpaConfig.titles` holds one title per
+  configured locale when the title is a mapping.
+- `contrib.auth` (users, groups, permissions) and `contrib.audit` set their
+  names and column labels for every built-in locale; English is unchanged.
+- Built-in texts behind public `str` APIs are translated per request: the
+  password validators and limits, the password routes, `FlagAccountGuard`
+  refusals, list query errors, the dashboard's "Other", "(none)", "Count",
+  "Yes" and "No", and `delete_selected`'s label and confirmation. English is
+  unchanged except the `delete_selected` result (see Changed).
+
+### Changed
+
+- The `delete_selected` result message is `Deleted: <count>` (one plural
+  entry per locale) instead of `<count> <name> deleted.`.
+- Exports use the admin's `default_locale` for headers (the `" (label)"`
+  suffix included) and for the export route's error messages; refusals of
+  the export route no longer carry `Vary` or `Content-Language` either.
+- `ModelAdmin` option values (`name`, `name_plural`, `column_labels`),
+  `@action` `label`/`confirm` and widget `title` are typed `LocalizedText`;
+  code that reads them must expect a mapping (see docs/upgrading.md).
 
 ### Documentation
 

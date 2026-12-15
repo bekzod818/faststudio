@@ -1,5 +1,22 @@
 # Upgrading
 
+## 0.5.x → 0.6 (unreleased)
+
+### Check these if they apply to you
+
+- **Code that reads `ModelAdmin` options** (`name`, `name_plural`,
+  `column_labels` values), `@action` `label`/`confirm`, or a widget's
+  `title` must expect the wider `LocalizedText` type: a `str` or a
+  read-only mapping of locale to text. With plain strings nothing changes.
+- **The `delete_selected` result message** is now `Deleted: <count>`
+  instead of `<count> <name> deleted.`; match on the response's `count`,
+  not its text.
+- **The `contrib.auth` and `contrib.audit` admins** set `name`,
+  `name_plural` and `column_labels` as mappings for every built-in locale
+  (English texts unchanged). A subclass that sets its own `column_labels`
+  replaces them; one that hides fields keeps only the labels of fields it
+  still shows.
+
 ## 0.4.x → 0.5
 
 ```bash

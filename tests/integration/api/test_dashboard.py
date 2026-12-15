@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
+from faststudio._i18n import CATALOGS
 from faststudio.auth.permissions import current_admin
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from tests._databases import MYSQL_URL, POSTGRES_URL, mysql_param, postgres_param, throwaway
@@ -162,7 +163,10 @@ class Dash:
         self.app, self.db, self.secret_key, self.stack = app, db, secret_key, stack
 
     def start(
-        self, *widgets: object, admins: Sequence[type[ModelAdmin]] = (OrderAdmin, RegionAdmin)
+        self,
+        *widgets: object,
+        admins: Sequence[type[ModelAdmin]] = (OrderAdmin, RegionAdmin),
+        **options: Any,
     ) -> Admin:
         admin = Admin(
             self.app,
@@ -170,6 +174,7 @@ class Dash:
             auth_backend=PermBackend(),
             secret_key=self.secret_key,
             dashboard=widgets,  # type: ignore[arg-type]  # some tests pass invalid widgets
+            **options,
         )
         for admin_class in admins:
             admin.register(admin_class)
@@ -976,3 +981,49 @@ async def test_mysql_timestamp_buckets_are_utc_in_a_named_session_zone(dash: Das
         ("2026-06-16", "2026-06-16", 1, False),
         ("2026-06-17", "2026-06-17", 2, False),
     ]
+
+
+# --------------------------------------------------------------------------- locales (ADR-0025)
+
+
+async def test_widgets_follow_the_request_locale(
+    dash: Dash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    russian = {
+        "dashboard.none": "(net)",
+        "dashboard.other": "Drugoe",
+        "dashboard.count": "Kolichestvo",
+        "dashboard.yes": "Da",
+        "dashboard.no": "Net",
+    }
+    for message_id, value in russian.items():
+        monkeypatch.setitem(CATALOGS["ru"], message_id, value)
+    dash.start(
+        Chart(Order, {"en": "By status", "ru": "Po statusu"}, group_by="status", limit=1),
+        Chart(Order, "Paid", group_by="paid"),
+        locales=("en", "ru"),
+    )
+    await dash.add(
+        _order(1, status=Status.PAID, paid=True),
+        _order(2, status=Status.PAID),
+        _order(3),
+        _order(4),
+        _order(5, status=Status.OPEN),
+        _order(6),
+    )
+    root = await dash.sign_in("root")
+    root.http.headers["accept-language"] = "ru"
+    meta = await root.widgets()
+    assert [(w["title"], w["value_label"]) for w in meta] == [
+        ("Po statusu", "Kolichestvo"),
+        ("Paid", "Kolichestvo"),
+    ]
+    assert [label for _, label, _, _ in _points(await root.widget(0))] == ["(net)", "Drugoe"]
+    assert sorted(label for _, label, _, _ in _points(await root.widget(1))) == ["Da", "Net"]
+    root.http.headers["accept-language"] = "en"
+    meta = await root.widgets()
+    assert [(w["title"], w["value_label"]) for w in meta] == [
+        ("By status", "Count"),
+        ("Paid", "Count"),
+    ]
+    assert sorted(label for _, label, _, _ in _points(await root.widget(1))) == ["No", "Yes"]

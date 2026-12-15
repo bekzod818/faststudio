@@ -9,11 +9,12 @@ was never registered has none, so it is never listed or computed.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TypeAlias
 
+from faststudio._i18n.labels import require_fallback
 from faststudio.api.errors import ApiError
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
@@ -50,8 +51,11 @@ class ResolvedWidget:
     fields: tuple[str, ...] = ()
 
 
-def validate_dashboard(value: object) -> tuple[Widget, ...]:
-    """Check `Admin(dashboard=...)`: a list or tuple of at most 24 widgets."""
+def validate_dashboard(value: object, default_locale: str = "en") -> tuple[Widget, ...]:
+    """Check `Admin(dashboard=...)`: a list or tuple of at most 24 widgets.
+
+    A title mapping needs a text for `default_locale` or `en` (ADR-0025 §5).
+    """
     if isinstance(value, str) or not isinstance(value, list | tuple):
         msg = "dashboard must be a list or tuple of faststudio.dashboard widgets."
         raise ConfigurationError(msg)
@@ -65,12 +69,19 @@ def validate_dashboard(value: object) -> tuple[Widget, ...]:
                 f"(Metric, RecentRecords or Chart), got {widget!r}."
             )
             raise ConfigurationError(msg)
+        require_fallback(widget.title, "title", default_locale, _failing(index, widget))
     return tuple(value)
+
+
+def _failing(index: int, widget: Widget) -> Callable[[str], ConfigurationError]:
+    prefix = describe(index, widget)
+    return lambda message: ConfigurationError(f"{prefix}: {message}")
 
 
 def describe(index: int, widget: Widget) -> str:
     """Return `dashboard[i] (Kind 'title')`, for messages."""
-    return f"dashboard[{index}] ({type(widget).__name__} {widget.title!r})"
+    title = widget.title if isinstance(widget.title, str) else dict(widget.title)
+    return f"dashboard[{index}] ({type(widget).__name__} {title!r})"
 
 
 class Dashboard:

@@ -43,7 +43,6 @@ def test_entries_keep_placeholders_and_plural_shape(locale: str) -> None:
             assert entry.strip(), message_id
             continue
         assert set(entry) == CATEGORIES[locale], message_id
-        assert "count" in _names(english), message_id
         assert all(text.strip() for text in entry.values()), message_id
 
 

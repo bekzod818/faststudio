@@ -135,7 +135,7 @@ app covering every field type:
 |---|---|---|---|
 | `secret_key` | `FASTSTUDIO_SECRET_KEY` | required | ≥ 32 chars, random. Startup fails if missing or weak. |
 | `base_url` | – | `/admin` | Mount path. The UI works under any path. |
-| `title` | – | `"FastStudio"` | Shown in the header and browser tab. |
+| `title` | – | `"FastStudio"` | Shown in the header and browser tab; a str, or a mapping per locale such as `{"en": "Shop", "ru": "Магазин"}` (`LocalizedText`). |
 | `session_max_age` | – | 8 hours | Absolute session lifetime (int seconds or `timedelta`). |
 | `session_idle_timeout` | – | off | Also end sessions after this long without a request; active sessions slide. |
 | `secure_cookies` | – | `True` | Chrome and Firefox accept secure cookies on `http://localhost` and `127.0.0.1`; elsewhere serve over HTTPS. |

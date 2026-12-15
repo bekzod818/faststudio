@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fastapi import Request
@@ -94,12 +94,14 @@ def render_index(
     max_list_offset: int,
     locale: str = "en",
     locales: Sequence[str] = ("en",),
+    titles: Mapping[str, str] | None = None,
 ) -> str:
     """Insert `<base href>`, the JSON config block, the page title and `<html lang>`.
 
     `admin_root` is the mount path as the browser sees it, including any proxy
     prefix (`root_path`), e.g. `/proxy/admin`. `locale` is the negotiated,
-    always configured, locale (ADR-0025 §3).
+    always configured, locale (ADR-0025 §3). `title` is the page title in that
+    locale; `titles` holds one per configured locale when the host gave a mapping.
     """
     config = SpaConfig(
         schema_version=SCHEMA_VERSION,
@@ -109,6 +111,7 @@ def render_index(
         max_list_offset=max_list_offset,
         locale=locale,
         locales=list(locales),
+        titles=dict(titles or {}),
     )
     head = (
         f'<base href="{html.escape(admin_root + "/", quote=True)}">\n'
@@ -186,10 +189,11 @@ class SpaSite:
             cached = render_index(
                 self.template,
                 admin_root=admin_root,
-                title=settings.title,
+                title=settings.title_for(locale),
                 max_list_offset=settings.max_list_offset,
                 locale=locale,
                 locales=settings.locales,
+                titles=settings.titles,
             )
             if len(self._rendered) < _MAX_CACHED_ROOTS * len(settings.locales):
                 self._rendered[key] = cached

@@ -95,4 +95,69 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "pydantic.less_than_equal": "Input should be less than or equal to {le}",
     "pydantic.enum": "Input should be {expected}",
     "pydantic.literal_error": "Input should be {expected}",
+    # --- the built-in delete_selected action
+    "action.delete_selected.label": "Delete selected",
+    "action.delete_selected.confirm": "Delete the selected records? This cannot be undone.",
+    "action.delete_selected.result": {
+        "one": "Deleted: {count}",
+        "other": "Deleted: {count}",
+    },
+    # --- dashboard texts
+    "dashboard.none": "(none)",
+    "dashboard.other": "Other",
+    "dashboard.count": "Count",
+    "dashboard.yes": "Yes",
+    "dashboard.no": "No",
+    # --- exports (always in default_locale)
+    "export.label_column": "{label} (label)",
+    "error.export_rows": {
+        "one": "At most {limit} rows can be exported; narrow the list with search or filters.",
+        "other": "At most {limit} rows can be exported; narrow the list with search or filters.",
+    },
+    "error.export_running": "An export of yours is still running.",
+    "issue.excel_extra": "Excel export needs the faststudio[excel] extra.",
+    # --- passwords (validators, limits and the password routes)
+    "password.empty": "Enter a password.",
+    "password.max_length": {
+        "one": "Use at most {count} characters.",
+        "other": "Use at most {count} characters.",
+    },
+    "password.nul": "Remove the NUL character.",
+    "password.min_length": {
+        "one": "Use at least {count} characters.",
+        "other": "Use at least {count} characters.",
+    },
+    "password.numeric": "Do not use only digits.",
+    "password.similar": "Make the password less similar to the account's name or email.",
+    "password.common": "This password is too common.",
+    "issue.current_incorrect": "The current password is incorrect.",
+    "issue.password_reused": "Choose a password you have not used here.",
+    "error.set_own": "Use POST /auth/password to change your own password.",
+    # --- the account guard (FlagAccountGuard)
+    "guard.delete_self": "You cannot delete your own account.",
+    "guard.own_status": "You cannot change your own active or admin status.",
+    # --- list and query parameters
+    "query.unknown_parameter": "Unknown query parameter.",
+    "query.repeated": "Query parameters must not be repeated.",
+    "query.page": "`page` must be a positive integer.",
+    "query.page_past": (
+        "`page` is past the last reachable page; narrow the results with search or filters."
+    ),
+    "query.integer_range": "`{name}` must be an integer between 1 and {maximum}.",
+    "query.q_length": {
+        "one": "`q` must be at most {count} characters.",
+        "other": "`q` must be at most {count} characters.",
+    },
+    "query.q_control": "`q` must not contain control characters.",
+    "query.ordering_count": {
+        "one": "`ordering` accepts at most {count} fields.",
+        "other": "`ordering` accepts at most {count} fields.",
+    },
+    "query.ordering_field": "`ordering` contains a field that cannot be sorted.",
+    "query.filter_choice": "A filter value is not one of the allowed choices.",
+    "query.unknown_filter": "Unknown filter.",
+    "query.format": "`format` must be `csv` or `xlsx`.",
+    "query.related_pair": "`related_to` and `parent` must be given together.",
+    "query.related_format": "`related_to` must be `<model identity>.<relationship>`.",
+    "query.related_panel": "`related_to` is not a related panel of this model.",
 }

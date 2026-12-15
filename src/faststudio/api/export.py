@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from faststudio._i18n import LOCALE_KEY, Text
 from faststudio.api._audit import http_event, record_auth_event
 from faststudio.api._authz import require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
@@ -26,12 +27,11 @@ from faststudio.api._export import (
 )
 from faststudio.api._paths import API_PREFIX
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError
+from faststudio.api.errors import ApiError, Issue
 from faststudio.auth.permissions import has_perm
 from faststudio.query._list import export_statements
 from faststudio.query._params import parse_export_params
 from faststudio.registry import EXPORT_PERMISSION, RegisteredModel
-from faststudio.schemas.contract import ValidationIssue
 from faststudio.security.headers import mark_locale_independent
 
 router = APIRouter(
@@ -50,40 +50,38 @@ async def export_allowed(request: Request, registered: RegisteredModel) -> bool:
     )
 
 
-def _locale_independent(request: Request) -> None:
-    """Send the file without `Vary`/`Content-Language`: it never depends on the locale.
-
-    ADR-0025 §6. Marked only once the file response is certain; refusals and failures before
-    it are ordinary, localized JSON errors.
-    """
-    mark_locale_independent(request.scope)
-
-
 @router.get("/models/{identity}/export")
 async def export_items(
     request: Request, registered: ModelDep, session: DbSession, user: CurrentUser
 ) -> Response:
-    """Download the records matching the list's search, filters and ordering."""
+    """Download the records matching the list's search, filters and ordering.
+
+    Files and this route's errors are in `default_locale`, never the request's,
+    so no response varies by `Accept-Language` (ADR-0025 §6).
+    """
+    settings = get_context(request).settings
+    request.scope[LOCALE_KEY] = settings.default_locale
+    mark_locale_independent(request.scope)
     await require(request, registered, "view")
     if not await export_allowed(request, registered):
         raise ApiError(403, "forbidden")
     file_format, params = parse_export_params(request.query_params.multi_items(), registered)
     if file_format not in available_formats():
-        msg = "Excel export needs the faststudio[excel] extra."
-        issue = ValidationIssue(loc=["query", "format"], msg=msg, type="extra_required")
+        msg = Text("issue.excel_extra")
+        issue = Issue(loc=["query", "format"], msg=msg, type="extra_required")
         raise ApiError(422, "validation_error", msg, details=[issue])
     context = get_context(request)
     limit = context.settings.max_export_rows
     slots = context.export_slots
     if not slots.acquire(user.id):
-        raise ApiError(429, "rate_limited", "An export of yours is still running.")
+        raise ApiError(429, "rate_limited", Text("error.export_running"))
     try:
         plan = await plan_export(request, registered)
         criterion = await plan.scope.where(registered)
         rows, count = export_statements(registered, params, criterion, limit)
         total = (await session.execute(count)).scalar_one()
         if total > limit:
-            msg = f"At most {limit:,} rows can be exported; narrow the list with search or filters."
+            msg = Text("error.export_rows", limit=f"{limit:,}", count=limit)
             raise ApiError(422, "export_too_large", msg)
         changes = {
             "format": file_format,
@@ -106,7 +104,6 @@ async def export_items(
 
             try:
                 body = file_chunks(file)
-                _locale_independent(request)
                 return ExportResponse(
                     body,
                     release=release,
@@ -116,7 +113,6 @@ async def export_items(
             except BaseException:
                 file.close()  # the response never existed to close it
                 raise
-        _locale_independent(request)
         return ExportResponse(
             csv_rows(plan, session, rows, limit),
             release=lambda: slots.release(user.id),

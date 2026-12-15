@@ -192,3 +192,17 @@ def test_invalid_locales_fail_at_startup(make_admin: AdminFactory) -> None:
         make_admin(locales="ru")
     with pytest.raises(ConfigurationError, match="default_locale"):
         make_admin(locales=("en", "ru"), default_locale="uz")
+
+
+async def test_a_title_mapping_fills_the_shell_titles(
+    make_admin: AdminFactory, client: httpx.AsyncClient
+) -> None:
+    make_admin(locales=("en", "ru"), title={"en": "Shop", "ru": "Magazin", "uz": "Dokon"})
+    page = await client.get("/admin/", headers={"accept-language": "ru"})
+    config = _config(page)
+    assert config["titles"] == {"en": "Shop", "ru": "Magazin"}  # uz is not configured
+    assert config["title"] == "Magazin"
+    assert "<title>Magazin</title>" in page.text
+    english = await client.get("/admin/", headers={"accept-language": "en"})
+    assert _config(english)["title"] == "Shop"
+    assert "<title>Shop</title>" in english.text

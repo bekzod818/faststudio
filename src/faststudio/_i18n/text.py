@@ -50,9 +50,9 @@ class Text(str):
 
     Made as `Text(message_id, **params)`. Only the placeholders of the English
     entry are accepted, each a `str` (a nested `Text` is translated too) or an
-    `int`; plural entries take an `int` `count`. Any `str` operation (strip,
-    slicing, formatting) returns a plain `str`, which stays English, so a
-    `Text` must be translated before it is changed.
+    `int`; plural entries also take an `int` `count`, which picks the form.
+    Any `str` operation (strip, slicing, formatting) returns a plain `str`,
+    which stays English, so a `Text` must be translated before it is changed.
     """
 
     id: str
@@ -73,8 +73,10 @@ class Text(str):
         if entry is None:
             msg = f"Unknown message id {message_id!r}."
             raise FastStudioError(msg)
-        if set(params) != _placeholders(entry):
-            msg = f"Message {message_id!r} takes {sorted(_placeholders(entry))}."
+        # A plural entry always takes `count`, which picks the form (it may not be shown).
+        expected = _placeholders(entry) | (set() if isinstance(entry, str) else {"count"})
+        if set(params) != expected:
+            msg = f"Message {message_id!r} takes {sorted(expected)}."
             raise FastStudioError(msg)
         for name, value in params.items():
             plural_count = name == "count" and not isinstance(entry, str)
@@ -105,9 +107,50 @@ def _restore(english: str, message_id: str, params: dict[str, Param]) -> Text:
     return Text.english(english, message_id, **params)
 
 
+class Label(str):
+    """A host label given per locale (`LocalizedText`), resolved for one admin.
+
+    Its `str` value is the `default_locale` text, so code that does not
+    translate (exports, logs, the audit log) uses the admin's default.
+    `texts` holds one resolved text per configured locale; `english` is the
+    `en` text when one was given, else the default text.
+    """
+
+    texts: Mapping[str, str]
+    english: str
+
+    def __new__(cls, default: str, texts: Mapping[str, str], english: str) -> Self:
+        """Make a label whose value is `default`."""
+        self = super().__new__(cls, default)
+        self.texts = MappingProxyType(dict(texts))
+        self.english = english
+        return self
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Copy and pickle with the per-locale texts."""
+        return (Label, (str(self), dict(self.texts), self.english))
+
+
 def translate(value: str, locale: str) -> str:
-    """Translate a `Text` into `locale`; any other `str` (host text) is returned unchanged."""
-    return value.render(locale) if isinstance(value, Text) else value
+    """Return `value` in `locale` as a plain `str`.
+
+    A `Text` uses the catalogs, a `Label` its resolved texts (unknown locales
+    get the default text); any other `str` (host text) is returned unchanged.
+    """
+    if isinstance(value, Text):
+        return value.render(locale)
+    if isinstance(value, Label):
+        return value.texts.get(locale) or str(value)
+    return value
+
+
+def english_text(value: str) -> str:
+    """Return the English text of a `Label` (else its default text); any other `str` as is.
+
+    For text stored or compared outside a request, such as permission
+    descriptions, which stay English (ADR-0025 §4).
+    """
+    return value.english if isinstance(value, Label) else value
 
 
 def localize(value: str | Mapping[str, str], locale: str, default_locale: str) -> str:

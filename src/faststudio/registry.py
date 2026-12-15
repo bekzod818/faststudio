@@ -25,6 +25,8 @@ from sqlalchemy.orm import Mapper, RelationshipDirection
 from sqlalchemy.orm.exc import UnmappedColumnError
 
 from faststudio._files import MAX_KEY_LENGTH
+from faststudio._i18n import Text, english_text
+from faststudio._i18n.labels import check_localized, require_fallback, resolve_label
 from faststudio.actions import DELETE_SELECTED, ActionFunction, Placement, spec_of
 from faststudio.auth.capabilities import ACTIONS
 from faststudio.exceptions import ConfigurationError
@@ -117,9 +119,9 @@ class ResolvedAction:
 #: The built-in bulk delete (it goes through the single-delete path).
 DELETE_SELECTED_ACTION = ResolvedAction(
     name=DELETE_SELECTED,
-    label="Delete selected",
+    label=Text("action.delete_selected.label"),
     permission="delete",
-    confirm="Delete the selected records? This cannot be undone.",
+    confirm=Text("action.delete_selected.confirm"),
     destructive=True,
     placement="bulk",
     function=None,
@@ -300,9 +302,14 @@ class _Validator:
         mapper: Mapper[Any],
         max_page_size: int,
         adapters: Sequence[FieldAdapter] = (),
+        *,
+        locales: Sequence[str] = ("en",),
+        default_locale: str = "en",
     ) -> None:
         self.cls = admin_class
         self.adapters = tuple(adapters)
+        self.locales = tuple(locales)
+        self.default_locale = default_locale
         self.label = admin_class.__name__
         self.mapper = mapper
         self.max_page_size = max_page_size
@@ -483,9 +490,11 @@ class _Validator:
                     )
                 found = ResolvedAction(
                     name=entry.__name__,
-                    label=spec.label,
+                    label=self._resolved(f"actions: {entry.__name__!r} label", spec.label),
                     permission=spec.permission,
-                    confirm=spec.confirm,
+                    confirm=None
+                    if spec.confirm is None
+                    else self._resolved(f"actions: {entry.__name__!r} confirm", spec.confirm),
                     destructive=spec.destructive,
                     placement=spec.placement,
                     function=entry,
@@ -658,7 +667,9 @@ class _Validator:
         declared = dict(value)
         if can_export:  # ADR-0022 §2: a host's own label for it is kept
             declared.setdefault(
-                EXPORT_PERMISSION, f"Can export {self._name_plural(self._name()).lower()}"
+                # English, like the built-in descriptions: stored rows must not follow a locale.
+                EXPORT_PERMISSION,
+                f"Can export {english_text(self._name_plural(self._name())).lower()}",
             )
         for key, description in declared.items():
             if not isinstance(key, str) or not _PERMISSION_KEY.fullmatch(key):
@@ -1070,15 +1081,30 @@ class _Validator:
             )
         return value.strip()
 
+    def _localized(self, option: str, value: object) -> str:
+        """Check a `LocalizedText` option and resolve it for the admin's locales."""
+        return self._resolved(option, check_localized(value, option, self._text, self.fail))
+
+    def _resolved(self, option: str, value: str | Mapping[str, str]) -> str:
+        """Resolve a shape-checked `LocalizedText`: a `str`, or a `Label` per locale."""
+        require_fallback(value, option, self.default_locale, self.fail)
+        return resolve_label(value, self.locales, self.default_locale)
+
     def _name(self) -> str:
         if self.cls.name is None:
             return _humanize(self.mapper.class_.__name__)
-        return self._text("name", self.cls.name)
+        return self._localized("name", self.cls.name)
 
     def _name_plural(self, name: str) -> str:
         if self.cls.name_plural is None:
-            return _pluralize(name)
-        return self._text("name_plural", self.cls.name_plural)
+            value: object = self.cls.name
+            if isinstance(value, Mapping) and set(value) - {"en"}:
+                raise self.fail(
+                    "name_plural is required when name has texts for locales other than 'en' "
+                    "(the default plural is English)."
+                )
+            return _pluralize(english_text(name))
+        return self._localized("name_plural", self.cls.name_plural)
 
     def _icon(self) -> str | None:
         icon: object = self.cls.icon
@@ -1097,7 +1123,7 @@ class _Validator:
             field = self._field_name("column_labels", key, allow_m2m=True)
             if field in self.excluded:
                 raise self.fail(f"column_labels: {field!r} is excluded and cannot be used here.")
-            result[field] = self._text(f"column_labels[{field!r}]", label)
+            result[field] = self._localized(f"column_labels[{field!r}]", label)
         return MappingProxyType(result)
 
     def _page_size(self) -> int:
@@ -1118,9 +1144,18 @@ class _Validator:
 
 
 def resolve_model_admin(
-    admin_class: object, *, max_page_size: int, adapters: Sequence[FieldAdapter] = ()
+    admin_class: object,
+    *,
+    max_page_size: int,
+    adapters: Sequence[FieldAdapter] = (),
+    locales: Sequence[str] = ("en",),
+    default_locale: str = "en",
 ) -> RegisteredModel:
-    """Validate ``admin_class`` and return its resolved configuration."""
+    """Validate ``admin_class`` and return its resolved configuration.
+
+    `LocalizedText` options resolve to one text per locale in `locales`
+    (`Label`); their `str` value is the `default_locale` text.
+    """
     if (
         not isinstance(admin_class, type)
         or not issubclass(admin_class, ModelAdmin)
@@ -1137,7 +1172,9 @@ def resolve_model_admin(
     if not isinstance(mapper, Mapper):
         msg = f"{label}: {model!r} is not a mapped SQLAlchemy class."
         raise ConfigurationError(msg)
-    return _Validator(admin_class, mapper, max_page_size, adapters).resolve()
+    return _Validator(
+        admin_class, mapper, max_page_size, adapters, locales=locales, default_locale=default_locale
+    ).resolve()
 
 
 # Values the database cannot order meaningfully (or portably).

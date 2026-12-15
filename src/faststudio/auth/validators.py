@@ -5,6 +5,9 @@ Validators check a new password and return a message for the admin, or
 hard limits first (not empty, at most `MAX_PASSWORD_LENGTH` characters, no
 NUL), then each validator in order, and returns every message.
 
+The built-in validators return `str` values the admin translates into the
+request locale (ADR-0025 §4); a host validator's own text is sent as is.
+
 `CommonPasswordValidator()` uses the bundled list of 20 000 common
 passwords from Dropbox zxcvbn (MIT; source, version and licence in
 ``faststudio/auth/data/NOTICE``); it is part of `DEFAULT_VALIDATORS`. Pass a
@@ -23,6 +26,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Final, Protocol, runtime_checkable
 
+from faststudio._i18n import Text
 from faststudio.exceptions import ConfigurationError
 from faststudio.schemas.contract import MAX_PASSWORD_LENGTH
 
@@ -40,7 +44,7 @@ __all__ = [
 _MIN_PART_LENGTH = 3
 _SEPARATORS = "@._-+ "
 _MIN_SIMILARITY = 0.1
-_SIMILAR = "Make the password less similar to the account's name or email."
+_SIMILAR = Text("password.similar")
 
 
 @runtime_checkable
@@ -75,7 +79,7 @@ class MinimumLengthValidator:
         """Refuse passwords shorter than `min_length`."""
         del user_inputs
         if len(_normalized(password)) < self.min_length:
-            return f"Use at least {self.min_length} characters."
+            return Text("password.min_length", count=self.min_length)
         return None
 
 
@@ -85,7 +89,7 @@ class NumericPasswordValidator:
     def validate(self, password: str, *, user_inputs: Sequence[str]) -> str | None:
         """Refuse passwords made only of decimal digits."""
         del user_inputs
-        return "Do not use only digits." if password.isdecimal() else None
+        return Text("password.numeric") if password.isdecimal() else None
 
 
 class UserAttributeSimilarityValidator:
@@ -191,7 +195,7 @@ class CommonPasswordValidator:
     def validate(self, password: str, *, user_inputs: Sequence[str]) -> str | None:
         """Refuse passwords on the list."""
         del user_inputs
-        return "This password is too common." if _folded(password) in self.passwords else None
+        return Text("password.common") if _folded(password) in self.passwords else None
 
 
 #: Used when a backend is given no validators.
@@ -212,11 +216,11 @@ def validate_password(
     fails, its message is returned alone.
     """
     if not password:
-        return ["Enter a password."]
+        return [Text("password.empty")]
     if len(password) > MAX_PASSWORD_LENGTH:
-        return [f"Use at most {MAX_PASSWORD_LENGTH} characters."]
+        return [Text("password.max_length", count=MAX_PASSWORD_LENGTH)]
     if "\x00" in password:
-        return ["Remove the NUL character."]
+        return [Text("password.nul")]
     messages = []
     for validator in validators:
         message = validator.validate(password, user_inputs=user_inputs)
