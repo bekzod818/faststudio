@@ -8,7 +8,6 @@ import pytest
 
 from faststudio._i18n import CATALOGS, Text
 from faststudio.api.errors import Issue, error_response, validation_issues
-from faststudio.schemas.contract import ValidationIssue
 
 
 def _body(issues: list[Issue], locale: str = "en") -> str:
@@ -49,10 +48,10 @@ def test_ctx_is_read_but_never_sent() -> None:
 def test_messages_and_issues_are_translated_when_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(CATALOGS["ru"], "error.validation_error", "Nevernye dannye.")
     monkeypatch.setitem(CATALOGS["ru"], "issue.invalid_key", "Nevernyy klyuch.")
-    issues: list[Issue | ValidationIssue] = [
+    issues = [
         Issue(loc=["pks"], msg=Text("issue.invalid_key"), type="value_error"),
         Issue(loc=["host"], msg="Host text", type="host"),
-        ValidationIssue(loc=["v"], msg="As given", type="x"),
+        Issue(loc=["v"], msg="As given", type="x"),
     ]
     response = error_response(422, "validation_error", locale="ru", details=issues)
     error = json.loads(bytes(response.body))["error"]

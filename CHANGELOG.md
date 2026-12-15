@@ -58,8 +58,13 @@ listed under **Changed** or **Removed** with migration notes.
 - The `delete_selected` result message is `Deleted: <count>` (one plural
   entry per locale) instead of `<count> <name> deleted.`.
 - Exports use the admin's `default_locale` for headers (the `" (label)"`
-  suffix included) and for the export route's error messages; refusals of
-  the export route no longer carry `Vary` or `Content-Language` either.
+  suffix included) and for every error the export route answers, those of
+  authentication and an unknown model included; no export response carries
+  `Vary` or `Content-Language`.
+- **Security:** `@action` `label` and `confirm` (plain strings and every
+  mapping value) refuse control and invisible formatting characters (such
+  as bidi overrides, NUL and zero-width spaces), like `ModelAdmin.name`;
+  before, they were accepted and shown as given.
 - `ModelAdmin` option values (`name`, `name_plural`, `column_labels`),
   `@action` `label`/`confirm` and widget `title` are typed `LocalizedText`;
   code that reads them must expect a mapping (see docs/upgrading.md).

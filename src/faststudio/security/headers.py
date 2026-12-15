@@ -5,6 +5,7 @@ The locale is negotiated here, once per request (ADR-0025 §2, threat model T13a
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from starlette.datastructures import MutableHeaders
@@ -12,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from faststudio._i18n import LOCALE_KEY
 from faststudio._i18n.negotiate import negotiate
+from faststudio.api._paths import API_PREFIX
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -38,6 +40,8 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 _CACHEABLE_STATUSES = frozenset({200, 206, 304})
 _DOWNLOAD_KEY = "faststudio.download"
 _LOCALE_FREE_KEY = "faststudio.locale_independent"
+#: The export route, relative to the admin root, by exact segments (ADR-0025 §6).
+_EXPORT_PATH = re.compile(rf"{re.escape(API_PREFIX)}/models/[^/]+/export")
 
 
 class _Mark:
@@ -67,8 +71,9 @@ def mark_download(scope: Scope) -> None:
 def mark_locale_independent(scope: Scope) -> None:
     """Leave `Vary: Accept-Language` and `Content-Language` off this response (ADR-0025 §2).
 
-    For bodies that never depend on the request locale (exports). Downloads
-    and assets are covered already. Outside the middleware this does nothing.
+    For bodies that never depend on the request locale. Downloads, assets and
+    the export route (matched by path) are covered already. Outside the
+    middleware this does nothing.
     """
     _mark(scope, _LOCALE_FREE_KEY)
 
@@ -113,12 +118,18 @@ class SecurityHeadersMiddleware:
         download = scope[_DOWNLOAD_KEY] = _Mark()
         locale_free = scope[_LOCALE_FREE_KEY] = _Mark()
         several = len(self.locales) > 1
-        # One configured locale: the header is never read (ADR-0025 §2).
-        locale = scope[LOCALE_KEY] = (
-            negotiate(_accept_language(scope), self.locales, self.default_locale)
-            if several
-            else self.locales[0]
-        )
+        if _is_export(scope):
+            # Every export response, the errors of its dependencies (401, 404, ...)
+            # included, is in default_locale and never varies (ADR-0025 §6).
+            locale = scope[LOCALE_KEY] = self.default_locale
+            locale_free.marked = True
+        else:
+            # One configured locale: the header is never read (ADR-0025 §2).
+            locale = scope[LOCALE_KEY] = (
+                negotiate(_accept_language(scope), self.locales, self.default_locale)
+                if several
+                else self.locales[0]
+            )
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -138,6 +149,15 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+def _is_export(scope: Scope) -> bool:
+    """Whether the request path, relative to the admin root, is the export route."""
+    root: str = scope.get("root_path", "")
+    path: str = scope["path"]
+    if not path.startswith(root):
+        return False
+    return _EXPORT_PATH.fullmatch(path[len(root) :]) is not None
 
 
 def _accept_language(scope: Scope) -> bytes | None:

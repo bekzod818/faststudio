@@ -40,14 +40,14 @@ _PERMISSION_LIMIT = MappingProxyType({"permissions": 10_000})  # the documented 
 
 # Texts per built-in locale (ADR-0025 §5); uz and ru are English until translated (M53).
 
-USER_NAME: LocalizedText = MappingProxyType({"en": "User", "uz": "User", "ru": "User"})
-USERS: LocalizedText = MappingProxyType({"en": "Users", "uz": "Users", "ru": "Users"})
-GROUP_NAME: LocalizedText = MappingProxyType({"en": "Group", "uz": "Group", "ru": "Group"})
-GROUPS: LocalizedText = MappingProxyType({"en": "Groups", "uz": "Groups", "ru": "Groups"})
-PERMISSION_NAME: LocalizedText = MappingProxyType(
+_USER_NAME: LocalizedText = MappingProxyType({"en": "User", "uz": "User", "ru": "User"})
+_USERS: LocalizedText = MappingProxyType({"en": "Users", "uz": "Users", "ru": "Users"})
+_GROUP_NAME: LocalizedText = MappingProxyType({"en": "Group", "uz": "Group", "ru": "Group"})
+_GROUPS: LocalizedText = MappingProxyType({"en": "Groups", "uz": "Groups", "ru": "Groups"})
+_PERMISSION_NAME: LocalizedText = MappingProxyType(
     {"en": "Permission", "uz": "Permission", "ru": "Permission"}
 )
-PERMISSIONS: LocalizedText = MappingProxyType(
+_PERMISSIONS: LocalizedText = MappingProxyType(
     {"en": "Permissions", "uz": "Permissions", "ru": "Permissions"}
 )
 
@@ -86,8 +86,8 @@ def user_admin(models: AuthModels) -> type[ModelAdmin]:
     """Return the default admin class for users (subclass it to customize)."""
 
     class UserAdmin(LabelledAdmin, model=models.user):
-        name = USER_NAME
-        name_plural = USERS
+        name = _USER_NAME
+        name_plural = _USERS
         column_labels = _USER_LABELS
         _contrib_labels = _USER_LABELS
         _contrib_many = ("groups", "permissions")
@@ -108,8 +108,8 @@ def group_admin(models: AuthModels) -> type[ModelAdmin]:
     """Return the default admin class for groups (subclass it to customize)."""
 
     class GroupAdmin(LabelledAdmin, model=models.group):
-        name = GROUP_NAME
-        name_plural = GROUPS
+        name = _GROUP_NAME
+        name_plural = _GROUPS
         column_labels = _GROUP_LABELS
         _contrib_labels = _GROUP_LABELS
         _contrib_many = ("permissions",)
@@ -131,8 +131,8 @@ def permission_admin(models: AuthModels) -> type[ModelAdmin]:
     """
 
     class PermissionAdmin(LabelledAdmin, model=models.permission):
-        name = PERMISSION_NAME
-        name_plural = PERMISSIONS
+        name = _PERMISSION_NAME
+        name_plural = _PERMISSIONS
         column_labels = _PERMISSION_LABELS
         _contrib_labels = _PERMISSION_LABELS
         icon = "key-round"

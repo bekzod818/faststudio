@@ -49,7 +49,12 @@ _SIMILAR = Text("password.similar")
 
 @runtime_checkable
 class PasswordValidator(Protocol):
-    """Checks a new password; `user_inputs` are the account's name, email and similar."""
+    """Checks a new password; `user_inputs` are the account's name, email and similar.
+
+    The messages of FastStudio's own validators may be a `str` subclass that the
+    admin translates per request; only `str` behaviour is guaranteed, and any `str`
+    operation on them (formatting, slicing, strip) gives the English text.
+    """
 
     def validate(self, password: str, *, user_inputs: Sequence[str]) -> str | None:
         """Return a message for the admin, or ``None`` if `password` is acceptable."""
@@ -214,6 +219,10 @@ def validate_password(
 
     FastStudio's hard limits are checked first and always apply; when one
     fails, its message is returned alone.
+
+    The messages of FastStudio's own validators may be a `str` subclass that the
+    admin translates per request; only `str` behaviour is guaranteed, and any `str`
+    operation on them (formatting, slicing, strip) gives the English text.
     """
     if not password:
         return [Text("password.empty")]

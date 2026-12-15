@@ -174,3 +174,32 @@ def test_copies_keep_the_message() -> None:
         assert isinstance(copied, Text)
         assert copied == "Upstream"
         assert (copied.id, dict(copied.params)) == ("test.named", {"name": "Ann"})
+
+
+@pytest.fixture
+def hidden_count() -> Iterator[None]:
+    """A plural entry whose texts do not show `count` (it only picks the form)."""
+    CATALOGS["en"]["test.hidden"] = {
+        "one": "At most {limit} row.",
+        "other": "At most {limit} rows.",
+    }
+    CATALOGS["ru"]["test.hidden"] = {
+        "one": "Ne bolee {limit} stroki.",
+        "few": "Ne bolee {limit} strok (few).",
+        "many": "Ne bolee {limit} strok.",
+        "other": "Ne bolee {limit} strok (other).",
+    }
+    try:
+        yield
+    finally:
+        del CATALOGS["en"]["test.hidden"], CATALOGS["ru"]["test.hidden"]
+
+
+@pytest.mark.usefixtures("hidden_count")
+def test_a_plural_entry_needs_count_even_when_not_shown() -> None:
+    with pytest.raises(FastStudioError, match="takes"):
+        Text("test.hidden", limit="5")
+    assert Text("test.hidden", limit="1", count=1) == "At most 1 row."
+    assert Text("test.hidden", limit="5", count=5) == "At most 5 rows."
+    assert Text("test.hidden", limit="3", count=3).render("ru") == "Ne bolee 3 strok (few)."
+    assert Text("test.hidden", limit="5", count=5).render("ru") == "Ne bolee 5 strok."

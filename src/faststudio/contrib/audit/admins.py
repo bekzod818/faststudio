@@ -21,10 +21,10 @@ __all__ = ["audit_admin"]
 
 # Texts per built-in locale (ADR-0025 §5); uz and ru are English until translated (M53).
 
-EVENT_NAME: LocalizedText = MappingProxyType(
+_EVENT_NAME: LocalizedText = MappingProxyType(
     {"en": "Audit event", "uz": "Audit event", "ru": "Audit event"}
 )
-EVENTS: LocalizedText = MappingProxyType({"en": "Audit log", "uz": "Audit log", "ru": "Audit log"})
+_EVENTS: LocalizedText = MappingProxyType({"en": "Audit log", "uz": "Audit log", "ru": "Audit log"})
 
 _LABELS: Mapping[str, LocalizedText] = MappingProxyType(
     {
@@ -62,8 +62,8 @@ def audit_admin(models: AuditModels) -> type[ModelAdmin]:
     event = models.event
 
     class AuditEventAdmin(LabelledAdmin, model=event):
-        name = EVENT_NAME
-        name_plural = EVENTS
+        name = _EVENT_NAME
+        name_plural = _EVENTS
         column_labels = _LABELS
         _contrib_labels = _LABELS
         icon = "history"

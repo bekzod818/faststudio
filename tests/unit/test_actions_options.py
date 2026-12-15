@@ -22,6 +22,7 @@ from sqlalchemy.orm import (
 from starlette.requests import Request
 
 from faststudio import Admin, ConfigurationError, ModelAdmin, ModelUserBackend, hash_password
+from faststudio._i18n import CATALOGS, Label, Text
 from faststudio.actions import action
 from faststudio.api.actions import plain_message
 from faststudio.config import resolve_settings
@@ -182,6 +183,45 @@ RLO, LRI, ZWSP = chr(0x202E), chr(0x2066), chr(0x200B)  # bidi override, isolate
 )
 def test_messages_are_plain_text(raw: str | None, shown: str | None) -> None:
     assert plain_message(raw) == shown
+
+
+def test_messages_are_translated_before_they_are_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
+    russian = dict.fromkeys(("one", "few", "many", "other"), f"Udaleno{RLO}: {{count}}{ZWSP}")
+    monkeypatch.setitem(CATALOGS["ru"], "action.delete_selected.result", russian)
+    result = Text("action.delete_selected.result", count=2)
+    assert plain_message(result, "ru") == "Udaleno: 2"
+    assert plain_message(result, "en") == "Deleted: 2"
+    label = Label("a" + RLO + "b", {"ru": "c" + ZWSP + "d"}, "a")
+    assert plain_message(label, "ru") == "cd"
+    assert plain_message(label, "en") == "ab"  # not configured: the default text
+
+
+@pytest.mark.parametrize("bad", [RLO, "\x00", ZWSP])
+@pytest.mark.parametrize(
+    ("options", "option"),
+    [
+        ({"label": "Ship{}"}, "label"),
+        ({"label": {"en": "Ship", "ru": "Otpravit{}"}}, r"label\['ru'\]"),
+        ({"label": "Ship", "confirm": {"en": "Sure{}?"}}, r"confirm\['en'\]"),
+        ({"label": "Ship", "confirm": "Sure{}?"}, "confirm"),
+    ],
+)
+def test_action_texts_refuse_hidden_characters(
+    options: dict[str, Any], option: str, bad: str
+) -> None:
+    filled: dict[str, Any] = {
+        key: value.format(bad)
+        if isinstance(value, str)
+        else {k: v.format(bad) for k, v in value.items()}
+        for key, value in options.items()
+    }
+    message = f"action {option} must not contain control or invisible formatting characters"
+    with pytest.raises(ConfigurationError, match=message):
+        action(permission="edit", **filled)
+
+
+def test_clean_mappings_are_accepted() -> None:
+    action(label={"en": "Ship", "ru": "Otpravit"}, permission="edit", confirm={"ru": "Tochno?"})
 
 
 def test_the_sqlite_touch_targets_the_base_table_through_the_scope() -> None:

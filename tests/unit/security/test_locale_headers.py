@@ -115,7 +115,7 @@ async def test_errors_carry_the_headers() -> None:
     [
         ("/admin/assets/app.js", None),
         ("/admin/api/v1/models/x/items/1/fields/f/file", mark_download),
-        ("/admin/api/v1/models/x/export", mark_locale_independent),
+        ("/admin/api/v1/models/y/items/1", mark_locale_independent),
     ],
 )
 async def test_locale_independent_responses_get_neither_header(
@@ -126,6 +126,34 @@ async def test_locale_independent_responses_get_neither_header(
     assert _values(headers, "vary") == []
     assert _values(headers, "content-language") == []
     assert seen[0][LOCALE_KEY] == "ru"  # still negotiated (error bodies, logs)
+
+
+async def test_exports_use_the_default_locale_before_any_route() -> None:
+    app, seen = _app()  # no route marks it: a 401 or 404 from a dependency
+    middleware = SecurityHeadersMiddleware(app, locales=THREE, default_locale="uz")
+    headers = await _call(middleware, path="/admin/api/v1/models/x/export")
+    assert _values(headers, "vary") == []
+    assert _values(headers, "content-language") == []
+    assert seen[0][LOCALE_KEY] == "uz"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/api/v1/models/x/export/",
+        "/admin/api/v1/models/x/export/more",
+        "/admin/api/v1/models/x/y/export",
+        "/admin/api/v1/models//export",
+        "/admin/api/v1/models/x/exports",
+        "/other/api/v1/models/x/export",
+        "/admin/api/v2/models/x/export",
+    ],
+)
+async def test_only_the_export_path_is_matched(path: str) -> None:
+    app, seen = _app()
+    headers = await _call(SecurityHeadersMiddleware(app, locales=THREE), path=path)
+    assert _values(headers, "content-language") == ["ru"]
+    assert seen[0][LOCALE_KEY] == "ru"
 
 
 async def test_the_locale_mark_changes_no_other_header() -> None:

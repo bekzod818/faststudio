@@ -339,6 +339,35 @@ async def test_exports_do_not_vary_by_locale(sign_in: SignIn) -> None:
     assert "content-language" not in refused.headers
 
 
+@pytest.mark.parametrize("options", [{"locales": ("en", "uz", "ru")}])
+async def test_export_errors_before_the_route_use_the_default_locale(
+    app: FastAPI, admin: Admin, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del admin
+    monkeypatch.setitem(CATALOGS["ru"], "error.not_authenticated", "Vkhod nuzhen.")
+    monkeypatch.setitem(CATALOGS["ru"], "error.not_found", "Ne naydeno.")
+    russian = {"accept-language": "ru"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN) as anon:
+        anonymous = await anon.get(f"{API}/models/shops/export", headers=russian)
+        assert anonymous.status_code == 401
+        assert anonymous.json()["error"]["message"] == "Authentication required."
+        assert "vary" not in anonymous.headers
+        assert "content-language" not in anonymous.headers
+        other = await anon.get(f"{API}/models/shops/items", headers=russian)
+        assert other.json()["error"]["message"] == "Vkhod nuzhen."  # only exports are fixed
+        assert other.headers["content-language"] == "ru"
+    http = await sign_in("root")
+    unknown = await http.get(f"{API}/models/nope/export", headers=russian)
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["message"] == "Not found."
+    assert "vary" not in unknown.headers
+    assert "content-language" not in unknown.headers
+    longer = await http.get(f"{API}/models/shops/export/extra", headers=russian)
+    assert longer.status_code == 404
+    assert longer.json()["error"]["message"] == "Ne naydeno."  # exact segments only
+    assert longer.headers["content-language"] == "ru"
+
+
 @pytest.mark.parametrize("options", [{"locales": ("en", "ru"), "max_export_rows": 3}])
 async def test_exports_use_the_default_locale(
     sign_in: SignIn, monkeypatch: pytest.MonkeyPatch

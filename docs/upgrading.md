@@ -15,7 +15,13 @@
   `name_plural` and `column_labels` as mappings for every built-in locale
   (English texts unchanged). A subclass that sets its own `column_labels`
   replaces them; one that hides fields keeps only the labels of fields it
-  still shows.
+  still shows. A subclass that changes `name` should set `name_plural`
+  too (both as strings or both as mappings), or the inherited plural no
+  longer matches.
+- **Password validator messages** from `validate_password` and the built-in
+  validators may be a `str` subclass that the admin translates per request.
+  Only `str` behaviour is guaranteed: any `str` operation on them
+  (formatting, slicing, `strip()`) gives the English text.
 
 ## 0.4.x → 0.5
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
-from faststudio._i18n import LOCALE_KEY, Text
+from faststudio._i18n import Text
 from faststudio.api._audit import http_event, record_auth_event
 from faststudio.api._authz import require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
@@ -32,7 +32,6 @@ from faststudio.auth.permissions import has_perm
 from faststudio.query._list import export_statements
 from faststudio.query._params import parse_export_params
 from faststudio.registry import EXPORT_PERMISSION, RegisteredModel
-from faststudio.security.headers import mark_locale_independent
 
 router = APIRouter(
     prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
@@ -57,11 +56,9 @@ async def export_items(
     """Download the records matching the list's search, filters and ordering.
 
     Files and this route's errors are in `default_locale`, never the request's,
-    so no response varies by `Accept-Language` (ADR-0025 §6).
+    so no response varies by `Accept-Language` (ADR-0025 §6):
+    `SecurityHeadersMiddleware` sets both for this path before any dependency runs.
     """
-    settings = get_context(request).settings
-    request.scope[LOCALE_KEY] = settings.default_locale
-    mark_locale_independent(request.scope)
     await require(request, registered, "view")
     if not await export_allowed(request, registered):
         raise ApiError(403, "forbidden")

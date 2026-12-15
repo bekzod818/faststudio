@@ -88,7 +88,7 @@ class ApiError(Exception):
         *,
         headers: dict[str, str] | None = None,
         set_cookies: Sequence[str] = (),
-        details: Sequence[Issue | ValidationIssue] | None = None,
+        details: Sequence[Issue] | None = None,
     ) -> None:
         """Create an error; `message` defaults to a generic text for `code`.
 
@@ -104,9 +104,7 @@ class ApiError(Exception):
         self.details = details
 
 
-def _sent_issue(issue: Issue | ValidationIssue, locale: str) -> ValidationIssue:
-    if isinstance(issue, ValidationIssue):
-        return issue
+def _sent_issue(issue: Issue, locale: str) -> ValidationIssue:
     return ValidationIssue(loc=issue.loc, msg=translate(issue.msg, locale), type=issue.type)
 
 
@@ -116,7 +114,7 @@ def error_response(
     message: str | None = None,
     *,
     locale: str,
-    details: Sequence[Issue | ValidationIssue] | None = None,
+    details: Sequence[Issue] | None = None,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """Build a contract error response. Messages are generic unless given.

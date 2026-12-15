@@ -134,6 +134,14 @@ def test_action_texts_are_checked_at_declaration() -> None:
         action(label="Ship", permission="edit", confirm={"en": ""})
 
 
+@pytest.mark.parametrize("bad", ["\u202e", "\x00", "\u200b"])
+def test_action_mapping_texts_refuse_hidden_characters(bad: str) -> None:
+    with pytest.raises(ConfigurationError, match=r"action label\['en'\] must not contain control"):
+        action(label={"en": f"Sh{bad}ip"}, permission="edit")
+    with pytest.raises(ConfigurationError, match=r"action confirm\['ru'\] must not contain"):
+        action(label="Ship", permission="edit", confirm={"en": "Sure?", "ru": f"Tochno{bad}?"})
+
+
 def test_action_texts_resolve_at_register() -> None:
     @action(label={"en": "Ship", "ru": "Otpravit"}, permission="edit", confirm={"ru": "Tochno?"})
     async def ship(*args: object) -> None:

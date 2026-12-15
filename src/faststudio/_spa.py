@@ -35,7 +35,7 @@ _HTML_LANG = re.compile(r'\A(\s*(?:(?i:<!doctype html>)\s*)?)<html lang="[A-Za-z
 _JSON_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
 # First path segments that never fall back to the SPA.
 _RESERVED = frozenset({"api", "assets"})
-#: Cached shells per configured locale (ADR-0025 §3: at most 16 x 3 entries).
+#: The shell cache holds at most 16 x len(locales) shells in total (ADR-0025 §3).
 _MAX_CACHED_ROOTS = 16
 _PLACEHOLDER = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>FastStudio</title></head>
@@ -175,7 +175,8 @@ class SpaSite:
         """Render (and cache) the shell for one mount root and locale.
 
         Only configured locales are rendered or cached (anything else gets the
-        default locale), so the cache holds at most 16 roots per locale.
+        default locale), and the cache holds at most 16 x len(locales) shells in
+        total; once full, new roots are rendered without being cached.
         """
         if self.template is None:
             msg = "FastStudio SPA is not built; there is no index.html to render."
