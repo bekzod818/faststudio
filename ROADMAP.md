@@ -66,7 +66,7 @@ Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
 
 - i18n: English, Uzbek (Latin) and Russian; locale from `Accept-Language`
   with an in-app switcher; host labels per locale *(ADR-0025)*
-- Theming API: primary colors, logo, favicon and fonts under the
+- Theming API: primary colors, logo, favicon and font under the
   unchanged CSP *(ADR-0026)*
 
 ## v0.7 — Ecosystem

@@ -1,17 +1,23 @@
-# ADR-0026: Theming (colors, logo, favicon, fonts)
+# ADR-0026: Theming (colors, logo, favicon, font)
 
-- Status: Proposed (2026-12-15, M50)
+- Status: Proposed (2026-12-15, M50), revised after the M50 architect
+  review (docs/plans/v0.6.md §8)
 - Date: 2026-12-15
 - Builds on: ADR-0002, ADR-0005, ADR-0006, ADR-0023.
-  Plan: docs/plans/v0.6.md
+- Amends: ADR-0023 §9, for host-configured branding files only (SVG
+  logos; see §3).
+- Plan: docs/plans/v0.6.md
 
 ## Context
 
 Hosts can set the admin `title` and nothing else about its look. They ask
-for their brand color, a logo on the login page and in the header, a
-favicon and their font.
+for four things:
+- their brand color;
+- a logo on the login page and in the header;
+- a favicon;
+- their font.
 
-The SPA already draws its colors from `--fs-*` CSS custom properties
+The SPA already takes its colors from `--fs-*` CSS custom properties
 (`frontend/src/index.css`), with a light set and a `.dark` set.
 
 The CSP is strict and must not change:
@@ -20,152 +26,217 @@ The CSP is strict and must not change:
 style-src 'self'; img-src 'self' data:; font-src 'self'
 ```
 
-That rules out inline `<style>` elements, `style` attributes generated from
-host input, and fonts or logos from other origins.
+That rules out:
+- inline `<style>`;
+- `style` attributes generated from host input;
+- fonts or logos from other origins.
 
 ## Decision
 
 ### 1. Public API
 
-The new public module `faststudio.theme` exports a frozen, keyword-only
-class `Theme`, which is also exported from `faststudio`:
+A new public module `faststudio.theme` (`__all__ = ["Theme"]`) is pinned
+in `FROZEN_MODULES`. Like `Upload`, `Metric` and the other configuration
+objects, `Theme` is not re-exported from `faststudio`. It is a frozen,
+keyword-only class:
 
 ```python
 Theme(
     *,
     primary: str | None = None,        # "#rgb" or "#rrggbb", light mode
-    primary_dark: str | None = None,   # dark mode; defaults to primary
+    primary_dark: str | None = None,   # dark mode; None keeps the built-in dark tokens
     logo: Path | None = None,
     logo_dark: Path | None = None,     # defaults to logo
     favicon: Path | None = None,
     font_family: str | None = None,
-    font_files: Sequence[Path] = (),   # WOFF2 files for font_family
+    font_file: Path | None = None,     # one WOFF2 for font_family
 )
 ```
 
-`Admin(theme: Theme | None = None)` is a new keyword argument. `None`, the
-default, keeps the v0.5 look and output byte for byte.
+`Admin(theme: Theme | None = None)` is a new keyword argument. The default
+`None` keeps the v0.5 look. The only exception is the reserved `branding`
+path (§3).
 
 ### 2. Validation
 
-Everything is checked once, in `Theme.__init__` and in the `Admin`
-constructor (file reads). A failure is a `ConfigurationError`.
+`Theme.__init__` checks everything and reads the files. A `Theme` is then
+self-contained and immutable, and its `repr` leaves out the file bytes. A
+failure raises `ConfigurationError`.
 
-**Colors.**
+**Colors**
+
 - A color must match `^#(?:[0-9a-fA-F]{3}){1,2}$`. It is stored
-  normalized as lowercase `#rrggbb`.
-- No other CSS syntax is accepted, so no CSS can be injected.
-- The text color on the primary color (`--fs-primary-foreground`) is
-  black or white, whichever has the higher WCAG contrast.
-- `primary` must have at least 3:1 contrast against the light background,
-  and `primary_dark` against the dark background (WCAG 1.4.11, non-text
-  contrast). Otherwise startup fails, and the message names the ratio.
+  normalized as lowercase `#rrggbb`. No other CSS syntax is accepted, so
+  nothing can be injected.
+- The text color on the primary (`--fs-primary-foreground`) is black or
+  white, whichever contrasts more. The better of the two always reaches
+  at least 4.58:1.
+- The primary is also used as text (links and the link button variant),
+  so it needs WCAG 1.4.3 contrast of at least 4.5:1:
+  - `primary` against the light background;
+  - `primary_dark` against the dark background.
+- The two backgrounds are sRGB constants in Python. A unit test checks
+  that they match `index.css`.
+- An error message names the ratio. A dark-mode failure suggests
+  `primary_dark`.
+- `primary_dark=None` keeps FastStudio's built-in dark tokens. A brand
+  color dark enough for the light background seldom passes on the dark
+  one.
 
-**Font family.**
-- It must match `^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`.
-- It is emitted quoted, followed by the default system stack.
-- `font_files` without `font_family` is an error.
+**Font**
 
-**Files.**
-- Each file is read once at construction, through `Path.open("rb")`; it
-  must be a regular file.
-- Size caps are 512 KiB for a logo, 64 KiB for the favicon, 1 MiB per
-  font file, and at most 8 font files.
-- The type comes from the content, not the extension:
-  - logos are PNG, JPEG or WebP (`_files.sniff_raster`), or SVG (an XML
-    or `<svg` start after whitespace and an optional BOM);
-  - the favicon is PNG or ICO (`00 00 01 00`);
-  - fonts are WOFF2 (`wOF2`).
+- `font_family` must match `^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`. It is
+  emitted quoted, before the default system stack.
+- `font_file` without `font_family` is an error.
+- The single WOFF2 file is declared with `font-weight: 100 900` (a
+  variable font, or one weight that the browser synthesizes).
+- Several weight and style files can come later through an additive
+  mapping. Reading their descriptors from WOFF2 would need Brotli, a new
+  dependency.
+
+**Files**
+
+- Each file must be a regular file. It is read once, through
+  `Path.open("rb")`.
+- Size caps:
+  - logo: 512 KiB each;
+  - favicon: 64 KiB;
+  - font: 1 MiB.
+- The type comes from the content, never the extension:
+  - Logo: PNG, JPEG or WebP, via `_files.sniff_raster`, whose GIF result
+    is refused. SVG is also accepted: after whitespace and an optional
+    BOM, the file starts with `<?xml` or `<svg`.
+  - Favicon: PNG or ICO (`00 00 01 00`).
+  - Font: WOFF2 (`wOF2`).
 
 ### 3. Serving
 
-One public, read-only route is added to the admin sub-app:
+There is one public, read-only route on the admin sub-app:
 
 ```
 GET {base_url}/branding/{name}
 ```
 
-- **The route table.** `name` is looked up in a fixed map built at
-  startup. The route takes no path input beyond that exact match, and any
-  other name returns `404`.
-- **Names.** Every name carries a content hash, for example
-  `theme.3fa2c1d0.css`, `logo.9b1e44aa.png` or `font-0.77c0d2e1.woff2`.
-- **Caching and security headers.** The route marks the request with a
-  new branding mark, next to the download mark from ADR-0023 §9.
-  `SecurityHeadersMiddleware` then applies:
-  - `DOWNLOAD_CSP`. An SVG logo is safe as an `<img>`, because images
-    run no script, and the sandbox covers a direct visit.
-  - The same immutable `Cache-Control` as `/assets`, not the download's
-    private cache. This is safe because branding files are public and
-    content-hashed.
-  - `X-Content-Type-Options: nosniff`.
+**Lookup**
 
-  The route never sets these headers itself (the ADR-0023 rule). The
-  content type comes from the sniffed type.
-- **Public access.** The route needs no session, because the login page
-  is branded. It serves only what the host configured at startup. It is
-  added to the route enumeration test's short list of unauthenticated
-  routes, next to login and logout.
-- **The SPA fallback.** `branding` joins `_RESERVED` in `_spa.py`, so
-  the fallback never serves the shell there.
-- **No theme.** With `theme=None` the route is not registered, and
-  `/branding/...` falls through to the SPA fallback exactly as in v0.5.
+- `name` must exactly match a key in a fixed map built at startup.
+  Anything else is a `404`.
+- Every name carries a content hash, for example `theme.3fa2c1d0.css`,
+  `logo.9b1e44aa.png` or `font.77c0d2e1.woff2`.
+
+**Headers**
+
+The route marks the request only on a hit, using a new branding mark next
+to ADR-0023's download mark. It never sets these headers itself.
+`SecurityHeadersMiddleware` applies:
+- `DOWNLOAD_CSP`;
+- the same immutable `Cache-Control` as `/assets`, for 200, 206 and 304
+  only (public, content-hashed data). A `404` stays `no-store`;
+- `X-Content-Type-Options: nosniff`, with the sniffed content type.
+
+**No cookies**
+
+Branding responses never set cookies. The CSRF middleware skips token
+issuance on `/branding/` as it already does on `/assets/`. One private
+predicate, `_is_public_static(relative)`, is shared by `csrf.py` and
+`headers.py`. Without it, a stateless first visit would get a per-user
+`Set-Cookie` on a publicly cacheable response.
+
+**SVG (amends ADR-0023 §9)**
+
+ADR-0023 serves no SVG inline. Branding files are configured by the host,
+not uploaded by admins, so an SVG logo is allowed:
+- it is shown only as an `<img>`, where scripts never run;
+- the sandbox CSP covers a direct visit.
+
+A Playwright test checks that an SVG logo using a `style=` attribute and a
+`<style>` element renders in Chromium. The docs recommend presentation
+attributes, in case some engines apply the CSP to SVG images.
+
+**Public access**
+
+The route needs no session, because the login page is branded. It serves
+only what the host configured at startup. The route enumeration test is
+extended to walk every sub-app route, not only `/api/`. With a theme
+configured, the only routes that answer without a session are
+`POST /api/v1/auth/login` and `GET /branding/{name}`, an explicit
+allowlist.
+
+**Reserved path**
+
+`branding` joins `_RESERVED` in `_spa.py`, whether or not a theme is set:
+- With `theme=None` the route is not registered, so every `/branding/...`
+  path is a `404`.
+- v0.5 served the shell there, and the client router then showed its
+  own 404 page.
+
+This is the one visible change for apps that opt into nothing. It is
+documented in the upgrade guide and asserted by the compat test.
 
 ### 4. Stylesheet and head
 
-**`theme.css`.** It is generated at startup from the validated values. It
-sets only these properties, under `:root` and `.dark`:
-- `--fs-primary`;
-- `--fs-primary-foreground`;
-- `--fs-ring`, which follows the primary color;
+`theme.css` is generated at startup from the validated values. It sets
+only these properties, under `:root` and (for `primary_dark`) `.dark`:
+- `--fs-primary` and `--fs-primary-foreground`;
+- `--fs-ring`, which follows the primary;
 - `--fs-font`;
-- an `@font-face` rule for each font file, using `font-display: swap`.
+- one `@font-face` with `font-display: swap`, when a font is set.
 
-**The SPA.** `index.css` gains a `--fs-font` token, which defaults to the
-current system stack and is used on `body`. The stylesheet is loaded
-after the bundle's CSS, so its values take effect.
+`index.css` gains a `--fs-font` token. It defaults to the current system
+stack and is used on `body`.
 
-**`render_index`.** At the head marker it adds:
+**Order matters.** With equal specificity the later rule wins, and the
+template's head marker comes before the bundle's stylesheet. So
+`render_index` inserts two links immediately before `</head>`, after the
+bundle's stylesheet:
 - `<link rel="stylesheet" href="./branding/theme.<hash>.css">`;
-- if a favicon is set, `<link rel="icon" href="./branding/favicon.<hash>.<ext>">`.
+- `<link rel="icon" href="./branding/favicon.<hash>.<ext>">`, when a
+  favicon is set.
 
-There is no inline style, and the CSP is unchanged.
+`validate_template` requires exactly one `</head>`. A test asserts that
+the theme link comes after every `./assets/*.css` link. No inline style is
+used, and the CSP is unchanged.
 
 ### 5. Contract and UI
 
-`SpaConfig` gains two optional fields: `logo_url` and `logo_dark_url`,
-both `str | None` and `None` by default.
+`SpaConfig` gains two optional fields, `logo_url` and `logo_dark_url`, of
+type `str | None`, default `None`. They are absolute app paths
+(`{admin_root}/branding/…`), so they pass `isAppPath` in
+`frontend/src/lib/config.ts`.
 
-The logo appears in the layout header (`Layout.tsx`) and on the login card
-(`LoginPage.tsx`):
-- The image's `alt` is the admin title.
-- Its height is fixed; its width is automatic.
-- `logo_dark_url` is used when the dark class is active.
-- The title text stays next to the logo in the header, and the login page
-  keeps the title as its heading, so nothing changes for screen readers.
+The logo is shown in two places: the layout header (`Layout.tsx`) and the
+login card (`LoginPage.tsx`).
+- Its `alt` is the admin title.
+- Its height is fixed and its width automatic.
+- `logo_dark_url` is used while the dark class is active.
+- In the header, the title text stays next to the logo. On the login
+  page, the title stays the heading.
 
 ## Consequences
 
 - Hosts can brand the admin without writing CSS or JavaScript, under the
   same CSP.
-- The first public route other than login and logout appears. It serves
-  only static data the host configured, and it is covered by the route
-  enumeration test.
-- A host color that fails the contrast check stops startup rather than
-  shipping an unreadable UI.
+- This is the first public route other than login. It serves only static
+  data the host configured, and the extended route enumeration test
+  covers it.
+- A host color with poor contrast stops startup, rather than shipping an
+  unreadable UI.
+- `/branding/...` paths become `404` for every app, which is a documented
+  and negligible change.
 
 ## Alternatives considered
 
-- **Arbitrary host CSS (`Theme(css=...)`).** Rejected: it opens the door
-  to CSS injection and to layouts that break in later releases. Tokens
-  are the stable surface.
-- **An inline `<style>` with a nonce, or a `style` attribute.** Rejected:
-  either would change the CSP.
-- **Serving files from the host's static mount.** Rejected: the paths
-  depend on the host, may sit on another origin (blocked by the CSP), and
-  would not be checked.
-- **Logo as a `data:` URL in `SpaConfig`.** Rejected: it would make every
-  shell larger and defeat caching. The hashed route is cached once.
-- **Full palette control (all `--fs-*` tokens).** Deferred: the primary
-  color covers the common need. More tokens can be added later, each with
-  its own contrast rule.
+- **Arbitrary host CSS (`Theme(css=...)`).** Rejected. It would allow CSS
+  injection and layouts that break with later releases. Tokens are the
+  stable surface.
+- **Inline `<style>` with a nonce, or `style` attributes.** Rejected. Both
+  change the CSP.
+- **Files from the host's static mount.** Rejected. The paths depend on
+  the host, may be on another origin (which the CSP blocks), and would not
+  be checked.
+- **The logo as a `data:` URL in `SpaConfig`.** Rejected. It makes every
+  shell heavier and cannot be cached. The hashed route is cached once.
+- **Full palette control.** Deferred. The primary color covers the common
+  need, and each extra token would need its own contrast rule.
+- **Several font files in v0.6.** Deferred. Without per-file descriptors
+  the last file would win, and reading descriptors needs Brotli.

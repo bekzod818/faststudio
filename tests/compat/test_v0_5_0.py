@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import secrets
 import sys
@@ -32,10 +33,27 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 # A built SPA shell like the wheel's (the Python jobs do not build the SPA).
 INDEX = """<!doctype html>
 <html lang="en">
-  <head><meta charset="UTF-8" /><!-- faststudio:head --><title>FastStudio</title></head>
-  <body><div id="root"></div></body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- faststudio:head -->
+    <title>FastStudio</title>
+    <script type="module" crossorigin src="./assets/index-compat.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-compat.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>
 """
+#: The v0.5.0 shell config; later releases may only add keys at their defaults.
+V0_5_CONFIG = {
+    "api_url": "/admin/api/v1",
+    "base_url": "/admin",
+    "max_list_offset": 10000,
+    "schema_version": "1",
+    "title": "FastStudio",
+}
 
 
 def test_snapshot_is_unchanged() -> None:
@@ -140,11 +158,21 @@ async def _quickstart_admin_works(app: FastAPI, engine: AsyncEngine) -> None:
             assert "/branding/" not in page.text
             assert "accept-language" not in page.headers.get("vary", "").lower()
             assert "content-language" not in page.headers
+            found = re.search(r'id="fs-config">(.*?)</script>', page.text)
+            assert found is not None
+            config = json.loads(found.group(1))
+            assert {key: config[key] for key in V0_5_CONFIG} == V0_5_CONFIG
+            assert config.get("locale", "en") == "en"
+            assert config.get("locales", ["en"]) == ["en"]
+            assert config.get("logo_url") is None
+            assert config.get("logo_dark_url") is None
+            assert page.text.count('rel="stylesheet"') == 1  # the bundle's only
 
             assert await s.sign_in("admin", "a long passphrase") == 200
             meta = await s.client.get(f"{API}/meta", headers={"accept-language": "uz"})
             assert meta.status_code == 200, meta.text
             assert "content-language" not in meta.headers
+            assert "accept-language" not in meta.headers.get("vary", "").lower()
             body = meta.json()
             assert body["schema_version"] == "1"
             assert body["title"] == "FastStudio"
@@ -242,5 +270,39 @@ async def test_v0_5_0_dashboard_widgets_compute(basic_app: FastAPI) -> None:
         by_status = await s.client.get(f"{API}/dashboard/5")
         assert by_status.status_code == 200, by_status.text
         labels = [point["label"] for point in by_status.json()["points"]]
-        assert labels  # English labels, unchanged without extra locales
-        assert all(label != "" for label in labels)
+        assert labels == ["Archived", "Published", "Draft", "(none)"]
+
+
+async def test_v0_5_0_built_in_texts_stay_english(basic_app: FastAPI) -> None:
+    """One configured locale: the browser's language changes no text."""
+    async with basic_app.router.lifespan_context(basic_app), _client(basic_app) as s:
+        s.client.headers["accept-language"] = "ru-RU,ru;q=0.9,uz;q=0.8"
+        assert await s.sign_in(*ADMIN) == 200
+        meta = (await s.client.get(f"{API}/meta")).json()
+        stock = next(m for m in meta["models"] if m["identity"] == "stock_levels")
+        assert stock["actions"] == [
+            {
+                "name": "delete_selected",
+                "label": "Delete selected",
+                "placement": "bulk",
+                "confirm": "Delete the selected records? This cannot be undone.",
+                "destructive": True,
+            }
+        ]
+        invalid = await s.client.patch(
+            f"{API}/models/products/items/1", json={"price": "abc"}, headers=s.headers
+        )
+        assert invalid.status_code == 422, invalid.text
+        assert invalid.json() == {
+            "error": {
+                "code": "validation_error",
+                "message": "Invalid input.",
+                "details": [
+                    {
+                        "loc": ["price"],
+                        "msg": "Input should be a valid decimal",
+                        "type": "decimal_parsing",
+                    }
+                ],
+            }
+        }
