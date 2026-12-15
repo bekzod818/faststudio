@@ -32,6 +32,7 @@ from faststudio.query._list import export_statements
 from faststudio.query._params import parse_export_params
 from faststudio.registry import EXPORT_PERMISSION, RegisteredModel
 from faststudio.schemas.contract import ValidationIssue
+from faststudio.security.headers import mark_locale_independent
 
 router = APIRouter(
     prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
@@ -47,6 +48,15 @@ async def export_allowed(request: Request, registered: RegisteredModel) -> bool:
     return registered.can_export and await has_perm(
         request, f"{registered.identity}.{EXPORT_PERMISSION}"
     )
+
+
+def _locale_independent(request: Request) -> None:
+    """Send the file without `Vary`/`Content-Language`: it never depends on the locale.
+
+    ADR-0025 §6. Marked only once the file response is certain; refusals and failures before
+    it are ordinary, localized JSON errors.
+    """
+    mark_locale_independent(request.scope)
 
 
 @router.get("/models/{identity}/export")
@@ -96,6 +106,7 @@ async def export_items(
 
             try:
                 body = file_chunks(file)
+                _locale_independent(request)
                 return ExportResponse(
                     body,
                     release=release,
@@ -105,6 +116,7 @@ async def export_items(
             except BaseException:
                 file.close()  # the response never existed to close it
                 raise
+        _locale_independent(request)
         return ExportResponse(
             csv_rows(plan, session, rows, limit),
             release=lambda: slots.release(user.id),

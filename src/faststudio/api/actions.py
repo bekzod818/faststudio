@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from faststudio._i18n import Text
 from faststudio.actions import ActionRefused
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, resolve_permissions, viewable
@@ -36,7 +37,7 @@ from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError, validation_issues
+from faststudio.api.errors import ApiError, Issue, validation_issues
 from faststudio.api.write import _read_body, audit_links, delete_record, writing
 from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
@@ -48,7 +49,6 @@ from faststudio.schemas.contract import (
     ActionRequest,
     ActionResponse,
     PermissionsMeta,
-    ValidationIssue,
 )
 
 logger = logging.getLogger("faststudio.api")
@@ -98,7 +98,7 @@ def plain_message(message: str | None) -> str | None:
     return cleaned or None
 
 
-def _invalid(issues: list[ValidationIssue]) -> ApiError:
+def _invalid(issues: list[Issue]) -> ApiError:
     return ApiError(422, "validation_error", details=issues)
 
 
@@ -108,22 +108,23 @@ async def _selected_keys(request: Request, registered: RegisteredModel) -> list[
     try:
         payload = ActionRequest.model_validate_json(body)
     except ValidationError as exc:
-        errors = exc.errors(include_input=False, include_context=False, include_url=False)
+        # `ctx` only translates the message; `validation_issues` never sends it.
+        errors = exc.errors(include_input=False, include_url=False)
         raise _invalid(validation_issues(errors)) from None
     limit = get_context(request).settings.max_action_keys
     if len(payload.pks) > limit:
-        msg = f"At most {limit} records per action."
-        raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="too_long")])
+        msg = Text("issue.too_many_keys", count=limit)
+        raise _invalid([Issue(loc=["pks"], msg=msg, type="too_long")])
     keys: list[Key] = []
     for index, raw in enumerate(payload.pks):
         key = parse_key_string(registered, raw)
         if key is None:
-            issue = ValidationIssue(loc=["pks", index], msg="Not a valid key.", type="value_error")
+            issue = Issue(loc=["pks", index], msg=Text("issue.invalid_key"), type="value_error")
             raise _invalid([issue])
         keys.append(key)
     if len(set(keys)) != len(keys):  # parsed: "1" and "01" are the same record
-        msg = "Each record may be selected once."
-        raise _invalid([ValidationIssue(loc=["pks"], msg=msg, type="value_error")])
+        msg = Text("issue.duplicate_selection")
+        raise _invalid([Issue(loc=["pks"], msg=msg, type="value_error")])
     return keys
 
 

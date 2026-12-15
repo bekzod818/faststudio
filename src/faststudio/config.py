@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+from faststudio._i18n import BUILTIN_LOCALES
 from faststudio.exceptions import ConfigurationError
 from faststudio.security.secret import resolve_secret_key
 
@@ -74,6 +76,10 @@ class Settings:
     max_action_keys: int = 100
     #: Most rows one export may hold (ADR-0022 §7).
     max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS
+    #: Configured locales, in order (ADR-0025 §1); only built-in ones.
+    locales: tuple[str, ...] = ("en",)
+    #: The locale used when `Accept-Language` matches none of `locales`.
+    default_locale: str = "en"
 
     @property
     def api_url(self) -> str:
@@ -107,6 +113,34 @@ def _duration(name: str, value: object) -> timedelta:
     return duration
 
 
+def _locales(locales: object, default_locale: object) -> tuple[tuple[str, ...], str]:
+    """Validate `locales` and `default_locale` (ADR-0025 §1)."""
+    if isinstance(locales, str):
+        msg = f"locales must be a tuple of locale codes such as ({locales!r},), not a str."
+        raise ConfigurationError(msg)
+    if not isinstance(locales, Sequence):
+        msg = f"locales must be a sequence of locale codes, got {type(locales).__name__}."
+        raise ConfigurationError(msg)
+    if not locales:
+        msg = "locales must name at least one locale."
+        raise ConfigurationError(msg)
+    allowed = ", ".join(repr(locale) for locale in BUILTIN_LOCALES)
+    for locale in locales:
+        if not isinstance(locale, str) or locale not in BUILTIN_LOCALES:
+            msg = f"Unknown locale {locale!r} in locales; the built-in locales are {allowed}."
+            raise ConfigurationError(msg)
+    if len(set(locales)) != len(locales):
+        msg = "locales must not name a locale more than once."
+        raise ConfigurationError(msg)
+    resolved = tuple(locales)
+    if default_locale is None:
+        return resolved, resolved[0]
+    if not isinstance(default_locale, str) or default_locale not in resolved:
+        msg = f"default_locale must be one of locales {resolved!r}, got {default_locale!r}."
+        raise ConfigurationError(msg)
+    return resolved, default_locale
+
+
 def resolve_settings(
     *,
     secret_key: str | None,
@@ -120,6 +154,8 @@ def resolve_settings(
     session_idle_timeout: int | timedelta | None = None,
     max_action_keys: int | None = None,
     max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS,
+    locales: Sequence[str] = ("en",),
+    default_locale: str | None = None,
 ) -> Settings:
     """Validate raw options and return :class:`Settings`.
 
@@ -166,6 +202,7 @@ def resolve_settings(
     if not 1 <= max_export_rows <= MAX_EXPORT_ROWS_LIMIT:
         msg = f"max_export_rows must be between 1 and {MAX_EXPORT_ROWS_LIMIT:,}."
         raise ConfigurationError(msg)
+    resolved_locales, resolved_default = _locales(locales, default_locale)
     settings = Settings(
         secret_key=resolve_secret_key(secret_key),
         title=clean_title,
@@ -178,6 +215,8 @@ def resolve_settings(
         show_powered_by=show_powered_by,
         max_action_keys=action_keys,
         max_export_rows=max_export_rows,
+        locales=resolved_locales,
+        default_locale=resolved_default,
     )
     if not secure_cookies:
         logger.warning(

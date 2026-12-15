@@ -25,6 +25,7 @@ from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
 from faststudio._files import KEY_PATTERN
+from faststudio._i18n import CATALOGS
 from faststudio.actions import action
 from faststudio.api import _uploads
 from faststudio.audit import AuditEvent
@@ -194,8 +195,19 @@ def storage(tmp_path: Path) -> LocalStorage:
 
 
 @pytest.fixture
-def admin(
-    app: FastAPI, db: AsyncEngine, secret_key: str, sink: MemorySink, storage: LocalStorage
+def options() -> dict[str, Any]:
+    """Extra `Admin(...)` options; tests override it with `parametrize`."""
+    return {}
+
+
+@pytest.fixture
+def admin(  # noqa: PLR0917 - pytest fixtures
+    app: FastAPI,
+    db: AsyncEngine,
+    secret_key: str,
+    sink: MemorySink,
+    storage: LocalStorage,
+    options: dict[str, Any],
 ) -> Admin:
     instance = Admin(
         app,
@@ -204,6 +216,7 @@ def admin(
         secret_key=secret_key,
         audit_log=sink,
         storage=storage,
+        **options,
     )
     instance.register(ProductAdmin)
     instance.register(ShelfAdmin)
@@ -798,3 +811,54 @@ async def test_a_cancelled_upload_leaves_nothing(storage: LocalStorage) -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert list(storage._root.rglob("*")) == []
+
+
+# --------------------------------------------------------------------------- locales (ADR-0025)
+
+_RUSSIAN = {
+    "issue.filename_header": "Ukazhite imya fayla.",
+    "issue.file_empty": "Fayl pust.",
+    "issue.not_an_image": "Eto ne izobrazhenie.",
+    "issue.file_content_mismatch": "Soderzhimoe ne sovpadaet s rasshireniem.",
+    "issue.file_type_refused": "Etot tip fayla zdes ne prinimaetsya.",
+    "issue.upload_invalid": "Zagruzka nedeystvitelna.",
+}
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "ru")}])
+async def test_upload_texts_are_translated(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for message_id, text in _RUSSIAN.items():
+        monkeypatch.setitem(CATALOGS["ru"], message_id, text)
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "error.file_too_large",
+        dict.fromkeys(("one", "few", "many", "other"), "Ne bolee {count} bayt."),
+    )
+    http = await sign_in("editor")
+    http.headers["accept-language"] = "ru"
+    cases: list[tuple[bytes, str | None, str, str]] = [
+        (PNG, None, "photo", "issue.filename_header"),
+        (b"", "a.png", "photo", "issue.file_empty"),
+        (b"plain text", "a.png", "photo", "issue.not_an_image"),
+        (PNG, "a.pdf", "manual", "issue.file_content_mismatch"),
+        (PNG, "a.png", "manual", "issue.file_type_refused"),
+    ]
+    for body, name, field, message_id in cases:
+        response = await _upload(http, field, body, name)
+        assert response.status_code == 422, (message_id, response.text)
+        assert response.headers["content-language"] == "ru"
+        error = response.json()["error"]
+        assert error["message"] == _RUSSIAN[message_id]
+        assert error["details"][0]["msg"] == _RUSSIAN[message_id]
+    too_large = await _upload(http, "photo", PNG + b"\x00" * 2048)
+    assert too_large.status_code == 413
+    assert too_large.json()["error"]["message"] == "Ne bolee 1024 bayt."
+    response = await _patch(http, 1, photo="not-a-token")
+    assert response.json()["error"]["details"][0]["msg"] == "Zagruzka nedeystvitelna."
+    http.headers["accept-language"] = "en"
+    response = await _upload(http, "photo", b"plain text", "a.png")
+    assert response.json()["error"]["message"] == "The file is not a PNG, JPEG, GIF or WebP image."
+    too_large = await _upload(http, "photo", PNG + b"\x00" * 2048)
+    assert too_large.json()["error"]["message"] == "The file must be at most 1024 bytes."

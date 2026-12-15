@@ -128,6 +128,9 @@ async def test_runtime_config_is_injected(
         "api_url": "/back-office/studio/api/v1",
         "title": "Back Office",
         "max_list_offset": 2_500,
+        "locale": "en",
+        "locales": ["en"],
+        "titles": {},
     }
     assert "<title>Back Office</title>" in response.text
 

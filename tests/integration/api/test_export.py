@@ -325,6 +325,18 @@ async def test_exports_the_list_as_csv(sign_in: SignIn) -> None:
     assert "s3cret" not in response.text  # excluded fields are never exported
 
 
+@pytest.mark.parametrize("options", [{"locales": ("en", "uz", "ru")}])
+async def test_exports_do_not_vary_by_locale(sign_in: SignIn) -> None:
+    http = await sign_in("root")
+    response = await _export(http)
+    assert response.status_code == 200
+    assert "vary" not in response.headers
+    assert "content-language" not in response.headers
+    refused = await http.get(f"{API}/models/plain/export", params={"format": "csv"})
+    assert refused.status_code == 403
+    assert refused.headers["content-language"] == "en"
+
+
 async def test_rows_and_labels_follow_the_admins_scope(sign_in: SignIn) -> None:
     rows = _table(await _export(await sign_in("scoped")))
     assert [row[0] for row in rows[1:]] == ["1", "2", "3", "4"]  # row 5 is hidden

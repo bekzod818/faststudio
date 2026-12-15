@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
+from faststudio._i18n import Text
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
@@ -29,7 +30,7 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, encode_value, key_of, to_row
 from faststudio.api._uploads import token_key
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError, validation_issues
+from faststudio.api.errors import ApiError, Issue, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.guard import (
     PostWriteCheck,
@@ -55,7 +56,7 @@ from faststudio.query._write import dependents_statements, exists_statement
 from faststudio.registry import RegisteredModel, Registry
 from faststudio.schemas._dynamic import WriteSchema
 from faststudio.schemas._meta import hidden_target
-from faststudio.schemas.contract import Row, ValidationIssue
+from faststudio.schemas.contract import Row
 
 logger = logging.getLogger("faststudio.api")
 # Every route resolves the admin's permissions first (ADR-0011 §5; route test).
@@ -67,7 +68,7 @@ router = APIRouter(
 MAX_BODY_BYTES = 1024 * 1024
 
 
-def _invalid(issues: list[ValidationIssue]) -> ApiError:
+def _invalid(issues: list[Issue]) -> ApiError:
     return ApiError(422, "validation_error", details=issues)
 
 
@@ -75,9 +76,7 @@ async def _read_body(request: Request) -> bytes:
     """Read a JSON body of at most MAX_BODY_BYTES, also when no length is declared."""
     content_type = request.headers.get("content-type", "")
     if content_type.split(";", 1)[0].strip().lower() != "application/json":
-        raise _invalid(
-            [ValidationIssue(loc=["body"], msg="Body must be JSON.", type="content_type")]
-        )
+        raise _invalid([Issue(loc=["body"], msg=Text("issue.body_not_json"), type="content_type")])
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise ApiError(413, "payload_too_large")
@@ -97,7 +96,8 @@ async def _validated(request: Request, schema: type[WriteSchema]) -> dict[str, A
     try:
         model = schema.model_validate_json(body)
     except ValidationError as exc:
-        errors = exc.errors(include_input=False, include_context=False, include_url=False)
+        # `ctx` only translates the message; `validation_issues` never sends it.
+        errors = exc.errors(include_input=False, include_url=False)
         raise _invalid(validation_issues(errors)) from None
     return model.submitted()
 
@@ -109,7 +109,7 @@ def _to_python(registered: RegisteredModel, sent: dict[str, Any]) -> dict[str, A
     `loc`, the value not echoed); anything else is a 500. Logs name the
     model, field and exception type, never the value.
     """
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     result = dict(sent)
     for name, value in sent.items():
         spec = registered.field_specs.get(name)
@@ -118,7 +118,7 @@ def _to_python(registered: RegisteredModel, sent: dict[str, Any]) -> dict[str, A
         try:
             result[name] = spec.adapter.to_python(value)
         except (ValueError, TypeError):
-            issues.append(ValidationIssue(loc=[name], msg="Invalid value.", type="value_error"))
+            issues.append(Issue(loc=[name], msg=Text("issue.invalid_value"), type="value_error"))
         except Exception as exc:
             logger.error(
                 "Field adapter to_python failed on %s.%s: %s",
@@ -159,20 +159,20 @@ async def _resolve_uploads(
         return sent
     context = get_context(request)
     result = dict(sent)
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     for name, token in files.items():
         key = token_key(context, token, user_id=user.id, identity=registered.identity, field=name)
         if key is None:
-            msg = "The upload is invalid or has expired; upload the file again."
-            issues.append(ValidationIssue(loc=[name], msg=msg, type="upload_invalid"))
+            msg = Text("issue.upload_invalid")
+            issues.append(Issue(loc=[name], msg=msg, type="upload_invalid"))
             continue
         if obj is not None and getattr(obj, name) == key:
             del result[name]
             continue
         column = registered.field_specs[name].column
         if bool((await session.execute(key_stored_statement(column, key))).scalar_one()):
-            msg = "This upload is already used by a record; upload the file again."
-            issues.append(ValidationIssue(loc=[name], msg=msg, type="upload_in_use"))
+            msg = Text("issue.upload_in_use")
+            issues.append(Issue(loc=[name], msg=msg, type="upload_in_use"))
             continue
         result[name] = key
     if issues:
@@ -188,7 +188,7 @@ def _refuse_hidden_targets(
     Refused like any readonly field, before the existence check, which would
     otherwise tell whether a key exists in a model they were denied.
     """
-    issues = []
+    issues: list[Issue] = []
     for name in sent:
         spec = registered.field_specs.get(name)
         many = registered.many_to_many.get(name)
@@ -200,11 +200,8 @@ def _refuse_hidden_targets(
             else None
         )
         if relation is not None and hidden_target(relation, registry, visible):
-            issues.append(
-                ValidationIssue(
-                    loc=[name], msg="Extra inputs are not permitted", type="extra_forbidden"
-                )
-            )
+            msg = Text("pydantic.extra_forbidden")  # as for a misspelled field (T5)
+            issues.append(Issue(loc=[name], msg=msg, type="extra_forbidden"))
     if issues:
         raise _invalid(issues)
 
@@ -240,7 +237,7 @@ async def _check_relations(
     left the admin's scope. A new value outside the scope is 422 `foreign_key`,
     the same answer as a missing one.
     """
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     for name, value in values.items():
         relation = registered.field_specs[name].relation
         if relation is None or value is None:
@@ -254,11 +251,7 @@ async def _check_relations(
             criterion = await scope.where(target) if changed else true()
             statement = exists_statement(pk, value, criterion, target.model)
         if (await session.execute(statement)).first() is None:
-            issues.append(
-                ValidationIssue(
-                    loc=[name], msg="Referenced record does not exist.", type="foreign_key"
-                )
-            )
+            issues.append(Issue(loc=[name], msg=Text("issue.foreign_key"), type="foreign_key"))
     if issues:
         raise _invalid(issues)
 
@@ -319,15 +312,11 @@ async def _check_many(
     to missing rows; inserts racing a concurrent delete still fail with 409 where
     the database enforces foreign keys.
     """
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     for name, keys in many.items():
         found = await _visible_keys(session, registry, registered, name, keys, scope=scope)
         if any(key not in found for key in keys):
-            issues.append(
-                ValidationIssue(
-                    loc=[name], msg="Referenced record does not exist.", type="foreign_key"
-                )
-            )
+            issues.append(Issue(loc=[name], msg=Text("issue.foreign_key"), type="foreign_key"))
     if issues:
         raise _invalid(issues)
 
@@ -378,7 +367,7 @@ async def _current_links(
     bind = bind_to(registered.model)
     await _lock_record(session, registered, pk)
     current: dict[str, set[object]] = {}
-    truncated: list[ValidationIssue] = []
+    truncated: list[Issue] = []
     for name in many:
         field = registered.many_to_many[name]
         rows = (
@@ -389,9 +378,9 @@ async def _current_links(
         # Conservative: duplicate rows (written by other code) count toward the limit.
         if len(rows) > field.max_items:
             truncated.append(
-                ValidationIssue(
+                Issue(
                     loc=[name],
-                    msg=f"More than {field.max_items} links exist; this field is read-only here.",
+                    msg=Text("issue.links_truncated", count=field.max_items),
                     type="truncated",
                 )
             )
@@ -437,18 +426,14 @@ async def _check_scoped_keys(
     added keys must be visible. Every field's issues are raised together, so
     the 422 details never tell a hidden key from a missing one (ADR-0014).
     """
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     for name, keys in scoped.items():
         linked = [key for key in keys if key in current.get(name, set())]
         new = [key for key in keys if key not in current.get(name, set())]
         found = await _visible_keys(session, registry, registered, name, linked, scope=None)
         found |= await _visible_keys(session, registry, registered, name, new, scope=scope)
         if any(key not in found for key in keys):
-            issues.append(
-                ValidationIssue(
-                    loc=[name], msg="Referenced record does not exist.", type="foreign_key"
-                )
-            )
+            issues.append(Issue(loc=[name], msg=Text("issue.foreign_key"), type="foreign_key"))
     if issues:
         raise _invalid(issues)
 
@@ -599,9 +584,7 @@ async def writing(session: AsyncSession, label: str, action: str) -> AsyncIterat
             # conflicts too, never server errors.
             raise ApiError(409, "conflict") from None
         if isinstance(exc, DataError):
-            issue = ValidationIssue(
-                loc=["body"], msg="The database rejected a value.", type="database"
-            )
+            issue = Issue(loc=["body"], msg=Text("issue.database_rejected"), type="database")
             raise _invalid([issue]) from None
         raise ApiError(500, "internal_error") from None
 
@@ -863,7 +846,7 @@ async def delete_record(
     await _delete_links(session, registry, registered, getattr(obj, registered.pk_field))
     for statement in dependents_statements(sa_inspect(registered.model), obj):
         if (await session.execute(statement)).first() is not None:
-            raise ApiError(409, "conflict", "Related records still reference this record.")
+            raise ApiError(409, "conflict", Text("error.still_referenced"))
     # After the related-records check, so a refused delete never locks admin rows.
     intent = WriteIntent(model=registered.model, obj=obj, action="delete", changes={})
     await _check_escalation(request, session, registered, intent, {})

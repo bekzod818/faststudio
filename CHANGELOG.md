@@ -9,6 +9,32 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Locales** (ADR-0025, part of M51): `Admin(locales=("en", "uz", "ru"),
+  default_locale=None)` chooses the UI and API languages from the built-in
+  English, Uzbek (Latin script) and Russian; a bare string, duplicates,
+  unknown codes and a `default_locale` outside `locales` fail at startup.
+  Each request uses the best match for its `Accept-Language` header (an
+  RFC 4647 lookup with bounded parsing). With more than one locale,
+  responses carry `Vary: Accept-Language` and `Content-Language`, except
+  assets, file downloads and exports. With the default single locale the
+  output is unchanged. The `uz` and `ru` catalogs are English copies until
+  they are translated (M53).
+- Error `message`s and FastStudio's own validation issue `msg`s (writes,
+  uploads, action keys and write-schema validators) are looked up in the
+  request locale; in English they are unchanged, and Pydantic's own
+  messages pass through as before. Error `code`, issue `type` and `loc`
+  never change.
+- The new public module `faststudio.i18n` with `LocalizedText` and
+  `request_locale(request)`, which returns the locale of an admin request
+  (for host text in actions and guards) and raises `FastStudioError`
+  outside one.
+- The shell's `<html lang>` follows the request locale, and `SpaConfig`
+  gains `locale`, `locales` and `titles` (additive, with defaults;
+  `schema_version` stays `"1"`). A custom `index.html` must start with
+  `<html lang="...">` (after the doctype), as the bundled one does.
+
 ### Documentation
 
 - The v0.6 plan (`docs/plans/v0.6.md`) and ADRs 0025 (internationalization:

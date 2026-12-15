@@ -63,11 +63,17 @@ def create_admin_app(context: AdminContext) -> FastAPI:
 def wrap_admin_app(app: ASGIApp, context: AdminContext) -> ASGIApp:
     """Outer layers, outermost first: headers, admin root, session refresh, origin, CSRF.
 
+    The headers layer also negotiates the request locale (ADR-0025 §2), so
+    every inner layer, including CSRF and origin refusals, can read it.
+
     The headers layer stays outermost so a response carrying a refreshed
     session cookie is `Cache-Control: no-store` like every other one.
     `current_user` relies on the refresh layer for the sliding idle timeout:
     without it, `offer_refresh` does nothing and idle sessions simply expire.
     """
+    settings = context.settings
     return SecurityHeadersMiddleware(
-        AdminRootRecorder(SessionRefreshMiddleware(SameOriginGuard(CsrfMiddleware(app, context))))
+        AdminRootRecorder(SessionRefreshMiddleware(SameOriginGuard(CsrfMiddleware(app, context)))),
+        locales=settings.locales,
+        default_locale=settings.default_locale,
     )

@@ -134,6 +134,8 @@ class Admin:
         field_adapters: Sequence[FieldAdapter] = (),
         storage: Storage | None = None,
         dashboard: Sequence[Metric | RecentRecords | Chart] = (),
+        locales: Sequence[str] = ("en",),
+        default_locale: str | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -202,6 +204,14 @@ class Admin:
                 ``faststudio.dashboard``: ``Metric``, ``RecentRecords`` and
                 ``Chart``. Each is checked by the ``register()`` call of its
                 model; a widget whose model is never registered is left out.
+            locales: The UI and API languages (ADR-0025), from ``"en"``,
+                ``"uz"`` (Uzbek, Latin script) and ``"ru"``, as a tuple such as
+                ``("en", "ru")``. Each request uses the best match for its
+                ``Accept-Language`` header; the SPA sends the language the user
+                chose. With more than one locale, responses carry
+                ``Vary: Accept-Language`` and ``Content-Language``.
+            default_locale: The locale used when no configured locale matches;
+                one of ``locales``. ``None`` (the default) means the first.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -233,6 +243,8 @@ class Admin:
             show_powered_by=show_powered_by,
             max_action_keys=max_action_keys,
             max_export_rows=max_export_rows,
+            locales=locales,
+            default_locale=default_locale,
         )
 
         self._field_adapters = _validate_field_adapters(field_adapters)
@@ -278,7 +290,11 @@ class Admin:
         app.router.routes.append(
             Route(
                 base_url,
-                SecurityHeadersMiddleware(_TrailingSlashRedirect()),
+                SecurityHeadersMiddleware(
+                    _TrailingSlashRedirect(),
+                    locales=self._settings.locales,
+                    default_locale=self._settings.default_locale,
+                ),
                 include_in_schema=False,
             )
         )
