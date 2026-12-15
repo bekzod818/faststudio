@@ -60,13 +60,21 @@ Plan: [docs/plans/v0.5.md](docs/plans/v0.5.md).
 - File and image uploads with pluggable storage *(ADR-0023)* (moved from v0.4)
 - Dashboard widgets and charts *(ADR-0024)* (moved from v0.4)
 
-## v0.6 — Ecosystem
+## v0.6 — Internationalization and theming (planned)
 
-- i18n: English, Uzbek, Russian
-- Theming API (colors, logo, fonts)
-- Synchronous SQLAlchemy sessions
-- SQLModel-specific conveniences; evaluate Tortoise ORM / Beanie support *(ADR)*
-- Documentation website
+Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
+
+- i18n: English, Uzbek (Latin) and Russian; locale from `Accept-Language`
+  with an in-app switcher; host labels per locale *(ADR-0025)*
+- Theming API: primary colors, logo, favicon and fonts under the
+  unchanged CSP *(ADR-0026)*
+
+## v0.7 — Ecosystem
+
+- Synchronous SQLAlchemy sessions (moved from v0.6)
+- SQLModel-specific conveniences; evaluate Tortoise ORM / Beanie support
+  *(ADR)* (moved from v0.6)
+- Documentation website (moved from v0.6)
 
 ## v1.0
 
