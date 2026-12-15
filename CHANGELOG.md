@@ -9,6 +9,13 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- The v0.6 plan (`docs/plans/v0.6.md`) and ADRs 0025 (internationalization:
+  English, Uzbek and Russian) and 0026 (theming: colors, logo, favicon and
+  font), accepted after the M50 architect review. The ROADMAP moves synchronous sessions, SQLModel and
+  ORM support, and the documentation website to v0.7.
+
 ### Fixed
 
 - **Security:** the sliding idle timeout records activity at the time a
@@ -19,6 +26,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- `tests/compat/test_v0_5_0.py` runs a frozen copy of the v0.5.0 README and
+  `examples/basic` (uploads and dashboard widgets) against the current code.
 - Playwright specs that do not test signing in reuse one saved session per
   server (`e2e/auth.setup.ts`), so retries no longer use up the example
   server's login budget (30 sign-ins per 15 minutes, unchanged). The
