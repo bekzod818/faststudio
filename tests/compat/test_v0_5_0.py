@@ -166,6 +166,14 @@ async def _quickstart_admin_works(app: FastAPI, engine: AsyncEngine) -> None:
             assert config.get("locales", ["en"]) == ["en"]
             assert config.get("logo_url") is None
             assert config.get("logo_dark_url") is None
+            assert config.get("titles", {}) == {}
+            assert set(config) <= set(V0_5_CONFIG) | {
+                "locale",
+                "locales",
+                "titles",
+                "logo_url",
+                "logo_dark_url",
+            }
             assert page.text.count('rel="stylesheet"') == 1  # the bundle's only
 
             assert await s.sign_in("admin", "a long passphrase") == 200

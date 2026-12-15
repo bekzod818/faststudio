@@ -88,8 +88,10 @@ failure raises `ConfigurationError`.
 - `font_family` must match `^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`. It is
   emitted quoted, before the default system stack.
 - `font_file` without `font_family` is an error.
-- The single WOFF2 file is declared with `font-weight: 100 900` (a
-  variable font, or one weight that the browser synthesizes).
+- The WOFF2 table directory is not compressed, so an `fvar` table can be
+  detected without Brotli. A file with `fvar` (a variable font) is
+  declared `font-weight: 100 900`. Otherwise it is declared
+  `font-weight: 400`, and the browser synthesizes bold.
 - Several weight and style files can come later through an additive
   mapping. Reading their descriptors from WOFF2 would need Brotli, a new
   dependency.
@@ -150,7 +152,9 @@ not uploaded by admins, so an SVG logo is allowed:
 - the sandbox CSP covers a direct visit.
 
 A Playwright test checks that an SVG logo using a `style=` attribute and a
-`<style>` element renders in Chromium. The docs recommend presentation
+`<style>` element renders in Chromium, the only Playwright project today.
+Firefox is the engine most likely to apply the CSP to SVG images, so if a
+Firefox project is added, the same check runs there. The docs recommend presentation
 attributes, in case some engines apply the CSP to SVG images.
 
 **Public access**

@@ -80,6 +80,8 @@ at all.
   responses, including 500s and the trailing-slash redirect.
 - Neither header is added on `/assets/`, `/branding/` (ADR-0026), file
   downloads or exports, because none of them depends on the locale (§6).
+  The export route sets a locale-independent mark, like the download
+  mark, and the middleware skips both headers on marked responses.
 
 **How the SPA sends the locale.** The SPA sends
 `Accept-Language: <chosen locale>` on every API call. Both request paths
@@ -101,8 +103,9 @@ in `frontend/src/api/client.ts` set it: `request()` and the XHR upload
   v0.5 shell plus these keys at their defaults. The frontend parser
   ignores unknown keys, so older SPAs are unaffected.
 - **Title.** `SpaConfig` also gains `titles: dict[str, str] = {}`. It is
-  filled only when `Admin(title=)` is a mapping, with the configured
-  locales only. The login page can then show the title in the chosen
+  filled only when `Admin(title=)` is a mapping, with one entry per
+  configured locale, already resolved through the fallback order (§5), so
+  the SPA needs no fallback logic of its own. The login page can then show the title in the chosen
   locale, because `/meta` needs a session.
 
 **Render cache.** The key becomes `(admin_root, locale)`. Only configured
@@ -165,6 +168,11 @@ passes unchanged. The CLI keeps printing English.
 `less_than_equal`, `enum` and `literal_error`. Any other type keeps
 Pydantic's English `msg`.
 
+In `en`, every Pydantic `msg` passes through unchanged. The table is used
+only for `uz` and `ru`, so the English output never changes (the v0.5.0
+compat test pins one such message). `ctx` is read internally before it is
+dropped (`errors(include_context=False)` today) and is still never sent.
+
 **Unchanged:** `code`, `type` and `loc` stay as they are; only
 `message`/`msg` change.
 
@@ -182,7 +190,8 @@ The new public module `faststudio.i18n` exports:
   locale, which is always a configured one. Host code that receives
   `request` (actions, `visible_rows`, guards, `has_*_permission`) can use
   it to pick its own text, for example for `ActionRefused`, an action's
-  return message or a custom `WriteRefused`.
+  return message or a custom `WriteRefused`. Outside an admin request
+  (no negotiated locale in the scope), it raises `FastStudioError`.
 
 These options accept `LocalizedText`:
 - `ModelAdmin.name`, `ModelAdmin.name_plural`, and the values of
@@ -209,7 +218,9 @@ they are created at request time, where `request_locale` is available.
   other languages.
 
 **Resolution.** Text is resolved in this order: the request locale, then
-`default_locale`, then `en`. A plain string is used as is in every
+`default_locale`, then `en`. Keys for unconfigured locales are never
+chosen for a request locale, but `en` stays the last fallback even when
+it is not configured. A plain string is used as is in every
 locale.
 
 **When the checks run:**
@@ -244,6 +255,8 @@ the SPA's chosen locale. Exports therefore always use `default_locale`:
 - for the `" (label)"` suffix (ADR-0022).
 
 This keeps them stable for scripts, whatever the request's language.
+Export error bodies (for example `422 export_too_large`, opened by a
+navigation) also use `default_locale`.
 Exports carry no `Vary: Accept-Language`.
 
 ### 7. SPA catalogs and formatting
@@ -279,10 +292,18 @@ Exports carry no `Vary: Accept-Language`.
     value;
   - string literals passed to `new ApiError(...)`, to `toast*(...)` and
     to `document.title =`;
-  - user-facing string literals in `.ts` modules under `api/` and `lib/`.
+  - in `.ts` modules under `api/` and `lib/`, string literals that
+    contain a letter and a space, outside imports, object keys and type
+    positions.
 
   The scan needs no dependency. An explicit allowlist covers proper nouns
   such as "FastStudio".
+- **No silent loss of `Text`.** Any `str` operation on a `Text` (strip,
+  slicing, `plain_message`, f-strings) returns a plain `str`, which would
+  stay English. So `Text` is translated before any sanitizing, and for
+  each built-in `Text` producer (each password validator and each
+  `FlagAccountGuard` refusal) an integration test asserts the `ru` output
+  end to end.
 - **Negotiation property tests.** Arbitrary headers never raise, and the
   result is always a configured locale.
 
@@ -295,8 +316,8 @@ Exports carry no `Vary: Accept-Language`.
   the label type later, for example to lazy text or host catalogs.
 - Translations must be kept complete, and the parity tests enforce it.
 - With more than one locale, API responses vary by `Accept-Language`.
-  Caches in front of the admin must respect `Vary`; every non-asset
-  response is already `no-store`.
+  Caches in front of the admin must respect `Vary`; every response other
+  than `/assets` and `/branding` is already `no-store`.
 
 ## Alternatives considered
 
