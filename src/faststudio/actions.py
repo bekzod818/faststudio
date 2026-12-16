@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
@@ -28,7 +29,9 @@ from typing import Any, Literal, TypeVar
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from faststudio._i18n.labels import check_localized
 from faststudio.exceptions import ConfigurationError
+from faststudio.i18n import LocalizedText
 
 __all__ = ["ActionRefused", "action"]
 
@@ -63,9 +66,10 @@ class ActionRefused(Exception):  # noqa: N818 - the name states what happened, l
 class ActionSpec:
     """What :func:`action` records on a function (internal)."""
 
-    label: str
+    #: As given: a str or a read-only mapping of locale to text (resolved at register()).
+    label: LocalizedText
     permission: str
-    confirm: str | None
+    confirm: LocalizedText | None
     destructive: bool
     placement: Placement
 
@@ -74,25 +78,36 @@ def _text(name: str, value: object, limit: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         msg = f"action {name} must be a non-empty string of at most {limit} characters."
         raise ConfigurationError(msg)
+    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
+        msg = f"action {name} must not contain control or invisible formatting characters."
+        raise ConfigurationError(msg)
     return value
+
+
+def _localized(name: str, value: object, limit: int) -> LocalizedText:
+    def check(option: str, text: object) -> str:
+        return _text(option, text, limit)
+
+    return check_localized(value, name, check, ConfigurationError)
 
 
 def action(
     *,
-    label: str,
+    label: LocalizedText,
     permission: str,
-    confirm: str | None = None,
+    confirm: LocalizedText | None = None,
     destructive: bool = False,
     placement: Placement = "both",
 ) -> Callable[[_F], _F]:
     """Mark an async function as an action for ``ModelAdmin.actions``.
 
     Args:
-        label: Shown in the admin's action menu.
+        label: Shown in the admin's action menu. A str or a mapping of locale
+            to text (`faststudio.i18n.LocalizedText`).
         permission: ``"edit"``, ``"delete"`` or a key of the model's
             ``extra_permissions`` (the admin then needs ``"<identity>.<key>"``).
         confirm: A question shown before running; always asked when
-            ``destructive`` is set.
+            ``destructive`` is set. A str or a mapping of locale to text.
         destructive: Mark the action as dangerous in the UI.
         placement: ``"bulk"`` (selected rows of a list), ``"row"`` (one record's
             page) or ``"both"``.
@@ -105,14 +120,14 @@ def action(
             ``async def``.
 
     """
-    clean_label = _text("label", label, MAX_LABEL_LENGTH)
+    clean_label = _localized("label", label, MAX_LABEL_LENGTH)
     # Typed callers cannot pass wrong types; untyped ones (and **kwargs) can.
     raw_permission: object = permission
     raw_destructive: object = destructive
     if not isinstance(raw_permission, str) or not _NAME.fullmatch(raw_permission):
         msg = "action permission must be 'edit', 'delete' or an extra_permissions key."
         raise ConfigurationError(msg)
-    clean_confirm = None if confirm is None else _text("confirm", confirm, MAX_CONFIRM_LENGTH)
+    clean_confirm = None if confirm is None else _localized("confirm", confirm, MAX_CONFIRM_LENGTH)
     if not isinstance(raw_destructive, bool):
         msg = "action destructive must be a bool."
         raise ConfigurationError(msg)

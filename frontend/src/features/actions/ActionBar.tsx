@@ -5,6 +5,7 @@ import type { ActionMeta, ModelMeta } from "@/api/contract.gen";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useI18n } from "@/i18n/locale";
 
 import { countText } from "./actions";
 import type { ActionRunner } from "./useActionRunner";
@@ -29,6 +30,8 @@ export function ActionBar({
   runner: ActionRunner;
   onClear: () => void;
 }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const id = useId();
   const [name, setName] = useState("");
   const action = actions.find((candidate) => candidate.name === name);
@@ -37,11 +40,11 @@ export function ActionBar({
   return (
     <div
       role="toolbar"
-      aria-label="Actions"
+      aria-label={t("common.actions")}
       className="flex flex-wrap items-end gap-3 rounded-md border border-border px-3 py-2"
     >
       <div className="flex flex-col gap-1">
-        <Label htmlFor={id}>Action</Label>
+        <Label htmlFor={id}>{t("actions.action")}</Label>
         <NativeSelect
           id={id}
           value={name}
@@ -49,7 +52,7 @@ export function ActionBar({
             setName(event.target.value);
           }}
         >
-          <option value="">Choose an action…</option>
+          <option value="">{t("actions.choose")}</option>
           {actions.map((candidate) => (
             <option key={candidate.name} value={candidate.name}>
               {candidate.label}
@@ -65,15 +68,17 @@ export function ActionBar({
         }}
       >
         <Play aria-hidden className="size-4" />
-        {runner.running ? "Running…" : "Run"}
+        {runner.running ? t("common.running") : t("common.run")}
       </Button>
       <p role="status" className="text-sm text-muted-foreground">
-        {count === 0 ? "Select rows to run an action." : `${countText(count, model)} selected`}
-        {count >= limit && ` (at most ${String(limit)} at once)`}
+        {count === 0
+          ? t("actions.selectRows")
+          : t("actions.selected", { records: countText(count, model, i18n) })}
+        {count >= limit && t("actions.atMost", { count: limit })}
       </p>
       {count > 0 && (
         <Button variant="ghost" size="sm" onClick={onClear}>
-          Clear selection
+          {t("actions.clear")}
         </Button>
       )}
     </div>

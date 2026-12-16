@@ -31,6 +31,27 @@ describe("readConfig", () => {
       apiUrl: "/back-office/api/v1",
       title: "Back Office",
       maxListOffset: 2500,
+      // A v0.5 server sends no locale keys: an English-only admin.
+      locale: "en",
+      locales: ["en"],
+      titles: {},
+    });
+  });
+
+  it("reads the locale keys (ADR-0025 §3)", () => {
+    setBlock(
+      JSON.stringify({
+        ...valid,
+        max_list_offset: 10,
+        locale: "ru",
+        locales: ["uz", "ru", "en"],
+        titles: { en: "Shop", ru: "Магазин", uz: "Do'kon" },
+      }),
+    );
+    expect(readConfig()).toMatchObject({
+      locale: "ru",
+      locales: ["uz", "ru", "en"],
+      titles: { en: "Shop", ru: "Магазин", uz: "Do'kon" },
     });
   });
 
@@ -42,6 +63,9 @@ describe("readConfig", () => {
       apiUrl: "/a/api/v1",
       title: "t",
       maxListOffset: 7,
+      locale: "en",
+      locales: ["en"],
+      titles: {},
     });
   });
 
@@ -71,6 +95,19 @@ describe("readConfig", () => {
     JSON.stringify({ ...valid, max_list_offset: 1e21 }), // beyond the safe integers, as zod
     JSON.stringify({ ...valid, max_list_offset: 2 ** 53 }),
     JSON.stringify([valid]),
+    // Locale keys present but malformed: never guess a language list.
+    JSON.stringify({ ...valid, max_list_offset: 10, locale: "de" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, locale: 1 }),
+    JSON.stringify({ ...valid, max_list_offset: 10, locale: "ru" }), // not in locales
+    JSON.stringify({ ...valid, max_list_offset: 10, locales: [] }),
+    JSON.stringify({ ...valid, max_list_offset: 10, locales: "en" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, locales: ["en", "de"] }),
+    JSON.stringify({ ...valid, max_list_offset: 10, locales: ["en", "en"] }),
+    JSON.stringify({ ...valid, max_list_offset: 10, titles: [] }),
+    JSON.stringify({ ...valid, max_list_offset: 10, titles: null }),
+    JSON.stringify({ ...valid, max_list_offset: 10, titles: { de: "x" } }),
+    JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: "" } }),
+    JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: 1 } }),
     "null",
     '"a string"',
   ])("rejects an invalid block: %s", (content) => {

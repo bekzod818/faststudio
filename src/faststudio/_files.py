@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeGuard
 
+from faststudio._i18n import Text
+
 if TYPE_CHECKING:
     from faststudio.storage import Upload
 
@@ -208,9 +210,9 @@ def _check_image(upload: Upload, head: bytes) -> str | None:
     """Images are judged by their bytes alone, never by their name."""
     found = sniff_raster(head)
     if found is None:
-        return "The file is not a PNG, JPEG, GIF or WebP image."
+        return Text("issue.not_an_image")
     if upload.accept is not None and found not in upload.accept:
-        return "This image type is not accepted here."
+        return Text("issue.image_type_refused")
     return None
 
 
@@ -218,17 +220,18 @@ def check_upload(upload: Upload, name: str, head: bytes) -> str | None:
     """Check a new file's type (ADR-0023 §3); return why it is refused, or None.
 
     `name` is the safe name and `head` at least the first `SNIFF_BYTES` bytes
-    (fewer only for shorter files). Messages never repeat the name.
+    (fewer only for shorter files). Messages never repeat the name; they are
+    `_i18n.Text`, translated by the API layer.
     """
     if not head:
-        return "The file is empty."
+        return Text("issue.file_empty")
     if upload.kind == "image":
         return _check_image(upload, head)
     media_type = TYPES.get(_extension(name))
     if media_type is None:
-        return None if upload.accept is None else "This file type is not accepted here."
+        return None if upload.accept is None else Text("issue.file_type_refused")
     if not _matches(media_type, head):
-        return "The file's content does not match its extension."
+        return Text("issue.file_content_mismatch")
     if upload.accept is not None and media_type not in upload.accept:
-        return "This file type is not accepted here."
+        return Text("issue.file_type_refused")
     return None

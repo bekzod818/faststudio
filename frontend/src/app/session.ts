@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { forgetSession, queryKeys } from "@/api/hooks";
+import { translate } from "@/i18n/locale";
 import { toast } from "@/lib/toast";
 import { SKIP_GUARD } from "@/lib/unsaved";
 
@@ -48,7 +49,7 @@ export function createUnauthorizedHandler(options: {
     const { pathname, search } = router.state.location;
     const path = appPath(pathname, options.basename);
     if (path === "/login") return;
-    toast.info("Your session has ended. Please sign in again.");
+    toast.info(translate().t("app.sessionEnded"));
     // Never blocked by an unsaved form: the session is gone, saving cannot work.
     void router.navigate(loginPath(path, search), { replace: true, state: SKIP_GUARD });
   };

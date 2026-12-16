@@ -23,6 +23,7 @@ from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._dashboard import ResolvedWidget, describe
+from faststudio._i18n import Text, scope_locale
 from faststudio.api import _dashboard as numbers
 from faststudio.api._authz import resolve_permissions, viewable
 from faststudio.api._deps import DbSession
@@ -59,9 +60,9 @@ router = APIRouter(
 
 #: One spelling per widget: its position without leading zeros.
 _INDEX = re.compile(r"0|[1-9][0-9]?")
-NULL_LABEL = "(none)"
-OTHER_LABEL = "Other"
-_BOOLEAN_LABELS = {True: "Yes", False: "No"}
+NULL_LABEL = Text("dashboard.none")
+OTHER_LABEL = Text("dashboard.other")
+_BOOLEAN_LABELS = {True: Text("dashboard.yes"), False: Text("dashboard.no")}
 
 
 async def visible_widgets(request: Request) -> list[ResolvedWidget]:
@@ -279,10 +280,16 @@ class _ChartQuery:
             )
             row = (await self.session.execute(rest)).one()
             value = _value(chart.aggregate, self.value_spec, tuple(row))
-            points.append(ChartPoint(key=None, label=OTHER_LABEL, value=value, other=True))
+            points.append(
+                ChartPoint(key=None, label=self._text(OTHER_LABEL), value=value, other=True)
+            )
         elif more:
             truncated = True
         return ChartData(kind="chart", points=points, truncated=truncated)
+
+    def _text(self, text: Text) -> str:
+        """Return a built-in label in the request locale."""
+        return text.render(scope_locale(self.request.scope))
 
     async def _points(self, spec: FieldSpec, groups: list[_Group]) -> list[ChartPoint]:
         labels = await self._labels(spec, [g.key for g in groups if g.key is not None])
@@ -290,9 +297,9 @@ class _ChartQuery:
         for group in groups:
             if group.key is None:
                 key: str | int | float | bool | None = None
-                label = NULL_LABEL
+                label = self._text(NULL_LABEL)
             elif isinstance(group.key, bool) and spec.type == "boolean":
-                key, label = group.key, _BOOLEAN_LABELS[group.key]
+                key, label = group.key, self._text(_BOOLEAN_LABELS[group.key])
             else:
                 wire = encode_value(
                     spec.relation.value_type if spec.relation is not None else spec.type,

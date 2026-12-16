@@ -10,16 +10,18 @@ import {
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useI18n } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
 import { hasForbiddenCharacters } from "@/lib/text";
 
 import { MAX_SEARCH_LENGTH, searchLength } from "./query";
 
 export const SEARCH_DELAY_MS = 300;
 
-function problem(text: string): string | null {
-  if (hasForbiddenCharacters(text)) return "Search contains invalid characters.";
+function problem(text: string, t: Translator["t"]): string | null {
+  if (hasForbiddenCharacters(text)) return t("list.searchInvalid");
   if (searchLength(text.trim()) > MAX_SEARCH_LENGTH) {
-    return `Search is limited to ${String(MAX_SEARCH_LENGTH)} characters.`;
+    return t("list.searchTooLong", { count: MAX_SEARCH_LENGTH });
   }
   return null;
 }
@@ -38,10 +40,11 @@ export function SearchBox({
   value: string;
   onSearch: (q: string) => void;
 }) {
+  const { t } = useI18n();
   const [text, setText] = useState(value);
   const [seen, setSeen] = useState(value);
   const [submitted, setSubmitted] = useState(value);
-  const error = problem(text);
+  const error = problem(text, t);
   // Unique per box: a record page can hold several (one per related panel).
   const id = useId();
   const errorId = `${id}-error`;

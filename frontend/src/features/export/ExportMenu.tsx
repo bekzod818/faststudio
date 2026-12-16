@@ -3,6 +3,7 @@ import { Download } from "lucide-react";
 import type { ModelMeta } from "@/api/contract.gen";
 import { useMeta } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 import { useConfig } from "@/lib/config-context";
 import { inSentence } from "@/features/model/routes";
 import type { ListQuery } from "@/features/list/query";
@@ -30,6 +31,7 @@ export function ExportMenu({
   total: number | undefined;
 }) {
   const { apiUrl } = useConfig();
+  const { t, locale } = useI18n();
   const maxRows = useMeta().data?.max_export_rows;
   if (model.export_formats.length === 0 || maxRows === undefined) return null;
   const tooMany = total !== undefined && total > maxRows;
@@ -40,7 +42,7 @@ export function ExportMenu({
     <div className="flex flex-col items-end gap-1">
       <div
         role="group"
-        aria-label={`Export ${inSentence(model.name_plural)}`}
+        aria-label={t("exports.group", { name: inSentence(model.name_plural) })}
         className="flex gap-2"
       >
         {model.export_formats.map((format) =>
@@ -48,7 +50,7 @@ export function ExportMenu({
             <Button key={format} variant="outline" asChild>
               <a href={exportUrl(apiUrl, model.identity, query, format)} download>
                 <Download aria-hidden className="size-4" />
-                Export {FORMAT_LABELS[format]}
+                {t("exports.button", { format: FORMAT_LABELS[format] })}
               </a>
             </Button>
           ) : (
@@ -66,20 +68,19 @@ export function ExportMenu({
               }}
             >
               <Download aria-hidden className="size-4" />
-              Export {FORMAT_LABELS[format]}
+              {t("exports.button", { format: FORMAT_LABELS[format] })}
             </Button>
           ),
         )}
       </div>
       {tooMany && (
         <p id={noteId} className="text-sm text-muted-foreground">
-          At most {maxRows.toLocaleString("en-US")} records can be exported. Search or filter to
-          narrow the list.
+          {t("exports.tooMany", { count: maxRows.toLocaleString(locale) })}
         </p>
       )}
       {empty && (
         <p id={noteId} className="text-sm text-muted-foreground">
-          Nothing to export.
+          {t("exports.nothing")}
         </p>
       )}
     </div>

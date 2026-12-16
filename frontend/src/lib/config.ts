@@ -1,3 +1,5 @@
+import { isLocale, type Locale } from "@/i18n/types";
+
 /** In-app absolute path such as `/admin` or `/proxy/admin` (never `//host`). */
 const APP_PATH = /^\/(?!\/)[^\s\\]*$/u;
 
@@ -26,7 +28,29 @@ function parseBlock(raw: unknown): AppConfig | null {
   ) {
     return null;
   }
-  return { schemaVersion: version, baseUrl, apiUrl, title, maxListOffset: offset };
+  const locales = parseLocales(block);
+  if (locales === null) return null;
+  return { schemaVersion: version, baseUrl, apiUrl, title, maxListOffset: offset, ...locales };
+}
+
+type LocaleConfig = Pick<AppConfig, "locale" | "locales" | "titles">;
+
+/**
+ * `locale`, `locales` and `titles` (ADR-0025 §3). Missing keys take their
+ * defaults (an English-only admin); present but malformed ones are refused.
+ */
+function parseLocales(block: Record<string, unknown>): LocaleConfig | null {
+  const { locale = "en", locales = ["en"], titles = {} } = block;
+  if (!isLocale(locale) || !Array.isArray(locales) || locales.length === 0) return null;
+  if (!locales.every(isLocale) || new Set(locales).size !== locales.length) return null;
+  if (!locales.includes(locale)) return null;
+  if (typeof titles !== "object" || titles === null || Array.isArray(titles)) return null;
+  const resolved: Partial<Record<Locale, string>> = {};
+  for (const [key, value] of Object.entries(titles as Record<string, unknown>)) {
+    if (!isLocale(key) || typeof value !== "string" || value === "") return null;
+    resolved[key] = value;
+  }
+  return { locale, locales, titles: resolved };
 }
 
 export interface AppConfig {
@@ -38,6 +62,12 @@ export interface AppConfig {
   title: string;
   /** Lists never skip this many rows: see `lastReachablePage`. */
   maxListOffset: number;
+  /** The locale the server negotiated for this page. */
+  locale: Locale;
+  /** The admin's locales, in order; the switcher shows when there are several. */
+  locales: readonly Locale[];
+  /** The title per locale, when the host gave one per locale. */
+  titles: Readonly<Partial<Record<Locale, string>>>;
 }
 
 /** Used by `pnpm dev` (Vite serves index.html without the server-rendered block). */
@@ -47,6 +77,9 @@ export const DEV_CONFIG: AppConfig = {
   apiUrl: "/admin/api/v1",
   title: "FastStudio (dev)",
   maxListOffset: 10_000,
+  locale: "en",
+  locales: ["en", "uz", "ru"],
+  titles: {},
 };
 
 /**

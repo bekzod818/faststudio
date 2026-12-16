@@ -1,4 +1,5 @@
 import type { ChartPoint, WidgetMeta } from "@/api/contract.gen";
+import { useI18n } from "@/i18n/locale";
 
 import { displayPointValue, lineGeometry, pointHint } from "./chart";
 import { ChartFrame } from "./ChartFrame";
@@ -13,6 +14,7 @@ export function LineChart({
   points: readonly ChartPoint[];
   summary: string;
 }) {
+  const i18n = useI18n();
   const line = lineGeometry(points);
   return (
     <ChartFrame widget={widget} points={points} summary={summary}>
@@ -40,7 +42,7 @@ export function LineChart({
             strokeWidth={2}
           >
             {point === undefined ? null : (
-              <title>{pointHint(point, widget, displayPointValue(point.value))}</title>
+              <title>{pointHint(point, widget, displayPointValue(point.value, i18n), i18n)}</title>
             )}
           </circle>
         );

@@ -135,7 +135,7 @@ app covering every field type:
 |---|---|---|---|
 | `secret_key` | `FASTSTUDIO_SECRET_KEY` | required | ≥ 32 chars, random. Startup fails if missing or weak. |
 | `base_url` | – | `/admin` | Mount path. The UI works under any path. |
-| `title` | – | `"FastStudio"` | Shown in the header and browser tab. |
+| `title` | – | `"FastStudio"` | Shown in the header and browser tab; a str, or a mapping per locale such as `{"en": "Shop", "ru": "Магазин"}` (`LocalizedText`). |
 | `session_max_age` | – | 8 hours | Absolute session lifetime (int seconds or `timedelta`). |
 | `session_idle_timeout` | – | off | Also end sessions after this long without a request; active sessions slide. |
 | `secure_cookies` | – | `True` | Chrome and Firefox accept secure cookies on `http://localhost` and `127.0.0.1`; elsewhere serve over HTTPS. |
@@ -148,6 +148,8 @@ app covering every field type:
 | `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |
 | `storage` | – | `None` | Where uploaded files are kept, e.g. `faststudio.storage.LocalStorage(root)`. |
 | `dashboard` | – | `()` | Home page widgets (`faststudio.dashboard`: `Metric`, `RecentRecords`, `Chart`), at most 24. |
+| `locales` | – | `("en",)` | UI and API languages, from `"en"`, `"uz"` and `"ru"`, as a tuple; each request uses the best match for `Accept-Language` (ADR-0025). |
+| `default_locale` | – | `None` | The locale used when none matches; one of `locales`. `None` means the first. |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |

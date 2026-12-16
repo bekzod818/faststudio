@@ -88,6 +88,8 @@ FROZEN_MODULES = {
     "faststudio.dashboard": ["Chart", "Metric", "RecentRecords"],
     "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.fields": ["FieldAdapter", "TIME"],
+    # v0.6 (ADR-0025 §5); frozen when 0.6.0 is released.
+    "faststudio.i18n": ["LocalizedText", "request_locale"],
     "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],
     "faststudio.sessions": [
         "InMemorySessionStore",

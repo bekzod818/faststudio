@@ -29,6 +29,7 @@ from faststudio._files import (
     safe_name,
     sniff_raster,
 )
+from faststudio._i18n import Text
 from faststudio.api._authz import allowed, require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
@@ -36,8 +37,8 @@ from faststudio.api._records import load_or_404
 from faststudio.api._scope import Scope
 from faststudio.api._uploads import sign_token
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError
-from faststudio.schemas.contract import UploadResponse, ValidationIssue
+from faststudio.api.errors import ApiError, Issue
+from faststudio.schemas.contract import UploadResponse
 from faststudio.security.headers import mark_download
 from faststudio.storage import Storage, StorageUnavailable, Upload
 
@@ -57,11 +58,12 @@ class _TooLargeError(Exception):
 
 
 def _too_large(upload: Upload) -> ApiError:
-    return ApiError(413, "payload_too_large", f"The file must be at most {upload.max_bytes} bytes.")
+    return ApiError(413, "payload_too_large", Text("error.file_too_large", count=upload.max_bytes))
 
 
 def _invalid(loc: list[str | int], msg: str, kind: str) -> ApiError:
-    issue = ValidationIssue(loc=loc, msg=msg, type=kind)
+    """422 whose message is the issue's own text (`msg` may be a `Text`)."""
+    issue = Issue(loc=loc, msg=msg, type=kind)
     return ApiError(422, "validation_error", msg, details=[issue])
 
 
@@ -69,7 +71,7 @@ def _filename(request: Request) -> str:
     """Return the safe name from `X-FastStudio-Filename` (422 when missing or not UTF-8)."""
     raw = request.headers.get(FILENAME_HEADER)
     loc: list[str | int] = ["header", "X-FastStudio-Filename"]
-    message = "Send the file's name, percent-encoded UTF-8, in X-FastStudio-Filename."
+    message = Text("issue.filename_header")
     if not raw or len(raw) > MAX_FILENAME_HEADER or not raw.isascii():
         raise _invalid(loc, message, "filename")
     try:
@@ -165,7 +167,7 @@ async def upload_file(
     await session.close()
     slots = context.upload_slots
     if not slots.acquire(user.id):
-        raise ApiError(429, "rate_limited", "An upload of yours is still running.")
+        raise ApiError(429, "rate_limited", Text("error.upload_running"))
     try:
         key = await _store(request, storage, upload, name)
     finally:

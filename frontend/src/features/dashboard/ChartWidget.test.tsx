@@ -176,7 +176,9 @@ describe("ChartWidget", () => {
       },
     );
     await user.click(screen.getByRole("button", { name: "Show as table" }));
-    expect(screen.getByRole("cell", { name: formatNumber("12345678901234567.89") })).toBeVisible();
+    expect(
+      screen.getByRole("cell", { name: formatNumber("12345678901234567.89", "en") }),
+    ).toBeVisible();
   });
 
   it("draws a line with gaps for null values and formats date buckets", async () => {

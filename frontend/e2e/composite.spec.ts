@@ -105,7 +105,7 @@ test("selects rows by composite key and deletes them in bulk", async ({ page }) 
   await page.getByRole("combobox", { name: "Action" }).selectOption("Delete selected");
   await page.getByRole("button", { name: "Run" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete selected" }).click();
-  await expect(toastText(page, /^2 stock levels deleted\./i)).toBeVisible();
+  await expect(toastText(page, /^Deleted: 2$/i)).toBeVisible();
   await expect(page.getByText(/No stock levels match/)).toBeVisible();
   await expectClean(page, state);
 });

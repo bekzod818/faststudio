@@ -9,6 +9,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from faststudio._i18n import scope_locale
 from faststudio._spa import ADMIN_ROOT_KEY, admin_cookie_path
 from faststudio.api._paths import LOGIN_PATH, LOGOUT_PATH
 from faststudio.api._session_state import is_resolved, resolve, resolved_now
@@ -76,7 +77,7 @@ class CsrfMiddleware:
             # A duplicated (tossed) session cookie reads as absent here, so it
             # still meets the token check below (403), as before.
             if raw_session and session is None and relative != LOGIN_PATH:
-                response = error_response(401, "not_authenticated")
+                response = error_response(401, "not_authenticated", locale=scope_locale(scope))
                 response.headers.append(
                     "set-cookie",
                     expired_session_cookie(
@@ -87,7 +88,7 @@ class CsrfMiddleware:
                 return
             header = connection.headers.get(CSRF_HEADER)
             if not self._valid(header, cookie_token, session_id, login=relative == LOGIN_PATH):
-                response = error_response(403, "csrf_failed")
+                response = error_response(403, "csrf_failed", locale=scope_locale(scope))
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
@@ -107,7 +108,7 @@ class CsrfMiddleware:
             try:
                 session = await resolve(scope, self.context)
             except StoreUnavailable:
-                response = error_response(503, "service_unavailable")
+                response = error_response(503, "service_unavailable", locale=scope_locale(scope))
                 if relative == LOGOUT_PATH:  # the browser's cookies are cleared anyway
                     for cookie in self._ended(scope):
                         response.headers.append("set-cookie", cookie)
@@ -115,7 +116,7 @@ class CsrfMiddleware:
                 return
             raw_session = single_cookie(scope, SESSION_COOKIE)
             if raw_session and session is None and relative != LOGIN_PATH:
-                response = error_response(401, "not_authenticated")
+                response = error_response(401, "not_authenticated", locale=scope_locale(scope))
                 for cookie in self._ended(scope):
                     response.headers.append("set-cookie", cookie)
                 await response(scope, receive, send)
@@ -123,7 +124,7 @@ class CsrfMiddleware:
             session_id = session.session_id if session else None
             header = HTTPConnection(scope).headers.get(CSRF_HEADER)
             if not self._valid(header, cookie_token, session_id, login=relative == LOGIN_PATH):
-                response = error_response(403, "csrf_failed")
+                response = error_response(403, "csrf_failed", locale=scope_locale(scope))
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, self._resolved_send(scope, send, cookie_token))

@@ -4,6 +4,7 @@ import { ApiError } from "@/api/client";
 import { useSetPassword } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useI18n } from "@/i18n/locale";
 import { toast } from "@/lib/toast";
 
 import { fieldErrors, firstInvalid, type FieldErrors } from "./fieldErrors";
@@ -21,6 +22,7 @@ export function SetPasswordButton({
   pk: string;
   title: string;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -44,7 +46,7 @@ export function SetPasswordButton({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (next !== confirm) {
-      setErrors({ confirm: "The passwords do not match." });
+      setErrors({ confirm: t("account.passwordsDiffer") });
       return;
     }
     setErrors({});
@@ -53,14 +55,14 @@ export function SetPasswordButton({
       {
         onSuccess: () => {
           close();
-          toast.success(`Password set for ${title}. Its sessions were signed out.`);
+          toast.success(t("account.passwordSet", { title }));
         },
         onError: (error) => {
           if (error instanceof ApiError && error.code === "validation_error") {
             setErrors(fieldErrors(error.details, FIELDS));
           } else {
             setErrors({
-              form: error instanceof ApiError ? error.message : "Setting the password failed.",
+              form: error instanceof ApiError ? error.message : t("account.setFailed"),
             });
           }
         },
@@ -77,11 +79,11 @@ export function SetPasswordButton({
           setOpen(true);
         }}
       >
-        Set password
+        {t("account.setPassword")}
       </Button>
       <ConfirmDialog
         open={open}
-        title={`Set password for ${title}`}
+        title={t("account.setPasswordFor", { title })}
         description={
           <form noValidate onSubmit={submit} className="flex flex-col gap-3 text-foreground">
             {errors.form !== undefined && (
@@ -93,7 +95,7 @@ export function SetPasswordButton({
               ref={(element) => {
                 inputs.current.new_password = element;
               }}
-              label="New password"
+              label={t("account.newPassword")}
               autoComplete="new-password"
               value={next}
               onChange={setNext}
@@ -103,7 +105,7 @@ export function SetPasswordButton({
               ref={(element) => {
                 inputs.current.confirm = element;
               }}
-              label="Confirm new password"
+              label={t("account.confirmPassword")}
               autoComplete="new-password"
               value={confirm}
               onChange={setConfirm}
@@ -111,7 +113,7 @@ export function SetPasswordButton({
             />
           </form>
         }
-        confirmLabel={setPassword.isPending ? "Saving…" : "Set password"}
+        confirmLabel={setPassword.isPending ? t("common.saving") : t("account.setPassword")}
         busy={setPassword.isPending}
         onConfirm={() => {
           submit();

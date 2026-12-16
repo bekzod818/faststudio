@@ -30,7 +30,9 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, Literal
 
+from faststudio._i18n.labels import check_localized
 from faststudio.exceptions import ConfigurationError
+from faststudio.i18n import LocalizedText
 
 __all__ = ["Chart", "Metric", "RecentRecords"]
 
@@ -55,14 +57,22 @@ def _check_model(widget: object, model: object) -> None:
         raise _fail(widget, f"model must be a mapped SQLAlchemy class, got {model!r}.")
 
 
-def _title(widget: object, value: object) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise _fail(widget, "title must be a non-empty str.")
-    if len(value.strip()) > _MAX_TITLE_LENGTH:
-        raise _fail(widget, f"title must be at most {_MAX_TITLE_LENGTH} characters.")
-    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
-        raise _fail(widget, "title must not contain control or invisible formatting characters.")
-    return value.strip()
+def _title(widget: object, value: object) -> LocalizedText:
+    """Check a title: a str, or a read-only mapping of locale to str (ADR-0025 §5)."""
+
+    def fail(message: str) -> ConfigurationError:
+        return _fail(widget, message)
+
+    def check(option: str, text: object) -> str:
+        if not isinstance(text, str) or not text.strip():
+            raise fail(f"{option} must be a non-empty str.")
+        if len(text.strip()) > _MAX_TITLE_LENGTH:
+            raise fail(f"{option} must be at most {_MAX_TITLE_LENGTH} characters.")
+        if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in text):
+            raise fail(f"{option} must not contain control or invisible formatting characters.")
+        return text.strip()
+
+    return check_localized(value, "title", check, fail)
 
 
 def _name(widget: object, option: str, value: object) -> str:
@@ -119,7 +129,7 @@ class Metric:
 
     Args:
         model: The SQLAlchemy model; its ``ModelAdmin`` must be registered.
-        title: Shown on the widget.
+        title: Shown on the widget; a str or a mapping of locale to text.
         aggregate: ``"count"`` (rows), ``"sum"`` or ``"avg"`` of a numeric field,
             or ``"min"`` or ``"max"`` of a numeric, date or datetime field.
         field: The aggregated field (not for ``"count"``).
@@ -132,7 +142,7 @@ class Metric:
     """
 
     model: type[Any]
-    title: str
+    title: LocalizedText
     _: dataclasses.KW_ONLY
     aggregate: _Aggregate = "count"
     field: str | None = None
@@ -151,7 +161,7 @@ class RecentRecords:
 
     Args:
         model: The SQLAlchemy model; its ``ModelAdmin`` must be registered.
-        title: Shown on the widget.
+        title: Shown on the widget; a str or a mapping of locale to text.
         ordering: Sort fields, ``"field"`` or ``"-field"`` (descending); each one
             sortable in the model's list (``list_display`` and ``ordering``).
         fields: The columns shown; defaults to the model's ``list_display``.
@@ -160,7 +170,7 @@ class RecentRecords:
     """
 
     model: type[Any]
-    title: str
+    title: LocalizedText
     _: dataclasses.KW_ONLY
     ordering: Sequence[str]
     fields: Sequence[str] | None = None
@@ -197,7 +207,7 @@ class Chart:
 
     Args:
         model: The SQLAlchemy model; its ``ModelAdmin`` must be registered.
-        title: Shown on the widget.
+        title: Shown on the widget; a str or a mapping of locale to text.
         group_by: An enum, boolean or foreign-key field (categories: the top
             ``limit`` by value, the rest as "Other" for counts and sums), or a
             date or datetime field with ``bucket``.
@@ -213,7 +223,7 @@ class Chart:
     """
 
     model: type[Any]
-    title: str
+    title: LocalizedText
     _: dataclasses.KW_ONLY
     group_by: str
     bucket: _Bucket | None = None

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import ColumnElement, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faststudio._i18n import Text, scope_locale
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._export import available_formats
@@ -50,6 +51,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
     from faststudio import __version__  # noqa: PLC0415
 
     context = get_context(request)
+    locale = scope_locale(request.scope)
     context.dashboard.warn_unregistered_once()
     guard = context.capabilities.account_guard
     password_endpoints = context.capabilities.password_endpoints
@@ -75,7 +77,7 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
     return MetaResponse(
         schema_version=SCHEMA_VERSION,
         version=__version__,
-        title=context.settings.title,
+        title=context.settings.title_for(locale),
         show_powered_by=context.settings.show_powered_by,
         max_action_keys=context.settings.max_action_keys,
         max_export_rows=context.settings.max_export_rows,
@@ -91,12 +93,15 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
                 for registered in context.registry
                 if registered.identity in permissions and await export_allowed(request, registered)
             },
+            locale=locale,
         ),
         capabilities=CapabilitiesMeta(
             change_password=password_endpoints,
             sign_out_everywhere=context.capabilities.session_revocation is not None,
         ),
-        dashboard=build_widgets_meta(await visible_widgets(request)),
+        dashboard=build_widgets_meta(
+            await visible_widgets(request), locale, context.settings.default_locale
+        ),
     )
 
 
@@ -160,14 +165,12 @@ async def _children_of(
     except KeyError:
         parent = None
     if parent is None:
-        msg = "`related_to` is not a related panel of this model."
-        raise ApiError(400, "invalid_query", msg)
+        raise ApiError(400, "invalid_query", Text("query.related_panel"))
     # Before the panel lookup: without parent view, its panels stay unknown.
     await require(request, parent, "view")
     panel = parent.related.get(name)
     if panel is None or registry.related_child(panel) is not child:
-        msg = "`related_to` is not a related panel of this model."
-        raise ApiError(400, "invalid_query", msg)
+        raise ApiError(400, "invalid_query", Text("query.related_panel"))
     obj = await load_or_404(session, parent, raw_key, await scope.where(parent))
     if not await allowed(request, parent, "view", obj):
         raise ApiError(404, "not_found")
@@ -211,7 +214,14 @@ async def item_links(
     await require(request, registered, "delete", obj)
     registry = get_context(request).registry
     pk_value = getattr(obj, registered.pk_field)
-    counts = await link_counts(session, registry, registered, pk_value, await viewable(request))
+    counts = await link_counts(
+        session,
+        registry,
+        registered,
+        pk_value,
+        await viewable(request),
+        locale=scope_locale(request.scope),
+    )
     return LinkCountsResponse(items=counts)
 
 

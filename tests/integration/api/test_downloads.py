@@ -45,12 +45,13 @@ from tests.integration.api.test_uploads import (
     _upload,
     admin,
     db,
+    options,
     sign_in,
     sink,
     storage,
 )
 
-__all__ = ["admin", "db", "sign_in", "sink", "storage"]  # fixtures
+__all__ = ["admin", "db", "options", "sign_in", "sink", "storage"]  # fixtures
 
 GIF = b"GIF89a"  # shorter than the sniffed head: the whole file
 
@@ -269,6 +270,19 @@ async def test_no_other_route_gets_the_download_policy(sign_in: SignIn) -> None:
         assert response.status_code == 200
         assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
         assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "uz", "ru")}])
+async def test_downloads_do_not_vary_by_locale(sign_in: SignIn) -> None:
+    http = await sign_in("editor")
+    await _saved(http, 1, "manual", PDF)
+    response = await http.get(_url(1, "manual"), headers={"accept-language": "ru"})
+    assert response.status_code == 200
+    assert "accept-language" not in response.headers.get("vary", "").lower()
+    assert "content-language" not in response.headers
+    meta = await http.get(f"{API}/meta", headers={"accept-language": "ru"})
+    assert "accept-language" in meta.headers["vary"].lower()
+    assert meta.headers["content-language"] == "ru"
 
 
 def test_marking_outside_the_middleware_does_nothing() -> None:

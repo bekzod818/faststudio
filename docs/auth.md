@@ -240,7 +240,10 @@ class ArticleAdmin(ModelAdmin, model=Article):
 - For a codename action (`permission="publish"`) no `has_edit_permission`
   runs: put per-record rules in the function and refuse with
   `ActionRefused`, which rolls everything back (`409 action_refused`).
-- Messages are shown as plain text (at most 500 characters).
+- Messages are shown as plain text (at most 500 characters). `label` and
+  `confirm` may be mappings per locale (see
+  [configuration.md, "Localized text"](configuration.md#localized-text)).
+- `"delete_selected"` reports `Deleted: <count>` in the request locale.
 - In the admin UI, actions placed `"bulk"` or `"both"` appear in a menu
   above the list once its rows can be selected (the current page only, up to
   `max_action_keys` rows); `"row"` and `"both"` appear as buttons on a

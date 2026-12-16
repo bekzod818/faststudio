@@ -466,9 +466,14 @@ export interface SetPasswordRequest {
 export interface SpaConfig {
   api_url: string;
   base_url: string;
+  locale?: string;
+  locales?: string[];
   max_list_offset: number;
   schema_version: "1";
   title: string;
+  titles?: {
+    [k: string]: string | undefined;
+  };
 }
 /**
  * A stored upload (ADR-0023 §5): send `token` as the field's value within an hour.

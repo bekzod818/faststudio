@@ -73,7 +73,7 @@ test("delete selected asks first, then removes the rows", async ({ page }) => {
 
   await page.getByRole("button", { name: "Run" }).click();
   await dialog.getByRole("button", { name: "Delete selected" }).click();
-  await expect(toastText(page, /^1 article deleted\./i)).toBeVisible();
+  await expect(toastText(page, /^Deleted: 1$/i)).toBeVisible();
   await expect(page.getByText(/No articles match/)).toBeVisible();
   await expectClean(page, state);
 });

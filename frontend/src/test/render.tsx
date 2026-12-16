@@ -9,6 +9,9 @@ import { ThemeProvider } from "@/app/theme/ThemeProvider";
 import { DEV_CONFIG, type AppConfig } from "@/lib/config";
 import { ConfigProvider } from "@/lib/ConfigProvider";
 
+/** An English-only admin, like the default `Admin()`: no language switcher. */
+export const TEST_CONFIG: AppConfig = { ...DEV_CONFIG, locales: ["en"] };
+
 export function fakeClient(overrides: Partial<ApiClient> = {}): ApiClient {
   const client: ApiClient = {
     get: vi.fn().mockRejectedValue(new Error("unexpected GET")),
@@ -29,7 +32,7 @@ export function renderRoutes(
     client,
     path = "/",
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-    config = DEV_CONFIG,
+    config = TEST_CONFIG,
   }: { client: ApiClient; path?: string; queryClient?: QueryClient; config?: AppConfig },
 ): RenderResult & { router: ReturnType<typeof createMemoryRouter>; queryClient: QueryClient } {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
