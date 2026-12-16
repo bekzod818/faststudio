@@ -9,6 +9,87 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Locales** (ADR-0025, part of M51): `Admin(locales=("en", "uz", "ru"),
+  default_locale=None)` chooses the UI and API languages from the built-in
+  English, Uzbek (Latin script) and Russian; a bare string, duplicates,
+  unknown codes and a `default_locale` outside `locales` fail at startup.
+  Each request uses the best match for its `Accept-Language` header (an
+  RFC 4647 lookup with bounded parsing). With more than one locale,
+  responses carry `Vary: Accept-Language` and `Content-Language`, except
+  assets, file downloads and exports. With the default single locale the
+  output is unchanged. The `uz` and `ru` catalogs are English copies until
+  they are translated (M53).
+- Error `message`s and FastStudio's own validation issue `msg`s (writes,
+  uploads, action keys and write-schema validators) are looked up in the
+  request locale; in English they are unchanged, and Pydantic's own
+  messages pass through as before. Error `code`, issue `type` and `loc`
+  never change.
+- The new public module `faststudio.i18n` with `LocalizedText` and
+  `request_locale(request)`, which returns the locale of an admin request
+  (for host text in actions and guards) and raises `FastStudioError`
+  outside one.
+- The shell's `<html lang>` follows the request locale, and `SpaConfig`
+  gains `locale`, `locales` and `titles` (additive, with defaults;
+  `schema_version` stays `"1"`). A custom `index.html` must start with
+  `<html lang="...">` (after the doctype), as the bundled one does.
+- **Localized host text** (ADR-0025 §5): `Admin(title=)`, `ModelAdmin.name`,
+  `name_plural` and `column_labels` values, `@action(label=, confirm=)` and
+  dashboard widget titles accept `LocalizedText`, a str or a mapping such as
+  `{"en": "Order", "ru": "Заказ"}`. Keys must be built-in locales (else
+  `ConfigurationError`), keys of unconfigured locales are ignored, each text
+  passes the option's usual checks, and a mapping needs a text for
+  `default_locale` or `"en"`; `name_plural` is required when `name` has
+  non-English texts. `/meta`, link counts and dashboard data use the request
+  locale (fallback: `default_locale`, then `en`). `Admin.title` stays a str
+  (the `default_locale` text); `SpaConfig.titles` holds one title per
+  configured locale when the title is a mapping.
+- `contrib.auth` (users, groups, permissions) and `contrib.audit` set their
+  names and column labels for every built-in locale; English is unchanged.
+- Built-in texts behind public `str` APIs are translated per request: the
+  password validators and limits, the password routes, `FlagAccountGuard`
+  refusals, list query errors, the dashboard's "Other", "(none)", "Count",
+  "Yes" and "No", and `delete_selected`'s label and confirmation. English is
+  unchanged except the `delete_selected` result (see Changed).
+- **The admin UI in the chosen language** (ADR-0025 §7, M52): every
+  FastStudio text of the SPA comes from typed catalogs (English, Uzbek,
+  Russian; the last two are English copies until M53), with plural forms
+  from `Intl.PluralRules`. With more than one locale the account bar and the
+  login page show a language switcher, each language named in itself. The
+  choice is kept in the browser (`localStorage["faststudio:locale"]`, no
+  table), sent as `Accept-Language` on every API call and upload, and
+  updates `<html lang>`, the page title and every loaded view at once. The
+  first visit follows the language the server negotiated from the browser.
+  With one locale nothing is shown and the English UI is unchanged.
+
+### Changed
+
+- The admin UI formats dates, numbers and file sizes in its active locale
+  instead of the browser's default, so an English-only admin shows English
+  formats in every browser. The export limit note no longer hard-codes
+  `en-US` grouping.
+- The `delete_selected` result message is `Deleted: <count>` (one plural
+  entry per locale) instead of `<count> <name> deleted.`.
+- Exports use the admin's `default_locale` for headers (the `" (label)"`
+  suffix included) and for every error the export route answers, those of
+  authentication and an unknown model included; no export response carries
+  `Vary` or `Content-Language`.
+- **Security:** `@action` `label` and `confirm` (plain strings and every
+  mapping value) refuse control and invisible formatting characters (such
+  as bidi overrides, NUL and zero-width spaces), like `ModelAdmin.name`;
+  before, they were accepted and shown as given.
+- `ModelAdmin` option values (`name`, `name_plural`, `column_labels`),
+  `@action` `label`/`confirm` and widget `title` are typed `LocalizedText`;
+  code that reads them must expect a mapping (see docs/upgrading.md).
+
+### Documentation
+
+- The v0.6 plan (`docs/plans/v0.6.md`) and ADRs 0025 (internationalization:
+  English, Uzbek and Russian) and 0026 (theming: colors, logo, favicon and
+  font), accepted after the M50 architect review. The ROADMAP moves synchronous sessions, SQLModel and
+  ORM support, and the documentation website to v0.7.
+
 ### Fixed
 
 - **Security:** the sliding idle timeout records activity at the time a
@@ -19,6 +100,15 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- Catalog parity (same keys and placeholders as English, each locale's own
+  plural categories), a literal text scan of the SPA sources that fails on
+  hard-coded English (JSX text, text props, toasts, `ApiError`s, and prose
+  or capitalised words in any expression, class lists excepted), and a
+  Playwright test that switches the language, checks the `Accept-Language`
+  sent and the `Content-Language` returned, and keeps the choice across a
+  reload (`tests/e2e/locales_server.py`).
+- `tests/compat/test_v0_5_0.py` runs a frozen copy of the v0.5.0 README and
+  `examples/basic` (uploads and dashboard widgets) against the current code.
 - Playwright specs that do not test signing in reuse one saved session per
   server (`e2e/auth.setup.ts`), so retries no longer use up the example
   server's login budget (30 sign-ins per 15 minutes, unchanged). The

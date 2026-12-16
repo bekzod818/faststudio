@@ -11,6 +11,7 @@ from typing import get_args
 
 from sqlalchemy import Enum
 
+from faststudio._i18n import Text
 from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
@@ -51,10 +52,10 @@ def _single(
     values: dict[str, str] = {}
     for key, value in items:
         if key not in allowed and not (allow_filters and _FILTER_KEY.fullmatch(key)):
-            msg = "Unknown query parameter."
+            msg = Text("query.unknown_parameter")
             raise _invalid(msg)
         if key in values:
-            msg = "Query parameters must not be repeated."
+            msg = Text("query.repeated")
             raise _invalid(msg)
         values[key] = value
     return values
@@ -73,11 +74,11 @@ def _page(raw: str | None, *, page_size: int, max_list_offset: int) -> int:
     if raw is None:
         return 1
     if not _DIGITS.fullmatch(raw) or int(raw) < 1:
-        msg = "`page` must be a positive integer."
+        msg = Text("query.page")
         raise _invalid(msg)
     page = int(raw)
     if page > last_reachable_page(max_list_offset, page_size):
-        msg = "`page` is past the last reachable page; narrow the results with search or filters."
+        msg = Text("query.page_past")
         raise _invalid(msg)
     return page
 
@@ -86,7 +87,7 @@ def _positive(raw: str | None, *, name: str, default: int, maximum: int) -> int:
     if raw is None:
         return default
     if not _DIGITS.fullmatch(raw) or not 1 <= int(raw) <= maximum:
-        msg = f"`{name}` must be an integer between 1 and {maximum}."
+        msg = Text("query.integer_range", name=name, maximum=maximum)
         raise _invalid(msg)
     return int(raw)
 
@@ -96,10 +97,10 @@ def parse_search(raw: str | None) -> str | None:
     if raw is None:
         return None
     if len(raw) > MAX_QUERY_LENGTH:
-        msg = f"`q` must be at most {MAX_QUERY_LENGTH} characters."
+        msg = Text("query.q_length", count=MAX_QUERY_LENGTH)
         raise _invalid(msg)
     if any(unicodedata.category(ch) == "Cc" for ch in raw):
-        msg = "`q` must not contain control characters."
+        msg = Text("query.q_control")
         raise _invalid(msg)
     text = raw.strip()
     return text or None
@@ -110,14 +111,14 @@ def _ordering(raw: str | None, registered: RegisteredModel) -> tuple[tuple[str, 
         return registered.ordering
     parts = raw.split(",")
     if len(parts) > MAX_ORDERING_FIELDS:
-        msg = f"`ordering` accepts at most {MAX_ORDERING_FIELDS} fields."
+        msg = Text("query.ordering_count", count=MAX_ORDERING_FIELDS)
         raise _invalid(msg)
     result: list[tuple[str, bool]] = []
     for part in (p.strip() for p in parts):
         descending = part.startswith("-")
         name = part[1:] if descending else part
         if name not in registered.sortable_fields or name in {f for f, _ in result}:
-            msg = "`ordering` contains a field that cannot be sorted."
+            msg = Text("query.ordering_field")
             raise _invalid(msg)
         result.append((name, descending))
     return tuple(result)
@@ -137,7 +138,7 @@ def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
         if isinstance(type_, Enum) and type_.enum_class is not None:
             return type_.enum_class[raw]
         return raw
-    msg = "A filter value is not one of the allowed choices."
+    msg = Text("query.filter_choice")
     raise _invalid(msg)
 
 
@@ -150,12 +151,12 @@ def _adapted_filter_value(spec: FieldSpec, raw: str) -> object:
     elif spec.choices is not None and raw in {c.value for c in spec.choices}:
         value = raw
     else:
-        msg = "A filter value is not one of the allowed choices."
+        msg = Text("query.filter_choice")
         raise _invalid(msg)
     try:
         return adapter.to_python(value) if adapter is not None else value
     except (ValueError, TypeError):
-        msg = "A filter value is not one of the allowed choices."
+        msg = Text("query.filter_choice")
         raise _invalid(msg) from None
     except Exception as exc:
         logger.error(
@@ -208,7 +209,7 @@ def _filters(values: Mapping[str, str], registered: RegisteredModel) -> dict[str
             continue
         name = match.group(1)
         if name not in registered.list_filter:
-            msg = "Unknown filter."
+            msg = Text("query.unknown_filter")
             raise _invalid(msg)
         filters[name] = _filter_value(registered, name, raw)
     return filters
@@ -233,7 +234,7 @@ def parse_export_params(
     values = _single(items, {"format", "q", "ordering"}, allow_filters=True)
     file_format = next((f for f in EXPORT_FORMATS if f == values.get("format")), None)
     if file_format is None:
-        msg = "`format` must be `csv` or `xlsx`."
+        msg = Text("query.format")
         raise _invalid(msg)
     params = ListParams(
         page=1,
@@ -250,11 +251,11 @@ def _related(related_to: str | None, parent: str | None) -> tuple[str, str, str]
     if related_to is None and parent is None:
         return None
     if related_to is None or parent is None:
-        msg = "`related_to` and `parent` must be given together."
+        msg = Text("query.related_pair")
         raise _invalid(msg)
     identity, dot, name = related_to.partition(".")
     if not dot or not identity or not name:
-        msg = "`related_to` must be `<model identity>.<relationship>`."
+        msg = Text("query.related_format")
         raise _invalid(msg)
     return identity, name, parent
 

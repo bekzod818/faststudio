@@ -9,6 +9,7 @@ import type { ReauthStore } from "@/app/reauth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useI18n } from "@/i18n/locale";
 import { toast } from "@/lib/toast";
 import { SKIP_GUARD } from "@/lib/unsaved";
 
@@ -25,6 +26,7 @@ interface Navigator {
  */
 export function ReauthDialog({ store, router }: { store: ReauthStore; router: () => Navigator }) {
   const open = useSyncExternalStore(store.subscribe, store.isOpen);
+  const { t } = useI18n();
   const api = useApi();
   const queryClient = useQueryClient();
   const ref = useRef<HTMLDialogElement>(null);
@@ -61,7 +63,7 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (username === "" || password === "") {
-      setError("Enter your username and password.");
+      setError(t("login.reauthMissing"));
       return;
     }
     setBusy(true);
@@ -72,7 +74,7 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
     } catch (failure) {
       setPassword("");
       setBusy(false);
-      setError(failure instanceof ApiError ? failure.message : "Sign-in failed.");
+      setError(failure instanceof ApiError ? failure.message : t("login.failed"));
       passwordRef.current?.focus();
       return;
     }
@@ -87,7 +89,7 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
     forgetSession(queryClient);
     queryClient.setQueryData(queryKeys.me, data);
     finish("discard");
-    toast.info(`Signed in as ${data.user.username}. The unsaved changes were discarded.`);
+    toast.info(t("login.reauthOther", { username: data.user.username }));
     // flushSync: the previous page is unmounted when the navigation resolves,
     // so whatever it fetched meanwhile can be dropped.
     void router()
@@ -116,10 +118,10 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
       {open && (
         <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)} noValidate>
           <h2 id={titleId} className="text-lg font-semibold">
-            Sign in to continue
+            {t("login.reauthTitle")}
           </h2>
           <p id={descriptionId} className="text-sm text-muted-foreground">
-            Your session has ended. Sign in again to save your changes; nothing you entered is lost.
+            {t("login.reauthText")}
           </p>
           {error !== null && (
             <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
@@ -127,7 +129,7 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
             </p>
           )}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="reauth-username">Username</Label>
+            <Label htmlFor="reauth-username">{t("login.username")}</Label>
             <Input
               id="reauth-username"
               autoComplete="username"
@@ -138,7 +140,7 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
             />
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="reauth-password">Password</Label>
+            <Label htmlFor="reauth-password">{t("login.password")}</Label>
             <Input
               id="reauth-password"
               ref={passwordRef}
@@ -160,10 +162,10 @@ export function ReauthDialog({ store, router }: { store: ReauthStore; router: ()
                 finish("cancel");
               }}
             >
-              Discard changes
+              {t("common.discardChanges")}
             </Button>
             <Button type="submit" disabled={busy}>
-              {busy ? "Signing in…" : "Sign in and save"}
+              {busy ? t("login.signingIn") : t("login.signInAndSave")}
             </Button>
           </div>
         </form>

@@ -1,5 +1,7 @@
 import type { ActionMeta, ModelMeta } from "@/api/contract.gen";
 import { inSentence } from "@/features/model/routes";
+import { translate } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
 
 /**
  * Actions offered for a selection of list rows. Unknown placements (a newer
@@ -23,8 +25,17 @@ export function needsConfirmation(action: ActionMeta): boolean {
   return action.destructive || action.confirm !== null;
 }
 
-/** "3 articles", "1 article": the records an action runs on. */
-export function countText(count: number, model: Pick<ModelMeta, "name" | "name_plural">): string {
-  const noun = count === 1 ? model.name : model.name_plural;
-  return `${String(count)} ${inSentence(noun)}`;
+/**
+ * "3 articles", "1 article": the records an action runs on. The catalog picks
+ * the form; a locale whose plurals the host nouns cannot follow leaves them out.
+ */
+export function countText(
+  count: number,
+  model: Pick<ModelMeta, "name" | "name_plural">,
+  { plural }: Translator = translate(),
+): string {
+  return plural("actions.records", count, {
+    name: inSentence(model.name),
+    plural: inSentence(model.name_plural),
+  });
 }

@@ -446,6 +446,12 @@ class SpaConfig(_Contract):
     #: Lists never skip this many rows: the last reachable page is
     #: ceil(max_list_offset / page_size).
     max_list_offset: int = Field(ge=1, le=10_000_000)
+    #: The negotiated locale of this page (ADR-0025 §3).
+    locale: str = "en"
+    #: The admin's configured locales, in order; a switcher shows when there are several.
+    locales: list[str] = Field(default_factory=lambda: ["en"])
+    #: `Admin(title=)` per configured locale, resolved; empty when the title is one string.
+    titles: dict[str, str] = Field(default_factory=dict)
 
 
 class LoginRequest(_Contract):

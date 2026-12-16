@@ -5,9 +5,13 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import MappingProxyType
 
+from faststudio._i18n import BUILTIN_LOCALES, localize
+from faststudio._i18n.labels import check_localized, require_fallback
 from faststudio.exceptions import ConfigurationError
 from faststudio.security.secret import resolve_secret_key
 
@@ -60,6 +64,7 @@ class Settings:
     """Validated configuration shared by all FastStudio components."""
 
     secret_key: str = field(repr=False)
+    #: The `default_locale` text of `Admin(title=...)`.
     title: str
     base_url: str
     session_max_age: timedelta
@@ -74,6 +79,16 @@ class Settings:
     max_action_keys: int = 100
     #: Most rows one export may hold (ADR-0022 §7).
     max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS
+    #: Configured locales, in order (ADR-0025 §1); only built-in ones.
+    locales: tuple[str, ...] = ("en",)
+    #: The locale used when `Accept-Language` matches none of `locales`.
+    default_locale: str = "en"
+    #: One title per configured locale when `title` was a mapping, else empty (ADR-0025 §5).
+    titles: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def title_for(self, locale: str) -> str:
+        """Return the title in `locale` (the default title for a plain one)."""
+        return self.titles.get(locale, self.title)
 
     @property
     def api_url(self) -> str:
@@ -86,6 +101,23 @@ def _require_type(name: str, value: object, expected: type) -> None:
     if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
         msg = f"{name} must be {expected.__name__}, got {type(value).__name__}."
         raise ConfigurationError(msg)
+
+
+def _title_text(option: str, value: object) -> str:
+    _require_type(option, value, str)
+    clean = str(value).strip()
+    if not clean or len(clean) > MAX_TITLE_LENGTH:
+        msg = f"{option} must be 1-{MAX_TITLE_LENGTH} characters."
+        raise ConfigurationError(msg)
+    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in clean):
+        msg = f"{option} must not contain control or invisible formatting characters."
+        raise ConfigurationError(msg)
+    return clean
+
+
+def _title(value: object) -> str | Mapping[str, str]:
+    """Check `Admin(title=...)`: a str or a mapping of built-in locale to str (ADR-0025 §5)."""
+    return check_localized(value, "title", _title_text, ConfigurationError)
 
 
 def _duration(name: str, value: object) -> timedelta:
@@ -107,10 +139,38 @@ def _duration(name: str, value: object) -> timedelta:
     return duration
 
 
+def _locales(locales: object, default_locale: object) -> tuple[tuple[str, ...], str]:
+    """Validate `locales` and `default_locale` (ADR-0025 §1)."""
+    if isinstance(locales, str):
+        msg = f"locales must be a tuple of locale codes such as ({locales!r},), not a str."
+        raise ConfigurationError(msg)
+    if not isinstance(locales, Sequence):
+        msg = f"locales must be a sequence of locale codes, got {type(locales).__name__}."
+        raise ConfigurationError(msg)
+    if not locales:
+        msg = "locales must name at least one locale."
+        raise ConfigurationError(msg)
+    allowed = ", ".join(repr(locale) for locale in BUILTIN_LOCALES)
+    for locale in locales:
+        if not isinstance(locale, str) or locale not in BUILTIN_LOCALES:
+            msg = f"Unknown locale {locale!r} in locales; the built-in locales are {allowed}."
+            raise ConfigurationError(msg)
+    if len(set(locales)) != len(locales):
+        msg = "locales must not name a locale more than once."
+        raise ConfigurationError(msg)
+    resolved = tuple(locales)
+    if default_locale is None:
+        return resolved, resolved[0]
+    if not isinstance(default_locale, str) or default_locale not in resolved:
+        msg = f"default_locale must be one of locales {resolved!r}, got {default_locale!r}."
+        raise ConfigurationError(msg)
+    return resolved, default_locale
+
+
 def resolve_settings(
     *,
     secret_key: str | None,
-    title: str,
+    title: str | Mapping[str, str],
     base_url: str,
     session_max_age: int | timedelta,
     secure_cookies: bool,
@@ -120,6 +180,8 @@ def resolve_settings(
     session_idle_timeout: int | timedelta | None = None,
     max_action_keys: int | None = None,
     max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS,
+    locales: Sequence[str] = ("en",),
+    default_locale: str | None = None,
 ) -> Settings:
     """Validate raw options and return :class:`Settings`.
 
@@ -127,7 +189,7 @@ def resolve_settings(
         ConfigurationError: on any invalid option, including wrong types.
 
     """
-    _require_type("title", title, str)
+    checked_title = _title(title)
     max_age = _duration("session_max_age", session_max_age)
     idle = (
         None
@@ -138,13 +200,6 @@ def resolve_settings(
     _require_type("max_page_size", max_page_size, int)
     _require_type("max_list_offset", max_list_offset, int)
     _require_type("show_powered_by", show_powered_by, bool)
-    clean_title = title.strip()
-    if not clean_title or len(clean_title) > MAX_TITLE_LENGTH:
-        msg = f"title must be 1-{MAX_TITLE_LENGTH} characters."
-        raise ConfigurationError(msg)
-    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in clean_title):
-        msg = "title must not contain control or invisible formatting characters."
-        raise ConfigurationError(msg)
     if idle is not None and idle > max_age:
         msg = "session_idle_timeout must not exceed session_max_age."
         raise ConfigurationError(msg)
@@ -166,9 +221,17 @@ def resolve_settings(
     if not 1 <= max_export_rows <= MAX_EXPORT_ROWS_LIMIT:
         msg = f"max_export_rows must be between 1 and {MAX_EXPORT_ROWS_LIMIT:,}."
         raise ConfigurationError(msg)
+    resolved_locales, resolved_default = _locales(locales, default_locale)
+    require_fallback(checked_title, "title", resolved_default, ConfigurationError)
+    titles = (
+        {}
+        if isinstance(checked_title, str)
+        else {loc: localize(checked_title, loc, resolved_default) for loc in resolved_locales}
+    )
     settings = Settings(
         secret_key=resolve_secret_key(secret_key),
-        title=clean_title,
+        title=localize(checked_title, resolved_default, resolved_default),
+        titles=MappingProxyType(titles),
         base_url=normalize_base_url(base_url),
         session_max_age=max_age,
         session_idle_timeout=idle,
@@ -178,6 +241,8 @@ def resolve_settings(
         show_powered_by=show_powered_by,
         max_action_keys=action_keys,
         max_export_rows=max_export_rows,
+        locales=resolved_locales,
+        default_locale=resolved_default,
     )
     if not secure_cookies:
         logger.warning(

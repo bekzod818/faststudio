@@ -5,11 +5,13 @@ import { useMeta } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { DashboardWidgets } from "@/features/dashboard/DashboardWidgets";
+import { useI18n } from "@/i18n/locale";
 
 export function DashboardPage() {
+  const { t } = useI18n();
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">Dashboard</h1>
+      <h1 className="mb-4 text-2xl font-semibold">{t("dashboard.title")}</h1>
       <DashboardBody />
     </section>
   );
@@ -17,8 +19,9 @@ export function DashboardPage() {
 
 function DashboardBody() {
   const meta = useMeta();
-  if (meta.isPending) return <p role="status">Loading…</p>;
-  if (meta.isError) return <p role="alert">Could not load the models.</p>;
+  const { t } = useI18n();
+  if (meta.isPending) return <p role="status">{t("common.loading")}</p>;
+  if (meta.isError) return <p role="alert">{t("dashboard.modelsFailed")}</p>;
   const widgets = meta.data.dashboard ?? [];
   return (
     <>
@@ -28,7 +31,7 @@ function DashboardBody() {
           {/* Its own heading, so heading navigation tells widgets from models. */}
           <section aria-labelledby="dashboard-models" className="mt-8">
             <h2 id="dashboard-models" className="mb-4 text-lg font-semibold">
-              Models
+              {t("dashboard.models")}
             </h2>
             <ModelGrid models={meta.data.models} heading="h3" />
           </section>
@@ -41,12 +44,9 @@ function DashboardBody() {
 }
 
 function ModelGrid({ models, heading }: { models: MetaResponse["models"]; heading: "h2" | "h3" }) {
+  const { rich } = useI18n();
   if (models.length === 0) {
-    return (
-      <p>
-        No models are registered yet. Use <code>admin.register(...)</code>.
-      </p>
-    );
+    return <p>{rich("dashboard.noModels", { code: <code>admin.register(...)</code> })}</p>;
   }
   return (
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

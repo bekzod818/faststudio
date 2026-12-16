@@ -1,7 +1,7 @@
 import "@/lib/zod-setup"; // first: before any zod schema parses
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -13,32 +13,50 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useI18n, useTitle } from "@/i18n/locale";
+import { LocaleSwitcher } from "@/i18n/LocaleSwitcher";
+import type { Translator } from "@/i18n/translate";
 import { useConfig } from "@/lib/config-context";
 import { safeNext } from "@/lib/navigation";
 import { hasForbiddenCharacters } from "@/lib/text";
 
 // Mirrors the backend's LoginRequest limits; the server stays authoritative.
-const LoginSchema = z.object({
-  username: z
-    .string()
-    .min(1, "Enter your username.")
-    .max(150, "Username is too long.")
-    .refine((value) => !hasForbiddenCharacters(value), "Username contains invalid characters."),
-  password: z.string().min(1, "Enter your password.").max(1024, "Password is too long."),
-});
-type LoginValues = z.infer<typeof LoginSchema>;
+function loginSchema({ t }: Translator) {
+  return z.object({
+    username: z
+      .string()
+      .min(1, t("login.enterUsername"))
+      .max(150, t("login.usernameTooLong"))
+      .refine((value) => !hasForbiddenCharacters(value), t("login.usernameInvalid")),
+    password: z.string().min(1, t("login.enterPassword")).max(1024, t("login.passwordTooLong")),
+  });
+}
+type LoginValues = z.infer<ReturnType<typeof loginSchema>>;
 
 export function LoginPage() {
   const config = useConfig();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const title = useTitle(config);
+  const schema = useMemo(() => loginSchema(i18n), [i18n]);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const login = useLogin();
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<LoginValues>({
-    resolver: zodResolver(LoginSchema),
+    resolver: zodResolver(schema),
     defaultValues: { username: "", password: "" },
   });
   const { errors, isSubmitting } = form.formState;
+  // A language switch shows the messages already on screen in the new language.
+  const locale = i18n.locale;
+  const shown = useRef(locale);
+  useEffect(() => {
+    if (shown.current === locale) return;
+    shown.current = locale;
+    const invalid = Object.keys(form.formState.errors) as (keyof LoginValues)[];
+    if (invalid.length > 0) void form.trigger(invalid);
+  }, [locale, form]);
   // Already signed in (e.g. a bookmarked login link): go where `next` points.
   // A sign-out lands here before the cache is cleared: never bounce it back.
   const location = useLocation();
@@ -53,7 +71,7 @@ export function LoginPage() {
       void navigate(safeNext(params.get("next")), { replace: true });
     } catch (error) {
       form.resetField("password");
-      setFormError(error instanceof ApiError ? error.message : "Sign-in failed.");
+      setFormError(error instanceof ApiError ? error.message : t("login.failed"));
     }
   });
 
@@ -65,8 +83,11 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-muted p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle as="h1">{config.title}</CardTitle>
-          <p className="text-sm text-muted-foreground">Sign in to continue.</p>
+          <div className="flex items-start justify-between gap-2">
+            <CardTitle as="h1">{title}</CardTitle>
+            <LocaleSwitcher />
+          </div>
+          <p className="text-sm text-muted-foreground">{t("login.subtitle")}</p>
         </CardHeader>
         <CardContent>
           <form
@@ -80,7 +101,7 @@ export function LoginPage() {
               </p>
             )}
             <div className="flex flex-col gap-2">
-              <Label htmlFor="username">Username</Label>
+              <Label htmlFor="username">{t("login.username")}</Label>
               <Input
                 id="username"
                 autoComplete="username"
@@ -96,7 +117,7 @@ export function LoginPage() {
               )}
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t("login.password")}</Label>
               <Input
                 id="password"
                 type="password"
@@ -112,7 +133,7 @@ export function LoginPage() {
               )}
             </div>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Signing in…" : "Sign in"}
+              {isSubmitting ? t("login.signingIn") : t("login.signIn")}
             </Button>
           </form>
         </CardContent>

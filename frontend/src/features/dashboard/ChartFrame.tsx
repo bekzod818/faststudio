@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 import type { ChartPoint, WidgetMeta } from "@/api/contract.gen";
+import { useI18n } from "@/i18n/locale";
+import type { Locale } from "@/i18n/types";
 
 import {
   PLOT,
@@ -16,7 +18,17 @@ import {
 } from "./chart";
 
 const FONT = 11;
-const compact = new Intl.NumberFormat(undefined, { notation: "compact" });
+const compactFormats = new Map<Locale, Intl.NumberFormat>();
+
+/** One compact formatter per locale (axis ticks). */
+function compactFormat(locale: Locale): Intl.NumberFormat {
+  let format = compactFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { notation: "compact" });
+    compactFormats.set(locale, format);
+  }
+  return format;
+}
 
 /**
  * The SVG around a chart: axes, value ticks, group labels and axis titles.
@@ -34,6 +46,8 @@ export function ChartFrame({
   summary: string;
   children: ReactNode;
 }) {
+  const i18n = useI18n();
+  const compact = compactFormat(i18n.locale);
   const { low, high } = valueRange(points);
   // Distinct values only: an all-negative or all-zero series has `high` 0.
   const ticks = [...new Set(low < 0 ? [low, 0, high] : [0, high])];
@@ -78,7 +92,7 @@ export function ChartFrame({
             fontSize={FONT}
             className={point.other ? "fill-muted-foreground italic" : "fill-muted-foreground"}
           >
-            {shorten(pointLabel(point, widget.bucket, undefined, "short"))}
+            {shorten(pointLabel(point, widget.bucket, i18n, "short"))}
           </text>
         ) : null,
       )}
@@ -99,7 +113,7 @@ export function ChartFrame({
         fontSize={FONT}
         className="fill-foreground font-medium"
       >
-        {widget.value_label ?? "Count"}
+        {widget.value_label ?? i18n.t("dashboard.count")}
       </text>
     </svg>
   );

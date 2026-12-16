@@ -43,6 +43,7 @@ from faststudio.config import (
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
 from faststudio.fields import FieldAdapter
+from faststudio.i18n import LocalizedText
 from faststudio.model_admin import ModelAdmin
 from faststudio.registry import RegisteredModel, Registry, resolve_model_admin
 from faststudio.security.headers import SecurityHeadersMiddleware
@@ -116,7 +117,7 @@ class Admin:
         session_maker: async_sessionmaker[AsyncSession] | None = None,
         auth_backend: AuthBackend,
         secret_key: str | None = None,
-        title: str = "FastStudio",
+        title: LocalizedText = "FastStudio",
         base_url: str = "/admin",
         session_max_age: int | timedelta = timedelta(hours=8),
         session_idle_timeout: int | timedelta | None = None,
@@ -134,6 +135,8 @@ class Admin:
         field_adapters: Sequence[FieldAdapter] = (),
         storage: Storage | None = None,
         dashboard: Sequence[Metric | RecentRecords | Chart] = (),
+        locales: Sequence[str] = ("en",),
+        default_locale: str | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -146,7 +149,9 @@ class Admin:
             secret_key: Signs sessions and CSRF tokens. Defaults to the
                 ``FASTSTUDIO_SECRET_KEY`` environment variable. Must be at least
                 32 random characters.
-            title: Title shown in the UI.
+            title: Title shown in the UI: a str, or a mapping of locale to
+                text (`faststudio.i18n.LocalizedText`) that needs a text for
+                ``default_locale`` or ``"en"``.
             base_url: Mount path, e.g. ``/admin``.
             session_max_age: Absolute session lifetime, as int seconds or a
                 ``timedelta`` (at least 60 seconds).
@@ -202,6 +207,14 @@ class Admin:
                 ``faststudio.dashboard``: ``Metric``, ``RecentRecords`` and
                 ``Chart``. Each is checked by the ``register()`` call of its
                 model; a widget whose model is never registered is left out.
+            locales: The UI and API languages (ADR-0025), from ``"en"``,
+                ``"uz"`` (Uzbek, Latin script) and ``"ru"``, as a tuple such as
+                ``("en", "ru")``. Each request uses the best match for its
+                ``Accept-Language`` header; the SPA sends the language the user
+                chose. With more than one locale, responses carry
+                ``Vary: Accept-Language`` and ``Content-Language``.
+            default_locale: The locale used when no configured locale matches;
+                one of ``locales``. ``None`` (the default) means the first.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -233,13 +246,15 @@ class Admin:
             show_powered_by=show_powered_by,
             max_action_keys=max_action_keys,
             max_export_rows=max_export_rows,
+            locales=locales,
+            default_locale=default_locale,
         )
 
         self._field_adapters = _validate_field_adapters(field_adapters)
         #: Read by `register()` and the CLI (`pruneuploads`).
         self._storage = _validate_storage(storage)
         #: Read by `register()`; stored before the backend registers its own admins.
-        self._dashboard = Dashboard(validate_dashboard(dashboard))
+        self._dashboard = Dashboard(validate_dashboard(dashboard, self._settings.default_locale))
         self._registry = Registry()
         context = AdminContext(
             settings=self._settings,
@@ -278,7 +293,11 @@ class Admin:
         app.router.routes.append(
             Route(
                 base_url,
-                SecurityHeadersMiddleware(_TrailingSlashRedirect()),
+                SecurityHeadersMiddleware(
+                    _TrailingSlashRedirect(),
+                    locales=self._settings.locales,
+                    default_locale=self._settings.default_locale,
+                ),
                 include_in_schema=False,
             )
         )
@@ -327,6 +346,8 @@ class Admin:
             model_admin,
             max_page_size=self._settings.max_page_size,
             adapters=self._field_adapters,
+            locales=self._settings.locales,
+            default_locale=self._settings.default_locale,
         )
         guard = self._capabilities.account_guard
         if guard is not None:
@@ -405,7 +426,7 @@ class Admin:
 
     @property
     def title(self) -> str:
-        """Title shown in the UI."""
+        """Title shown in the UI, in ``default_locale`` (a mapping title is resolved)."""
         return self._settings.title
 
 

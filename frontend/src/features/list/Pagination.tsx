@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 
 /**
  * `page` is the requested page (from the URL), so quick repeated clicks move
@@ -16,7 +17,7 @@ export function Pagination({
   shown,
   lastPage,
   onPage,
-  label = "Pagination",
+  label,
 }: {
   page: number;
   pageSize: number;
@@ -29,15 +30,19 @@ export function Pagination({
   /** The landmark name; unique when a page holds several lists. */
   label?: string;
 }) {
+  const { t } = useI18n();
   const pages = Math.min(lastPage, Math.max(1, Math.ceil(total / pageSize)));
   return (
-    <nav aria-label={label} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+    <nav
+      aria-label={label ?? t("common.pagination")}
+      className="flex flex-wrap items-center justify-between gap-2 text-sm"
+    >
       <p className="text-muted-foreground">
-        Showing {shownFrom}–{shownFrom + shown - 1} of {total}
+        {t("common.showing", { from: shownFrom, to: shownFrom + shown - 1, total })}
       </p>
       <div className="flex items-center gap-1">
         <PageButton
-          label="First page"
+          label={t("common.firstPage")}
           disabled={page <= 1}
           onClick={() => {
             onPage(1);
@@ -46,7 +51,7 @@ export function Pagination({
           <ChevronsLeft aria-hidden className="size-4" />
         </PageButton>
         <PageButton
-          label="Previous page"
+          label={t("common.previousPage")}
           disabled={page <= 1}
           onClick={() => {
             onPage(page - 1);
@@ -55,10 +60,10 @@ export function Pagination({
           <ChevronLeft aria-hidden className="size-4" />
         </PageButton>
         <span className="px-2" aria-live="polite">
-          Page {page} of {pages}
+          {t("common.pageOf", { page, pages })}
         </span>
         <PageButton
-          label="Next page"
+          label={t("common.nextPage")}
           disabled={page >= pages}
           onClick={() => {
             onPage(page + 1);
@@ -67,7 +72,7 @@ export function Pagination({
           <ChevronRight aria-hidden className="size-4" />
         </PageButton>
         <PageButton
-          label="Last page"
+          label={t("common.lastPage")}
           disabled={page >= pages}
           onClick={() => {
             onPage(pages);

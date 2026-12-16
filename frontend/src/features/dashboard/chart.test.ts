@@ -1,5 +1,7 @@
 import type { ChartPoint, WidgetMeta } from "@/api/contract.gen";
 
+import { translatorFor } from "@/i18n/translate";
+
 import { barGeometry, chartSummary, lineGeometry, numeric, pointLabel, valueRange } from "./chart";
 
 function point(
@@ -31,6 +33,8 @@ const BAR: WidgetMeta = {
   value_label: "Count",
 };
 
+const EN = translatorFor("en");
+
 describe("numeric", () => {
   it("reads numbers and decimal strings; null and junk are gaps", () => {
     expect(numeric(3)).toBe(3);
@@ -49,7 +53,7 @@ describe("pointLabel", () => {
   });
 
   it("formats date bucket keys", () => {
-    expect(pointLabel(point("2026-06", 1), "month", "en-US")).toBe("Jun 2026");
+    expect(pointLabel(point("2026-06", 1), "month", EN)).toBe("Jun 2026");
   });
 });
 
@@ -105,7 +109,7 @@ describe("chartSummary", () => {
         points: [point("PAID", 12, "Paid"), point("NEW", 3, "New"), OTHER],
         truncated: false,
       },
-      "en-US",
+      EN,
     );
     expect(summary).toBe(
       "Bar chart of Count by Status, 3 points. Highest: 12 at Paid. Lowest: 3 at New.",
@@ -120,7 +124,7 @@ describe("chartSummary", () => {
         points: [point("PAID", "10.50", "Paid"), point("NEW", null, "New")],
         truncated: true,
       },
-      "en-US",
+      EN,
     );
     expect(summary).toBe(
       "Bar chart of Total by Status, 2 points. Every value is 10.50. " +
@@ -136,7 +140,7 @@ describe("chartSummary", () => {
         points: [point("2026-05", 1), point("2026-06", 4)],
         truncated: false,
       },
-      "en-US",
+      EN,
     );
     expect(summary).toBe(
       "Line chart of Count by Created, 2 points. Highest: 4 at Jun 2026. Lowest: 1 at May 2026.",
@@ -144,7 +148,7 @@ describe("chartSummary", () => {
   });
 
   it("says when there are no values", () => {
-    expect(chartSummary(BAR, { kind: "chart", points: [], truncated: false }, "en-US")).toBe(
+    expect(chartSummary(BAR, { kind: "chart", points: [], truncated: false }, EN)).toBe(
       "Bar chart of Count by Status, no data.",
     );
   });
