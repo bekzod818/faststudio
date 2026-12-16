@@ -52,9 +52,23 @@ listed under **Changed** or **Removed** with migration notes.
   refusals, list query errors, the dashboard's "Other", "(none)", "Count",
   "Yes" and "No", and `delete_selected`'s label and confirmation. English is
   unchanged except the `delete_selected` result (see Changed).
+- **The admin UI in the chosen language** (ADR-0025 §7, M52): every
+  FastStudio text of the SPA comes from typed catalogs (English, Uzbek,
+  Russian; the last two are English copies until M53), with plural forms
+  from `Intl.PluralRules`. With more than one locale the account bar and the
+  login page show a language switcher, each language named in itself. The
+  choice is kept in the browser (`localStorage["faststudio:locale"]`, no
+  table), sent as `Accept-Language` on every API call and upload, and
+  updates `<html lang>`, the page title and every loaded view at once. The
+  first visit follows the language the server negotiated from the browser.
+  With one locale nothing is shown and the English UI is unchanged.
 
 ### Changed
 
+- The admin UI formats dates, numbers and file sizes in its active locale
+  instead of the browser's default, so an English-only admin shows English
+  formats in every browser. The export limit note no longer hard-codes
+  `en-US` grouping.
 - The `delete_selected` result message is `Deleted: <count>` (one plural
   entry per locale) instead of `<count> <name> deleted.`.
 - Exports use the admin's `default_locale` for headers (the `" (label)"`
@@ -86,6 +100,13 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- Catalog parity (same keys and placeholders as English, each locale's own
+  plural categories), a literal text scan of the SPA sources that fails on
+  hard-coded English (JSX text, text props, toasts, `ApiError`s, and prose
+  or capitalised words in any expression, class lists excepted), and a
+  Playwright test that switches the language, checks the `Accept-Language`
+  sent and the `Content-Language` returned, and keeps the choice across a
+  reload (`tests/e2e/locales_server.py`).
 - `tests/compat/test_v0_5_0.py` runs a frozen copy of the v0.5.0 README and
   `examples/basic` (uploads and dashboard widgets) against the current code.
 - Playwright specs that do not test signing in reuse one saved session per

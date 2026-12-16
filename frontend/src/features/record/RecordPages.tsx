@@ -27,6 +27,8 @@ import { inSentence, recordKeyOf, routes } from "@/features/model/routes";
 import { RelatedPanel } from "@/features/related/RelatedPanel";
 import { cameFromPanel, parentLink, type ParentLink } from "@/features/related/related";
 import { recordTitle } from "@/features/record/title";
+import { useI18n } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
 import { toast } from "@/lib/toast";
 import { hasUnsavedChanges, SKIP_GUARD } from "@/lib/unsaved";
 import { NoAccessPage } from "@/pages/NoAccessPage";
@@ -44,11 +46,18 @@ function BackToList({ model }: { model: ModelMeta }) {
   );
 }
 
-function linkText(link: LinkCount, own: string, models: ModelMeta[]): string {
-  const count = `${String(link.count)} ${link.count === 1 ? "link" : "links"}`;
-  if (link.identity === own) return `${count} in ${link.label}`;
+function linkText(
+  link: LinkCount,
+  own: string,
+  models: ModelMeta[],
+  { plural }: Translator,
+): string {
+  if (link.identity === own) return plural("record.links", link.count, { label: link.label });
   const owner = models.find((model) => model.identity === link.identity)?.name_plural;
-  return `${count} in ${owner ?? link.identity} › ${link.label}`;
+  return plural("record.ownerLinks", link.count, {
+    owner: owner ?? link.identity,
+    label: link.label,
+  });
 }
 
 /** The confirmation text: what else the delete removes, then "cannot be undone". */
@@ -62,25 +71,25 @@ function DeleteDescription({
   links: ReturnType<typeof useLinkCounts>;
 }) {
   const removed = links.data?.items.filter((link) => link.count > 0) ?? [];
+  const i18n = useI18n();
+  const { t } = i18n;
   return (
     <>
-      {links.isPending && links.fetchStatus !== "idle" && (
-        <p>Counting the links this delete removes…</p>
-      )}
-      {links.isError && <p>Could not count the links this delete removes.</p>}
+      {links.isPending && links.fetchStatus !== "idle" && <p>{t("record.counting")}</p>}
+      {links.isError && <p>{t("record.countFailed")}</p>}
       {removed.length > 0 && (
         <>
-          <p>This also removes:</p>
+          <p>{t("record.alsoRemoves")}</p>
           <ul className="my-2 list-disc pl-5">
             {removed.map((link) => (
               <li key={`${link.identity}\u0000${link.field}`}>
-                {linkText(link, identity, models)}
+                {linkText(link, identity, models, i18n)}
               </li>
             ))}
           </ul>
         </>
       )}
-      <p>This cannot be undone.</p>
+      <p>{t("record.irreversible")}</p>
     </>
   );
 }
@@ -121,14 +130,17 @@ function CreateLayout({
   back: ReactNode;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <section className="flex flex-col gap-4">
       {back}
-      <h1 className="text-2xl font-semibold">Add {inSentence(model.name)}</h1>
+      <h1 className="text-2xl font-semibold">
+        {t("common.add", { name: inSentence(model.name) })}
+      </h1>
       {model.permissions.create ? (
         children
       ) : (
-        <p role="alert">Adding {inSentence(model.name_plural)} is disabled.</p>
+        <p role="alert">{t("record.addingDisabled", { name: inSentence(model.name_plural) })}</p>
       )}
     </section>
   );
@@ -147,15 +159,16 @@ function CreateForm({
   const navigate = useNavigate();
   const location = useLocation();
   const create = useCreateItem(model.identity);
+  const { t } = useI18n();
   return (
     <RecordForm
       model={model}
       mode="create"
       preset={preset}
-      submitLabel={`Create ${inSentence(model.name)}`}
+      submitLabel={t("record.create", { name: inSentence(model.name) })}
       onSubmit={(body) => create.mutateAsync(body)}
       onSaved={(row) => {
-        toast.success(`${model.name} created.`);
+        toast.success(t("record.created", { name: model.name }));
         if (returnTo === undefined) {
           void navigate(routes.record(model.identity, row.pk), { replace: true });
         } else if (cameFromPanel(location.state)) {
@@ -172,6 +185,7 @@ function CreateForm({
 function ChildCreatePage({ model, link }: { model: ModelMeta; link: ParentLink }) {
   const { parent, panel, key } = link;
   const parentItem = useItem(parent.identity, key);
+  const { t } = useI18n();
   const parentPath = routes.record(parent.identity, key);
   const title = recordTitle(parent, key, parentItem.data);
   const back = (
@@ -183,7 +197,7 @@ function ChildCreatePage({ model, link }: { model: ModelMeta; link: ParentLink }
       {title}
     </Link>
   );
-  if (parentItem.isPending) return <p role="status">Loading…</p>;
+  if (parentItem.isPending) return <p role="status">{t("common.loading")}</p>;
   const value = parentItem.data?.data[parent.pk_field];
   if (parentItem.isError || value === undefined) {
     const missing = parentItem.error instanceof ApiError && parentItem.error.code === "not_found";
@@ -191,8 +205,8 @@ function ChildCreatePage({ model, link }: { model: ModelMeta; link: ParentLink }
       <CreateLayout model={model} back={<BackToList model={model} />}>
         <p role="alert">
           {missing
-            ? `This ${inSentence(parent.name)} was not found.`
-            : `Could not load this ${inSentence(parent.name)}. Try again later.`}
+            ? t("record.parentMissing", { name: inSentence(parent.name) })
+            : t("record.loadFailed", { name: inSentence(parent.name) })}
         </p>
       </CreateLayout>
     );
@@ -223,6 +237,7 @@ export function RecordRoute() {
 
 function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const item = useItem(model.identity, pk);
   const update = useUpdateItem(model.identity, pk);
   const remove = useDeleteItem(model.identity, pk);
@@ -264,11 +279,11 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
       });
   });
 
-  if (item.isPending) return <p role="status">Loading…</p>;
+  if (item.isPending) return <p role="status">{t("common.loading")}</p>;
   if (item.isError) {
     if (item.error instanceof ApiError && item.error.code === "not_found") return <NotFoundPage />;
     if (isForbidden(item.error)) return <NoAccessPage />;
-    return <p role="alert">Could not load this {inSentence(model.name)}. Try again later.</p>;
+    return <p role="alert">{t("record.loadFailed", { name: inSentence(model.name) })}</p>;
   }
 
   // The server refuses these changes on one's own account (409 self_lockout).
@@ -280,9 +295,9 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   const ownHint = !own
     ? null
     : lockedFields
-      ? "This is your account: you cannot change your own sign-in status or delete it here."
+      ? t("record.ownAccount")
       : model.permissions.delete
-        ? "This is your account: you cannot delete it here."
+        ? t("record.ownAccountDelete")
         : null;
 
   const deleteRecord = () => {
@@ -290,13 +305,13 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
       onSuccess: () => {
         deleted.current = true;
         setConfirming(false);
-        toast.success(`${title} deleted.`);
+        toast.success(t("record.deleted", { title }));
         // The record is gone: unsaved edits to it cannot be kept.
         void navigate(routes.list(model.identity), { replace: true, state: SKIP_GUARD });
       },
       onError: (error) => {
         setConfirming(false);
-        toast.error(error instanceof ApiError ? error.message : "Deleting failed. Try again.");
+        toast.error(error instanceof ApiError ? error.message : t("record.deleteFailed"));
       },
     });
   };
@@ -307,12 +322,12 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
       <h1 className="text-2xl font-semibold">{title}</h1>
       {!model.permissions.edit && (
         <p className="text-sm text-muted-foreground">
-          Editing {inSentence(model.name_plural)} is disabled.
+          {t("record.editingDisabled", { name: inSentence(model.name_plural) })}
         </p>
       )}
       {ownHint !== null && <p className="text-sm text-muted-foreground">{ownHint}</p>}
       {actions.length > 0 && (
-        <div role="toolbar" aria-label="Actions" className="flex flex-wrap gap-2">
+        <div role="toolbar" aria-label={t("common.actions")} className="flex flex-wrap gap-2">
           {actions.map((action) => (
             <Button
               key={action.name}
@@ -321,11 +336,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
               className={action.destructive ? "text-destructive" : undefined}
               disabled={runner.running || update.isPending}
               onClick={() => {
-                runner.request(
-                  action,
-                  [pk],
-                  hasUnsavedChanges() ? "Your unsaved changes on this page will be lost." : null,
-                );
+                runner.request(action, [pk], hasUnsavedChanges() ? t("record.unsavedLost") : null);
               }}
             >
               <Play aria-hidden className="size-4" />
@@ -341,10 +352,10 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
         mode="edit"
         row={item.data}
         readOnly={!model.permissions.edit}
-        submitLabel="Save changes"
+        submitLabel={t("record.save")}
         onSubmit={(body) => update.mutateAsync(body)}
         onSaved={() => {
-          toast.success("Changes saved.");
+          toast.success(t("record.saved"));
         }}
         actions={
           canDelete || canSetPassword ? (
@@ -362,7 +373,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
                   }}
                 >
                   <Trash2 aria-hidden className="size-4" />
-                  Delete
+                  {t("record.delete")}
                 </Button>
               )}
             </>
@@ -371,9 +382,9 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
       />
       <ConfirmDialog
         open={confirming}
-        title={`Delete ${title}?`}
+        title={t("record.deleteConfirm", { title })}
         description={<DeleteDescription identity={model.identity} models={models} links={links} />}
-        confirmLabel={remove.isPending ? "Deleting…" : "Delete"}
+        confirmLabel={remove.isPending ? t("record.deleting") : t("record.delete")}
         destructive
         busy={remove.isPending}
         onConfirm={deleteRecord}

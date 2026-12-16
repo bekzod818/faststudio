@@ -1,0 +1,56 @@
+import { expect, test } from "@playwright/test";
+
+import { LOCALES_PORT } from "./ports";
+
+import { expectClean, signIn, watch } from "./helpers";
+
+// tests/e2e/locales_server.py: locales en, uz and ru, with the title and the
+// model's names given per locale (ADR-0025). The uz and ru catalogs are
+// English placeholders until M53, so the host labels show the switch.
+test.use({ baseURL: `http://127.0.0.1:${LOCALES_PORT}/admin/` });
+
+test("the first visit follows the browser's language", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "uz-UZ" });
+  const page = await context.newPage();
+  const state = await watch(page);
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/login`);
+  await expect(page.locator("html")).toHaveAttribute("lang", "uz");
+  await expect(page).toHaveTitle("Daftar");
+  await expect(page.getByRole("heading", { level: 1, name: "Daftar" })).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveValue("uz");
+  await expectClean(page, state);
+  await context.close();
+});
+
+test("the switcher changes the language, and the choice survives a reload", async ({ page }) => {
+  const state = await watch(page);
+  await page.goto("./");
+  await signIn(page, state);
+  const nav = page.getByRole("navigation", { name: "Models" });
+  await expect(nav.getByRole("link", { name: "Notes" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
+  // The next /meta is asked for in Russian and answered in Russian.
+  const meta = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/admin/api/v1/meta") &&
+      response.request().headers()["accept-language"] === "ru",
+  );
+  await page.getByRole("banner").getByRole("combobox").selectOption("ru");
+  expect((await meta).headers()["content-language"]).toBe("ru");
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "ru");
+  await expect(page).toHaveTitle("Блокнот");
+  await expect(page.getByRole("link", { name: "Заметки" }).first()).toBeVisible();
+
+  // A list in the new language: the column label comes from the host.
+  await page.getByRole("link", { name: "Заметки" }).first().click();
+  await expect(page.getByRole("columnheader", { name: "Текст" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ru");
+  await expect(page).toHaveTitle("Блокнот");
+  await expect(page.getByRole("columnheader", { name: "Текст" })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("combobox")).toHaveValue("ru");
+  await expectClean(page, state);
+});

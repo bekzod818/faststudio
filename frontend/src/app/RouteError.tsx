@@ -1,6 +1,7 @@
 import { isRouteErrorResponse, useRouteError } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 
 /**
  * Shown when a page fails to render or its code chunk cannot be loaded. The
@@ -8,24 +9,23 @@ import { Button } from "@/components/ui/button";
  * its old chunk names no longer exist, and a reload fetches the new ones.
  */
 export function RouteError() {
+  const { t } = useI18n();
   const error = useRouteError();
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   return (
     <section role="alert" className="flex flex-col items-start gap-3">
       <h1 className="text-2xl font-semibold">
-        {notFound ? "Page not found" : "This page could not be loaded"}
+        {notFound ? t("app.notFound") : t("app.loadFailed")}
       </h1>
       {!notFound && (
         <>
-          <p className="text-muted-foreground">
-            The admin may have been updated since this tab was opened. Reloading usually fixes this.
-          </p>
+          <p className="text-muted-foreground">{t("app.loadFailedHint")}</p>
           <Button
             onClick={() => {
               window.location.reload();
             }}
           >
-            Reload
+            {t("common.reload")}
           </Button>
         </>
       )}
@@ -34,9 +34,10 @@ export function RouteError() {
 }
 
 export function PageLoading() {
+  const { t } = useI18n();
   return (
     <p role="status" className="p-8 text-muted-foreground">
-      Loading…
+      {t("common.loading")}
     </p>
   );
 }

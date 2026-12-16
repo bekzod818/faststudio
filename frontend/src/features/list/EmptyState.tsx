@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 
 export function EmptyState({
   total,
@@ -13,12 +14,13 @@ export function EmptyState({
   onClear: () => void;
   onFirstPage: () => void;
 }) {
+  const { t } = useI18n();
   if (total > 0) {
     return (
       <div className="flex flex-col items-start gap-2 text-muted-foreground">
-        <p>This page is past the end of the list.</p>
+        <p>{t("list.pastEnd")}</p>
         <Button variant="outline" size="sm" onClick={onFirstPage}>
-          Go to the first page
+          {t("common.goToFirstPage")}
         </Button>
       </div>
     );
@@ -26,12 +28,12 @@ export function EmptyState({
   if (filtered) {
     return (
       <div className="flex flex-col items-start gap-2 text-muted-foreground">
-        <p>No {plural} match the current search and filters.</p>
+        <p>{t("list.noMatch", { name: plural })}</p>
         <Button variant="outline" size="sm" onClick={onClear}>
-          Clear search and filters
+          {t("list.clearFilters")}
         </Button>
       </div>
     );
   }
-  return <p className="text-muted-foreground">No {plural} yet.</p>;
+  return <p className="text-muted-foreground">{t("list.none", { name: plural })}</p>;
 }

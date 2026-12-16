@@ -25,7 +25,7 @@ function minusSign(locale: string | undefined): string {
 }
 
 /** A number or a decimal string for display, grouped in the locale; never rounded. */
-export function formatNumber(value: number | string, locale?: string): string {
+export function formatNumber(value: number | string, locale: string): string {
   if (typeof value === "number") {
     // Shortest round-trip digits of a float; integers are grouped.
     return new Intl.NumberFormat(locale, { maximumFractionDigits: 20 }).format(value);
@@ -53,7 +53,7 @@ function utcDate(year: string, month: string, day: string): Date | null {
  */
 export function displayValue(
   value: number | string,
-  locale?: string,
+  locale: string,
 ): { text: string; dateTime: string | null } {
   if (typeof value === "string") {
     const date = DATE.exec(value);
@@ -93,7 +93,7 @@ export function formatBucket(
   key: string,
   bucket: Bucket,
   style: "short" | "long",
-  locale?: string,
+  locale: string,
 ): string {
   if (bucket === "month") {
     const match = MONTH.exec(key);

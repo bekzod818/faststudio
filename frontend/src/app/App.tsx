@@ -13,12 +13,24 @@ import { ReauthDialog } from "@/app/ReauthDialog";
 import { createUnauthorizedHandler } from "@/app/session";
 import { ThemeProvider } from "@/app/theme/ThemeProvider";
 import { Toaster } from "@/components/ui/toaster";
+import {
+  applyDocument,
+  browserStorage,
+  getLocale,
+  initialLocale,
+  setActiveLocale,
+} from "@/i18n/locale";
 import { ConfigProvider } from "@/lib/ConfigProvider";
 import type { AppConfig } from "@/lib/config";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
 function createRuntime(config: AppConfig) {
+  // Before the first render: every text and request uses this locale (ADR-0025 §3).
+  // Idempotent, so StrictMode's second call of the useState initializer is harmless.
+  const locale = initialLocale(config, browserStorage());
+  setActiveLocale(locale);
+  applyDocument(locale, config);
   const queryClient = new QueryClient({ defaultOptions: QUERY_DEFAULTS });
   const reauth = createReauthStore();
   const router = createBrowserRouter(
@@ -87,6 +99,7 @@ function createRuntime(config: AppConfig) {
       reauthenticating: reauth.isOpen,
     }),
     reauthenticate: createReauthenticate(queryClient, reauth),
+    locale: getLocale,
   });
   return { router, queryClient, client, reauth };
 }

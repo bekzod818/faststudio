@@ -4,6 +4,7 @@ import { ApiError } from "@/api/client";
 import { useApi } from "@/api/context";
 import type { FieldMeta, UploadResponse } from "@/api/contract.gen";
 import { Button } from "@/components/ui/button";
+import { translate, useI18n } from "@/i18n/locale";
 import { useConfig } from "@/lib/config-context";
 
 import type { FileValue } from "./codec";
@@ -54,7 +55,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const cancel = () => {
       clearTimeout(timer);
-      reject(new DOMException("The upload was cancelled.", "AbortError"));
+      reject(new DOMException(translate().t("api.uploadCancelled"), "AbortError"));
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", cancel);
@@ -79,6 +80,8 @@ export function FileField(props: FileFieldProps) {
   const { id, field, identity, pk, value, disabled, onChange, onBusy } = props;
   const client = useApi();
   const { apiUrl } = useConfig();
+  const i18n = useI18n();
+  const { t } = i18n;
   const [progress, setProgress] = useState<Progress | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // Bumped after each upload so a replaced image's preview is fetched again.
@@ -115,7 +118,7 @@ export function FileField(props: FileFieldProps) {
   const choose = async (file: File) => {
     setProblem(null);
     if (upload !== null && upload !== undefined && file.size > upload.max_bytes) {
-      setProblem(`The file must be at most ${formatBytes(upload.max_bytes)}.`);
+      setProblem(t("form.file.tooLarge", { size: formatBytes(upload.max_bytes, i18n) }));
       return;
     }
     const abort = new AbortController();
@@ -146,7 +149,7 @@ export function FileField(props: FileFieldProps) {
       setVersion((current) => current + 1);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      setProblem(error instanceof ApiError ? error.message : "The upload failed. Try again.");
+      setProblem(error instanceof ApiError ? error.message : t("form.file.failed"));
     } finally {
       if (controller.current === abort) controller.current = null;
       setProgress(null);
@@ -170,13 +173,13 @@ export function FileField(props: FileFieldProps) {
       )}
       <p className="flex flex-wrap items-center gap-2 text-sm">
         {value.name === null ? (
-          <span className="text-muted-foreground">No file</span>
+          <span className="text-muted-foreground">{t("form.file.none")}</span>
         ) : href !== null ? (
           <a
             href={href}
             download
             className="text-primary underline-offset-4 hover:underline"
-            title={`Download ${value.name}`}
+            title={t("common.download", { name: value.name })}
           >
             {value.name}
           </a>
@@ -184,7 +187,7 @@ export function FileField(props: FileFieldProps) {
           <span>{value.name}</span>
         )}
         <span role="status" className="text-xs text-muted-foreground">
-          {value.token !== null ? "New file, saved with the form." : ""}
+          {value.token !== null ? t("form.file.pending") : ""}
         </span>
       </p>
       {!disabled && (
@@ -217,7 +220,7 @@ export function FileField(props: FileFieldProps) {
                 onChange({ name: null, token: null });
               }}
             >
-              Remove
+              {t("common.remove")}
             </Button>
           )}
         </div>
@@ -227,7 +230,7 @@ export function FileField(props: FileFieldProps) {
           <progress
             value={progress.loaded}
             max={Math.max(progress.total, 1)}
-            aria-label={`Uploading ${progress.name}`}
+            aria-label={t("form.file.uploading", { name: progress.name })}
             className="h-2 w-48"
           />
           <span aria-hidden>{`${String(percent)}%`}</span>
@@ -239,12 +242,14 @@ export function FileField(props: FileFieldProps) {
               controller.current?.abort();
             }}
           >
-            Cancel upload
+            {t("form.file.cancel")}
           </Button>
         </div>
       )}
       {upload !== null && upload !== undefined && !disabled && (
-        <p className="text-xs text-muted-foreground">{`Up to ${formatBytes(upload.max_bytes)}.`}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("form.file.limit", { size: formatBytes(upload.max_bytes, i18n) })}
+        </p>
       )}
       {problem !== null && (
         <p role="alert" className="text-sm text-destructive">

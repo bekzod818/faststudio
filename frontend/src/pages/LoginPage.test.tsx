@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { ApiError } from "@/api/client";
 import { queryKeys } from "@/api/hooks";
 import { LoginPage } from "./LoginPage";
+import { ru } from "@/i18n/ru";
+import { DEV_CONFIG } from "@/lib/config";
 import { fakeClient, renderRoutes } from "@/test/render";
 
 const routes = [
@@ -23,6 +25,26 @@ describe("LoginPage", () => {
     expect(screen.getByLabelText(/username/i)).toHaveFocus();
     expect(screen.getByLabelText(/username/i)).toHaveAttribute("aria-invalid", "true");
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows its messages in the new language after a switch", async () => {
+    // The ru catalog is an English copy until M53: give this message a Russian text.
+    const english = ru.login.enterUsername;
+    ru.login.enterUsername = "Введите имя пользователя.";
+    try {
+      renderRoutes(routes, {
+        client: fakeClient({ post: vi.fn() }),
+        path: "/login",
+        config: { ...DEV_CONFIG, locales: ["en", "ru"] },
+      });
+      await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
+      expect(await screen.findByText("Enter your username.")).toBeVisible();
+      await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+      expect(await screen.findByText("Введите имя пользователя.")).toBeVisible();
+      expect(screen.queryByText("Enter your username.")).toBeNull();
+    } finally {
+      ru.login.enterUsername = english;
+    }
   });
 
   it("signs in and follows a safe next path", async () => {

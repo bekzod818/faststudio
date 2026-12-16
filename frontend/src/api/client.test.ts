@@ -561,3 +561,49 @@ describe("api client uploads after the session expired", () => {
     expect(reauthenticate).not.toHaveBeenCalled();
   });
 });
+
+describe("api client locale (ADR-0025 §2)", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  let locale = "ru";
+  let xhr: FakeXhr | undefined;
+  const client = createApiClient({
+    apiUrl: "/admin/api/v1",
+    fetch: fetchMock,
+    locale: () => locale,
+    createXhr: () => {
+      xhr = new FakeXhr();
+      return xhr as unknown as XMLHttpRequest;
+    },
+  });
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    locale = "ru";
+  });
+
+  it("sends the chosen locale on every request, read per request", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
+    await client.get("/meta");
+    locale = "uz";
+    await client.post("/x", { a: 1 });
+    const sent = fetchMock.mock.calls.map(([, init]) =>
+      new Headers(init?.headers).get("accept-language"),
+    );
+    expect(sent).toEqual(["ru", "uz"]);
+  });
+
+  it("sends it on uploads too", async () => {
+    const pending = client.upload("/models/p/fields/photo/upload", new Blob(["x"]), "a.png");
+    expect(xhr?.headers["accept-language"]).toBe("ru");
+    xhr?.answer(201, { token: "t", name: "a.png" });
+    await pending;
+  });
+
+  it("leaves the browser's header alone without a locale", async () => {
+    const plain = createApiClient({ apiUrl: "/admin/api/v1", fetch: fetchMock });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+    await plain.get("/meta");
+    const [, init] = call(fetchMock);
+    expect(new Headers(init.headers).has("accept-language")).toBe(false);
+  });
+});

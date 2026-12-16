@@ -4,6 +4,8 @@ import type { FieldMeta } from "@/api/contract.gen";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
 import { cn } from "@/lib/utils";
 import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
 
@@ -42,6 +44,7 @@ const NO_FILE: FileValue = { name: null, token: null };
 /** The input widget for one field, chosen by its type (docs/api-contract.md). */
 export function FieldInput(props: FieldInputProps) {
   const { id, field, value, disabled, invalid, describedBy, onChange, onBlur } = props;
+  const { t } = useI18n();
   const common = {
     ref: props.inputRef,
     id,
@@ -54,7 +57,7 @@ export function FieldInput(props: FieldInputProps) {
   };
   const text = typeof value === "string" ? value : "";
   const widget = widgetOf(field);
-  const widgetInput = widget === null ? null : renderWidget(props, widget, common, text);
+  const widgetInput = widget === null ? null : renderWidget(props, widget, common, text, t);
   if (widgetInput !== null) return widgetInput;
 
   switch (field.type) {
@@ -81,8 +84,8 @@ export function FieldInput(props: FieldInputProps) {
           }}
         >
           <option value="">—</option>
-          <option value="true">Yes</option>
-          <option value="false">No</option>
+          <option value="true">{t("common.yes")}</option>
+          <option value="false">{t("common.no")}</option>
         </NativeSelect>
       );
     case "enum":
@@ -226,6 +229,7 @@ function renderWidget(
   widget: string,
   common: Common,
   text: string,
+  t: Translator["t"],
 ): React.ReactElement | null {
   const { field, onChange } = props;
   const stringType = field.type === "string";
@@ -262,7 +266,7 @@ function renderWidget(
             rel="noopener noreferrer"
             className="self-start text-xs text-primary underline-offset-4 hover:underline"
           >
-            {widget === "url" ? "Open link" : "Write an e-mail"}
+            {widget === "url" ? t("form.openLink") : t("form.writeEmail")}
           </a>
         )}
       </div>
@@ -274,7 +278,7 @@ function renderWidget(
       <div className="flex items-center gap-2">
         <input
           type="color"
-          aria-label={`${field.label} colour`}
+          aria-label={t("form.colour", { field: field.label })}
           className="h-9 w-12 rounded-md border border-border bg-background"
           disabled={common.disabled}
           value={color ?? "#000000"}
@@ -290,8 +294,8 @@ function renderWidget(
     const options =
       field.type === "boolean"
         ? [
-            { value: "true", label: "Yes" },
-            { value: "false", label: "No" },
+            { value: "true", label: t("common.yes") },
+            { value: "false", label: t("common.no") },
           ]
         : (field.choices ?? []);
     const current = typeof props.value === "boolean" ? String(props.value) : text;
@@ -310,7 +314,7 @@ function renderWidget(
             name={common.id}
             value=""
             label="—"
-            ariaLabel="No value"
+            ariaLabel={t("common.noValue")}
             checked={current === ""}
             disabled={common.disabled}
             onChange={() => {

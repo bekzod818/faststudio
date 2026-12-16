@@ -14,6 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useI18n } from "@/i18n/locale";
 import { cn } from "@/lib/utils";
 
 /** The widget's columns, as the model's field metadata, in the widget's order. */
@@ -32,8 +33,9 @@ function useColumns(widget: WidgetMeta): FieldMeta[] {
 /** A compact list of records; the first column opens the record, as in the list. */
 export function RecordsWidget({ widget, rows }: { widget: WidgetMeta; rows: readonly Row[] }) {
   const columns = useColumns(widget);
+  const { t } = useI18n();
   if (rows.length === 0) {
-    return <p className="text-sm text-muted-foreground">No records yet.</p>;
+    return <p className="text-sm text-muted-foreground">{t("dashboard.noRecords")}</p>;
   }
   return (
     <Table>

@@ -4,18 +4,19 @@ import { useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { useChangePassword, useMeta } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 import { toast } from "@/lib/toast";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
 import { fieldErrors, firstInvalid, type FieldErrors } from "./fieldErrors";
 import { PasswordField } from "./PasswordFields";
 
-const MISMATCH = "The passwords do not match.";
 const FIELDS = ["current_password", "new_password", "confirm"] as const;
 
 /** Route element for `/account/password`: change one's own password. */
 export function ChangePasswordPage() {
   const meta = useMeta();
+  const { t } = useI18n();
   const change = useChangePassword();
   const navigate = useNavigate();
   const [current, setCurrent] = useState("");
@@ -32,13 +33,13 @@ export function ChangePasswordPage() {
     else if (errors.form !== undefined) alertRef.current?.focus();
   }, [errors]);
 
-  if (meta.isPending) return <p role="status">Loading…</p>;
+  if (meta.isPending) return <p role="status">{t("common.loading")}</p>;
   if (meta.data?.capabilities.change_password !== true) return <NotFoundPage />;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (next !== confirm) {
-      setErrors({ confirm: MISMATCH });
+      setErrors({ confirm: t("account.passwordsDiffer") });
       return;
     }
     setErrors({});
@@ -46,16 +47,16 @@ export function ChangePasswordPage() {
       { current_password: current, new_password: next },
       {
         onSuccess: () => {
-          toast.success("Password changed. Other sessions were signed out.");
+          toast.success(t("account.passwordChanged"));
           void navigate("/", { replace: true });
         },
         onError: (error) => {
           if (error instanceof ApiError && error.code === "validation_error") {
             setErrors(fieldErrors(error.details, FIELDS));
           } else if (error instanceof ApiError && error.code === "rate_limited") {
-            setErrors({ form: "Too many attempts. Wait a few minutes and try again." });
+            setErrors({ form: t("account.tooManyAttempts") });
           } else {
-            setErrors({ form: "Changing the password failed. Try again." });
+            setErrors({ form: t("account.changeFailed") });
           }
         },
       },
@@ -64,7 +65,7 @@ export function ChangePasswordPage() {
 
   return (
     <section className="flex max-w-md flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Change password</h1>
+      <h1 className="text-2xl font-semibold">{t("account.changePassword")}</h1>
       <form noValidate onSubmit={submit} className="flex flex-col gap-4">
         {errors.form !== undefined && (
           <p
@@ -78,7 +79,7 @@ export function ChangePasswordPage() {
           ref={(element) => {
             inputs.current.current_password = element;
           }}
-          label="Current password"
+          label={t("account.currentPassword")}
           autoComplete="current-password"
           autoFocus
           value={current}
@@ -89,7 +90,7 @@ export function ChangePasswordPage() {
           ref={(element) => {
             inputs.current.new_password = element;
           }}
-          label="New password"
+          label={t("account.newPassword")}
           autoComplete="new-password"
           value={next}
           onChange={setNext}
@@ -99,7 +100,7 @@ export function ChangePasswordPage() {
           ref={(element) => {
             inputs.current.confirm = element;
           }}
-          label="Confirm new password"
+          label={t("account.confirmPassword")}
           autoComplete="new-password"
           value={confirm}
           onChange={setConfirm}
@@ -107,7 +108,7 @@ export function ChangePasswordPage() {
         />
         <div>
           <Button type="submit" disabled={change.isPending || current === "" || next === ""}>
-            {change.isPending ? "Saving…" : "Change password"}
+            {change.isPending ? t("common.saving") : t("account.changePassword")}
           </Button>
         </div>
       </form>
