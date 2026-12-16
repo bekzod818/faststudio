@@ -7,9 +7,14 @@
 //   as JSX children (`{busy ? "Saving…" : "Save"}`);
 // - literals passed to `new ApiError(...)`, `toast.*(...)` and
 //   `document.title =`;
-// - in `.ts` modules, literals with a letter and a space, outside imports,
-//   object keys, types and `new Error(...)` (developer diagnostics, never
-//   shown in the UI).
+// - anywhere else (`.ts` and `.tsx`, through `?:`, `&&`, `||`, `??` and
+//   `+`): literals with a letter and a space, and capitalised single words
+//   that a function returns or an expression picks (`return "Other"`,
+//   `label ?? "Count"`).
+// Not text: imports, object keys, types, `new Error(...)` (developer
+// diagnostics, never shown in the UI), non-text JSX attributes such as
+// `className` (up to the nearest function), and Tailwind class lists in
+// `cn()`/`cva()`/`clsx()` arguments or in constants named in capitals.
 import ts from "typescript";
 
 const SOURCES = import.meta.glob<string>(
@@ -118,8 +123,21 @@ function ancestorAttribute(node: ts.Node, sourceFile: ts.SourceFile): ts.JsxAttr
       return TEXT_PROPS.has(current.name.getText(sourceFile)) ? null : current;
     }
     if (ts.isJsxElement(current) || ts.isJsxSelfClosingElement(current)) return null;
+    if (ts.isFunctionLike(current)) return null; // a handler's own text is still text
   }
   return null;
+}
+
+/** Inside `cn()`/`cva()`/`clsx()` or a constant named in capitals (`VARIANT_CLASSES`)? */
+function inClassContext(node: ts.Node): boolean {
+  for (let current = node.parent as ts.Node | undefined; current; current = current.parent) {
+    if (ts.isCallExpression(current) && /^(?:cn|cva|clsx)$/u.test(current.expression.getText())) {
+      return true;
+    }
+    if (ts.isVariableDeclaration(current)) return /^[A-Z][A-Z0-9_]*$/u.test(current.name.getText());
+    if (ts.isFunctionLike(current)) return false;
+  }
+  return false;
 }
 
 function isNamed(node: ts.Expression, name: string): boolean {
@@ -220,7 +238,7 @@ export function scan(file: string, source: string): Finding[] {
           [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(
             parent.operatorToken.kind,
           ));
-      if (!isKey && !inOtherAttribute && !isClassList(text)) {
+      if (!isKey && !inOtherAttribute && !(inClassContext(node) && isClassList(text))) {
         if (PROSE.test(text) || (picked && WORD.test(text))) report(node, text);
       }
     }
@@ -264,6 +282,8 @@ describe("the literal text scan", () => {
     ["a.tsx", 'function label(v: string) { if (v === "null") return "Empty"; return v; }'],
     ["a.ts", 'const label = point.other ? "Other" : point.label;'],
     ["a.ts", 'const name = widget.value_label ?? "Count";'],
+    ["a.tsx", 'const a = <b className="x" onClick={() => setError("Saving failed.")} />;'],
+    ["a.ts", 'const message = "sign-in failed";'],
     ["a.tsx", 'const options = [{ value: "true", label: "Yes" }];'],
     ["a.ts", 'const props = { title: "Delete?", "aria-label": `Remove ${name}` };'],
     ["a.ts", 'const message = "Enter a number.";'],
