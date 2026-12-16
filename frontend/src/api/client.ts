@@ -1,4 +1,5 @@
 import type { ErrorCode, ValidationIssue } from "./contract.gen";
+import { translate } from "@/i18n/locale";
 import { readCookie } from "@/lib/cookies";
 
 export const CSRF_COOKIE = "faststudio_csrftoken";
@@ -45,6 +46,11 @@ export interface ApiClientOptions {
   sessionEndTimeoutMs?: number;
   /** Builds the request for `upload()` (tests pass a fake). */
   createXhr?: () => XMLHttpRequest;
+  /**
+   * The locale sent as `Accept-Language` on every call (ADR-0025 §2), read
+   * per request so a switch applies at once. Omitted: the browser's own header.
+   */
+  locale?: () => string;
 }
 
 export interface UploadOptions {
@@ -190,9 +196,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     // session and never renews the old one, and a queued sign-out still runs
     // after it. Any other login (e.g. the login page) waits like the rest.
     if (closing > 0 && !endingSession && !(path === LOGIN_PATH && reauthing > 0)) {
-      throw new ApiError(0, "session_ending", "The session is ending.");
+      throw new ApiError(0, "session_ending", translate().t("api.sessionEnding"));
     }
     const headers = new Headers({ accept: "application/json" });
+    const locale = options.locale?.();
+    if (locale !== undefined) headers.set("accept-language", locale);
     if (method !== "GET") {
       const token = readCookie(CSRF_COOKIE);
       if (token !== undefined) headers.set(CSRF_HEADER, token);
@@ -211,12 +219,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       endingSession &&
       call.controller.signal.reason instanceof DOMException &&
       call.controller.signal.reason.name === "TimeoutError";
-    const noAnswer = () =>
-      new ApiError(
-        0,
-        "network_error",
-        "The server did not answer; the change may or may not have been applied.",
-      );
+    const noAnswer = () => new ApiError(0, "network_error", translate().t("api.noAnswer"));
     try {
       response = await call.pending;
     } catch (error) {
@@ -225,8 +228,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       // Let TanStack Query recognise its own cancellations.
       if (signal?.aborted) throw error;
       // Aborted by endSession(): neither a network failure nor worth a retry.
-      if (call.aborted()) throw new ApiError(0, "session_ending", "The session is ending.");
-      throw new ApiError(0, "network_error", "The server could not be reached.");
+      if (call.aborted())
+        throw new ApiError(0, "session_ending", translate().t("api.sessionEnding"));
+      throw new ApiError(0, "network_error", translate().t("api.unreachable"));
     }
     let payload: unknown;
     try {
@@ -267,7 +271,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       throw error;
     }
-    throw new ApiError(response.status, "internal_error", "Unexpected server response.");
+    throw new ApiError(response.status, "internal_error", translate().t("api.unexpected"));
   }
 
   /** One upload request; `retried` after an in-place sign-in, like `request()`. */
@@ -279,11 +283,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     retried: boolean,
   ): Promise<T> {
     if (closing > 0) {
-      return Promise.reject(new ApiError(0, "session_ending", "The session is ending."));
+      return Promise.reject(new ApiError(0, "session_ending", translate().t("api.sessionEnding")));
     }
     const { signal, onProgress } = opts;
     if (signal?.aborted === true) {
-      return Promise.reject(new DOMException("The upload was cancelled.", "AbortError"));
+      return Promise.reject(new DOMException(translate().t("api.uploadCancelled"), "AbortError"));
     }
     const controller = new AbortController();
     const follow = () => {
@@ -294,6 +298,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const pending = new Promise<T>((resolve, reject) => {
       xhr.open("POST", `${options.apiUrl}${path}`);
       xhr.setRequestHeader("accept", "application/json");
+      const locale = options.locale?.();
+      if (locale !== undefined) xhr.setRequestHeader("accept-language", locale);
       xhr.setRequestHeader("content-type", "application/octet-stream");
       xhr.setRequestHeader(FILENAME_HEADER, encodeURIComponent(name));
       const token = readCookie(CSRF_COOKIE);
@@ -313,20 +319,20 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           return;
         }
         if (!isErrorBody(payload)) {
-          reject(new ApiError(xhr.status, "internal_error", "Unexpected server response."));
+          reject(new ApiError(xhr.status, "internal_error", translate().t("api.unexpected")));
           return;
         }
         const { code, message, details } = payload.error;
         reject(new ApiError(xhr.status, code, message, details));
       };
       xhr.onerror = () => {
-        reject(new ApiError(0, "network_error", "The server could not be reached."));
+        reject(new ApiError(0, "network_error", translate().t("api.unreachable")));
       };
       xhr.onabort = () => {
         reject(
           signal?.aborted === true
-            ? new DOMException("The upload was cancelled.", "AbortError")
-            : new ApiError(0, "session_ending", "The session is ending."),
+            ? new DOMException(translate().t("api.uploadCancelled"), "AbortError")
+            : new ApiError(0, "session_ending", translate().t("api.sessionEnding")),
         );
       };
       controller.signal.addEventListener("abort", () => {

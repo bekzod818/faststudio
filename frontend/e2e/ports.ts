@@ -11,3 +11,5 @@ export const WIDGETS_PORT = "4176";
  * never change the numbers its widgets show.
  */
 export const DASHBOARD_PORT = "4177";
+/** Port of tests/e2e/locales_server.py (three locales, host labels per locale). */
+export const LOCALES_PORT = "4178";

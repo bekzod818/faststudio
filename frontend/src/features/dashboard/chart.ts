@@ -4,6 +4,9 @@
  */
 import type { ChartData, ChartPoint, WidgetMeta } from "@/api/contract.gen";
 
+import { translate } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
+
 import { type Bucket, formatBucket, formatNumber } from "./format";
 
 /** The SVG's coordinate system; it scales to the card's width. */
@@ -29,10 +32,10 @@ export function numeric(value: ChartPoint["value"]): number | null {
 export function pointLabel(
   point: ChartPoint,
   bucket: Bucket | null | undefined,
-  locale?: string,
+  { t, locale }: Translator = translate(),
   style: "short" | "long" = "long",
 ): string {
-  if (point.other) return "Other";
+  if (point.other) return t("dashboard.remainder");
   if (bucket != null && typeof point.key === "string") {
     return formatBucket(point.key, bucket, style, locale);
   }
@@ -146,16 +149,27 @@ export function shorten(label: string, max = 14): string {
 }
 
 /** A chart value for display: exact digits, or null when there is none. */
-export function displayPointValue(value: ChartPoint["value"], locale?: string): string | null {
+export function displayPointValue(
+  value: ChartPoint["value"],
+  { locale }: Translator = translate(),
+): string | null {
   return value === null ? null : formatNumber(value, locale);
 }
 
 /** The `aria-label` of a chart: what a sighted user reads off it. */
-export function chartSummary(widget: WidgetMeta, data: ChartData, locale?: string): string {
-  const kind = widget.chart_kind === "line" ? "Line chart" : "Bar chart";
-  const head = `${kind} of ${widget.value_label ?? "Count"} by ${widget.group_label ?? "group"}`;
+export function chartSummary(
+  widget: WidgetMeta,
+  data: ChartData,
+  i18n: Translator = translate(),
+): string {
+  const { t, plural } = i18n;
+  const head = t("dashboard.chart.head", {
+    kind: widget.chart_kind === "line" ? t("dashboard.chart.line") : t("dashboard.chart.bar"),
+    value: widget.value_label ?? t("dashboard.count"),
+    group: widget.group_label ?? t("dashboard.chart.group"),
+  });
   const valued = data.points.filter((point) => numeric(point.value) !== null);
-  if (valued.length === 0) return `${head}, no data.`;
+  if (valued.length === 0) return t("dashboard.chart.noData", { head });
   let highest = valued[0] as ChartPoint;
   let lowest = highest;
   for (const point of valued) {
@@ -164,23 +178,37 @@ export function chartSummary(widget: WidgetMeta, data: ChartData, locale?: strin
     if (value < (numeric(lowest.value) as number)) lowest = point;
   }
   const describe = (point: ChartPoint) =>
-    `${displayPointValue(point.value, locale) ?? ""} at ${pointLabel(point, widget.bucket, locale)}`;
+    t("dashboard.chart.at", {
+      value: displayPointValue(point.value, i18n) ?? "",
+      label: pointLabel(point, widget.bucket, i18n),
+    });
   const count = data.points.length;
-  const parts = [`${head}, ${String(count)} ${count === 1 ? "point" : "points"}.`];
+  const parts = [plural("dashboard.chart.points", count, { head })];
   if (numeric(highest.value) === numeric(lowest.value)) {
-    parts.push(`Every value is ${displayPointValue(highest.value, locale) ?? ""}.`);
+    parts.push(t("dashboard.chart.every", { value: displayPointValue(highest.value, i18n) ?? "" }));
   } else {
-    parts.push(`Highest: ${describe(highest)}.`, `Lowest: ${describe(lowest)}.`);
+    parts.push(
+      t("dashboard.chart.highest", { point: describe(highest) }),
+      t("dashboard.chart.lowest", { point: describe(lowest) }),
+    );
   }
   const missing = count - valued.length;
-  if (missing > 0) parts.push(`${String(missing)} without a value.`);
-  if (data.truncated) parts.push("More categories are not shown.");
+  if (missing > 0) parts.push(t("dashboard.chart.missing", { count: missing }));
+  if (data.truncated) parts.push(t("dashboard.chart.truncated"));
   return parts.join(" ");
 }
 
 /** A hover hint for one point (assistive technology uses the summary and the table). */
-export function pointHint(point: ChartPoint, widget: WidgetMeta, value: string | null): string {
-  return `${pointLabel(point, widget.bucket)}: ${value ?? "no value"}`;
+export function pointHint(
+  point: ChartPoint,
+  widget: WidgetMeta,
+  value: string | null,
+  i18n: Translator = translate(),
+): string {
+  return i18n.t("dashboard.chart.hint", {
+    label: pointLabel(point, widget.bucket, i18n),
+    value: value ?? i18n.t("dashboard.chart.noValue"),
+  });
 }
 
 /** Whether a chart has anything to draw. */

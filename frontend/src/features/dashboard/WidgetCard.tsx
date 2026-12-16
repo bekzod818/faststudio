@@ -3,6 +3,7 @@ import { useId } from "react";
 import type { WidgetData, WidgetMeta } from "@/api/contract.gen";
 import { useWidgetData } from "@/api/hooks";
 import { Card } from "@/components/ui/card";
+import { useI18n } from "@/i18n/locale";
 import { cn } from "@/lib/utils";
 
 import { ChartWidget } from "./ChartWidget";
@@ -16,6 +17,7 @@ import { RecordsWidget } from "./RecordsWidget";
 export function WidgetCard({ widget, className }: { widget: WidgetMeta; className?: string }) {
   const headingId = useId();
   const query = useWidgetData(widget.id);
+  const { t } = useI18n();
   return (
     <Card
       as="section"
@@ -27,11 +29,11 @@ export function WidgetCard({ widget, className }: { widget: WidgetMeta; classNam
       </h2>
       {query.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading…
+          {t("common.loading")}
         </p>
       ) : query.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load this widget.
+          {t("dashboard.widgetFailed")}
         </p>
       ) : (
         <WidgetBody widget={widget} data={query.data} />

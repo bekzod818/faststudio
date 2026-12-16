@@ -4,6 +4,7 @@
 
 import type { FieldMeta, JsonValue } from "@/api/contract.gen";
 import { searchLength as characterCount } from "@/features/list/query";
+import { translate } from "@/i18n/locale";
 import { parseWireDateTime } from "@/lib/datetime";
 
 /**
@@ -33,8 +34,6 @@ const DECIMAL = /^[-+]?([0-9]*)(?:\.([0-9]*))?$/u;
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const LOCAL_DATETIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
-const REQUIRED = "This field is required.";
 
 /**
  * Whether the form edits (and sends) a field. `truncated` lists the record's
@@ -68,13 +67,13 @@ function isValidDate(text: string): boolean {
 // min_value/max_value arrive as JSON numbers, so the 64-bit bounds are off by
 // one after conversion (2^63 - 1 becomes 2^63). The server is authoritative.
 function parseInteger(text: string, field: FieldMeta): Parsed {
-  if (!INTEGER.test(text)) return error("Enter a whole number.");
+  if (!INTEGER.test(text)) return error(translate().t("form.errors.wholeNumber"));
   const big = BigInt(text);
   if (field.min_value !== null && big < BigInt(field.min_value)) {
-    return error(`Use a value of at least ${String(field.min_value)}.`);
+    return error(translate().t("form.errors.atLeast", { min: String(field.min_value) }));
   }
   if (field.max_value !== null && big > BigInt(field.max_value)) {
-    return error(`Use a value of at most ${String(field.max_value)}.`);
+    return error(translate().t("form.errors.atMost", { max: String(field.max_value) }));
   }
   const number = Number(text);
   // Beyond 2^53 JSON numbers lose precision: the server accepts digit strings.
@@ -83,19 +82,19 @@ function parseInteger(text: string, field: FieldMeta): Parsed {
 
 function parseDecimal(text: string, field: FieldMeta): Parsed {
   const match = DECIMAL.exec(text);
-  if (match === null || !/[0-9]/u.test(text)) return error("Enter a number such as 12.50.");
+  if (match === null || !/[0-9]/u.test(text)) return error(translate().t("form.errors.decimal"));
   // Count digits like pydantic: no leading zeros ("0.5" has no whole digits)
   // and no trailing zeros after the point ("1.50" has one decimal place).
   const whole = (match[1] ?? "").replace(/^0+/u, "");
   const fraction = (match[2] ?? "").replace(/0+$/u, "");
   if (field.scale !== null && fraction.length > field.scale) {
-    return error(`Use at most ${String(field.scale)} decimal places.`);
+    return error(translate().t("form.errors.places", { count: String(field.scale) }));
   }
   if (field.precision !== null) {
     // Same rule as the server: at most precision - scale digits before the point.
     const wholeLimit = field.precision - (field.scale ?? 0);
     if (whole.length > wholeLimit || whole.length + fraction.length > field.precision) {
-      return error(`Use at most ${String(wholeLimit)} digits before the decimal point.`);
+      return error(translate().t("form.errors.digits", { count: wholeLimit }));
     }
   }
   return ok(text);
@@ -103,20 +102,21 @@ function parseDecimal(text: string, field: FieldMeta): Parsed {
 
 function parseDateTime(text: string, field: FieldMeta): Parsed {
   const match = LOCAL_DATETIME.exec(text);
-  if (match === null) return error("Enter a date and time.");
+  if (match === null) return error(translate().t("form.errors.dateTime"));
   const local = `${match[1] ?? ""}${match[2] ?? ":00"}`;
   if (field.timezone === true) {
     const date = new Date(local); // interpreted in the browser's time zone
-    if (Number.isNaN(date.getTime())) return error("Enter a date and time.");
+    if (Number.isNaN(date.getTime())) return error(translate().t("form.errors.dateTime"));
     return ok(date.toISOString());
   }
-  return isValidDate(local.slice(0, 10)) ? ok(local) : error("Enter a date and time.");
+  return isValidDate(local.slice(0, 10)) ? ok(local) : error(translate().t("form.errors.dateTime"));
 }
 
 function parseText(text: string, field: FieldMeta): Parsed {
-  if (text.includes("\u0000")) return error("Remove the NUL character.");
+  if (text.includes("\u0000")) return error(translate().t("form.errors.nul"));
   const limit = field.max_length ?? MAX_TEXT;
-  if (characterCount(text) > limit) return error(`Use at most ${String(limit)} characters.`);
+  if (characterCount(text) > limit)
+    return error(translate().t("form.errors.length", { count: limit }));
   return ok(text);
 }
 
@@ -124,7 +124,7 @@ const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$/u;
 
 /** ISO `HH:MM[:SS[.ffffff]]`, without a timezone (ADR-0019 §8). */
 function parseTime(text: string): Parsed {
-  return TIME.test(text) ? ok(text) : error("Enter a time (HH:MM).");
+  return TIME.test(text) ? ok(text) : error(translate().t("form.errors.time"));
 }
 
 function parsePresent(field: FieldMeta, raw: string): Parsed {
@@ -137,18 +137,24 @@ function parsePresent(field: FieldMeta, raw: string): Parsed {
       return parseInteger(text, field);
     case "float": {
       const number = Number(text);
-      return FLOAT.test(text) && Number.isFinite(number) ? ok(number) : error("Enter a number.");
+      return FLOAT.test(text) && Number.isFinite(number)
+        ? ok(number)
+        : error(translate().t("form.errors.number"));
     }
     case "decimal":
       return parseDecimal(text, field);
     case "boolean":
-      return text === "true" ? ok(true) : text === "false" ? ok(false) : error("Choose yes or no.");
+      return text === "true"
+        ? ok(true)
+        : text === "false"
+          ? ok(false)
+          : error(translate().t("form.errors.boolean"));
     case "enum":
       return field.choices?.some((choice) => choice.value === text)
         ? ok(text)
-        : error("Choose one of the options.");
+        : error(translate().t("form.errors.choice"));
     case "date":
-      return isValidDate(text) ? ok(text) : error("Enter a date.");
+      return isValidDate(text) ? ok(text) : error(translate().t("form.errors.date"));
     case "time":
       return parseTime(text);
     case "datetime":
@@ -156,11 +162,11 @@ function parsePresent(field: FieldMeta, raw: string): Parsed {
     case "json":
       return parseJson(text);
     case "uuid":
-      return UUID.test(text) ? ok(text.toLowerCase()) : error("Enter a UUID (8-4-4-4-12).");
+      return UUID.test(text) ? ok(text.toLowerCase()) : error(translate().t("form.errors.uuid"));
     case "foreign_key":
       return field.relation?.value_type === "integer" ? parseInteger(text, field) : ok(text);
     default:
-      return error("This field cannot be edited.");
+      return error(translate().t("form.errors.readonly"));
   }
 }
 
@@ -183,17 +189,17 @@ function parseJson(text: string): Parsed {
     parsed = JSON.parse(text, (_key, value: unknown, context?: { source?: string }) => {
       if (typeof value !== "number" || found.problem !== null) return value;
       if (!Number.isFinite(value)) {
-        found.problem = "JSON numbers must be finite.";
+        found.problem = translate().t("form.errors.jsonFinite");
       } else if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
         const source = context?.source;
         if (source === undefined || INTEGER_LITERAL.test(source)) {
-          found.problem = `JSON integers must be between -${String(MAX_JSON_INTEGER)} and ${String(MAX_JSON_INTEGER)}.`;
+          found.problem = translate().t("form.errors.jsonInteger", { max: MAX_JSON_INTEGER });
         }
       }
       return value;
     });
   } catch {
-    return error("Enter valid JSON.");
+    return error(translate().t("form.errors.json"));
   }
   return found.problem === null ? ok(parsed) : error(found.problem);
 }
@@ -201,9 +207,9 @@ function parseJson(text: string): Parsed {
 /** Selected many-to-many keys -> the list the server expects (ADR-0010). */
 function parseKeys(field: FieldMeta, keys: string[]): Parsed {
   if (field.max_items !== null && keys.length > field.max_items) {
-    return error(`Choose at most ${String(field.max_items)}.`);
+    return error(translate().t("form.errors.maxItems", { count: String(field.max_items) }));
   }
-  if (new Set(keys).size !== keys.length) return error("Each item can be chosen only once.");
+  if (new Set(keys).size !== keys.length) return error(translate().t("form.errors.unique"));
   const values: JsonValue[] = [];
   for (const key of keys) {
     if (field.relation?.value_type !== "integer") {
@@ -211,7 +217,7 @@ function parseKeys(field: FieldMeta, keys: string[]): Parsed {
       continue;
     }
     const parsed = parseInteger(key, field);
-    if (parsed.kind !== "value") return error("Choose items from the list.");
+    if (parsed.kind !== "value") return error(translate().t("form.errors.fromList"));
     values.push(parsed.value);
   }
   return ok(values);
@@ -226,8 +232,9 @@ export function isFileField(field: FieldMeta): boolean {
 function parseFile(field: FieldMeta, value: FileValue, mode: Mode): Parsed {
   if (value.token !== null) return ok(value.token);
   if (value.name !== null) return { kind: "omit" }; // the stored file, unchanged
-  if (mode === "create") return field.required ? error(REQUIRED) : { kind: "omit" };
-  return field.nullable ? ok(null) : error(REQUIRED);
+  if (mode === "create")
+    return field.required ? error(translate().t("form.errors.required")) : { kind: "omit" };
+  return field.nullable ? ok(null) : error(translate().t("form.errors.required"));
 }
 
 /** Form value -> wire value (or an error / "leave it out"). */
@@ -239,9 +246,10 @@ export function fromFormValue(field: FieldMeta, value: FormValue, mode: Mode): P
   const isText = field.type === "string" || field.type === "text";
   const empty = isText ? value === "" : value.trim() === "";
   if (!empty) return parsePresent(field, value);
-  if (mode === "create") return field.required ? error(REQUIRED) : { kind: "omit" };
+  if (mode === "create")
+    return field.required ? error(translate().t("form.errors.required")) : { kind: "omit" };
   if (field.nullable) return ok(null);
-  return isText ? ok("") : error(REQUIRED);
+  return isText ? ok("") : error(translate().t("form.errors.required"));
 }
 
 function pad(n: number): string {

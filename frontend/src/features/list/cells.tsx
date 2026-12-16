@@ -5,21 +5,31 @@ import { Badge } from "@/components/ui/badge";
 import { parseWireDateTime } from "@/lib/datetime";
 import { safeColor, safeHttpUrl, safeMailto, widgetOf } from "@/features/fields/safe";
 import { fileUrl } from "@/features/form/files";
+import { useI18n } from "@/i18n/locale";
+import type { Locale } from "@/i18n/types";
 import { useConfig } from "@/lib/config-context";
 
 const JSON_PREVIEW = 80;
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+const dateTimeFormats = new Map<Locale, Intl.DateTimeFormat>();
+
+/** One formatter per locale: building one per cell is slow in long lists. */
+function dateTimeFormat(locale: Locale): Intl.DateTimeFormat {
+  let format = dateTimeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+    dateTimeFormats.set(locale, format);
+  }
+  return format;
+}
 
 function Empty() {
+  const { t } = useI18n();
   return (
     <>
       <span aria-hidden className="text-muted-foreground">
         —
       </span>
-      <span className="sr-only">Empty</span>
+      <span className="sr-only">{t("common.empty")}</span>
     </>
   );
 }
@@ -42,11 +52,12 @@ function fileName(value: unknown): string {
 function DateTimeValue({ value, aware }: { value: string; aware: boolean }) {
   // Offset-less values of timezone-aware columns are UTC (e.g. from SQLite),
   // as in the form; naive columns show their stored wall-clock time.
+  const { locale } = useI18n();
   const parsed = parseWireDateTime(value, aware);
   if (Number.isNaN(parsed.getTime())) return <>{value}</>;
   return (
     <time dateTime={value} title={value}>
-      {dateTimeFormat.format(parsed)}
+      {dateTimeFormat(locale).format(parsed)}
     </time>
   );
 }
@@ -123,11 +134,12 @@ function FileLink({
   name: string;
 }) {
   const { apiUrl } = useConfig();
+  const { t } = useI18n();
   return (
     <a
       href={fileUrl(apiUrl, identity, row.pk, field.name)}
       download
-      title={`Download ${name}`}
+      title={t("common.download", { name })}
       className="block max-w-xs truncate text-primary underline-offset-4 hover:underline"
     >
       {name}
@@ -149,6 +161,7 @@ export function CellValue({
   row: Row;
   identity?: string | undefined;
 }) {
+  const { t } = useI18n();
   const value = row.data[field.name];
   if (value === null || value === undefined) return <Empty />;
   const widget = widgetOf(field);
@@ -161,12 +174,12 @@ export function CellValue({
       return value === true ? (
         <>
           <Check aria-hidden className="size-4 text-foreground" />
-          <span className="sr-only">Yes</span>
+          <span className="sr-only">{t("common.yes")}</span>
         </>
       ) : (
         <>
           <X aria-hidden className="size-4 text-muted-foreground" />
-          <span className="sr-only">No</span>
+          <span className="sr-only">{t("common.no")}</span>
         </>
       );
     case "enum": {

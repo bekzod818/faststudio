@@ -1195,6 +1195,21 @@ async def ship(request, session, objects): ...
 - Your own messages (action results, `ActionRefused`, guards) are plain
   strings; choose them with `faststudio.i18n.request_locale(request)`.
 
+**In the browser.** With more than one locale, the account bar and the login
+page show a language switcher, each language named in itself. The first
+visit uses the language the server chose from the browser's
+`Accept-Language`; a choice made in the switcher is kept in the browser
+(`localStorage["faststudio:locale"]`, nothing is stored on the server) and
+wins on later visits while it is still one of `locales`. The SPA sends the
+chosen locale as `Accept-Language` on every API call, so `/meta`, lists,
+messages and validation errors follow it; file links are navigations and
+carry the browser's own header, and exports always use `default_locale`.
+Dates, numbers and file sizes are formatted in the chosen locale. A switch
+reloads every view, and the login form's checks follow it at once; other
+messages already on screen from an earlier save or request keep the
+language they were made in until the next attempt. With a single locale
+there is no switcher.
+
 ## `ModelAdmin` options
 
 Declare with `class UserAdmin(ModelAdmin, model=User)` and register with

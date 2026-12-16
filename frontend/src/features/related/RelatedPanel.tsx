@@ -20,6 +20,7 @@ import { Pagination } from "@/features/list/Pagination";
 import { lastReachablePage } from "@/features/list/query";
 import { SearchBox } from "@/features/list/SearchBox";
 import { inSentence, routes } from "@/features/model/routes";
+import { useI18n } from "@/i18n/locale";
 import { useConfig } from "@/lib/config-context";
 import { cn } from "@/lib/utils";
 
@@ -67,6 +68,7 @@ export function RelatedPanel({
     if (target < page) setPage(target);
   }
   const plural = inSentence(child.name_plural);
+  const { t, plural: pluralText } = useI18n();
   const headingId = `related-${panel.name}`;
   const fields = useMemo(() => {
     const byName = new Map(child.fields.map((field) => [field.name, field]));
@@ -90,7 +92,7 @@ export function RelatedPanel({
           </h2>
           {list.data !== undefined && (
             <p className="text-sm text-muted-foreground">
-              {list.data.total} {list.data.total === 1 ? "record" : "records"}
+              {pluralText("common.records", list.data.total)}
             </p>
           )}
         </div>
@@ -101,14 +103,14 @@ export function RelatedPanel({
               state={FROM_PANEL}
             >
               <Plus aria-hidden className="size-4" />
-              Add {inSentence(child.name)}
+              {t("common.add", { name: inSentence(child.name) })}
             </Link>
           </Button>
         )}
       </header>
       {child.search_fields.length > 0 && (
         <SearchBox
-          label={`Search ${plural}`}
+          label={t("common.search", { name: plural })}
           value={q}
           onSearch={(text) => {
             setQ(text);
@@ -118,17 +120,17 @@ export function RelatedPanel({
       )}
       {list.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading {plural}…
+          {t("list.loading", { name: plural })}
         </p>
       ) : list.isError && list.data === undefined ? (
         <div role="alert" className="flex items-center gap-2 text-sm">
           {isForbidden(list.error) ? (
-            <span>You cannot view these {plural}.</span>
+            <span>{t("related.forbidden", { name: plural })}</span>
           ) : (
             <>
-              <span>Could not load {plural}.</span>
+              <span>{t("list.loadFailed", { name: plural })}</span>
               <Button variant="ghost" size="sm" onClick={() => void list.refetch()}>
-                Try again
+                {t("common.tryAgain")}
               </Button>
             </>
           )}
@@ -137,7 +139,7 @@ export function RelatedPanel({
         list.data.total > 0 ? (
           // Rows changed between the count and the page: offer a way back.
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span>This page is empty.</span>
+            <span>{t("related.emptyPage")}</span>
             <Button
               variant="ghost"
               size="sm"
@@ -146,12 +148,12 @@ export function RelatedPanel({
                 else setPage(1);
               }}
             >
-              {page === 1 ? "Reload" : "First page"}
+              {page === 1 ? t("common.reload") : t("common.firstPage")}
             </Button>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            {q === "" ? `No ${plural} yet.` : `No ${plural} match this search.`}
+            {q === "" ? t("list.none", { name: plural }) : t("related.noMatch", { name: plural })}
           </p>
         )
       ) : (
@@ -202,7 +204,7 @@ export function RelatedPanel({
             shown={list.data.items.length}
             lastPage={lastReachablePage(maxListOffset, PANEL_PAGE_SIZE)}
             onPage={setPage}
-            label={`${panel.label} pages`}
+            label={t("related.pages", { label: panel.label })}
           />
         </>
       )}

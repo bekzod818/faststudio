@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { ChartData, WidgetMeta } from "@/api/contract.gen";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n/locale";
 
 import { BarChart } from "./BarChart";
 import { chartSummary, hasValues } from "./chart";
@@ -11,10 +12,12 @@ import { LineChart } from "./LineChart";
 /** A chart with its "Show as table" toggle and, if categories were dropped, a note. */
 export function ChartWidget({ widget, data }: { widget: WidgetMeta; data: ChartData }) {
   const [asTable, setAsTable] = useState(false);
+  const i18n = useI18n();
+  const { t } = i18n;
   if (!hasValues(data.points)) {
-    return <p className="text-sm text-muted-foreground">No data yet.</p>;
+    return <p className="text-sm text-muted-foreground">{t("dashboard.noData")}</p>;
   }
-  const summary = chartSummary(widget, data);
+  const summary = chartSummary(widget, data, i18n);
   const Chart = widget.chart_kind === "line" ? LineChart : BarChart;
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -25,7 +28,7 @@ export function ChartWidget({ widget, data }: { widget: WidgetMeta; data: ChartD
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {data.truncated ? (
-          <p className="text-xs text-muted-foreground">Only the top categories are shown.</p>
+          <p className="text-xs text-muted-foreground">{t("dashboard.topOnly")}</p>
         ) : (
           <span />
         )}
@@ -37,7 +40,7 @@ export function ChartWidget({ widget, data }: { widget: WidgetMeta; data: ChartD
             setAsTable((shown) => !shown);
           }}
         >
-          Show as table
+          {t("dashboard.showTable")}
         </Button>
       </div>
     </div>

@@ -80,6 +80,11 @@ those tests is skipped.
   guard in `tests/conftest.py` (`tests/_leaks.py`) fails the test that leaves
   an aiosqlite connection open, instead of a random later test.
 - Never commit `src/faststudio/static/` (built output).
+- Every text the admin UI shows comes from `frontend/src/i18n/en.ts`, read
+  with `t()`, `plural()` or `rich()` from `useI18n()` (or `translate()`
+  outside React). Add the key to `en.ts` and the same key, placeholders and
+  plural forms to `uz.ts` and `ru.ts`; `catalogs.test.ts` checks them and
+  `literals.test.ts` fails on hard-coded English.
 - Public API changes are deliberate. The public modules are listed in
   `docs/architecture.md` ("Public API"); in a public module the public names
   are exactly its `__all__`, everything else (and every other module, such as

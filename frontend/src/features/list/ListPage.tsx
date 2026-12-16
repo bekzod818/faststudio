@@ -26,6 +26,8 @@ import { ExportMenu } from "@/features/export/ExportMenu";
 import { useActionRunner } from "@/features/actions/useActionRunner";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, routes } from "@/features/model/routes";
+import { useI18n } from "@/i18n/locale";
+import type { Translator } from "@/i18n/translate";
 import { NoAccessPage } from "@/pages/NoAccessPage";
 
 import { CellValue } from "./cells";
@@ -59,6 +61,7 @@ export function ModelListRoute() {
 export function ListPage({ model }: { model: ModelMeta }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { maxListOffset } = useConfig();
+  const { t, plural: pluralText } = useI18n();
   const query = useMemo(
     () => parseListQuery(searchParams, model, maxListOffset),
     [searchParams, model, maxListOffset],
@@ -153,7 +156,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
           <h1 className="text-2xl font-semibold">{model.name_plural}</h1>
           {list.data !== undefined && (
             <p className="text-sm text-muted-foreground">
-              {list.data.total} {list.data.total === 1 ? "record" : "records"}
+              {pluralText("common.records", list.data.total)}
             </p>
           )}
         </div>
@@ -167,7 +170,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
             <Button asChild>
               <Link to={routes.create(model.identity)}>
                 <Plus aria-hidden className="size-4" />
-                Add {inSentence(model.name)}
+                {t("common.add", { name: inSentence(model.name) })}
               </Link>
             </Button>
           )}
@@ -177,7 +180,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
       <div className="flex flex-wrap items-end gap-3">
         {model.search_fields.length > 0 && (
           <SearchBox
-            label={`Search ${plural}`}
+            label={t("common.search", { name: plural })}
             value={query.q}
             onSearch={(q) => {
               // Starting a search adds a history entry (Back undoes it);
@@ -207,10 +210,10 @@ export function ListPage({ model }: { model: ModelMeta }) {
                   });
                 }}
               >
-                <option value="">All</option>
+                <option value="">{t("common.all")}</option>
                 {filterValues(model, filter.field).map((value) => (
                   <option key={value} value={value}>
-                    {filterLabel(filter.kind, filter.choices, value)}
+                    {filterLabel(filter.kind, filter.choices, value, t)}
                   </option>
                 ))}
               </NativeSelect>
@@ -223,7 +226,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
 
       {list.isPending ? (
         <p role="status" className="text-muted-foreground">
-          Loading {plural}…
+          {t("list.loading", { name: plural })}
         </p>
       ) : list.isError &&
         list.data === undefined &&
@@ -233,7 +236,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
         // The URL's other parameters are validated against /meta, so a refused
         // later page is the offset cap (a stale tab or a hand-edited link).
         <div role="alert" className="flex flex-col items-start gap-2">
-          <p>This page is too far into the list to load. Search or filter to narrow the results.</p>
+          <p>{t("list.tooFar")}</p>
           <Button
             variant="outline"
             size="sm"
@@ -241,17 +244,17 @@ export function ListPage({ model }: { model: ModelMeta }) {
               update({ page: 1 });
             }}
           >
-            Go to the first page
+            {t("common.goToFirstPage")}
           </Button>
         </div>
       ) : list.isError && isForbidden(list.error) ? (
         <NoAccessPage />
       ) : list.isError && list.data === undefined ? (
         <div role="alert" className="flex flex-col items-start gap-2">
-          <p>Could not load {plural}.</p>
+          <p>{t("list.loadFailed", { name: plural })}</p>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => void list.refetch()}>
-              Try again
+              {t("common.tryAgain")}
             </Button>
             {list.error instanceof ApiError && list.error.code === "invalid_query" && (
               <Button
@@ -261,7 +264,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
                   setSearchParams({});
                 }}
               >
-                Reset view
+                {t("list.resetView")}
               </Button>
             )}
           </div>
@@ -283,9 +286,9 @@ export function ListPage({ model }: { model: ModelMeta }) {
               role="alert"
               className="flex items-center gap-2 rounded-md border border-destructive px-3 py-2 text-sm"
             >
-              <span>Could not refresh {plural}; showing earlier results.</span>
+              <span>{t("list.refreshFailed", { name: plural })}</span>
               <Button variant="ghost" size="sm" onClick={() => void list.refetch()}>
-                Try again
+                {t("common.tryAgain")}
               </Button>
             </div>
           )}
@@ -303,8 +306,8 @@ export function ListPage({ model }: { model: ModelMeta }) {
                         type="checkbox"
                         aria-label={
                           selectableCount < pagePks.length
-                            ? `Select the first ${String(selectableCount)} ${plural} on this page`
-                            : `Select ${plural} on this page`
+                            ? t("list.selectFirst", { count: selectableCount, name: plural })
+                            : t("list.selectPage", { name: plural })
                         }
                         className="size-4 align-middle accent-primary"
                         checked={selected.length > 0 && selected.length === selectableCount}
@@ -368,7 +371,10 @@ export function ListPage({ model }: { model: ModelMeta }) {
                     <TableCell className="w-10">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${inSentence(model.name)} ${row.id}`}
+                        aria-label={t("list.selectRow", {
+                          name: inSentence(model.name),
+                          id: row.id,
+                        })}
                         className="size-4 align-middle accent-primary"
                         checked={selected.includes(row.id)}
                         disabled={
@@ -424,8 +430,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
               />
               {list.data.total > reachableRows && (
                 <p className="text-sm text-muted-foreground">
-                  Only the first {reachableRows} {plural} can be paged through. Search or filter to
-                  find the rest.
+                  {t("list.cappedPages", { count: reachableRows, name: plural })}
                 </p>
               )}
             </>
@@ -440,9 +445,10 @@ function filterLabel(
   kind: "boolean" | "choice",
   choices: { value: string; label: string }[],
   value: string,
+  t: Translator["t"],
 ): string {
-  if (value === "null") return "Empty";
-  if (kind === "boolean") return value === "true" ? "Yes" : "No";
+  if (value === "null") return t("common.empty");
+  if (kind === "boolean") return value === "true" ? t("common.yes") : t("common.no");
   return choices.find((choice) => choice.value === value)?.label ?? value;
 }
 

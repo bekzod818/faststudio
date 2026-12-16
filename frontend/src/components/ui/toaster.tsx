@@ -2,6 +2,7 @@ import * as ToastPrimitive from "@radix-ui/react-toast";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
+import { useI18n } from "@/i18n/locale";
 import { getToasts, subscribeToasts, toast, type ToastVariant } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
@@ -16,8 +17,9 @@ const VARIANT_CLASSES: Record<ToastVariant, string> = {
 /** Renders queued toasts. Mount once, inside the app root. */
 export function Toaster({ duration = 5000 }: { duration?: number }) {
   const items = useSyncExternalStore(subscribeToasts, getToasts);
+  const { t } = useI18n();
   return (
-    <ToastPrimitive.Provider duration={duration} label="Notifications">
+    <ToastPrimitive.Provider duration={duration} label={t("app.notifications")}>
       {items.map((item) => {
         const Icon = ICONS[item.variant];
         return (
@@ -38,7 +40,7 @@ export function Toaster({ duration = 5000 }: { duration?: number }) {
               {item.message}
             </ToastPrimitive.Description>
             <ToastPrimitive.Close
-              aria-label="Dismiss notification"
+              aria-label={t("app.dismiss")}
               className="rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X aria-hidden className="size-4" />

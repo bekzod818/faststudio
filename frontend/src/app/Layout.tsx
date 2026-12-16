@@ -8,6 +8,8 @@ import { modelIcon } from "@/app/icons";
 import { ThemeToggle } from "@/app/theme/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useI18n, useTitle } from "@/i18n/locale";
+import { LocaleSwitcher } from "@/i18n/LocaleSwitcher";
 import { useConfig } from "@/lib/config-context";
 import { toast } from "@/lib/toast";
 import { SKIP_GUARD, hasUnsavedChanges } from "@/lib/unsaved";
@@ -15,6 +17,8 @@ import { cn } from "@/lib/utils";
 
 export function Layout() {
   const config = useConfig();
+  const { t } = useI18n();
+  const title = useTitle(config);
   const me = useMe();
   const meta = useMeta();
   const logout = useLogout();
@@ -46,7 +50,7 @@ export function Layout() {
       onError: (error) => {
         // An already-expired session is handled by the unauthorized handler.
         if (error instanceof ApiError && error.code === "not_authenticated") return;
-        toast.error("Sign-out failed. Try again.");
+        toast.error(t("account.signOutFailed"));
       },
     });
   };
@@ -55,13 +59,13 @@ export function Layout() {
     signOutEverywhere.mutate(undefined, {
       onSuccess: () => {
         setConfirmEverywhere(false);
-        toast.success("Signed out on every device.");
+        toast.success(t("account.signedOutEverywhere"));
         void leave();
       },
       onError: (error) => {
         setConfirmEverywhere(false);
         if (error instanceof ApiError && error.code === "not_authenticated") return;
-        toast.error("Signing out everywhere failed. Try again.");
+        toast.error(t("account.signOutEverywhereFailed"));
       },
     });
   };
@@ -70,9 +74,12 @@ export function Layout() {
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="border-b border-border bg-muted/40 md:w-60 md:border-r md:border-b-0">
         <div className="p-4 text-lg font-semibold">
-          <NavLink to="/">{config.title}</NavLink>
+          <NavLink to="/">{title}</NavLink>
         </div>
-        <nav aria-label="Models" className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col">
+        <nav
+          aria-label={t("app.models")}
+          className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col"
+        >
           {meta.data?.models.map((model) => {
             const Icon = modelIcon(model.icon);
             return (
@@ -102,9 +109,10 @@ export function Layout() {
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm hover:bg-muted"
             >
               <KeyRound aria-hidden className="size-4" />
-              Change password
+              {t("account.changePassword")}
             </NavLink>
           )}
+          <LocaleSwitcher />
           <ThemeToggle />
           {meta.data?.capabilities.sign_out_everywhere === true && (
             <Button
@@ -116,18 +124,18 @@ export function Layout() {
               disabled={signOutEverywhere.isPending}
             >
               <MonitorX aria-hidden className="size-4" />
-              Sign out everywhere
+              {t("account.signOutEverywhere")}
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={signOut} disabled={logout.isPending}>
             <LogOut aria-hidden className="size-4" />
-            Sign out
+            {t("account.signOut")}
           </Button>
         </header>
         {navigation.state === "loading" && (
           <div
             role="progressbar"
-            aria-label="Loading page"
+            aria-label={t("app.loadingPage")}
             className="h-0.5 w-full animate-pulse bg-primary"
           />
         )}
@@ -136,10 +144,10 @@ export function Layout() {
         </main>
         <ConfirmDialog
           open={confirmSignOut}
-          title="Sign out?"
-          description="You have unsaved changes. They will be lost if you sign out."
-          confirmLabel="Sign out"
-          cancelLabel="Stay"
+          title={t("account.signOutConfirm")}
+          description={t("account.signOutUnsaved")}
+          confirmLabel={t("account.signOut")}
+          cancelLabel={t("common.stay")}
           destructive
           onConfirm={signOut}
           onCancel={() => {
@@ -148,13 +156,13 @@ export function Layout() {
         />
         <ConfirmDialog
           open={confirmEverywhere}
-          title="Sign out everywhere?"
+          title={t("account.signOutEverywhereConfirm")}
           description={
             hasUnsavedChanges()
-              ? "This ends your sessions in every browser and on every device, including this one. Your unsaved changes will be lost."
-              : "This ends your sessions in every browser and on every device, including this one."
+              ? t("account.signOutEverywhereUnsaved")
+              : t("account.signOutEverywhereText")
           }
-          confirmLabel="Sign out everywhere"
+          confirmLabel={t("account.signOutEverywhere")}
           destructive
           busy={signOutEverywhere.isPending}
           onConfirm={endEverySession}
@@ -163,7 +171,7 @@ export function Layout() {
           }}
         />
         {meta.data?.show_powered_by !== false && (
-          <footer className="px-6 py-3 text-xs text-muted-foreground">Powered by FastStudio</footer>
+          <footer className="px-6 py-3 text-xs text-muted-foreground">{t("app.poweredBy")}</footer>
         )}
       </div>
     </div>
