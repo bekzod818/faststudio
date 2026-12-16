@@ -157,11 +157,13 @@ describe("DashboardPage widgets", () => {
         "3": { kind: "metric", value: "2026-01-02" },
       },
     );
-    expect(await within(await region("Count")).findByText(formatNumber(1234))).toBeVisible();
+    expect(await within(await region("Count")).findByText(formatNumber(1234, "en"))).toBeVisible();
     expect(
-      await within(await region("Revenue")).findByText(formatNumber("12345678901234567890.12")),
+      await within(await region("Revenue")).findByText(
+        formatNumber("12345678901234567890.12", "en"),
+      ),
     ).toBeVisible();
-    expect(formatNumber("12345678901234567890.12").replace(/\D/gu, "")).toBe(
+    expect(formatNumber("12345678901234567890.12", "en").replace(/\D/gu, "")).toBe(
       "1234567890123456789012",
     );
     expect(await within(await region("Average")).findByText("No value")).toBeInTheDocument();

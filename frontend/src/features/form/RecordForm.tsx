@@ -15,6 +15,7 @@ import type { FieldMeta, JsonValue, ModelMeta, Row } from "@/api/contract.gen";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
+import { translate, useI18n } from "@/i18n/locale";
 import { setUnsavedChanges, skipsGuard } from "@/lib/unsaved";
 
 import {
@@ -52,8 +53,6 @@ export interface Preset {
   labels: Record<string, string>;
 }
 
-const UNSAVED = "You have unsaved changes.";
-
 /**
  * Schema-driven create/edit form. Validates with the same rules as the
  * server (codec.ts), sends only changed fields on edit, shows server
@@ -61,6 +60,7 @@ const UNSAVED = "You have unsaved changes.";
  */
 export function RecordForm(props: RecordFormProps) {
   const { model, mode, row, readOnly = false } = props;
+  const { t } = useI18n();
   const fields =
     mode === "create" ? model.fields.filter((field) => isEditable(field, "create")) : model.fields;
   // Many-to-many fields this record has more links in than the form can show.
@@ -125,7 +125,7 @@ export function RecordForm(props: RecordFormProps) {
     const invalid = Object.entries(errors);
     if (invalid.length > 0) {
       for (const [name, message] of invalid) form.setError(name, { type: "client", message });
-      setFormError("Please fix the highlighted fields.");
+      setFormError(t("form.fixFields"));
       form.setFocus(invalid[0]?.[0] ?? "");
       return;
     }
@@ -192,7 +192,11 @@ export function RecordForm(props: RecordFormProps) {
               type="submit"
               disabled={isSubmitting || uploading.size > 0 || (mode === "edit" && !isDirty)}
             >
-              {isSubmitting ? "Saving…" : uploading.size > 0 ? "Uploading…" : props.submitLabel}
+              {isSubmitting
+                ? t("common.saving")
+                : uploading.size > 0
+                  ? t("form.uploading")
+                  : props.submitLabel}
             </Button>
           )}
           {props.actions}
@@ -200,10 +204,10 @@ export function RecordForm(props: RecordFormProps) {
       )}
       <ConfirmDialog
         open={blocker.state === "blocked"}
-        title="Leave this page?"
-        description={`${UNSAVED} They will be lost if you leave.`}
-        confirmLabel="Discard changes"
-        cancelLabel="Stay"
+        title={t("form.leave")}
+        description={t("form.leaveText")}
+        confirmLabel={t("common.discardChanges")}
+        cancelLabel={t("common.stay")}
         destructive
         onConfirm={() => {
           blocker.proceed?.();
@@ -240,7 +244,8 @@ function applyServerError(
   fields: FieldMeta[],
   setError: (name: string, error: { type: string; message: string }) => void,
 ): string {
-  if (!(error instanceof ApiError)) return "Saving failed. Try again.";
+  const { t } = translate();
+  if (!(error instanceof ApiError)) return t("form.saveFailed");
   if (error.code === "validation_error" && error.details !== null) {
     const names = new Set(fields.map((field) => field.name));
     const unplaced: string[] = [];
@@ -253,8 +258,8 @@ function applyServerError(
       }
     }
     return unplaced.length > 0
-      ? `Please fix the highlighted fields. ${unplaced.join(" ")}`
-      : "Please fix the highlighted fields.";
+      ? t("form.fixFieldsMore", { details: unplaced.join(" ") })
+      : t("form.fixFields");
   }
   return error.message;
 }
@@ -286,6 +291,7 @@ function FieldRow({
   onEdit: () => void;
 }) {
   const name = field.name;
+  const { t, locale } = useI18n();
   const reportBusy = useCallback(
     (running: boolean) => {
       onBusy(name, running);
@@ -343,7 +349,10 @@ function FieldRow({
       )}
       {truncated && (
         <p id={truncatedId} className="order-3 w-full text-xs text-muted-foreground">
-          {`This record has more than ${String(field.max_items)} ${field.label.toLowerCase()}, so only the first ${String(field.max_items)} are shown and the field cannot be edited here.`}
+          {t("form.manyCapped", {
+            max: field.max_items ?? 0,
+            field: field.label.toLocaleLowerCase(locale),
+          })}
         </p>
       )}
       {fieldState.error !== undefined && (

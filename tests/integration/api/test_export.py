@@ -26,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, hash_password
+from faststudio._i18n import CATALOGS
 from faststudio.api import _export as _export_module
 from faststudio.api import _serialize
 from faststudio.api import export as export_route
@@ -323,6 +324,90 @@ async def test_exports_the_list_as_csv(sign_in: SignIn) -> None:
         ["5", "hidden", "secret row", "1", "1.00", "true", "1", "'=Main"],
     ]
     assert "s3cret" not in response.text  # excluded fields are never exported
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "uz", "ru")}])
+async def test_exports_do_not_vary_by_locale(sign_in: SignIn) -> None:
+    http = await sign_in("root")
+    response = await _export(http)
+    assert response.status_code == 200
+    assert "vary" not in response.headers
+    assert "content-language" not in response.headers
+    refused = await http.get(f"{API}/models/plain/export", params={"format": "csv"})
+    assert refused.status_code == 403
+    assert "vary" not in refused.headers  # the route's refusals do not vary either
+    assert "content-language" not in refused.headers
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "uz", "ru")}])
+async def test_export_errors_before_the_route_use_the_default_locale(
+    app: FastAPI, admin: Admin, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del admin
+    monkeypatch.setitem(CATALOGS["ru"], "error.not_authenticated", "Vkhod nuzhen.")
+    monkeypatch.setitem(CATALOGS["ru"], "error.not_found", "Ne naydeno.")
+    russian = {"accept-language": "ru"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN) as anon:
+        anonymous = await anon.get(f"{API}/models/shops/export", headers=russian)
+        assert anonymous.status_code == 401
+        assert anonymous.json()["error"]["message"] == "Authentication required."
+        assert "vary" not in anonymous.headers
+        assert "content-language" not in anonymous.headers
+        other = await anon.get(f"{API}/models/shops/items", headers=russian)
+        assert other.json()["error"]["message"] == "Vkhod nuzhen."  # only exports are fixed
+        assert other.headers["content-language"] == "ru"
+    http = await sign_in("root")
+    unknown = await http.get(f"{API}/models/nope/export", headers=russian)
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["message"] == "Not found."
+    assert "vary" not in unknown.headers
+    assert "content-language" not in unknown.headers
+    longer = await http.get(f"{API}/models/shops/export/extra", headers=russian)
+    assert longer.status_code == 404
+    assert longer.json()["error"]["message"] == "Ne naydeno."  # exact segments only
+    assert longer.headers["content-language"] == "ru"
+
+
+@pytest.mark.parametrize("options", [{"locales": ("en", "ru"), "max_export_rows": 3}])
+async def test_exports_use_the_default_locale(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOGS["ru"], "export.label_column", "{label} (nadpis)")
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "error.export_rows",
+        dict.fromkeys(("one", "few", "many", "other"), "Ne bolee {limit} strok."),
+    )
+    http = await sign_in("root")
+    http.headers["accept-language"] = "ru"
+    header = _table(await _export(http, q="apple"))[0]
+    assert header[-1] == "'@Shop (label)"
+    refused = await _export(http)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["message"] == (
+        "At most 3 rows can be exported; narrow the list with search or filters."
+    )
+    assert "content-language" not in refused.headers
+
+
+@pytest.mark.parametrize(
+    "options", [{"locales": ("en", "ru"), "default_locale": "ru", "max_export_rows": 3}]
+)
+async def test_exports_in_a_russian_default(
+    sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CATALOGS["ru"], "export.label_column", "{label} (nadpis)")
+    monkeypatch.setitem(
+        CATALOGS["ru"],
+        "error.export_rows",
+        dict.fromkeys(("one", "few", "many", "other"), "Ne bolee {limit} strok."),
+    )
+    http = await sign_in("root")
+    http.headers["accept-language"] = "en"
+    header = _table(await _export(http, q="apple"))[0]
+    assert header[-1] == "'@Shop (nadpis)"
+    refused = await _export(http)
+    assert refused.json()["error"]["message"] == "Ne bolee 3 strok."
 
 
 async def test_rows_and_labels_follow_the_admins_scope(sign_in: SignIn) -> None:
@@ -628,13 +713,17 @@ async def test_the_request_session_outlives_the_stream(
     """The rows' session closes only after the last body chunk (ADR-0022 §6)."""
     root = await sign_in("root")
     events: list[tuple[str, int]] = []
+    # Keep every session alive so no two of them share an id() during the test.
+    seen: list[AsyncSession] = []
     real_stream, real_close = AsyncSession.stream_scalars, AsyncSession.close
 
     async def stream_scalars(self: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        seen.append(self)
         events.append(("stream", id(self)))
         return await real_stream(self, *args, **kwargs)
 
     async def close(self: AsyncSession) -> None:
+        seen.append(self)
         events.append(("close", id(self)))
         await real_close(self)
 

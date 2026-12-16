@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type UIEvent } from "re
 import { CHOICES_PAGE_SIZE, useChoicePages } from "@/api/hooks";
 import { Input } from "@/components/ui/input";
 import { lastReachablePage } from "@/features/list/query";
+import { useI18n } from "@/i18n/locale";
 import { useConfig } from "@/lib/config-context";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +58,7 @@ export function ManyPicker({
   }));
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const pages = useChoicePages(
@@ -152,28 +154,30 @@ export function ManyPicker({
   const labelOf = (key: string) => labels[key] ?? initialLabels?.[key] ?? key;
 
   const status = pages.isPending
-    ? "Loading…"
+    ? t("common.loading")
     : pages.isError
-      ? "Could not load options."
+      ? t("common.couldNotLoadOptions")
       : items.length === 0
-        ? "No matches."
+        ? t("common.noMatches")
         : full
-          ? `Limit reached: at most ${String(maxItems)} can be chosen.`
+          ? t("form.limitReached", { count: maxItems })
           : isFetchingNextPage
-            ? "Loading more…"
+            ? t("form.loadingMore")
             : total > items.length
-              ? `Showing ${String(items.length)} of ${String(total)}. Scroll or type to see more.`
+              ? t("form.showingMore", { shown: items.length, total })
               : "";
 
   return (
     <div className="flex flex-col gap-2">
       <ul
         id={disabled ? id : chipsId}
-        aria-label={`Selected ${fieldLabel}`}
+        aria-label={t("form.selectedIn", { field: fieldLabel })}
         aria-describedby={disabled ? describedBy : undefined}
         className="flex flex-wrap gap-1.5"
       >
-        {value.length === 0 && <li className="text-sm text-muted-foreground">None selected.</li>}
+        {value.length === 0 && (
+          <li className="text-sm text-muted-foreground">{t("form.noneSelected")}</li>
+        )}
         {value.map((key) => (
           <li
             key={key}
@@ -183,7 +187,7 @@ export function ManyPicker({
             {!disabled && (
               <button
                 type="button"
-                aria-label={`Remove ${labelOf(key)} from ${fieldLabel}`}
+                aria-label={t("form.removeFrom", { item: labelOf(key), field: fieldLabel })}
                 className="rounded-full p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => {
                   remove(key);
@@ -202,7 +206,7 @@ export function ManyPicker({
             id={id}
             role="combobox"
             autoComplete="off"
-            placeholder="Search to add…"
+            placeholder={t("form.searchToAdd")}
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={listId}

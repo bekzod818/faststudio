@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import { useChoices } from "@/api/hooks";
 import { Input } from "@/components/ui/input";
+import { useI18n } from "@/i18n/locale";
 import { cn } from "@/lib/utils";
 
 const SEARCH_DELAY_MS = 250;
@@ -43,6 +44,7 @@ export function RelationPicker({
   const listId = useId();
   const [label, setLabel] = useState(initialLabel ?? value);
   const [text, setText] = useState(label);
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -133,7 +135,7 @@ export function RelationPicker({
         {nullable && value !== "" && !disabled && (
           <button
             type="button"
-            aria-label={`Clear ${fieldLabel}`}
+            aria-label={t("form.clear", { field: fieldLabel })}
             className="rounded-sm p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => {
               setLabel("");
@@ -179,13 +181,13 @@ export function RelationPicker({
         {open && (
           <p role="status" className="px-3 py-1.5 text-xs text-muted-foreground empty:hidden">
             {choices.isPending
-              ? "Loading…"
+              ? t("common.loading")
               : choices.isError
-                ? "Could not load options."
+                ? t("common.couldNotLoadOptions")
                 : items.length === 0
-                  ? "No matches."
+                  ? t("common.noMatches")
                   : choices.data.total > items.length
-                    ? `Showing ${String(items.length)} of ${String(choices.data.total)}. Type to narrow the list.`
+                    ? t("form.showingNarrow", { shown: items.length, total: choices.data.total })
                     : ""}
           </p>
         )}

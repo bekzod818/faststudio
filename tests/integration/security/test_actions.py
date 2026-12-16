@@ -603,7 +603,7 @@ async def test_delete_selected(sign_in: SignIn, db: AsyncEngine) -> None:
     deleter = await sign_in("deleter")
     response = await deleter.run("delete_selected", ["1", "7"])
     assert response.status_code == 200, response.text
-    assert response.json() == {"message": "2 Articles deleted.", "count": 2}
+    assert response.json() == {"message": "Deleted: 2", "count": 2}
     assert set(await _articles(db)) == {2, 3, 4, 5, 6}
 
 

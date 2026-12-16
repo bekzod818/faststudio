@@ -1,4 +1,5 @@
 import type { ChartPoint, WidgetMeta } from "@/api/contract.gen";
+import { useI18n } from "@/i18n/locale";
 
 import { barGeometry, displayPointValue, pointHint } from "./chart";
 import { ChartFrame } from "./ChartFrame";
@@ -13,6 +14,7 @@ export function BarChart({
   points: readonly ChartPoint[];
   summary: string;
 }) {
+  const i18n = useI18n();
   const bars = barGeometry(points);
   return (
     <ChartFrame widget={widget} points={points} summary={summary}>
@@ -31,7 +33,7 @@ export function BarChart({
             rx={2}
             className={bar.other ? "fill-muted-foreground/50" : "fill-primary"}
           >
-            <title>{pointHint(point, widget, displayPointValue(point.value))}</title>
+            <title>{pointHint(point, widget, displayPointValue(point.value, i18n), i18n)}</title>
           </rect>
         );
       })}

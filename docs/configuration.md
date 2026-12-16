@@ -12,7 +12,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `session_maker` | `async_sessionmaker[AsyncSession]` | – | – | Use instead of `engine` to share your session factory. Exactly one is required. |
 | `auth_backend` | `AuthBackend` | required | – | An *instance* with async `authenticate()` and `get_user()`, e.g. `ModelUserBackend(User)`. |
 | `secret_key` | `str` | env | `FASTSTUDIO_SECRET_KEY` | Signs sessions and CSRF tokens. ≥ 32 characters, random; weak or placeholder values fail startup. |
-| `title` | `str` | `"FastStudio"` | – | UI title, 1–100 characters (surrounding whitespace stripped). |
+| `title` | `LocalizedText` | `"FastStudio"` | – | UI title, 1–100 characters (surrounding whitespace stripped). A mapping gives one title per locale (see [Localized text](#localized-text)); `Admin.title` is the `default_locale` text. |
 | `base_url` | `str` | `"/admin"` | – | Mount path such as `/admin` or `/back-office/studio`. Segments may use letters, digits, `.`, `_`, `~`, `-`; a trailing `/` is removed. `/`, empty or dot segments, queries, fragments and percent-encoding are rejected. |
 | `session_max_age` | `int` (seconds) or `timedelta` | 8 h | – | Absolute session lifetime; at least 60 seconds. |
 | `session_idle_timeout` | `int` (seconds), `timedelta` or `None` | `None` (off) | – | Also end a session after this long without a request; 60 seconds up to `session_max_age`. See [Sessions](#sessions). |
@@ -26,6 +26,8 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
 | `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
 | `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
+| `locales` | `Sequence[str]` | `("en",)` | – | UI and API languages (ADR-0025), from `"en"`, `"uz"` (Uzbek, Latin script) and `"ru"`, as a tuple such as `("en", "ru")`; a bare string, duplicates and other codes are refused. Each request uses the best match for its `Accept-Language` header (the SPA sends the user's choice). With more than one locale, responses carry `Vary: Accept-Language` and `Content-Language`. A request for `uz-Cyrl` gets the Latin-script `uz` catalog until a Cyrillic one ships. A client that refuses every configured locale with `q=0` still gets `default_locale`. |
+| `default_locale` | `str \| None` | `None` | – | The locale used when no configured locale matches; one of `locales`. `None` means the first entry. |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -515,6 +517,9 @@ with `400`) and returns the matching rows as one file:
   whose target model is registered is followed by a `<label> (label)` column
   with the target's label, or its key when the admin may not view that
   model or row;
+- headers (and every error of the route, 401 and 404 included) are in the admin's
+  `default_locale`, whatever the request's language, so a file never depends
+  on who downloads it (ADR-0025 §6);
 - CSV is UTF-8 with a byte-order mark and a header row. Text that a
   spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab
   or a carriage return) is prefixed with `'`, whatever the field type;
@@ -812,7 +817,7 @@ key; the group of empty values (`null`, labelled "(none)") competes like any
 other. For `count` and `sum` the rest is one extra point, labelled "Other"
 (`other: true`, key `null`); for `avg`, `min` and `max` the rest is dropped
 and `truncated` is true. Enum groups are labelled with their choice labels,
-booleans "Yes" and "No". A client tells the "Other" point from the
+booleans "Yes" and "No" (these built-in labels follow the request locale). A client tells the "Other" point from the
 "(none)" group by `other`. For foreign-key groups the cut to `limit` groups
 is made by the database (its own `AVG` and collation), so near-ties at the
 cut, or ties between text keys, may be decided differently on different
@@ -1151,6 +1156,60 @@ refuses to start if the key:
 These checks catch common mistakes but cannot prove randomness: always generate
 the key. Rotating the key signs everyone out.
 
+## Localized text
+
+With more than one locale (`Admin(locales=...)`), host text can be given per
+locale. These options take `faststudio.i18n.LocalizedText`, a plain `str`
+(used in every locale) or a mapping from built-in locale codes to texts:
+`Admin(title=...)`, `ModelAdmin.name`, `name_plural` and the values of
+`column_labels`, `@action(label=..., confirm=...)`, and the `title` of
+dashboard widgets.
+
+```python
+from faststudio.actions import action
+
+
+class OrderAdmin(ModelAdmin, model=Order):
+    name = {"en": "Order", "ru": "Заказ", "uz": "Buyurtma"}
+    name_plural = {"en": "Orders", "ru": "Заказы", "uz": "Buyurtmalar"}
+    column_labels = {"total": {"en": "Total", "ru": "Сумма"}}
+
+
+@action(label={"en": "Ship", "ru": "Отправить"}, permission="edit")
+async def ship(request, session, objects): ...
+```
+
+- Each request uses the text for its locale, then the `default_locale`
+  text, then the `"en"` text. A mapping must have a text for
+  `default_locale` or `"en"` (checked at startup: `Admin(...)` for the title
+  and widgets, `register()` for `ModelAdmin` options and actions).
+- Keys must be built-in locales (`"en"`, `"uz"`, `"ru"`); any other key is a
+  `ConfigurationError`, so a typo never passes silently. Keys of locales the
+  admin does not use are accepted and ignored.
+- Each text passes the same checks as a plain string for that option.
+- `name_plural` is required when `name` has texts for locales other than
+  `"en"`: the default plural is English.
+- Exports, permission descriptions (`"Can export orders"`) and `Admin.title`
+  use one fixed text: exports and `Admin.title` the `default_locale` text,
+  permission descriptions the `"en"` text (else the default one).
+- Your own messages (action results, `ActionRefused`, guards) are plain
+  strings; choose them with `faststudio.i18n.request_locale(request)`.
+
+**In the browser.** With more than one locale, the account bar and the login
+page show a language switcher, each language named in itself. The first
+visit uses the language the server chose from the browser's
+`Accept-Language`; a choice made in the switcher is kept in the browser
+(`localStorage["faststudio:locale"]`, nothing is stored on the server) and
+wins on later visits while it is still one of `locales`. The SPA sends the
+chosen locale as `Accept-Language` on every API call, so `/meta`, lists,
+messages and validation errors follow it; file links are navigations and
+carry the browser's own header, and exports always use `default_locale`.
+Dates, numbers and file sizes are formatted in the chosen locale. A switch
+reloads every view, and the login form's checks follow it at once; other
+messages already on screen from an earlier save or request keep the
+language they were made in until the next attempt. With a single locale
+there is no switcher.
+
 ## `ModelAdmin` options
 
 Declare with `class UserAdmin(ModelAdmin, model=User)` and register with
@@ -1183,7 +1242,7 @@ read-only (see `docs/api-contract.md`).
 | Option | Default | Notes |
 |---|---|---|
 | `identity` | table name | URL slug: 1–64 of `a-z 0-9 _ -`, starting with a letter or digit; unique |
-| `name` / `name_plural` | humanized model class name / simple English plural | display labels, ≤ 100 chars, no control or invisible formatting characters |
+| `name` / `name_plural` | humanized model class name / simple English plural | display labels, ≤ 100 chars, no control or invisible formatting characters; each a str or a mapping per locale ([Localized text](#localized-text)); `name_plural` is required when `name` has texts for locales other than `"en"` |
 | `icon` | `None` | sidebar icon, one of: `box`, `building-2`, `calendar-days`, `credit-card`, `database`, `file`, `file-text`, `folder`, `globe`, `image`, `key`, `mail`, `map-pin`, `message-square`, `package`, `settings`, `shopping-cart`, `tag`, `user`, `users`. Other names show the default `database` icon |
 | `list_display` | PK + next 4 visible columns | columns shown in the list |
 | `search_fields` | `()` | string/text columns only (not enums), case-insensitive contains |
@@ -1192,7 +1251,7 @@ read-only (see `docs/api-contract.md`).
 | `page_size` | `25` (or `max_page_size` if smaller) | 1 … `Admin(max_page_size=...)`; an explicit larger value is an error |
 | `readonly_fields` | `()` | shown, never writable |
 | `exclude` | `()` | never shown, searched, filtered, sorted or writable; cannot appear in any other option; the primary key cannot be excluded; every attribute mapped to an excluded column must be excluded too |
-| `column_labels` | `{}` | `{field: label}` display labels |
+| `column_labels` | `{}` | `{field: label}` display labels; each label a str or a mapping per locale ([Localized text](#localized-text)) |
 | `many_to_many` | `()` | many-to-many relationships shown as editable fields; each must be a plain association table (see [Many-to-many fields](#many-to-many-fields)); unlisted relationships stay invisible |
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
 | `related` | `()` | one-to-many relationships shown as panels of child records on the record page (see [Related panels](#related-panels)) |

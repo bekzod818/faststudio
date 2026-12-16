@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 
 from faststudio._dashboard import ResolvedWidget
+from faststudio._i18n import Text, localize, translate
 from faststudio.auth.guard import AccountGuard
 from faststudio.dashboard import Chart, Metric
 from faststudio.introspection._fields import FieldSpec, JsonValue, Relation
@@ -27,6 +28,9 @@ from faststudio.schemas.contract import (
 )
 from faststudio.storage import Upload
 
+#: The value axis of a counting chart.
+COUNT_LABEL = Text("dashboard.count")
+
 
 def build_models_meta(
     registry: Registry,
@@ -36,6 +40,7 @@ def build_models_meta(
     set_password: bool = False,
     actions: Mapping[str, Collection[str]] | None = None,
     export_formats: Mapping[str, Sequence[ExportFormat]] | None = None,
+    locale: str = "en",
 ) -> list[ModelMeta]:
     """Describe the registered models the admin may view, in registration order.
 
@@ -44,7 +49,8 @@ def build_models_meta(
     `actions` maps each identity to the names of the actions the admin may run
     (ADR-0015); ``None`` lists every action. `export_formats` maps each
     identity to the formats the admin may export (ADR-0022); a missing
-    identity, or ``None``, lists none.
+    identity, or ``None``, lists none. Names, labels and action texts are in
+    `locale` (ADR-0025 §5).
     """
     visible = None if permissions is None else frozenset(permissions)
     return [
@@ -59,6 +65,7 @@ def build_models_meta(
             export_formats=(
                 () if export_formats is None else export_formats.get(registered.identity, ())
             ),
+            locale=locale,
         )
         for registered in registry
         if visible is None or registered.identity in visible
@@ -97,6 +104,7 @@ def build_model_meta(
     set_password: bool = False,
     actions: Collection[str] | None = None,
     export_formats: Sequence[ExportFormat] = (),
+    locale: str = "en",
 ) -> ModelMeta:
     """Describe one registered model for the SPA.
 
@@ -106,8 +114,8 @@ def build_model_meta(
     specs = registered.field_specs
     return ModelMeta(
         identity=registered.identity,
-        name=registered.name,
-        name_plural=registered.name_plural,
+        name=translate(registered.name, locale),
+        name_plural=translate(registered.name_plural, locale),
         icon=registered.icon,
         pk_field=registered.pk_field,
         pk_fields=list(registered.pk_fields),
@@ -125,8 +133,11 @@ def build_model_meta(
             delete=registered.can_delete,
         ),
         fields=[
-            *(_field_meta(spec, registry, visible) for spec in specs.values()),
-            *(_many_meta(field, registry, visible) for field in registered.many_to_many.values()),
+            *(_field_meta(spec, registry, visible, locale) for spec in specs.values()),
+            *(
+                _many_meta(field, registry, visible, locale)
+                for field in registered.many_to_many.values()
+            ),
         ],
         account=_account_meta(
             registered,
@@ -137,21 +148,24 @@ def build_model_meta(
         actions=[
             ActionMeta(
                 name=found.name,
-                label=found.label,
+                label=translate(found.label, locale),
                 placement=found.placement,
-                confirm=found.confirm,
+                confirm=None if found.confirm is None else translate(found.confirm, locale),
                 destructive=found.destructive,
             )
             for found in registered.actions.values()
             if actions is None or found.name in actions
         ],
-        related=_related_meta(registered, registry, visible),
+        related=_related_meta(registered, registry, visible, locale),
         export_formats=list(export_formats),
     )
 
 
 def _related_meta(
-    registered: RegisteredModel, registry: Registry, visible: Collection[str] | None
+    registered: RegisteredModel,
+    registry: Registry,
+    visible: Collection[str] | None,
+    locale: str,
 ) -> list[RelatedMeta]:
     """Panels whose child is registered and viewable; others are absent (ADR-0021 §2)."""
     result: list[RelatedMeta] = []
@@ -162,7 +176,7 @@ def _related_meta(
         result.append(
             RelatedMeta(
                 name=panel.name,
-                label=child.name_plural,
+                label=translate(child.name_plural, locale),
                 target_identity=child.identity,
                 fk_field=panel.fk_field,
             )
@@ -220,11 +234,13 @@ def _upload_meta(upload: Upload) -> UploadMeta:
     )
 
 
-def _field_meta(spec: FieldSpec, registry: Registry, visible: frozenset[str] | None) -> FieldMeta:
+def _field_meta(
+    spec: FieldSpec, registry: Registry, visible: frozenset[str] | None, locale: str
+) -> FieldMeta:
     hidden = spec.relation is not None and hidden_target(spec.relation, registry, visible)
     return FieldMeta(
         name=spec.name,
-        label=spec.label,
+        label=translate(spec.label, locale),
         type=spec.type,
         nullable=spec.nullable,
         required=spec.required,
@@ -249,14 +265,14 @@ def _field_meta(spec: FieldSpec, registry: Registry, visible: frozenset[str] | N
 
 
 def _many_meta(
-    field: ManyToManyField, registry: Registry, visible: frozenset[str] | None
+    field: ManyToManyField, registry: Registry, visible: frozenset[str] | None, locale: str
 ) -> FieldMeta:
     """Describe an opted-in many-to-many field (ADR-0010): a list of target keys."""
     link = field.link
     relation = Relation(link.target_pk, link.value_type)
     return FieldMeta(
         name=field.name,
-        label=field.label,
+        label=translate(field.label, locale),
         type="many_to_many",
         nullable=False,
         required=False,
@@ -278,14 +294,20 @@ def _many_meta(
     )
 
 
-def build_widgets_meta(widgets: Sequence[ResolvedWidget]) -> list[WidgetMeta]:
-    """Describe dashboard widgets the admin may see (ADR-0024 §5), in the given order."""
+def build_widgets_meta(
+    widgets: Sequence[ResolvedWidget], locale: str = "en", default_locale: str = "en"
+) -> list[WidgetMeta]:
+    """Describe dashboard widgets the admin may see (ADR-0024 §5), in the given order.
+
+    Titles and labels are in `locale`; a title mapping falls back to
+    `default_locale`, then `en` (ADR-0025 §5).
+    """
     result: list[WidgetMeta] = []
     for resolved in widgets:
         widget, registered = resolved.widget, resolved.registered
         common = {
             "id": str(resolved.index),
-            "title": widget.title,
+            "title": localize(widget.title, locale, default_locale),
             "identity": registered.identity,
         }
         if isinstance(widget, Metric):
@@ -298,8 +320,10 @@ def build_widgets_meta(widgets: Sequence[ResolvedWidget]) -> list[WidgetMeta]:
                     chart_kind=widget.kind,
                     bucket=widget.bucket,
                     aggregate=widget.aggregate,
-                    group_label=specs[widget.group_by].label,
-                    value_label="Count" if widget.field is None else specs[widget.field].label,
+                    group_label=translate(specs[widget.group_by].label, locale),
+                    value_label=translate(
+                        COUNT_LABEL if widget.field is None else specs[widget.field].label, locale
+                    ),
                     **common,
                 )
             )

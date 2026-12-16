@@ -204,3 +204,53 @@ def test_secure_cookies_no_warning(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("WARNING", logger="faststudio"):
         _resolve(secure_cookies=True)
     assert caplog.records == []
+
+
+# --------------------------------------------------------------------------- locales (ADR-0025 §1)
+
+
+def test_locales_default_to_english() -> None:
+    settings = _resolve()
+    assert settings.locales == ("en",)
+    assert settings.default_locale == "en"
+
+
+@pytest.mark.parametrize(
+    ("locales", "default", "expected"),
+    [
+        (("en", "uz", "ru"), None, (("en", "uz", "ru"), "en")),
+        (["ru", "en"], None, (("ru", "en"), "ru")),
+        (("en", "uz", "ru"), "uz", (("en", "uz", "ru"), "uz")),
+        (("ru",), "ru", (("ru",), "ru")),
+    ],
+)
+def test_locales_accepted(
+    locales: Any, default: str | None, expected: tuple[tuple[str, ...], str]
+) -> None:
+    settings = _resolve(locales=locales, default_locale=default)
+    assert (settings.locales, settings.default_locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locales", "default", "message"),
+    [
+        ("en", None, "tuple"),
+        ("ru", "ru", "tuple"),
+        ((), None, "at least one"),
+        ([], None, "at least one"),
+        (("en", "en"), None, "more than once"),
+        (("en", "fr"), None, "'fr'"),
+        (("EN",), None, "'EN'"),
+        (("uz-Cyrl",), None, "'uz-Cyrl'"),
+        (("en", None), None, "None"),
+        (("en", b"ru"), None, "b'ru'"),
+        ({"en", "ru"}, None, "sequence"),
+        (None, None, "sequence"),
+        (("en", "ru"), "uz", "default_locale"),
+        (("en", "ru"), "EN", "default_locale"),
+        (("en", "ru"), 1, "default_locale"),
+    ],
+)
+def test_invalid_locales(locales: Any, default: Any, message: str) -> None:
+    with pytest.raises(ConfigurationError, match=message):
+        _resolve(locales=locales, default_locale=default)

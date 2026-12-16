@@ -5,12 +5,14 @@ from __future__ import annotations
 import html
 import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from faststudio._i18n import scope_locale
 from faststudio.config import API_PREFIX, Settings
 from faststudio.exceptions import FastStudioError
 from faststudio.schemas.contract import SCHEMA_VERSION, SpaConfig
@@ -27,9 +29,13 @@ def admin_cookie_path(scope: Scope) -> str:
 
 
 _TITLE = re.compile(r"<title>.*?</title>", re.DOTALL)
+# The document's own `<html lang="...">` start tag, as Vite writes it: only at the
+# start of the template (after an optional doctype), never a later look-alike.
+_HTML_LANG = re.compile(r'\A(\s*(?:(?i:<!doctype html>)\s*)?)<html lang="[A-Za-z0-9-]*">')
 _JSON_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
 # First path segments that never fall back to the SPA.
 _RESERVED = frozenset({"api", "assets"})
+#: The shell cache holds at most 16 x len(locales) shells in total (ADR-0025 §3).
 _MAX_CACHED_ROOTS = 16
 _PLACEHOLDER = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>FastStudio</title></head>
@@ -70,18 +76,32 @@ def config_json(config: SpaConfig) -> str:
 
 
 def validate_template(template: str) -> str:
-    """Return `template` if it has the head marker, else raise."""
+    """Return `template` if it has the head marker and `<html lang>`, else raise."""
     if HEAD_MARKER not in template:
         msg = f"FastStudio SPA index.html is missing the {HEAD_MARKER!r} marker."
+        raise FastStudioError(msg)
+    if not _HTML_LANG.search(template):
+        msg = 'FastStudio SPA index.html must start with <html lang="..."> (after the doctype).'
         raise FastStudioError(msg)
     return template
 
 
-def render_index(template: str, *, admin_root: str, title: str, max_list_offset: int) -> str:
-    """Insert `<base href>`, the JSON config block and the page title.
+def render_index(
+    template: str,
+    *,
+    admin_root: str,
+    title: str,
+    max_list_offset: int,
+    locale: str = "en",
+    locales: Sequence[str] = ("en",),
+    titles: Mapping[str, str] | None = None,
+) -> str:
+    """Insert `<base href>`, the JSON config block, the page title and `<html lang>`.
 
     `admin_root` is the mount path as the browser sees it, including any proxy
-    prefix (`root_path`), e.g. `/proxy/admin`.
+    prefix (`root_path`), e.g. `/proxy/admin`. `locale` is the negotiated,
+    always configured, locale (ADR-0025 §3). `title` is the page title in that
+    locale; `titles` holds one per configured locale when the host gave a mapping.
     """
     config = SpaConfig(
         schema_version=SCHEMA_VERSION,
@@ -89,6 +109,9 @@ def render_index(template: str, *, admin_root: str, title: str, max_list_offset:
         api_url=f"{admin_root}{API_PREFIX}",
         title=title,
         max_list_offset=max_list_offset,
+        locale=locale,
+        locales=list(locales),
+        titles=dict(titles or {}),
     )
     head = (
         f'<base href="{html.escape(admin_root + "/", quote=True)}">\n'
@@ -96,7 +119,9 @@ def render_index(template: str, *, admin_root: str, title: str, max_list_offset:
     )
     rendered = validate_template(template).replace(HEAD_MARKER, head, 1)
     escaped_title = f"<title>{html.escape(title, quote=True)}</title>"
-    return _TITLE.sub(lambda _: escaped_title, rendered, count=1)
+    rendered = _TITLE.sub(lambda _: escaped_title, rendered, count=1)
+    lang = f'<html lang="{html.escape(locale, quote=True)}">'
+    return _HTML_LANG.sub(lambda match: match[1] + lang, rendered, count=1)
 
 
 class SpaSite:
@@ -115,7 +140,7 @@ class SpaSite:
             validate_template(index.read_text(encoding="utf-8")) if index.is_file() else None
         )
         self.root_files = _top_level_files(static_dir)
-        self._rendered: dict[str, str] = {}
+        self._rendered: dict[tuple[str, str], str] = {}
 
     @staticmethod
     def admin_root(request: Request) -> str:
@@ -144,23 +169,35 @@ class SpaSite:
             return FileResponse(root_file)
         if self.template is None:
             return HTMLResponse(_PLACEHOLDER, status_code=503)
-        return HTMLResponse(self.index_for(self.admin_root(request)))
+        return HTMLResponse(self.index_for(self.admin_root(request), scope_locale(request.scope)))
 
-    def index_for(self, admin_root: str) -> str:
-        """Render (and cache) the shell for one mount root."""
+    def index_for(self, admin_root: str, locale: str) -> str:
+        """Render (and cache) the shell for one mount root and locale.
+
+        Only configured locales are rendered or cached (anything else gets the
+        default locale), and the cache holds at most 16 x len(locales) shells in
+        total; once full, new roots are rendered without being cached.
+        """
         if self.template is None:
             msg = "FastStudio SPA is not built; there is no index.html to render."
             raise FastStudioError(msg)
-        cached = self._rendered.get(admin_root)
+        settings = self.settings
+        if locale not in settings.locales:
+            locale = settings.default_locale
+        key = (admin_root, locale)
+        cached = self._rendered.get(key)
         if cached is None:
             cached = render_index(
                 self.template,
                 admin_root=admin_root,
-                title=self.settings.title,
-                max_list_offset=self.settings.max_list_offset,
+                title=settings.title_for(locale),
+                max_list_offset=settings.max_list_offset,
+                locale=locale,
+                locales=settings.locales,
+                titles=settings.titles,
             )
-            if len(self._rendered) < _MAX_CACHED_ROOTS:
-                self._rendered[admin_root] = cached
+            if len(self._rendered) < _MAX_CACHED_ROOTS * len(settings.locales):
+                self._rendered[key] = cached
         return cached
 
 

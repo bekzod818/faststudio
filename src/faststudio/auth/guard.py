@@ -18,6 +18,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapper
 
+from faststudio._i18n import Text
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.exceptions import ConfigurationError
 
@@ -213,14 +214,12 @@ class FlagAccountGuard:
         own = str(getattr(obj, self._pk_field)) == user.id
         if intent.action == "delete":
             if own:
-                raise WriteRefused("self_lockout", "You cannot delete your own account.")
+                raise WriteRefused("self_lockout", Text("guard.delete_self"))
             may_remove_admin = True
         elif intent.action == "update":
             sent = [flag for flag in self._flags if flag in intent.changes]
             if own and any(intent.changes[flag] != getattr(obj, flag) for flag in sent):
-                raise WriteRefused(
-                    "self_lockout", "You cannot change your own active or admin status."
-                )
+                raise WriteRefused("self_lockout", Text("guard.own_status"))
             may_remove_admin = any(intent.changes[flag] is not True for flag in sent)
         else:  # an action this guard does not know: refuse (fail closed)
             assert_never(intent.action)
@@ -239,6 +238,6 @@ class FlagAccountGuard:
             # the transaction's earlier snapshot under MySQL REPEATABLE READ.
             statement = select(pk).where(self._active_admin()).limit(1).with_for_update()
             if (await session.scalars(statement)).first() is None:
-                raise WriteRefused("last_admin", "At least one active admin must remain.")
+                raise WriteRefused("last_admin", Text("error.last_admin"))
 
         return check_remaining

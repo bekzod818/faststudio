@@ -14,6 +14,9 @@ const CONFIG = {
   apiUrl: "/admin/api/v1",
   title: "Test Admin",
   maxListOffset: 10_000,
+  locale: "en",
+  locales: ["en"],
+  titles: {},
 } as const;
 
 const ME = { user: { id: "1", username: "admin" } };
@@ -60,6 +63,37 @@ describe("App", () => {
     vi.unstubAllGlobals();
     toast.clear();
     window.history.replaceState(null, "", "/");
+  });
+
+  it("starts in the stored locale before the first request (ADR-0025 §3)", async () => {
+    localStorage.setItem("faststudio:locale", "ru");
+    routes["/auth/me"] = () => json(401, NOT_AUTHENTICATED);
+    window.history.replaceState(null, "", "/admin/");
+    render(
+      <App
+        config={{ ...CONFIG, locales: ["en", "ru"], titles: { en: "Test Admin", ru: "Админка" } }}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Админка" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("ru");
+    expect(document.title).toBe("Админка");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/admin/api/v1/auth/me");
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect(new Headers(init?.headers).get("accept-language")).toBe("ru");
+    expect(screen.getByRole("combobox")).toHaveValue("ru");
+  });
+
+  it("ignores a stored locale the admin does not have", async () => {
+    localStorage.setItem("faststudio:locale", "ru");
+    routes["/auth/me"] = () => json(401, NOT_AUTHENTICATED);
+    window.history.replaceState(null, "", "/admin/");
+    render(<App config={CONFIG} />);
+    expect(await screen.findByRole("heading", { name: "Test Admin" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("en");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/admin/api/v1/auth/me");
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect(new Headers(init?.headers).get("accept-language")).toBe("en");
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("sends anonymous visitors to login once, without a toast", async () => {

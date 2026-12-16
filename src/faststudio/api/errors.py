@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from fastapi import FastAPI, Request
@@ -13,6 +14,8 @@ from sqlalchemy.exc import StatementError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
+from faststudio._i18n import Text, scope_locale, translate
+from faststudio._i18n.issues import issue_message
 from faststudio.schemas.contract import ErrorBody, ErrorCode, ErrorResponse, ValidationIssue
 from faststudio.security.rate_limit import RateLimiterUnavailable
 from faststudio.sessions import StoreUnavailable
@@ -22,25 +25,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("faststudio.api")
 
-_MESSAGES: dict[ErrorCode, str] = {
-    "invalid_query": "Invalid request.",
-    "not_authenticated": "Authentication required.",
-    "invalid_credentials": "Invalid username or password.",
-    "csrf_failed": "CSRF validation failed.",
-    "forbidden": "Forbidden.",
-    "out_of_scope": "After this change you could no longer see the record.",
-    "action_refused": "The action was refused.",
-    "not_found": "Not found.",
-    "method_not_allowed": "Method not allowed.",
-    "conflict": "Conflict.",
-    "self_lockout": "You cannot remove your own access.",
-    "last_admin": "At least one active admin must remain.",
-    "validation_error": "Invalid input.",
-    "payload_too_large": "Request body too large.",
-    "rate_limited": "Too many requests.",
-    "export_too_large": "Too many rows to export; narrow the list with search or filters.",
-    "internal_error": "Internal server error.",
-    "service_unavailable": "A required service is unavailable. Try again shortly.",
+#: Generic texts per code, translated per request (ADR-0025 §4; `_i18n/en.py`).
+_MESSAGES: dict[ErrorCode, Text] = {
+    "invalid_query": Text("error.invalid_query"),
+    "not_authenticated": Text("error.not_authenticated"),
+    "invalid_credentials": Text("error.invalid_credentials"),
+    "csrf_failed": Text("error.csrf_failed"),
+    "forbidden": Text("error.forbidden"),
+    "out_of_scope": Text("error.out_of_scope"),
+    "action_refused": Text("error.action_refused"),
+    "not_found": Text("error.not_found"),
+    "method_not_allowed": Text("error.method_not_allowed"),
+    "conflict": Text("error.conflict"),
+    "self_lockout": Text("error.self_lockout"),
+    "last_admin": Text("error.last_admin"),
+    "validation_error": Text("error.validation_error"),
+    "payload_too_large": Text("error.payload_too_large"),
+    "rate_limited": Text("error.rate_limited"),
+    "export_too_large": Text("error.export_too_large"),
+    "internal_error": Text("error.internal_error"),
+    "service_unavailable": Text("error.service_unavailable"),
 }
 _STATUS_CODES: dict[int, ErrorCode] = {
     400: "invalid_query",
@@ -61,6 +65,18 @@ _MAX_ISSUES = 50
 _MAX_LOC_PART = 64
 
 
+@dataclass(frozen=True, slots=True)
+class Issue:
+    """A validation issue whose `msg` may be an `_i18n.Text`, translated when sent.
+
+    `ValidationIssue` would turn a `Text` into a plain (English) `str`.
+    """
+
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
 class ApiError(Exception):
     """Raise from FastStudio routes to return a contract error."""
 
@@ -72,9 +88,13 @@ class ApiError(Exception):
         *,
         headers: dict[str, str] | None = None,
         set_cookies: Sequence[str] = (),
-        details: list[ValidationIssue] | None = None,
+        details: Sequence[Issue] | None = None,
     ) -> None:
-        """Create an error; `message` defaults to a generic text for `code`."""
+        """Create an error; `message` defaults to a generic text for `code`.
+
+        A `message` or issue `msg` that is an `_i18n.Text` is translated for the
+        request's locale; any other `str` is sent as given.
+        """
         super().__init__(code)
         self.status_code = status_code
         self.code = code
@@ -84,18 +104,27 @@ class ApiError(Exception):
         self.details = details
 
 
+def _sent_issue(issue: Issue, locale: str) -> ValidationIssue:
+    return ValidationIssue(loc=issue.loc, msg=translate(issue.msg, locale), type=issue.type)
+
+
 def error_response(
     status_code: int,
     code: ErrorCode,
     message: str | None = None,
     *,
-    details: list[ValidationIssue] | None = None,
+    locale: str,
+    details: Sequence[Issue] | None = None,
     headers: dict[str, str] | None = None,
 ) -> JSONResponse:
-    """Build a contract error response. Messages are generic unless given."""
-    body = ErrorResponse(
-        error=ErrorBody(code=code, message=message or _MESSAGES[code], details=details)
-    )
+    """Build a contract error response. Messages are generic unless given.
+
+    `Text` messages are translated into `locale` (the request's, see
+    `_i18n.scope_locale`) here, before anything else touches them.
+    """
+    text = translate(message or _MESSAGES[code], locale)
+    issues = None if details is None else [_sent_issue(issue, locale) for issue in details]
+    body = ErrorResponse(error=ErrorBody(code=code, message=text, details=issues))
     return JSONResponse(body.model_dump(mode="json"), status_code=status_code, headers=headers)
 
 
@@ -106,21 +135,22 @@ def _loc_part(part: object) -> str | int:
     return text if len(text) <= _MAX_LOC_PART else text[: _MAX_LOC_PART - 1] + "…"
 
 
-def validation_issues(errors: Sequence[Mapping[str, object]]) -> list[ValidationIssue]:
+def validation_issues(errors: Sequence[Mapping[str, object]]) -> list[Issue]:
     """Reduce pydantic errors to `loc`/`msg`/`type`.
 
-    Submitted values (`input`, `ctx`) are dropped. `loc` can contain
-    client-chosen keys (e.g. unknown body fields), so each part is truncated
-    and at most `_MAX_ISSUES` issues are returned.
+    Submitted values (`input`, `ctx`) are dropped; `ctx` is only read to
+    translate the message (ADR-0025 §4). `loc` can contain client-chosen keys
+    (e.g. unknown body fields), so each part is truncated and at most
+    `_MAX_ISSUES` issues are returned.
     """
-    issues: list[ValidationIssue] = []
+    issues: list[Issue] = []
     for error in errors[:_MAX_ISSUES]:
         loc = error.get("loc", ())
         parts = loc if isinstance(loc, tuple | list) else (loc,)
         issues.append(
-            ValidationIssue(
+            Issue(
                 loc=[_loc_part(part) for part in parts],
-                msg=str(error.get("msg", "")),
+                msg=issue_message(error),
                 type=str(error.get("type", "")),
             )
         )
@@ -137,6 +167,7 @@ def install_error_handlers(app: FastAPI, site: SpaSite) -> None:
             error.status_code,
             error.code,
             error.message,
+            locale=scope_locale(request.scope),
             details=error.details,
             headers=error.headers,
         )
@@ -147,19 +178,28 @@ def install_error_handlers(app: FastAPI, site: SpaSite) -> None:
     async def on_http_error(request: Request, exc: Exception) -> Response:
         http_error = cast("StarletteHTTPException", exc)
         status = http_error.status_code
+        locale = scope_locale(request.scope)
         if status == _NOT_FOUND:
             fallback = site.fallback(request)
             if fallback is not None:
                 return fallback
             if request.method not in _SAFE_METHODS and not site.is_reserved(request):
-                return error_response(405, "method_not_allowed", headers={"Allow": "GET, HEAD"})
+                return error_response(
+                    405, "method_not_allowed", locale=locale, headers={"Allow": "GET, HEAD"}
+                )
         default: ErrorCode = "internal_error" if status >= _SERVER_ERROR else "invalid_query"
         headers = dict(http_error.headers) if http_error.headers else None
-        return error_response(status, _STATUS_CODES.get(status, default), headers=headers)
+        code = _STATUS_CODES.get(status, default)
+        return error_response(status, code, locale=locale, headers=headers)
 
     async def on_validation_error(request: Request, exc: Exception) -> Response:
         errors = cast("RequestValidationError", exc).errors()
-        return error_response(422, "validation_error", details=validation_issues(errors))
+        return error_response(
+            422,
+            "validation_error",
+            locale=scope_locale(request.scope),
+            details=validation_issues(errors),
+        )
 
     async def on_disconnect(request: Request, exc: Exception) -> Response:
         # The browser left while sending the body (closed tab, navigation):
@@ -168,7 +208,7 @@ def install_error_handlers(app: FastAPI, site: SpaSite) -> None:
         del exc
         logger.debug("Client disconnected during %s %r", request.method, request.url.path)
         # The contract's error body, like FastAPI's own body-parse 400.
-        return error_response(400, "invalid_query")
+        return error_response(400, "invalid_query", locale=scope_locale(request.scope))
 
     async def on_unhandled(request: Request, exc: Exception) -> Response:
         # Starlette re-raises after this response is sent, so host error handlers
@@ -186,17 +226,17 @@ def install_error_handlers(app: FastAPI, site: SpaSite) -> None:
         else:
             # %r: a decoded path may carry control characters (log injection).
             logger.error("Unhandled error in %s %r", request.method, request.url.path, exc_info=exc)
-        return error_response(500, "internal_error")
+        return error_response(500, "internal_error", locale=scope_locale(request.scope))
 
     async def on_store_unavailable(request: Request, exc: Exception) -> Response:
         del exc  # its message may name the backend's address
         logger.error("Session store unavailable in %s %r", request.method, request.url.path)
-        return error_response(503, "service_unavailable")
+        return error_response(503, "service_unavailable", locale=scope_locale(request.scope))
 
     async def on_limiter_unavailable(request: Request, exc: Exception) -> Response:
         del exc  # its message may name the backend's address
         logger.error("Rate limiter unavailable in %s %r", request.method, request.url.path)
-        return error_response(503, "service_unavailable")
+        return error_response(503, "service_unavailable", locale=scope_locale(request.scope))
 
     app.add_exception_handler(StoreUnavailable, on_store_unavailable)
     app.add_exception_handler(RateLimiterUnavailable, on_limiter_unavailable)
