@@ -7,6 +7,10 @@
 - Amends: ADR-0023 §9, for host-configured branding files only (SVG
   logos; see §3).
 - Plan: docs/plans/v0.6.md
+- Amended: 2026-12-17 (maintainer approval, M54, PR #86): §4 selectors
+  (`:root:not(.dark)` for the light primary; `.dark` only with
+  `primary_dark`; `--fs-font` under `:root`), `theme.css` omitted when
+  empty, and `logo_dark_url` null when the dark logo is identical (§5).
 
 ## Context
 
@@ -181,11 +185,23 @@ documented in the upgrade guide and asserted by the compat test.
 ### 4. Stylesheet and head
 
 `theme.css` is generated at startup from the validated values. It sets
-only these properties, under `:root` and (for `primary_dark`) `.dark`:
-- `--fs-primary` and `--fs-primary-foreground`;
-- `--fs-ring`, which follows the primary;
-- `--fs-font`;
+only these properties:
+- `--fs-primary`, `--fs-primary-foreground` and `--fs-ring` (which follows
+  the primary): for `primary` under `:root:not(.dark)`, for `primary_dark`
+  under `.dark`;
+- `--fs-font` under `:root` (both modes);
 - one `@font-face` with `font-display: swap`, when a font is set.
+
+The SPA puts the `.dark` class on the root element (`<html>`), so `:root`
+and `.dark` match the same element with equal specificity, and `theme.css`
+loads after the bundle. A plain `:root` rule would therefore also replace
+the built-in dark tokens, shipping `primary` in dark mode without the dark
+contrast check. `:root:not(.dark)` limits `primary` to light mode, so
+`primary_dark=None` really keeps the built-in dark tokens (§2). The dark
+class must stay on the root element; a test pins the selectors.
+
+A theme that sets no color and no font has no `theme.css` and no
+stylesheet link (for example, a logo-only theme).
 
 `index.css` gains a `--fs-font` token. It defaults to the current system
 stack and is used on `body`.
@@ -213,7 +229,9 @@ The logo is shown in two places: the layout header (`Layout.tsx`) and the
 login card (`LoginPage.tsx`).
 - Its `alt` is the admin title.
 - Its height is fixed and its width automatic.
-- `logo_dark_url` is used while the dark class is active.
+- `logo_dark_url` is used while the dark class is active. It is `null`
+  when `logo_dark` is unset or byte-identical to `logo`; the SPA then
+  shows `logo_url` in both modes.
 - In the header, the title text stays next to the logo. On the login
   page, the title stays the heading.
 

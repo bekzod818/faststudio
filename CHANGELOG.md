@@ -89,7 +89,9 @@ listed under **Changed** or **Removed** with migration notes.
   bundle's stylesheet, and `SpaConfig` gains `logo_url` and `logo_dark_url`
   (additive, default `null`; `schema_version` stays `"1"`). The logo is
   shown by the UI in M55. The SPA's stylesheet gains the `--fs-font` token
-  (the same system font stack as before).
+  (the same system font stack as before). `primary` applies in light mode
+  only; dark mode keeps the built-in primary unless `primary_dark` is set
+  (ADR-0026 §4, amended).
 
 ### Changed
 
