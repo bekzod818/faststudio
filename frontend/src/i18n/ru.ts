@@ -186,7 +186,7 @@ export const ru = {
     confirm: "Выполнить «{action}» ({records})?",
     title: "{action}?",
     records: {
-      one: "{name}: {count}",
+      one: "{plural}: {count}", // `one` is also 21, 31, ...: the plural reads right for all
       few: "{plural}: {count}",
       many: "{plural}: {count}",
       other: "{plural}: {count}",

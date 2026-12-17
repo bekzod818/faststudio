@@ -29,7 +29,9 @@ test("the first visit follows the browser's language", async ({ browser }) => {
   await nav.getByRole("link", { name: "Eslatmalar" }).click();
   await expect(page.getByRole("columnheader", { name: "Matn" })).toBeVisible();
   await expect(page.getByText("5 ta yozuv")).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "Tanlash: eslatma 1" })).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Tanlash: eslatma 1", exact: true }),
+  ).toBeVisible();
   await expectClean(page, state);
   await context.close();
 });
@@ -54,9 +56,9 @@ test("Russian counts take their plural forms", async ({ browser }) => {
 
   // An action's selection names the host's plural after a colon.
   await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/models/notes?q=Apple`);
-  await page.getByRole("checkbox", { name: "Выбрать: заметка 1" }).check();
-  await page.getByRole("checkbox", { name: "Выбрать: заметка 2" }).check();
-  await expect(page.getByText("Выбрано (заметки: 2)")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Выбрать: заметка 1", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Выбрать: заметка 2", exact: true }).check();
+  await expect(page.getByText("Выбрано (заметки: 2)", { exact: true })).toBeVisible();
   await expectClean(page, state);
   await context.close();
 });

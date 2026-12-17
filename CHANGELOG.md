@@ -101,6 +101,9 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Fixed
 
+- Model names in a sentence ("Search users", "Выбрать: заметка 1") are
+  lowercased in any script, not only ASCII, so Cyrillic names no longer keep
+  a capital letter mid-sentence; acronyms such as "SKU" stay as they are.
 - **Security:** the sliding idle timeout records activity at the time a
   request's session was validated. Before, the refresh read the clock again
   after the user lookup, so a slow lookup could make a refresh due and stamp
@@ -120,7 +123,9 @@ listed under **Changed** or **Removed** with migration notes.
   many forms.
 - No `uz` or `ru` message may be left in English (Python and SPA catalogs,
   the contrib labels and `examples/basic`), apart from listed acronyms,
-  units and placeholder-only texts.
+  units and placeholder-only texts. In SPA plural entries `{name}` and
+  `{plural}` count as one host-noun slot, so Russian action counts use the
+  host's plural for every form ("заметки: 21", not "заметка: 21").
 - `tests/compat/test_v0_5_0.py` runs a frozen copy of the v0.5.0 README and
   `examples/basic` (uploads and dashboard widgets) against the current code.
 - Playwright specs that do not test signing in reuse one saved session per

@@ -1,4 +1,4 @@
-import { recordKeyOf, routes } from "./routes";
+import { inSentence, recordKeyOf, routes } from "./routes";
 
 describe("record keys in URLs", () => {
   // Composite keys (ADR-0020) carry %25, %2C and %2F as text; single keys may too.
@@ -12,5 +12,21 @@ describe("record keys in URLs", () => {
     expect(recordKeyOf("/models/members/items/1%2Ca%252Fb/")).toBe("1,a%2Fb");
     expect(recordKeyOf("/models/members/items/%E0%A4%A")).toBeNull();
     expect(recordKeyOf("/models/members")).toBeNull();
+  });
+});
+
+describe("names inside a sentence", () => {
+  it.each([
+    ["Users", "users"],
+    ["Stock levels", "stock levels"],
+    ["Заметки", "заметки"],
+    ["Eslatmalar", "eslatmalar"],
+    ["Ёлки", "ёлки"],
+    ["SKU", "SKU"],
+    ["ID", "ID"],
+    ["URLs", "URLs"],
+    ["iPhone", "iPhone"],
+  ])("%s -> %s", (name, expected) => {
+    expect(inSentence(name)).toBe(expected);
   });
 });
