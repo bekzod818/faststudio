@@ -13,22 +13,20 @@ from types import MappingProxyType
 
 from faststudio.theme import _DEFAULT_FONT_STACK, Theme, _Asset, _foreground
 
-#: Branding files live under `{admin_root}/branding/`.
-BRANDING_PATH = "branding"
 _HASH_LENGTH = 16
 
 
 @dataclass(frozen=True, slots=True)
 class BrandingFile:
-    """One served file: its bytes and media type."""
+    """One served file: its bytes, media type and ETag.
+
+    The ETag is a strong validator computed once: the bytes never change
+    while the app runs.
+    """
 
     body: bytes
     media_type: str
-
-    @property
-    def etag(self) -> str:
-        """A strong validator: the bytes never change while the app runs."""
-        return f'"{hashlib.sha256(self.body).hexdigest()[:_HASH_LENGTH]}"'
+    etag: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +47,7 @@ def build_branding(theme: Theme) -> Branding:
     def add(stem: str, data: bytes, media_type: str, extension: str) -> str:
         digest = hashlib.sha256(data).hexdigest()[:_HASH_LENGTH]
         name = f"{stem}.{digest}.{extension}"
-        files[name] = BrandingFile(body=data, media_type=media_type)
+        files[name] = BrandingFile(body=data, media_type=media_type, etag=f'"{digest}"')
         return name
 
     def add_asset(stem: str, asset: _Asset | None) -> str | None:

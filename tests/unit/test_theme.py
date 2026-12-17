@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import re
@@ -386,22 +387,22 @@ def test_other_favicon_types_are_refused(tmp_path: Path, data: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    ("option", "data", "cap"),
+    ("option", "data", "cap", "label"),
     [
-        ("logo", files.PNG, _MAX_LOGO_BYTES),
-        ("logo_dark", files.PNG, _MAX_LOGO_BYTES),
-        ("favicon", files.ICO, _MAX_FAVICON_BYTES),
-        ("font_file", files.STATIC_FONT, _MAX_FONT_BYTES),
+        ("logo", files.PNG, _MAX_LOGO_BYTES, "512 KiB"),
+        ("logo_dark", files.PNG, _MAX_LOGO_BYTES, "512 KiB"),
+        ("favicon", files.ICO, _MAX_FAVICON_BYTES, "64 KiB"),
+        ("font_file", files.STATIC_FONT, _MAX_FONT_BYTES, "1 MiB"),
     ],
 )
-def test_size_caps(tmp_path: Path, option: str, data: bytes, cap: int) -> None:
+def test_size_caps(tmp_path: Path, option: str, data: bytes, cap: int, label: str) -> None:
     extra: dict[str, Any] = {"font_family": "Inter"} if option == "font_file" else {}
     if option == "logo_dark":
         extra["logo"] = files.write(tmp_path, "light.png", files.PNG)
     extra[option] = files.write(tmp_path, "at-cap", data + b"\x00" * (cap - len(data)))
     Theme(**extra)
     extra[option] = files.write(tmp_path, "over-cap", data + b"\x00" * (cap - len(data) + 1))
-    with pytest.raises(ConfigurationError, match=rf"{option} is larger than {cap // 1024} KiB"):
+    with pytest.raises(ConfigurationError, match=rf"{option} is larger than {label}:"):
         Theme(**extra)
 
 
@@ -582,3 +583,11 @@ def test_primary_dark_alone_sets_only_dark_tokens() -> None:
     css = theme_css(Theme(primary_dark="#ffcc00"), font_name=None)
     assert css.startswith(".dark {\n  --fs-primary: #ffcc00;")
     assert ":root" not in css
+
+
+def test_replace_validates_the_new_options_again() -> None:
+    theme = Theme(primary="#1d4ed8")
+    changed = dataclasses.replace(theme, primary="#0F766E")
+    assert changed.primary == "#0f766e"
+    with pytest.raises(ConfigurationError, match="contrast"):
+        dataclasses.replace(theme, primary="#ffff00")

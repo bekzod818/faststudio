@@ -206,7 +206,7 @@ BUNDLE_TEMPLATE = (
     '<link rel="stylesheet" crossorigin href="./assets/index-a.css">'
     '<link rel="stylesheet" href="./assets/extra-b.css"></head><body></body></html>'
 )
-_FILE = BrandingFile(body=b"x", media_type="text/css")
+_FILE = BrandingFile(body=b"x", media_type="text/css", etag='"0123456789abcdef"')
 BRANDING = Branding(
     files={"theme.0123456789abcdef.css": _FILE},
     stylesheet="theme.0123456789abcdef.css",

@@ -45,9 +45,9 @@ _DARK_BACKGROUND = "#0a0d14"
 _MIN_CONTRAST = 4.5
 #: `--fs-font` of `frontend/src/index.css` (a test pins it): the system stack.
 _DEFAULT_FONT_STACK = (
-    "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', "
-    "Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', "
-    "'Noto Color Emoji'"
+    '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", '
+    'Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", '
+    '"Noto Color Emoji"'
 )
 _MAX_LOGO_BYTES = 512 * 1024
 _MAX_FAVICON_BYTES = 64 * 1024
@@ -110,11 +110,13 @@ class Theme:
     favicon: Path | None
     font_family: str | None
     font_file: Path | None
-    _logo: _Asset | None = field(repr=False)
-    _logo_dark: _Asset | None = field(repr=False)
-    _favicon: _Asset | None = field(repr=False)
-    _font: _Asset | None = field(repr=False)
-    _font_weight: str | None = field(repr=False)
+    # Not constructor arguments: `dataclasses.replace()` passes only the seven
+    # options to `__init__`, which validates them and reads the files again.
+    _logo: _Asset | None = field(init=False, repr=False)
+    _logo_dark: _Asset | None = field(init=False, repr=False)
+    _favicon: _Asset | None = field(init=False, repr=False)
+    _font: _Asset | None = field(init=False, repr=False)
+    _font_weight: str | None = field(init=False, repr=False)
 
     def __init__(
         self,
@@ -264,8 +266,14 @@ def _read(name: str, path: Path, cap: int) -> bytes:
         msg = f"Theme: {name} could not be read: {path} ({type(exc).__name__})."
         raise ConfigurationError(msg) from exc
     if len(data) > cap:
-        _fail(f"Theme: {name} is larger than {cap // 1024} KiB: {path}.")
+        _fail(f"Theme: {name} is larger than {_size(cap)}: {path}.")
     return data
+
+
+def _size(cap: int) -> str:
+    """`1 MiB`, `512 KiB`: the caps as the docs write them."""
+    mebibyte = 1024 * 1024
+    return f"{cap // mebibyte} MiB" if cap % mebibyte == 0 else f"{cap // 1024} KiB"
 
 
 def _is_svg(data: bytes) -> bool:
