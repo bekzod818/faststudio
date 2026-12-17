@@ -131,6 +131,8 @@ async def test_runtime_config_is_injected(
         "locale": "en",
         "locales": ["en"],
         "titles": {},
+        "logo_url": None,
+        "logo_dark_url": None,
     }
     assert "<title>Back Office</title>" in response.text
 

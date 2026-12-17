@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.types import Message, Scope
 
 from faststudio import FastStudioError
+from faststudio._branding import Branding, BrandingFile
 from faststudio._i18n import LOCALE_KEY
 from faststudio._spa import (
     ADMIN_ROOT_KEY,
@@ -120,7 +121,9 @@ def test_spa_config_defaults() -> None:
 
 
 def test_the_doctype_may_precede_the_html_element() -> None:
-    template = '\n<!DOCTYPE html>\n<html lang="en">\n<head><!-- faststudio:head --><title>x</title>'
+    template = (
+        '\n<!DOCTYPE html>\n<html lang="en">\n<head><!-- faststudio:head --><title>x</title></head>'
+    )
     html = render_index(
         template, admin_root="/admin", title="T", max_list_offset=5, locale="uz", locales=("uz",)
     )
@@ -193,3 +196,104 @@ async def test_root_recorder_ignores_non_http_scopes() -> None:
     await AdminRootRecorder(inner)(scope, receive, send)
     assert seen == ["lifespan"]
     assert ADMIN_ROOT_KEY not in scope
+
+
+# --------------------------------------------------------------------------- branding (ADR-0026)
+
+BUNDLE_TEMPLATE = (
+    '<!doctype html>\n<html lang="en"><head><!-- faststudio:head --><title>x</title>'
+    '<script type="module" crossorigin src="./assets/index-a.js"></script>'
+    '<link rel="stylesheet" crossorigin href="./assets/index-a.css">'
+    '<link rel="stylesheet" href="./assets/extra-b.css"></head><body></body></html>'
+)
+_FILE = BrandingFile(body=b"x", media_type="text/css", etag='"0123456789abcdef"')
+BRANDING = Branding(
+    files={"theme.0123456789abcdef.css": _FILE},
+    stylesheet="theme.0123456789abcdef.css",
+    favicon="favicon.0123456789abcdef.ico",
+    logo="logo.0123456789abcdef.png",
+    logo_dark="logo-dark.0123456789abcdef.svg",
+)
+
+
+@pytest.mark.parametrize(
+    "path", ["/admin/branding", "/admin/branding/", "/admin/branding/x", "/admin/branding/a/b"]
+)
+def test_branding_is_always_reserved(tmp_path: Path, path: str) -> None:
+    """Without a theme the route is missing, so these paths are 404s, not the shell."""
+    (tmp_path / "index.html").write_text(TEMPLATE)
+    site = SpaSite(tmp_path, _settings())
+    request = Request(
+        {"type": "http", "method": "GET", "headers": [], "path": path, ADMIN_ROOT_KEY: "/admin"}
+    )
+    assert site.is_reserved(request)
+    assert site.fallback(request) is None
+
+
+def test_a_path_merely_starting_with_branding_is_not_reserved(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text(TEMPLATE)
+    site = SpaSite(tmp_path, _settings())
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [],
+            "path": "/admin/brandings",
+            ADMIN_ROOT_KEY: "/admin",
+        }
+    )
+    assert site.fallback(request) is not None
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        '<html lang="en"><head><!-- faststudio:head --><title>x</title><body></body></html>',
+        '<html lang="en"><head><!-- faststudio:head --></head><!-- </head> --></html>',
+    ],
+)
+def test_a_template_needs_exactly_one_head_end(template: str) -> None:
+    with pytest.raises(FastStudioError, match="exactly one </head>"):
+        validate_template(template)
+
+
+def test_the_theme_links_go_last_in_the_head() -> None:
+    html = render_index(
+        BUNDLE_TEMPLATE, admin_root="/admin", title="T", max_list_offset=5, branding=BRANDING
+    )
+    theme_link = '<link rel="stylesheet" href="./branding/theme.0123456789abcdef.css">'
+    favicon_link = '<link rel="icon" href="./branding/favicon.0123456789abcdef.ico">'
+    assert html.count(theme_link) == 1
+    assert html.count(favicon_link) == 1
+    bundles = [m.start() for m in re.finditer(r'<link [^>]*href="\./assets/[^"]*\.css"', html)]
+    assert len(bundles) == 2
+    assert max(bundles) < html.index(theme_link) < html.index(favicon_link)
+    assert html.index(favicon_link) + len(favicon_link) == html.index("</head>")
+
+
+def test_the_shell_names_the_logos_under_the_admin_root() -> None:
+    html = render_index(
+        BUNDLE_TEMPLATE, admin_root="/proxy/admin", title="T", max_list_offset=5, branding=BRANDING
+    )
+    config = _config(html)
+    assert config["logo_url"] == "/proxy/admin/branding/logo.0123456789abcdef.png"
+    assert config["logo_dark_url"] == "/proxy/admin/branding/logo-dark.0123456789abcdef.svg"
+
+
+def test_branding_without_a_stylesheet_or_favicon_adds_no_link() -> None:
+    branding = Branding(files={}, stylesheet=None, favicon=None, logo=None, logo_dark=None)
+    html = render_index(
+        BUNDLE_TEMPLATE, admin_root="/admin", title="T", max_list_offset=5, branding=branding
+    )
+    plain = render_index(BUNDLE_TEMPLATE, admin_root="/admin", title="T", max_list_offset=5)
+    assert html == plain
+    assert "/branding/" not in html
+    assert (_config(html)["logo_url"], _config(html)["logo_dark_url"]) == (None, None)
+
+
+def test_the_site_renders_its_branding(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text(BUNDLE_TEMPLATE)
+    site = SpaSite(tmp_path, _settings(), branding=BRANDING)
+    html = site.index_for("/admin", "en")
+    assert "./branding/theme.0123456789abcdef.css" in html
+    assert site.index_for("/admin", "en") is html  # cached by (root, locale) as before

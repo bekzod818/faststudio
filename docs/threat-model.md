@@ -326,6 +326,30 @@ Not covered: the CSRF and same-origin checks are unchanged and
 `Accept-Language` is not a credential; a client can always choose any
 configured language for itself.
 
+### T13b. Public branding route (ADR-0026)
+
+Attackers: an anonymous visitor who probes `GET {base_url}/branding/{name}`
+(the only public route besides login) for other files, uses it to plant a
+per-user cookie in a shared cache, or gets a branding file run as a
+document; a host value that injects CSS, or a hostile or huge file passed
+as a theme file.
+
+| Control | Tests |
+|---|---|
+| **Fixed map, exact names.** The route exists only with `Admin(theme=...)`. It serves the exact keys of a map built at startup from the validated `Theme` (content-hashed names such as `logo.<16 hex>.png`); every other name, including case variants, traversal and nested paths, is a `404` in the contract format. The bytes were read in `Theme.__init__`, so no request touches the filesystem. `branding` is always a reserved first segment: without a theme every `/branding/...` path is a `404`, never the shell. | `tests/integration/security/test_branding.py::test_anything_else_is_a_404_that_is_never_cached`, `::test_without_a_theme_branding_paths_are_404`, `::test_the_route_exists_only_with_a_theme`, `tests/unit/test_spa.py::test_branding_is_always_reserved`, `tests/compat/test_v0_5_0.py` |
+| **Public by allowlist.** The route enumeration walks every sub-app route, not only `/api/`, with a theme configured; only `POST /api/v1/auth/login` and `GET /branding/{name}` answer without a session (an explicit allowlist), and the only mount is the SPA bundle at `/assets`. | `tests/integration/security/test_auth.py::test_every_route_except_the_public_ones_requires_a_session` |
+| **Headers from the middleware.** On a hit the route sets a branding mark and nothing else; `SecurityHeadersMiddleware` then sets `DOWNLOAD_CSP` (sandbox, `default-src 'none'`), keeps `nosniff` with the sniffed content type, and the immutable `Cache-Control` of `/assets` for 200, 206 and 304 only. A `404` is unmarked and stays `no-store`. Branding responses never carry `Vary: Accept-Language` or `Content-Language`. | `tests/integration/security/test_branding.py::test_branding_files_are_served_with_the_download_policy`, `::test_a_revalidation_stays_immutable`, `::test_head_is_answered_too` |
+| **No cookies.** One predicate, `_is_public_static`, covers `/assets/` and `/branding/` for `csrf.py` and `headers.py`: no CSRF cookie is issued there (a stateless first visit or a stale token would otherwise get a per-user `Set-Cookie` on a publicly cacheable response), and in session-store mode the session is never resolved there. | `tests/integration/security/test_branding.py::test_no_cookie_in_stateless_mode`, `::test_no_cookie_for_a_signed_in_admin`, `::test_no_cookie_with_a_session_store`, `::test_no_cookie_with_a_session_store_when_signed_in`, `tests/unit/security/test_public_static.py` |
+| **No injection through values.** Colors must match `#rgb`/`#rrggbb` and are emitted as lowercase `#rrggbb`; `font_family` matches `[A-Za-z0-9][A-Za-z0-9 _-]{0,63}` and is emitted quoted; `theme.css` sets only `--fs-primary`, `--fs-primary-foreground`, `--fs-ring`, `--fs-font` and one `@font-face`. The shell gets two `<link>`s before `</head>` (escaped, relative to `<base href>`) and the logo URLs in the JSON config block; no inline style, and the CSP is unchanged. The SPA accepts logo URLs only as in-app absolute paths. | `tests/unit/test_theme.py::test_malformed_colors_are_refused`, `::test_font_families_that_are_refused`, `::test_the_stylesheet_sets_only_the_adr_properties`, `tests/unit/test_spa.py::test_the_theme_links_go_last_in_the_head`, `frontend/src/lib/config.test.ts` |
+| **Files checked by content.** Each file must be a regular file (checked before opening, then opened non-blocking and checked again on the descriptor, so a FIFO swapped in between never blocks), is read once with a size cap (logo 512 KiB each, favicon 64 KiB, font 1 MiB), and its type comes from its bytes: logos PNG, JPEG, WebP (GIF refused) or SVG (`<?xml` or `<svg` after an optional BOM and whitespace); favicons PNG or ICO; fonts WOFF2 with a well-formed table directory. Unreadable or invalid files fail startup with `ConfigurationError`. | `tests/unit/test_theme.py::test_size_caps`, `::test_other_logo_types_are_refused`, `::test_other_favicon_types_are_refused`, `::test_files_that_are_not_woff2_are_refused`, `::test_a_fifo_is_refused_without_blocking`, `::test_a_file_replaced_after_the_check_is_refused`, `::test_a_fifo_swapped_in_after_the_check_does_not_block` |
+| **Readable colors.** `primary` needs 4.5:1 against the light background and `primary_dark` against the dark one (the SPA's own `--fs-background` values, pinned by a test); the error names the ratio, never rounded up. Without `primary_dark` the dark tokens are untouched. | `tests/unit/test_theme.py::test_a_light_primary_with_poor_contrast_is_refused`, `::test_a_dark_primary_with_poor_contrast_is_refused_and_named`, `::test_the_backgrounds_match_index_css`, `::test_without_primary_dark_the_dark_tokens_are_untouched` |
+
+Not covered (documented): an SVG logo is host content, not an upload, and is
+allowed as an amendment of ADR-0023 §9; it is shown only as an `<img>`
+(scripts never run) and a direct visit gets the sandbox CSP. Its content is
+not sanitized. Branding files are public to anyone who can reach the admin
+mount, like the SPA bundle.
+
 ## Known limitations
 
 - A repeated session or CSRF cookie is refused (T3). Besides a sibling

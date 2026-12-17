@@ -468,6 +468,8 @@ export interface SpaConfig {
   base_url: string;
   locale?: string;
   locales?: string[];
+  logo_dark_url?: string | null;
+  logo_url?: string | null;
   max_list_offset: number;
   schema_version: "1";
   title: string;

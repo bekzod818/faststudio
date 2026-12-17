@@ -23,6 +23,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import faststudio.api._startup_sync as startup_sync
@@ -64,13 +65,20 @@ async def _main(url: str, barrier: Path) -> int:
         sync_permissions_on_startup=True,
     )
     admin.register(NoteAdmin)
+    # Connect before the barrier: the pool keeps this connection for the sync,
+    # so no process spends its handshake after the start (on MySQL that alone
+    # let the first process finish before the others had read anything).
+    async with engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
     start = barrier / "start"
-    await asyncio.to_thread((barrier / f"ready-{os.getpid()}").touch)
+    (barrier / f"ready-{os.getpid()}").touch()
     deadline = time.monotonic() + 120
-    while not await asyncio.to_thread(start.exists):
+    # A tight poll: a stat per millisecond, no thread hop, so the processes
+    # start within about a millisecond of each other.
+    while not start.exists():
         if time.monotonic() > deadline:
             return 3
-        await asyncio.sleep(0.005)
+        await asyncio.sleep(0.001)
     transport = httpx.ASGITransport(app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="https://t") as http:

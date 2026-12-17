@@ -17,6 +17,8 @@ const CONFIG = {
   locale: "en",
   locales: ["en"],
   titles: {},
+  logoUrl: null,
+  logoDarkUrl: null,
 } as const;
 
 const ME = { user: { id: "1", username: "admin" } };

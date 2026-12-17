@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from http.cookies import SimpleCookie
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.routing import Mount
 
 from faststudio import (
     Admin,
@@ -22,6 +24,8 @@ from faststudio import (
 from faststudio.api._paths import LOGIN_PATH
 from faststudio.auth.capabilities import BackendCapabilities
 from faststudio.security.rate_limit import CLIENT_MAX_ATTEMPTS
+from faststudio.theme import Theme
+from tests._theme_files import PNG
 from tests.factories.models import AdminUser
 from tests.integration.security._accounts import AuthAdminFactory
 
@@ -667,23 +671,40 @@ def _all_routes(routes: list[Any]) -> list[Any]:
     return flat
 
 
-async def test_every_api_route_except_login_requires_a_session(
-    admin: Admin, https_client: httpx.AsyncClient
+#: The only routes that answer without a session (ADR-0026 §3): an explicit allowlist.
+PUBLIC_ROUTES = {("POST", LOGIN_PATH), ("GET", "/branding/{name}")}
+
+
+async def test_every_route_except_the_public_ones_requires_a_session(
+    make_auth_admin: AuthAdminFactory, https_client: httpx.AsyncClient, tmp_path: Path
 ) -> None:
+    """Walk every sub-app route, not only the API, with a theme configured."""
+    logo = tmp_path / "logo.png"
+    logo.write_bytes(PNG)
+    admin = make_auth_admin(theme=Theme(primary="#3366ff", logo=logo))
     token = await _csrf(https_client)
-    checked = 0
+    checked: list[tuple[str, str]] = []
+    public: set[tuple[str, str]] = set()
+    mounts: list[str] = []
     for route in _all_routes(admin._sub_app.routes):
-        path = getattr(route, "path", "")
-        if not path.startswith("/api/") or path == LOGIN_PATH:
+        path = route.path
+        if isinstance(route, Mount):
+            mounts.append(path)  # the SPA bundle (StaticFiles), never a handler
             continue
         concrete = re.sub(r"\{[^}]+\}", "x", path)
-        for method in sorted(getattr(route, "methods", set()) - {"HEAD"}):
+        for method in sorted(route.methods - {"HEAD"}):
+            if (method, path) in PUBLIC_ROUTES:
+                public.add((method, path))
+                continue
             response = await https_client.request(
                 method, f"/admin{concrete}", headers={CSRF_HEADER: token}
             )
             assert response.status_code == 401, (method, path, response.text)
-            checked += 1
-    assert checked >= 6  # auth/me, auth/logout, meta, items, item, choices
+            checked.append((method, path))
+    assert public == PUBLIC_ROUTES
+    assert mounts == ["/assets"]
+    assert len(checked) >= 6  # auth/me, auth/logout, meta, items, item, choices
+    assert all(path.startswith("/api/") for _, path in checked)
 
 
 @pytest.mark.usefixtures("admin")

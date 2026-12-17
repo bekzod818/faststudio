@@ -88,8 +88,9 @@ FROZEN_MODULES = {
     "faststudio.dashboard": ["Chart", "Metric", "RecentRecords"],
     "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.fields": ["FieldAdapter", "TIME"],
-    # v0.6 (ADR-0025 §5); frozen when 0.6.0 is released.
+    # v0.6 (ADR-0025 §5, ADR-0026 §1); frozen when 0.6.0 is released.
     "faststudio.i18n": ["LocalizedText", "request_locale"],
+    "faststudio.theme": ["Theme"],
     "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],
     "faststudio.sessions": [
         "InMemorySessionStore",
@@ -169,6 +170,20 @@ def test_v0_5_dataclasses_keep_their_fields(path: str) -> None:
     positional = [f.name for f in fields if not f.kw_only]
     keyword = [f.name for f in fields if f.kw_only]
     assert (positional, keyword) == V0_5_SIGNATURES[path]
+
+
+def test_theme_is_not_re_exported() -> None:
+    """`Theme` lives only in `faststudio.theme`, like the other option objects (ADR-0026 §1)."""
+    assert "Theme" not in faststudio.__all__
+    assert not hasattr(faststudio, "Theme")
+
+
+def test_admin_takes_a_theme_keyword() -> None:
+    import inspect  # noqa: PLC0415
+
+    parameter = inspect.signature(faststudio.Admin).parameters["theme"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is None
 
 
 def test_local_storage_exposes_only_the_protocol() -> None:

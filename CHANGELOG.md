@@ -71,6 +71,27 @@ listed under **Changed** or **Removed** with migration notes.
   parentheses.
 - `examples/basic` runs in English, Uzbek and Russian, with its names,
   column labels and dashboard titles given per locale.
+- **Theming** (ADR-0026, M54): `Admin(theme=Theme(...))` with the new public
+  module `faststudio.theme` (`Theme`, not re-exported from `faststudio`).
+  `Theme(primary=, primary_dark=, logo=, logo_dark=, favicon=,
+  font_family=, font_file=)` is keyword-only and immutable; it checks every
+  value and reads its files once. Colors are `#rgb` or `#rrggbb` and need a
+  4.5:1 contrast against the light (`primary`) or dark (`primary_dark`)
+  background; the text on the primary is black or white, whichever
+  contrasts more. File types come from the content (logo PNG, JPEG, WebP or
+  SVG up to 512 KiB each; favicon PNG or ICO up to 64 KiB; one WOFF2 font up
+  to 1 MiB, declared `font-weight: 100 900` when variable). Any invalid value
+  fails startup with `ConfigurationError`.
+- The theme's files are served from content-hashed names at
+  `GET {base_url}/branding/{name}`, the only public route besides login,
+  with the download CSP, `nosniff`, immutable caching and no cookies. The
+  shell links the generated `theme.css` (and the favicon) after the
+  bundle's stylesheet, and `SpaConfig` gains `logo_url` and `logo_dark_url`
+  (additive, default `null`; `schema_version` stays `"1"`). The logo is
+  shown by the UI in M55. The SPA's stylesheet gains the `--fs-font` token
+  (the same system font stack as before). `primary` applies in light mode
+  only; dark mode keeps the built-in primary unless `primary_dark` is set
+  (ADR-0026 §4, amended).
 
 ### Changed
 
@@ -91,6 +112,10 @@ listed under **Changed** or **Removed** with migration notes.
 - `ModelAdmin` option values (`name`, `name_plural`, `column_labels`),
   `@action` `label`/`confirm` and widget `title` are typed `LocalizedText`;
   code that reads them must expect a mapping (see docs/upgrading.md).
+- `{base_url}/branding/...` paths answer `404` in every app, also without a
+  theme; before, they served the SPA shell (whose router showed its own
+  "not found" page). A custom `index.html` must contain exactly one
+  `</head>`, as the bundled one does.
 
 ### Documentation
 
