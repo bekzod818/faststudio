@@ -50,7 +50,7 @@ def _t(en: str, uz: str, ru: str) -> LocalizedText:
 
 _ID = _t("ID", "ID", "ID")
 _NAME = _t("Name", "Nomi", "Название")
-_CREATED_AT = _t("Created at", "Yaratilgan", "Создано")
+_CREATED_AT = _t("Created at", "Yaratilgan vaqti", "Создано")
 _STATUS = _t("Status", "Holati", "Статус")
 _CATEGORY = _t("Category", "Toifa", "Категория")
 
