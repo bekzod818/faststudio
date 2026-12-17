@@ -1,7 +1,10 @@
 /** "Users" -> "users" inside a sentence, but keep acronyms ("E2E users"). */
 export function inSentence(name: string): string {
-  // Any script: "Заметки" and "Eslatmalar" lowercase too; "SKU" and "ID" stay.
-  return /^\p{Lu}\p{Ll}/u.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name;
+  // Any script: "Заметки", "Eslatmalar" and "Oʻquvchilar" (ʻ is a modifier
+  // letter) lowercase too; "SKU" and "ID" stay. Split by code point, not unit.
+  if (!/^\p{Lu}[\p{Ll}\p{Lm}]/u.test(name)) return name;
+  const [first = "", ...rest] = name;
+  return first.toLowerCase() + rest.join("");
 }
 
 /** App routes of a model; identities and keys are always URL-encoded. */
