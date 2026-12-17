@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from faststudio._branding import build_branding
 from faststudio._dashboard import Dashboard, validate_dashboard
 from faststudio.api._app import create_admin_app, wrap_admin_app
 from faststudio.api._context import AdminContext
@@ -55,6 +56,7 @@ from faststudio.security.rate_limit import (
 )
 from faststudio.sessions import InMemorySessionStore, SessionStore
 from faststudio.storage import Storage
+from faststudio.theme import Theme
 
 __all__ = ["Admin"]
 
@@ -137,6 +139,7 @@ class Admin:
         dashboard: Sequence[Metric | RecentRecords | Chart] = (),
         locales: Sequence[str] = ("en",),
         default_locale: str | None = None,
+        theme: Theme | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -215,6 +218,10 @@ class Admin:
                 ``Vary: Accept-Language`` and ``Content-Language``.
             default_locale: The locale used when no configured locale matches;
                 one of ``locales``. ``None`` (the default) means the first.
+            theme: The admin's colors, logo, favicon and font, a
+                `faststudio.theme.Theme` (ADR-0026). Its files are served at
+                ``{base_url}/branding/``, the only public route besides login.
+                ``None`` (the default) keeps FastStudio's look.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -283,6 +290,7 @@ class Admin:
             store_tokens=None if store is None else StoreTokens(self._settings.secret_key),
             storage=self._storage,
             dashboard=self._dashboard,
+            branding=None if (valid := _validate_theme(theme)) is None else build_branding(valid),
         )
         #: Read by the CLI (`clearsessions`).
         self._session_store = store
@@ -672,6 +680,14 @@ def _validate_storage(storage: Storage | None) -> Storage | None:
         )
         raise ConfigurationError(msg)
     return storage
+
+
+def _validate_theme(theme: Theme | None) -> Theme | None:
+    candidate: object = theme  # untyped callers
+    if candidate is not None and not isinstance(candidate, Theme):
+        msg = f"theme must be a faststudio.theme.Theme, got {type(candidate).__name__}."
+        raise ConfigurationError(msg)
+    return theme
 
 
 def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:

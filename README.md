@@ -150,6 +150,7 @@ app covering every field type:
 | `dashboard` | – | `()` | Home page widgets (`faststudio.dashboard`: `Metric`, `RecentRecords`, `Chart`), at most 24. |
 | `locales` | – | `("en",)` | UI and API languages, from `"en"`, `"uz"` and `"ru"`, as a tuple; each request uses the best match for `Accept-Language` (ADR-0025). |
 | `default_locale` | – | `None` | The locale used when none matches; one of `locales`. `None` means the first. |
+| `theme` | – | `None` | Brand color, logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026); checked at startup, served at `{base_url}/branding/`. |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |

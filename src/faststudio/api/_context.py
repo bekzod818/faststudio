@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from faststudio._branding import Branding
 from faststudio._dashboard import Dashboard
 from faststudio.api._escalation import EscalationRules
 from faststudio.audit import AuditSink
@@ -74,3 +75,5 @@ class AdminContext:
     upload_slots: AccountSlots = field(default_factory=AccountSlots)
     #: `Admin(dashboard=...)` (ADR-0024): widgets resolved by `register()`.
     dashboard: Dashboard = field(default_factory=lambda: Dashboard(()))
+    #: `Admin(theme=...)` (ADR-0026): the served files; None registers no route.
+    branding: Branding | None = None

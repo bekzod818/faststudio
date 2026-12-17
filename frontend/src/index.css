@@ -15,6 +15,10 @@
   --fs-destructive-foreground: oklch(0.99 0 0);
   --fs-ring: oklch(0.55 0.2 265);
   --fs-radius: 0.625rem;
+  /* The system stack (Tailwind's default sans); a theme puts its font first (ADR-0026). */
+  --fs-font:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial,
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
 }
 
 .dark {
@@ -52,4 +56,5 @@
 
 body {
   @apply bg-background text-foreground antialiased;
+  font-family: var(--fs-font);
 }

@@ -7,6 +7,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp
 
 from faststudio._spa import AdminRootRecorder, SpaSite
+from faststudio.api._branding import add_branding_route
 from faststudio.api._context import AdminContext
 from faststudio.api._session_refresh import SessionRefreshMiddleware
 from faststudio.api.actions import router as actions_router
@@ -29,9 +30,10 @@ def create_admin_app(context: AdminContext) -> FastAPI:
     """Create the admin sub-application with its API routers.
 
     New data routes go on `protected_router` (session required); only login
-    is public. A test enumerates every API route to enforce this.
+    and, with a theme, the branding files are public. A test enumerates every
+    route to enforce this.
     """
-    site = SpaSite(context.static_dir, context.settings)
+    site = SpaSite(context.static_dir, context.settings, branding=context.branding)
     app = FastAPI(
         title=context.settings.title,
         openapi_url=None,
@@ -51,6 +53,8 @@ def create_admin_app(context: AdminContext) -> FastAPI:
     app.include_router(own_password_router)
     app.include_router(password_router)
     app.include_router(sessions_router)
+    if context.branding is not None:
+        add_branding_route(app, context.branding)
     app.mount(
         "/assets",
         StaticFiles(directory=context.static_dir / "assets", check_dir=False),

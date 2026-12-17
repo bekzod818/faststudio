@@ -35,7 +35,32 @@ describe("readConfig", () => {
       locale: "en",
       locales: ["en"],
       titles: {},
+      // Nor any logo keys: an unbranded admin.
+      logoUrl: null,
+      logoDarkUrl: null,
     });
+  });
+
+  it("reads the logo URLs (ADR-0026 §5)", () => {
+    setBlock(
+      JSON.stringify({
+        ...valid,
+        max_list_offset: 10,
+        logo_url: "/proxy/admin/branding/logo.0123456789abcdef.png",
+        logo_dark_url: "/proxy/admin/branding/logo-dark.0123456789abcdef.svg",
+      }),
+    );
+    expect(readConfig()).toMatchObject({
+      logoUrl: "/proxy/admin/branding/logo.0123456789abcdef.png",
+      logoDarkUrl: "/proxy/admin/branding/logo-dark.0123456789abcdef.svg",
+    });
+  });
+
+  it("reads null logo URLs as no logo", () => {
+    setBlock(
+      JSON.stringify({ ...valid, max_list_offset: 10, logo_url: null, logo_dark_url: null }),
+    );
+    expect(readConfig()).toMatchObject({ logoUrl: null, logoDarkUrl: null });
   });
 
   it("reads the locale keys (ADR-0025 §3)", () => {
@@ -66,6 +91,8 @@ describe("readConfig", () => {
       locale: "en",
       locales: ["en"],
       titles: {},
+      logoUrl: null,
+      logoDarkUrl: null,
     });
   });
 
@@ -108,6 +135,18 @@ describe("readConfig", () => {
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { de: "x" } }),
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: "" } }),
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: 1 } }),
+    // Logo keys present but malformed: never load an image from elsewhere.
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "https://evil/logo.png" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "//evil/logo.png" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "logo.png" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "data:image/png;base64,AA==" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "javascript:alert(1)" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: 1 }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_url: {} }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_dark_url: "https://evil/d.svg" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_dark_url: "/a b.svg" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, logo_dark_url: false }),
     "null",
     '"a string"',
   ])("rejects an invalid block: %s", (content) => {

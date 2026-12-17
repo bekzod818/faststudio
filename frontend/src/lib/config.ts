@@ -30,7 +30,29 @@ function parseBlock(raw: unknown): AppConfig | null {
   }
   const locales = parseLocales(block);
   if (locales === null) return null;
-  return { schemaVersion: version, baseUrl, apiUrl, title, maxListOffset: offset, ...locales };
+  const logoUrl = parseLogoUrl(block.logo_url);
+  const logoDarkUrl = parseLogoUrl(block.logo_dark_url);
+  if (logoUrl === undefined || logoDarkUrl === undefined) return null;
+  return {
+    schemaVersion: version,
+    baseUrl,
+    apiUrl,
+    title,
+    maxListOffset: offset,
+    ...locales,
+    logoUrl,
+    logoDarkUrl,
+  };
+}
+
+/**
+ * A logo URL (ADR-0026 §5): missing or null means no logo; anything but an
+ * in-app absolute path is refused (`undefined`), so no image ever comes
+ * from another origin.
+ */
+function parseLogoUrl(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  return isAppPath(value) ? value : undefined;
 }
 
 type LocaleConfig = Pick<AppConfig, "locale" | "locales" | "titles">;
@@ -68,6 +90,10 @@ export interface AppConfig {
   locales: readonly Locale[];
   /** The title per locale, when the host gave one per locale. */
   titles: Readonly<Partial<Record<Locale, string>>>;
+  /** The theme's logo, an in-app absolute path; null without one. */
+  logoUrl: string | null;
+  /** The theme's dark-mode logo when it differs from the logo; null otherwise. */
+  logoDarkUrl: string | null;
 }
 
 /** Used by `pnpm dev` (Vite serves index.html without the server-rendered block). */
@@ -80,6 +106,8 @@ export const DEV_CONFIG: AppConfig = {
   locale: "en",
   locales: ["en", "uz", "ru"],
   titles: {},
+  logoUrl: null,
+  logoDarkUrl: null,
 };
 
 /**

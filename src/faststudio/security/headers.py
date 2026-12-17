@@ -13,7 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from faststudio._i18n import LOCALE_KEY
 from faststudio._i18n.negotiate import negotiate
-from faststudio.api._paths import API_PREFIX
+from faststudio.api._paths import API_PREFIX, _is_public_static
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -39,6 +39,7 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 # Full, partial and revalidated asset responses keep the immutable policy (RFC 9111 4.3.4).
 _CACHEABLE_STATUSES = frozenset({200, 206, 304})
 _DOWNLOAD_KEY = "faststudio.download"
+_BRANDING_KEY = "faststudio.branding"
 _LOCALE_FREE_KEY = "faststudio.locale_independent"
 #: The export route, relative to the admin root, by exact segments (ADR-0025 §6).
 _EXPORT_PATH = re.compile(rf"{re.escape(API_PREFIX)}/models/[^/]+/export")
@@ -66,6 +67,17 @@ def mark_download(scope: Scope) -> None:
     can weaken it; outside the middleware (no marker) this does nothing.
     """
     _mark(scope, _DOWNLOAD_KEY)
+
+
+def mark_branding(scope: Scope) -> None:
+    """Serve this response as a branding file (ADR-0026 §3).
+
+    The middleware then sets the download CSP and, for 200, 206 and 304, the
+    immutable cache policy of `/assets`; the route never sets them itself.
+    Only a hit is marked, so a 404 stays `no-store`. Outside the middleware
+    this does nothing.
+    """
+    _mark(scope, _BRANDING_KEY)
 
 
 def mark_locale_independent(scope: Scope) -> None:
@@ -111,11 +123,12 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        # At the mount, root_path is the browser-visible admin root (proxy prefix + base_url).
-        assets_prefix = f"{scope.get('root_path', '')}/assets/"
-        is_asset = scope["path"].startswith(assets_prefix)
+        relative = _relative(scope)
+        is_asset = relative.startswith("/assets/")
+        public_static = _is_public_static(relative)
         https = scope.get("scheme") == "https"
         download = scope[_DOWNLOAD_KEY] = _Mark()
+        branding = scope[_BRANDING_KEY] = _Mark()
         locale_free = scope[_LOCALE_FREE_KEY] = _Mark()
         several = len(self.locales) > 1
         if _is_export(scope):
@@ -138,12 +151,16 @@ class SecurityHeadersMiddleware:
                     headers[name] = value
                 if https:
                     headers["Strict-Transport-Security"] = HSTS
-                cacheable = is_asset and message["status"] in _CACHEABLE_STATUSES
+                # Branding paths are cacheable only when the route marked a hit.
+                immutable = is_asset or branding.marked
+                cacheable = immutable and message["status"] in _CACHEABLE_STATUSES
                 headers["Cache-Control"] = IMMUTABLE if cacheable else "no-store"
+                if branding.marked:
+                    headers["Content-Security-Policy"] = DOWNLOAD_CSP
                 if download.marked:
                     headers["Content-Security-Policy"] = DOWNLOAD_CSP
                     headers["Cache-Control"] = DOWNLOAD_CACHE
-                if several and not (is_asset or download.marked or locale_free.marked):
+                if several and not (public_static or download.marked or locale_free.marked):
                     _add_vary(headers)
                     headers["Content-Language"] = locale
             await send(message)
@@ -151,13 +168,20 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
-def _is_export(scope: Scope) -> bool:
-    """Whether the request path, relative to the admin root, is the export route."""
+def _relative(scope: Scope) -> str:
+    """Return the request path relative to the admin root ("" outside it).
+
+    At the mount, `root_path` is the browser-visible admin root (proxy prefix
+    + base_url).
+    """
     root: str = scope.get("root_path", "")
     path: str = scope["path"]
-    if not path.startswith(root):
-        return False
-    return _EXPORT_PATH.fullmatch(path[len(root) :]) is not None
+    return path[len(root) :] if path.startswith(root) else ""
+
+
+def _is_export(scope: Scope) -> bool:
+    """Whether the request path, relative to the admin root, is the export route."""
+    return _EXPORT_PATH.fullmatch(_relative(scope)) is not None
 
 
 def _accept_language(scope: Scope) -> bytes | None:

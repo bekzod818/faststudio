@@ -1062,6 +1062,28 @@
           },
           "type": "array"
         },
+        "logo_dark_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "logo_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "max_list_offset": {
           "maximum": 10000000,
           "minimum": 1,

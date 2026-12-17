@@ -175,6 +175,10 @@ async def _quickstart_admin_works(app: FastAPI, engine: AsyncEngine) -> None:
                 "logo_dark_url",
             }
             assert page.text.count('rel="stylesheet"') == 1  # the bundle's only
+            # The one documented change (ADR-0026 §3): v0.5 served the shell here.
+            branding = await s.client.get("/admin/branding/x")
+            assert branding.status_code == 404
+            assert branding.json()["error"]["code"] == "not_found"
 
             assert await s.sign_in("admin", "a long passphrase") == 200
             meta = await s.client.get(f"{API}/meta", headers={"accept-language": "uz"})

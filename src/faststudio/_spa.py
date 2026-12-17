@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -17,7 +18,11 @@ from faststudio.config import API_PREFIX, Settings
 from faststudio.exceptions import FastStudioError
 from faststudio.schemas.contract import SCHEMA_VERSION, SpaConfig
 
+if TYPE_CHECKING:
+    from faststudio._branding import Branding
+
 HEAD_MARKER = "<!-- faststudio:head -->"
+_HEAD_END = "</head>"
 #: Scope key holding the admin mount root as the browser sees it (proxy prefix + base_url).
 ADMIN_ROOT_KEY = "faststudio.admin_root"
 
@@ -33,8 +38,9 @@ _TITLE = re.compile(r"<title>.*?</title>", re.DOTALL)
 # start of the template (after an optional doctype), never a later look-alike.
 _HTML_LANG = re.compile(r'\A(\s*(?:(?i:<!doctype html>)\s*)?)<html lang="[A-Za-z0-9-]*">')
 _JSON_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}
-# First path segments that never fall back to the SPA.
-_RESERVED = frozenset({"api", "assets"})
+# First path segments that never fall back to the SPA; `branding` even without
+# a theme, when its route is missing (ADR-0026 §3).
+_RESERVED = frozenset({"api", "assets", "branding"})
 #: The shell cache holds at most 16 x len(locales) shells in total (ADR-0025 §3).
 _MAX_CACHED_ROOTS = 16
 _PLACEHOLDER = """<!doctype html>
@@ -76,12 +82,15 @@ def config_json(config: SpaConfig) -> str:
 
 
 def validate_template(template: str) -> str:
-    """Return `template` if it has the head marker and `<html lang>`, else raise."""
+    """Return `template` if it has the head marker, `<html lang>` and one `</head>`, else raise."""
     if HEAD_MARKER not in template:
         msg = f"FastStudio SPA index.html is missing the {HEAD_MARKER!r} marker."
         raise FastStudioError(msg)
     if not _HTML_LANG.search(template):
         msg = 'FastStudio SPA index.html must start with <html lang="..."> (after the doctype).'
+        raise FastStudioError(msg)
+    if template.count(_HEAD_END) != 1:
+        msg = f"FastStudio SPA index.html must contain exactly one {_HEAD_END}."
         raise FastStudioError(msg)
     return template
 
@@ -95,6 +104,7 @@ def render_index(
     locale: str = "en",
     locales: Sequence[str] = ("en",),
     titles: Mapping[str, str] | None = None,
+    branding: Branding | None = None,
 ) -> str:
     """Insert `<base href>`, the JSON config block, the page title and `<html lang>`.
 
@@ -102,7 +112,12 @@ def render_index(
     prefix (`root_path`), e.g. `/proxy/admin`. `locale` is the negotiated,
     always configured, locale (ADR-0025 §3). `title` is the page title in that
     locale; `titles` holds one per configured locale when the host gave a mapping.
+
+    With `branding` (ADR-0026 §4), the theme stylesheet and favicon links go
+    immediately before `</head>`, after the bundle's stylesheet, so the theme's
+    tokens win; the logos are named in the config as absolute app paths.
     """
+    files = f"{admin_root}/branding/"
     config = SpaConfig(
         schema_version=SCHEMA_VERSION,
         base_url=admin_root,
@@ -112,6 +127,10 @@ def render_index(
         locale=locale,
         locales=list(locales),
         titles=dict(titles or {}),
+        logo_url=None if branding is None or branding.logo is None else files + branding.logo,
+        logo_dark_url=(
+            None if branding is None or branding.logo_dark is None else files + branding.logo_dark
+        ),
     )
     head = (
         f'<base href="{html.escape(admin_root + "/", quote=True)}">\n'
@@ -121,13 +140,29 @@ def render_index(
     escaped_title = f"<title>{html.escape(title, quote=True)}</title>"
     rendered = _TITLE.sub(lambda _: escaped_title, rendered, count=1)
     lang = f'<html lang="{html.escape(locale, quote=True)}">'
-    return _HTML_LANG.sub(lambda match: match[1] + lang, rendered, count=1)
+    rendered = _HTML_LANG.sub(lambda match: match[1] + lang, rendered, count=1)
+    links = _branding_links(branding)
+    return rendered.replace(_HEAD_END, links + _HEAD_END, 1) if links else rendered
+
+
+def _branding_links(branding: Branding | None) -> str:
+    """Return the theme stylesheet and favicon links (relative to `<base href>`)."""
+    if branding is None:
+        return ""
+    links = [
+        f'<link rel="{rel}" href="./branding/{html.escape(name, quote=True)}">'
+        for rel, name in (("stylesheet", branding.stylesheet), ("icon", branding.favicon))
+        if name is not None
+    ]
+    return "".join(links)
 
 
 class SpaSite:
     """The SPA's static directory, its index template and top-level files."""
 
-    def __init__(self, static_dir: Path, settings: Settings) -> None:
+    def __init__(
+        self, static_dir: Path, settings: Settings, *, branding: Branding | None = None
+    ) -> None:
         """Load the index template and an allowlist of top-level files once.
 
         Top-level files are served only by exact name from this allowlist, so
@@ -135,6 +170,7 @@ class SpaSite:
         `INDEX.HTML`, no NUL/long-name errors, no symlinks or dotfiles).
         """
         self.settings = settings
+        self.branding = branding
         index = static_dir / "index.html"
         self.template = (
             validate_template(index.read_text(encoding="utf-8")) if index.is_file() else None
@@ -157,7 +193,7 @@ class SpaSite:
         return path.lstrip("/")
 
     def is_reserved(self, request: Request) -> bool:
-        """Return True for API and asset paths, which never render the SPA."""
+        """Return True for API, asset and branding paths, which never render the SPA."""
         return self.route_path(request).split("/", 1)[0] in _RESERVED
 
     def fallback(self, request: Request) -> Response | None:
@@ -195,6 +231,7 @@ class SpaSite:
                 locale=locale,
                 locales=settings.locales,
                 titles=settings.titles,
+                branding=self.branding,
             )
             if len(self._rendered) < _MAX_CACHED_ROOTS * len(settings.locales):
                 self._rendered[key] = cached

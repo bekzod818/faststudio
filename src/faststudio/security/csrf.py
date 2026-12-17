@@ -11,7 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from faststudio._i18n import scope_locale
 from faststudio._spa import ADMIN_ROOT_KEY, admin_cookie_path
-from faststudio.api._paths import LOGIN_PATH, LOGOUT_PATH
+from faststudio.api._paths import LOGIN_PATH, LOGOUT_PATH, _is_public_static
 from faststudio.api._session_state import is_resolved, resolve, resolved_now
 from faststudio.api.errors import error_response
 from faststudio.auth.cookies import csrf_cookie, expired_session_cookie, single_cookie
@@ -69,8 +69,8 @@ class CsrfMiddleware:
             cookie_token, session_id=session_id
         )
         relative = _relative(scope)
-        # Never put a per-user cookie on immutable, publicly cacheable asset responses.
-        refresh = not cookie_ok and not relative.startswith("/assets/")
+        # Never put a per-user cookie on publicly cacheable assets or branding files.
+        refresh = not cookie_ok and not _is_public_static(relative)
         send = self._issuing_send(scope, send, session_id, refresh=refresh)
         is_api = relative == "/api" or relative.startswith("/api/")
         if is_api and scope["method"] in UNSAFE_METHODS:
@@ -127,6 +127,9 @@ class CsrfMiddleware:
                 response = error_response(403, "csrf_failed", locale=scope_locale(scope))
                 await response(scope, receive, send)
                 return
+        if _is_public_static(relative):  # never resolved there; never a cookie either
+            await self.app(scope, receive, send)
+            return
         await self.app(scope, receive, self._resolved_send(scope, send, cookie_token))
 
     def _ended(self, scope: Scope) -> list[str]:

@@ -452,6 +452,11 @@ class SpaConfig(_Contract):
     locales: list[str] = Field(default_factory=lambda: ["en"])
     #: `Admin(title=)` per configured locale, resolved; empty when the title is one string.
     titles: dict[str, str] = Field(default_factory=dict)
+    #: The theme's logo (ADR-0026 §5), an absolute app path such as
+    #: `/admin/branding/logo.<hash>.png`; None without a logo.
+    logo_url: str | None = None
+    #: The theme's dark-mode logo when it differs from the logo; None otherwise.
+    logo_dark_url: str | None = None
 
 
 class LoginRequest(_Contract):

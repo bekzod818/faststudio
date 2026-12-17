@@ -94,6 +94,7 @@ API at 0.2.0", "at 0.3.0", "at 0.4.0" and "at 0.5.0").
 | `faststudio.fields` | `FieldAdapter`, `TIME` (ADR-0019) |
 | `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; frozen at 0.5.0) |
 | `faststudio.dashboard` | `Metric`, `RecentRecords`, `Chart` (ADR-0024; frozen at 0.5.0) |
+| `faststudio.theme` | `Theme` (ADR-0026; frozen at 0.6.0; not re-exported from `faststudio`) |
 | `faststudio.contrib.audit`, `.contrib.sessions` (and their modules), `.contrib.redis` (the package only) | `AuditModels`, `DatabaseAuditSink`, `audit_admin`, `AuditEventMixin` (type hints); `SessionModels`, `DatabaseSessionStore`, `SessionMixin` (type hints); `RedisRateLimiter`, `RedisSessionStore` |
 
 The HTTP API is public as documented in `api-contract.md`; the Python module
