@@ -9,6 +9,7 @@ import {
   LOCALES_PORT,
   PORT,
   RBAC_PORT,
+  THEME_PORT,
   WIDGETS_PORT,
 } from "./e2e/ports";
 
@@ -20,7 +21,8 @@ import {
 // The RBAC test drives examples/rbac (contrib.auth) on RBAC_PORT, also --ephemeral.
 // The dashboard test drives a second examples/basic on DASHBOARD_PORT, so the
 // other specs' writes never change its numbers. The locale test drives
-// tests/e2e/locales_server.py on LOCALES_PORT (three locales, ADR-0025).
+// tests/e2e/locales_server.py on LOCALES_PORT (three locales, ADR-0025), and
+// the theme test tests/e2e/theme_server.py on THEME_PORT (ADR-0026).
 // Specs that are not about signing in reuse one saved session per server
 // (e2e/auth.setup.ts, e2e/sessions.ts): every sign-in counts against the
 // server's per-client login budget, which tests never loosen.
@@ -85,6 +87,13 @@ export default defineConfig({
       command: `uv run python tests/e2e/locales_server.py --port ${LOCALES_PORT}`,
       cwd: "..",
       url: `http://127.0.0.1:${LOCALES_PORT}/admin/`,
+      reuseExistingServer: !process.env.CI,
+      env: ENV,
+    },
+    {
+      command: `uv run python tests/e2e/theme_server.py --port ${THEME_PORT}`,
+      cwd: "..",
+      url: `http://127.0.0.1:${THEME_PORT}/admin/`,
       reuseExistingServer: !process.env.CI,
       env: ENV,
     },

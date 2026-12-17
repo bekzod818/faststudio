@@ -35,12 +35,31 @@ from faststudio import Admin, ModelAdmin, ModelUserBackend
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.i18n import LocalizedText
 from faststudio.storage import LocalStorage, Upload
+from faststudio.theme import Theme
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./example.db"
 DEFAULT_UPLOADS = "./example-uploads"
 #: The admin speaks English, Uzbek and Russian; the browser's language picks
 #: one on the first visit, and the switcher in the account bar changes it.
 LOCALES = ("en", "uz", "ru")
+#: The example's own logo, dark-mode logo and favicon (ADR-0026).
+BRANDING = Path(__file__).parent / "branding"
+
+
+def theme() -> Theme:
+    """The example's brand: a teal primary per mode, with the logos and favicon.
+
+    Each primary passes 4.5:1 against its background (`#0f766e` on light,
+    `#2dd4bf` on dark). The logos are SVG with presentation attributes
+    (`fill="..."`), not `<style>`. No font is set: the system stack stays.
+    """
+    return Theme(
+        primary="#0f766e",
+        primary_dark="#2dd4bf",
+        logo=BRANDING / "logo.svg",
+        logo_dark=BRANDING / "logo-dark.svg",
+        favicon=BRANDING / "favicon.png",
+    )
 
 
 def _t(en: str, uz: str, ru: str) -> LocalizedText:
@@ -287,6 +306,7 @@ def create_app(
         storage=LocalStorage(root),
         dashboard=dashboard(),
         locales=LOCALES,
+        theme=theme(),
     )
     for model_admin in (
         UserAdmin,

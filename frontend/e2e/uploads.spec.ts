@@ -68,7 +68,8 @@ test("uploads, previews, downloads, replaces and removes files", async ({ page }
   await page.getByRole("button", { name: "Remove" }).first().click();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(toastText(page, "Changes saved.")).toBeVisible();
-  await expect(page.getByRole("img")).toHaveCount(0);
+  // No upload preview is left (the header keeps the example's logo).
+  await expect(page.getByRole("main").getByRole("img")).toHaveCount(0);
   const gone = await page.request.get(href?.replace("/manual", "/photo") ?? "");
   expect(gone.status()).toBe(404);
   await expectClean(page, state);

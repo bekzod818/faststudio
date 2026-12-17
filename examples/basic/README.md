@@ -41,6 +41,13 @@ rights and optionally reset its password), use
   language; the switcher in the account bar changes it. Model names, column
   labels and dashboard titles are given per locale with `_t(en, uz, ru)`;
   the English texts are the labels FastStudio would derive anyway.
+- Theme (`theme()` in `app.py`, passed as `Admin(theme=...)`): a teal
+  primary color for each mode (`#0f766e` on light, `#2dd4bf` on dark; each
+  passes 4.5:1 against its background), the logo in the header and on the
+  login page, a separate dark-mode logo and a favicon. The files are in
+  `branding/` and were made for this example. The logos are SVG with
+  presentation attributes (`fill="..."`) rather than a `<style>` element.
+  No font is set, so the system font stays.
 
 - `app.py`: one `ModelAdmin` per model. `UserAdmin` excludes the password
   hash and disables creating users from the admin (accounts come from

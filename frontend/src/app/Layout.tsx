@@ -5,6 +5,7 @@ import { NavLink, Outlet, useNavigate, useNavigation } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { useForgetSession, useLogout, useMe, useMeta, useSignOutEverywhere } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
+import { Brand } from "@/app/theme/Brand";
 import { ThemeToggle } from "@/app/theme/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -74,7 +75,9 @@ export function Layout() {
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="border-b border-border bg-muted/40 md:w-60 md:border-r md:border-b-0">
         <div className="p-4 text-lg font-semibold">
-          <NavLink to="/">{title}</NavLink>
+          <NavLink to="/">
+            <Brand title={title} logoClassName="h-8" />
+          </NavLink>
         </div>
         <nav
           aria-label={t("app.models")}
