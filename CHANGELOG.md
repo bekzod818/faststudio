@@ -87,10 +87,10 @@ listed under **Changed** or **Removed** with migration notes.
   with the download CSP, `nosniff`, immutable caching and no cookies. The
   shell links the generated `theme.css` (and the favicon) after the
   bundle's stylesheet, and `SpaConfig` gains `logo_url` and `logo_dark_url`
-  (additive, default `null`; `schema_version` stays `"1"`). The SPA's stylesheet gains the `--fs-font` token
-  (the same system font stack as before). `primary` applies in light mode
-  only; dark mode keeps the built-in primary unless `primary_dark` is set
-  (ADR-0026 §4, amended).
+  (additive, default `null`; `schema_version` stays `"1"`). The SPA's
+  stylesheet gains the `--fs-font` token (the same system font stack as
+  before). `primary` applies in light mode only; dark mode keeps the
+  built-in primary unless `primary_dark` is set (ADR-0026 §4, amended).
 - **Theme logo in the UI** (ADR-0026 §5, M55): the theme's logo is shown
   before the title in the sidebar's home link and in the login heading, at
   a fixed height. Its `alt` is the admin title, and the visible title beside

@@ -26,12 +26,72 @@ async function primary(page: Page): Promise<string> {
   return String(value);
 }
 
-async function expectLogo(image: Locator, src: RegExp, width: number): Promise<void> {
+// This config has no DOM types: the page side is typed structurally.
+interface PageImage {
+  naturalWidth: number;
+  naturalHeight: number;
+}
+interface PageCanvas {
+  width: number;
+  height: number;
+  getContext(kind: "2d"): {
+    drawImage(image: PageImage, x: number, y: number): void;
+    getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> };
+  } | null;
+}
+
+/** The RGB of one pixel of the loaded image, drawn at its natural size. */
+function pixel(image: Locator, x: number, y: number): Promise<string> {
+  return image.evaluate(
+    (element, [px, py]) => {
+      const img = element as unknown as PageImage;
+      const page = globalThis as unknown as {
+        document: { createElement(tag: "canvas"): PageCanvas };
+      };
+      const canvas = page.document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (context === null) return "no 2d context";
+      context.drawImage(img, 0, 0);
+      const { data } = context.getImageData(px, py, 1, 1);
+      return `rgb(${String(data[0])}, ${String(data[1])}, ${String(data[2])})`;
+    },
+    [x, y] as const,
+  );
+}
+
+/**
+ * The logo is shown, decoded at its natural size, and painted with its own
+ * styles: each `[x, y, rgb]` is one pixel the SVG colors (in the light logo,
+ * through a `<style>` element and a `style=` attribute, which a CSP applied
+ * to the image would drop, leaving them black).
+ */
+async function expectLogo(
+  image: Locator,
+  src: RegExp,
+  width: number,
+  pixels: readonly (readonly [number, number, string])[],
+): Promise<void> {
   await expect(image).toBeVisible();
   await expect(image).toHaveAttribute("src", src);
   await expect(image).toHaveAttribute("alt", TITLE);
   await expect.poll(() => naturalWidth(image)).toBe(width);
+  for (const [x, y, rgb] of pixels) {
+    expect(await pixel(image, x, y)).toBe(rgb);
+  }
 }
+
+/** `<style>` paints the square, `style=` the circle (tests/e2e/theme_server.py). */
+const LIGHT_PIXELS = [
+  [20, 20, "rgb(124, 58, 237)"],
+  [80, 20, "rgb(91, 33, 182)"],
+] as const;
+/** Presentation attributes only. */
+const DARK_PIXELS = [
+  [16, 16, "rgb(196, 181, 253)"],
+  [64, 16, "rgb(237, 233, 254)"],
+] as const;
 
 async function expectFavicon(page: Page): Promise<void> {
   const icon = page.locator('link[rel="icon"]');
@@ -50,7 +110,7 @@ test.describe("light mode", () => {
     const state = await watch(page);
     await page.goto("./login");
     const heading = page.getByRole("heading", { level: 1, name: TITLE });
-    await expectLogo(heading.getByRole("img", { name: TITLE }), LIGHT.logo, 120);
+    await expectLogo(heading.getByRole("img", { name: TITLE }), LIGHT.logo, 120, LIGHT_PIXELS);
     await expectFavicon(page);
     expect(await primary(page)).toBe(LIGHT.primary);
     await expect(page.getByRole("button", { name: "Sign in" })).toHaveCSS(
@@ -61,7 +121,7 @@ test.describe("light mode", () => {
 
     await signIn(page, state);
     const home = page.getByRole("link", { name: TITLE, exact: true });
-    await expectLogo(home.getByRole("img", { name: TITLE }), LIGHT.logo, 120);
+    await expectLogo(home.getByRole("img", { name: TITLE }), LIGHT.logo, 120, LIGHT_PIXELS);
     await expect(home.getByText(TITLE)).toBeVisible();
     await expectClean(page, state);
   });
@@ -75,7 +135,7 @@ test.describe("dark mode", () => {
     await page.goto("./login");
     await expect(page.locator("html")).toHaveClass(/\bdark\b/u);
     const heading = page.getByRole("heading", { level: 1, name: TITLE });
-    await expectLogo(heading.getByRole("img", { name: TITLE }), DARK.logo, 96);
+    await expectLogo(heading.getByRole("img", { name: TITLE }), DARK.logo, 96, DARK_PIXELS);
     await expectFavicon(page);
     expect(await primary(page)).toBe(DARK.primary);
     await expect(page.getByRole("button", { name: "Sign in" })).toHaveCSS(
@@ -85,12 +145,12 @@ test.describe("dark mode", () => {
 
     await signIn(page, state);
     const home = page.getByRole("link", { name: TITLE, exact: true });
-    await expectLogo(home.getByRole("img", { name: TITLE }), DARK.logo, 96);
+    await expectLogo(home.getByRole("img", { name: TITLE }), DARK.logo, 96, DARK_PIXELS);
 
     // System (dark) -> light: the logo and the primary follow at once.
     await page.getByRole("button", { name: /theme/iu }).click();
     await expect(page.locator("html")).not.toHaveClass(/\bdark\b/u);
-    await expectLogo(home.getByRole("img", { name: TITLE }), LIGHT.logo, 120);
+    await expectLogo(home.getByRole("img", { name: TITLE }), LIGHT.logo, 120, LIGHT_PIXELS);
     expect(await primary(page)).toBe(LIGHT.primary);
     await expectClean(page, state);
   });
