@@ -257,7 +257,10 @@ def _read(name: str, path: Path, cap: int) -> bytes:
     not_regular = f"Theme: {name} must be a regular file: {path}."
     # O_NONBLOCK: opening a FIFO or a device swapped in after `is_file()` never
     # blocks; the descriptor is then checked, so only a regular file is read.
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
+    # Windows has none of these but O_BINARY, and no FIFOs in the filesystem.
+    flags = os.O_RDONLY
+    for flag in ("O_NONBLOCK", "O_NOCTTY", "O_CLOEXEC", "O_BINARY"):
+        flags |= getattr(os, flag, 0)
     try:
         if not path.is_file():
             _fail(not_regular)
