@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from examples.basic.app import create_app
 from examples.basic.db import PRODUCT_COUNT, TAG_NAMES, create_or_update_admin
+from faststudio.introspection._fields import humanize
 
 ORIGIN = "https://testserver"
 USERNAME = "demo-admin"
@@ -178,6 +179,46 @@ async def test_dashboard_widgets_show_the_demo_data(database_url: str) -> None:
         assert by_status == {("DRAFT", 7), ("PUBLISHED", 8), ("ARCHIVED", 8), (None, 7)}
         assert widgets[6]["chart_kind"] == "line"
         assert len(data[6]["points"]) == 36  # the last 36 months, empty ones included
+
+
+@pytest.mark.usefixtures("secret")
+async def test_the_example_speaks_three_languages(database_url: str) -> None:
+    """English keeps FastStudio's own labels; uz and ru translate every one (ADR-0025)."""
+    app = create_app(database_url, bootstrap_admin=(USERNAME, PASSWORD))
+    async with _started(app) as client:
+        await _sign_in(client)
+        metas = {
+            locale: (
+                await client.get("/admin/api/v1/meta", headers={"accept-language": locale})
+            ).json()
+            for locale in ("en", "uz", "ru")
+        }
+        english = metas["en"]["models"]
+        for model in english:
+            for field in model["fields"]:
+                name = field["name"]
+                default = "SKU" if name == "sku" else humanize(name, strip_id=name.endswith("_id"))
+                assert field["label"] == default, (model["identity"], name)
+        assert [m["name_plural"] for m in metas["ru"]["models"]] == [
+            "Пользователи",
+            "Категории",
+            "Товары",
+            "Задачи",
+            "Теги",
+            "Остатки",
+            "Назначения",
+        ]
+        assert [w["title"] for w in metas["uz"]["dashboard"]][:3] == [
+            "Mahsulotlar",
+            "Mavjud",
+            "Oʻrtacha narx",  # noqa: RUF001 - Uzbek letter
+        ]
+        for locale in ("uz", "ru"):
+            for model, translated in zip(english, metas[locale]["models"], strict=True):
+                assert translated["name"] != model["name"]
+                for field, other in zip(model["fields"], translated["fields"], strict=True):
+                    if field["label"] not in {"ID", "SKU"}:
+                        assert other["label"] != field["label"], (locale, field["name"])
 
 
 @pytest.mark.usefixtures("secret")

@@ -19,8 +19,7 @@ listed under **Changed** or **Removed** with migration notes.
   RFC 4647 lookup with bounded parsing). With more than one locale,
   responses carry `Vary: Accept-Language` and `Content-Language`, except
   assets, file downloads and exports. With the default single locale the
-  output is unchanged. The `uz` and `ru` catalogs are English copies until
-  they are translated (M53).
+  output is unchanged.
 - Error `message`s and FastStudio's own validation issue `msg`s (writes,
   uploads, action keys and write-schema validators) are looked up in the
   request locale; in English they are unchanged, and Pydantic's own
@@ -54,7 +53,7 @@ listed under **Changed** or **Removed** with migration notes.
   unchanged except the `delete_selected` result (see Changed).
 - **The admin UI in the chosen language** (ADR-0025 §7, M52): every
   FastStudio text of the SPA comes from typed catalogs (English, Uzbek,
-  Russian; the last two are English copies until M53), with plural forms
+  Russian), with plural forms
   from `Intl.PluralRules`. With more than one locale the account bar and the
   login page show a language switcher, each language named in itself. The
   choice is kept in the browser (`localStorage["faststudio:locale"]`, no
@@ -62,6 +61,16 @@ listed under **Changed** or **Removed** with migration notes.
   updates `<html lang>`, the page title and every loaded view at once. The
   first visit follows the language the server negotiated from the browser.
   With one locale nothing is shown and the English UI is unchanged.
+- **Uzbek and Russian translations** (M53) of every FastStudio text: the
+  SPA, API errors and validation issues, the translated Pydantic issue
+  types, password and query messages, the dashboard labels and
+  `delete_selected`, and the `contrib.auth` and `contrib.audit` names and
+  column labels. Uzbek uses the official Latin alphabet (`oʻ`, `gʻ` with
+  U+02BB, the tutuq belgisi with U+02BC). Host nouns in sentences are not
+  inflected: Russian and Uzbek sentences put them after a colon or in
+  parentheses.
+- `examples/basic` runs in English, Uzbek and Russian, with its names,
+  column labels and dashboard titles given per locale.
 
 ### Changed
 
@@ -106,7 +115,12 @@ listed under **Changed** or **Removed** with migration notes.
   or capitalised words in any expression, class lists excepted), and a
   Playwright test that switches the language, checks the `Accept-Language`
   sent and the `Content-Language` returned, and keeps the choice across a
-  reload (`tests/e2e/locales_server.py`).
+  reload (`tests/e2e/locales_server.py`). It also signs in through the
+  Uzbek login page and checks Russian record counts in their one, few and
+  many forms.
+- No `uz` or `ru` message may be left in English (Python and SPA catalogs,
+  the contrib labels and `examples/basic`), apart from listed acronyms,
+  units and placeholder-only texts.
 - `tests/compat/test_v0_5_0.py` runs a frozen copy of the v0.5.0 README and
   `examples/basic` (uploads and dashboard widgets) against the current code.
 - Playwright specs that do not test signing in reuse one saved session per

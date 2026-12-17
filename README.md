@@ -201,8 +201,8 @@ need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: i18n (English, Uzbek,
-Russian) in v0.6.
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: v0.6 with i18n (English,
+Uzbek, Russian) and theming.
 
 ## Contributing
 

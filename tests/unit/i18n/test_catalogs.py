@@ -81,3 +81,15 @@ def test_the_pydantic_table_is_the_adrs() -> None:
     )
     for kind in PYDANTIC_TYPES:
         assert f"pydantic.{kind}" in CATALOGS["en"]
+
+
+@pytest.mark.parametrize("locale", ["uz", "ru"])
+def test_no_message_is_left_in_english(locale: str) -> None:
+    """Every text was translated (M53); a new id must not ship as an English copy."""
+    for message_id, english in CATALOGS["en"].items():
+        entry = CATALOGS[locale][message_id]
+        if isinstance(english, str):
+            assert entry != english, message_id
+        else:
+            assert isinstance(entry, Mapping)
+            assert not set(entry.values()) & set(english.values()), message_id

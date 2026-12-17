@@ -28,23 +28,17 @@ describe("LoginPage", () => {
   });
 
   it("shows its messages in the new language after a switch", async () => {
-    // The ru catalog is an English copy until M53: give this message a Russian text.
-    const english = ru.login.enterUsername;
-    ru.login.enterUsername = "Введите имя пользователя.";
-    try {
-      renderRoutes(routes, {
-        client: fakeClient({ post: vi.fn() }),
-        path: "/login",
-        config: { ...DEV_CONFIG, locales: ["en", "ru"] },
-      });
-      await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
-      expect(await screen.findByText("Enter your username.")).toBeVisible();
-      await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
-      expect(await screen.findByText("Введите имя пользователя.")).toBeVisible();
-      expect(screen.queryByText("Enter your username.")).toBeNull();
-    } finally {
-      ru.login.enterUsername = english;
-    }
+    renderRoutes(routes, {
+      client: fakeClient({ post: vi.fn() }),
+      path: "/login",
+      config: { ...DEV_CONFIG, locales: ["en", "ru"] },
+    });
+    await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByText("Enter your username.")).toBeVisible();
+    await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+    expect(await screen.findByText(ru.login.enterUsername)).toBeVisible();
+    expect(ru.login.enterUsername).toBe("Введите имя пользователя.");
+    expect(screen.queryByText("Enter your username.")).toBeNull();
   });
 
   it("signs in and follows a safe next path", async () => {

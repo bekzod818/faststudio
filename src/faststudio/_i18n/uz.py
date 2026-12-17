@@ -1,154 +1,163 @@
 """Uzbek (Latin script) messages (ADR-0025 §4).
 
-An English copy until M53 translates it; ids, placeholders and plural
-categories (one, other) must match `en.py`.
+Ids, placeholders and plural categories (one, other) match `en.py`. The
+letters oʻ and gʻ use U+02BB and the tutuq belgisi uses U+02BC, as the
+official Latin alphabet does. Uzbek nouns after a number stay singular, so
+both plural forms are usually the same.
 """
 
 from __future__ import annotations
 
 MESSAGES: dict[str, str | dict[str, str]] = {
-    "error.invalid_query": "Invalid request.",
-    "error.not_authenticated": "Authentication required.",
-    "error.invalid_credentials": "Invalid username or password.",
-    "error.csrf_failed": "CSRF validation failed.",
-    "error.forbidden": "Forbidden.",
-    "error.out_of_scope": "After this change you could no longer see the record.",
-    "error.action_refused": "The action was refused.",
-    "error.not_found": "Not found.",
-    "error.method_not_allowed": "Method not allowed.",
-    "error.conflict": "Conflict.",
-    "error.self_lockout": "You cannot remove your own access.",
-    "error.last_admin": "At least one active admin must remain.",
-    "error.validation_error": "Invalid input.",
-    "error.payload_too_large": "Request body too large.",
-    "error.rate_limited": "Too many requests.",
-    "error.export_too_large": "Too many rows to export; narrow the list with search or filters.",
-    "error.internal_error": "Internal server error.",
-    "error.service_unavailable": "A required service is unavailable. Try again shortly.",
-    "error.cross_origin": "Cross-origin request rejected.",
-    "error.still_referenced": "Related records still reference this record.",
-    "error.upload_running": "An upload of yours is still running.",
+    "error.invalid_query": "Notoʻgʻri soʻrov.",
+    "error.not_authenticated": "Tizimga kirish talab qilinadi.",
+    "error.invalid_credentials": "Foydalanuvchi nomi yoki parol notoʻgʻri.",
+    "error.csrf_failed": "CSRF tekshiruvidan oʻtmadi.",
+    "error.forbidden": "Ruxsat yoʻq.",
+    "error.out_of_scope": "Bu oʻzgarishdan keyin yozuvni koʻra olmay qolasiz.",
+    "error.action_refused": "Amal rad etildi.",
+    "error.not_found": "Topilmadi.",
+    "error.method_not_allowed": "Bu usulga ruxsat berilmagan.",
+    "error.conflict": "Ziddiyat.",
+    "error.self_lockout": "Oʻz kirish huquqingizni olib tashlay olmaysiz.",
+    "error.last_admin": "Kamida bitta faol administrator qolishi kerak.",
+    "error.validation_error": "Notoʻgʻri maʼlumot.",
+    "error.payload_too_large": "Soʻrov hajmi juda katta.",
+    "error.rate_limited": "Soʻrovlar juda koʻp.",
+    "error.export_too_large": (
+        "Eksport uchun qatorlar juda koʻp; roʻyxatni qidiruv yoki filtrlar bilan toraytiring."
+    ),
+    "error.internal_error": "Serverning ichki xatosi.",
+    "error.service_unavailable": "Kerakli xizmat ishlamayapti. Birozdan soʻng qayta urining.",
+    "error.cross_origin": "Boshqa manbadan kelgan soʻrov rad etildi.",
+    "error.still_referenced": "Bu yozuvga hali boshqa yozuvlar bogʻlangan.",
+    "error.upload_running": "Sizning yuklashingiz hali tugamagan.",
     "error.file_too_large": {
-        "one": "The file must be at most {count} bytes.",
-        "other": "The file must be at most {count} bytes.",
+        "one": "Fayl hajmi koʻpi bilan {count} bayt boʻlishi kerak.",
+        "other": "Fayl hajmi koʻpi bilan {count} bayt boʻlishi kerak.",
     },
-    "issue.body_not_json": "Body must be JSON.",
-    "issue.invalid_value": "Invalid value.",
-    "issue.upload_invalid": "The upload is invalid or has expired; upload the file again.",
-    "issue.upload_in_use": "This upload is already used by a record; upload the file again.",
-    "issue.foreign_key": "Referenced record does not exist.",
+    "issue.body_not_json": "Soʻrov tanasi JSON boʻlishi kerak.",
+    "issue.invalid_value": "Notoʻgʻri qiymat.",
+    "issue.upload_invalid": "Yuklangan fayl yaroqsiz yoki muddati oʻtgan; faylni qayta yuklang.",
+    "issue.upload_in_use": "Bu fayl allaqachon boshqa yozuvda ishlatilgan; faylni qayta yuklang.",
+    "issue.foreign_key": "Bogʻlangan yozuv mavjud emas.",
     "issue.links_truncated": {
-        "one": "More than {count} links exist; this field is read-only here.",
-        "other": "More than {count} links exist; this field is read-only here.",
+        "one": "Bogʻlanishlar {count} tadan koʻp; bu maydonni bu yerda tahrirlab boʻlmaydi.",
+        "other": "Bogʻlanishlar {count} tadan koʻp; bu maydonni bu yerda tahrirlab boʻlmaydi.",
     },
-    "issue.database_rejected": "The database rejected a value.",
+    "issue.database_rejected": "Maʼlumotlar bazasi qiymatni rad etdi.",
     "issue.filename_header": (
-        "Send the file's name, percent-encoded UTF-8, in X-FastStudio-Filename."
+        "Fayl nomini X-FastStudio-Filename sarlavhasida yuboring (UTF-8, foiz bilan kodlangan)."
     ),
-    "issue.file_empty": "The file is empty.",
-    "issue.not_an_image": "The file is not a PNG, JPEG, GIF or WebP image.",
-    "issue.image_type_refused": "This image type is not accepted here.",
-    "issue.file_type_refused": "This file type is not accepted here.",
-    "issue.file_content_mismatch": "The file's content does not match its extension.",
+    "issue.file_empty": "Fayl boʻsh.",
+    "issue.not_an_image": "Fayl PNG, JPEG, GIF yoki WebP rasmi emas.",
+    "issue.image_type_refused": "Bu turdagi rasm bu yerda qabul qilinmaydi.",
+    "issue.file_type_refused": "Bu turdagi fayl bu yerda qabul qilinmaydi.",
+    "issue.file_content_mismatch": "Fayl mazmuni uning kengaytmasiga mos kelmaydi.",
     "issue.too_many_keys": {
-        "one": "At most {count} records per action.",
-        "other": "At most {count} records per action.",
+        "one": "Bitta amalda koʻpi bilan {count} ta yozuv.",
+        "other": "Bitta amalda koʻpi bilan {count} ta yozuv.",
     },
-    "issue.invalid_key": "Not a valid key.",
-    "issue.duplicate_selection": "Each record may be selected once.",
-    "issue.value_error": "Value error, {error}",
-    "issue.no_nul": "must not contain NUL characters",
-    "issue.uuid_format": "must be a UUID in the form 8-4-4-4-12 hexadecimal digits",
-    "issue.json_finite": "JSON numbers must be finite",
+    "issue.invalid_key": "Yaroqsiz kalit.",
+    "issue.duplicate_selection": "Har bir yozuvni faqat bir marta tanlash mumkin.",
+    "issue.value_error": "Qiymat xatosi: {error}",
+    "issue.no_nul": "NUL belgilari boʻlmasligi kerak",
+    "issue.uuid_format": "8-4-4-4-12 koʻrinishidagi oʻn oltilik UUID boʻlishi kerak",
+    "issue.json_finite": "JSON sonlari chekli boʻlishi kerak",
     "issue.json_safe_integer": (
-        "JSON integers must be within ±(2**53 - 1); send larger numbers as strings"
+        "JSON butun sonlari ±(2**53 - 1) oraligʻida boʻlishi kerak; "
+        "kattaroq sonlarni satr sifatida yuboring"
     ),
-    "issue.naive_datetime": "this field stores local time without a timezone",
-    "issue.duplicate_keys": "must not contain duplicate keys",
-    "pydantic.missing": "Field required",
-    "pydantic.extra_forbidden": "Extra inputs are not permitted",
+    "issue.naive_datetime": "bu maydon mahalliy vaqtni vaqt mintaqasisiz saqlaydi",
+    "issue.duplicate_keys": "takrorlangan kalitlar boʻlmasligi kerak",
+    "pydantic.missing": "Majburiy maydon",
+    "pydantic.extra_forbidden": "Qoʻshimcha maydonlarga ruxsat berilmaydi",
     "pydantic.string_too_short": {
-        "one": "String should have at least {count} character",
-        "other": "String should have at least {count} characters",
+        "one": "Satr kamida {count} ta belgidan iborat boʻlishi kerak",
+        "other": "Satr kamida {count} ta belgidan iborat boʻlishi kerak",
     },
     "pydantic.string_too_long": {
-        "one": "String should have at most {count} character",
-        "other": "String should have at most {count} characters",
+        "one": "Satr koʻpi bilan {count} ta belgidan iborat boʻlishi kerak",
+        "other": "Satr koʻpi bilan {count} ta belgidan iborat boʻlishi kerak",
     },
-    "pydantic.string_type": "Input should be a valid string",
-    "pydantic.int_parsing": "Input should be a valid integer, unable to parse string as an integer",
-    "pydantic.float_parsing": "Input should be a valid number, unable to parse string as a number",
-    "pydantic.decimal_parsing": "Input should be a valid decimal",
-    "pydantic.bool_parsing": "Input should be a valid boolean, unable to interpret input",
-    "pydantic.date_parsing": "Input should be a valid date in the format YYYY-MM-DD",
-    "pydantic.datetime_parsing": "Input should be a valid datetime",
-    "pydantic.greater_than_equal": "Input should be greater than or equal to {ge}",
-    "pydantic.less_than_equal": "Input should be less than or equal to {le}",
-    "pydantic.enum": "Input should be {expected}",
-    "pydantic.literal_error": "Input should be {expected}",
-    # --- the built-in delete_selected action
-    "action.delete_selected.label": "Delete selected",
-    "action.delete_selected.confirm": "Delete the selected records? This cannot be undone.",
-    "action.delete_selected.result": {
-        "one": "Deleted: {count}",
-        "other": "Deleted: {count}",
-    },
-    # --- dashboard texts
-    "dashboard.none": "(none)",
-    "dashboard.other": "Other",
-    "dashboard.count": "Count",
-    "dashboard.yes": "Yes",
-    "dashboard.no": "No",
-    # --- exports (always in default_locale)
-    "export.label_column": "{label} (label)",
-    "error.export_rows": {
-        "one": "At most {limit} rows can be exported; narrow the list with search or filters.",
-        "other": "At most {limit} rows can be exported; narrow the list with search or filters.",
-    },
-    "error.export_running": "An export of yours is still running.",
-    "issue.excel_extra": "Excel export needs the faststudio[excel] extra.",
-    # --- passwords (validators, limits and the password routes)
-    "password.empty": "Enter a password.",
-    "password.max_length": {
-        "one": "Use at most {count} characters.",
-        "other": "Use at most {count} characters.",
-    },
-    "password.nul": "Remove the NUL character.",
-    "password.min_length": {
-        "one": "Use at least {count} characters.",
-        "other": "Use at least {count} characters.",
-    },
-    "password.numeric": "Do not use only digits.",
-    "password.similar": "Make the password less similar to the account's name or email.",
-    "password.common": "This password is too common.",
-    "issue.current_incorrect": "The current password is incorrect.",
-    "issue.password_reused": "Choose a password you have not used here.",
-    "error.set_own": "Use POST /auth/password to change your own password.",
-    # --- the account guard (FlagAccountGuard)
-    "guard.delete_self": "You cannot delete your own account.",
-    "guard.own_status": "You cannot change your own active or admin status.",
-    # --- list and query parameters
-    "query.unknown_parameter": "Unknown query parameter.",
-    "query.repeated": "Query parameters must not be repeated.",
-    "query.page": "`page` must be a positive integer.",
-    "query.page_past": (
-        "`page` is past the last reachable page; narrow the results with search or filters."
+    "pydantic.string_type": "Qiymat satr boʻlishi kerak",
+    "pydantic.int_parsing": "Qiymat butun son boʻlishi kerak",
+    "pydantic.float_parsing": "Qiymat son boʻlishi kerak",
+    "pydantic.decimal_parsing": "Qiymat oʻnli son boʻlishi kerak",
+    "pydantic.bool_parsing": "Qiymat mantiqiy (ha yoki yoʻq) boʻlishi kerak",
+    "pydantic.date_parsing": "Qiymat YYYY-MM-DD koʻrinishidagi sana boʻlishi kerak",
+    "pydantic.datetime_parsing": "Qiymat sana va vaqt boʻlishi kerak",
+    "pydantic.greater_than_equal": "Qiymat kamida {ge} boʻlishi kerak",
+    "pydantic.less_than_equal": "Qiymat koʻpi bilan {le} boʻlishi kerak",
+    "pydantic.enum": "Ruxsat etilgan qiymatlar: {expected}",
+    "pydantic.literal_error": "Ruxsat etilgan qiymatlar: {expected}",
+    "action.delete_selected.label": "Tanlanganlarni oʻchirish",
+    "action.delete_selected.confirm": (
+        "Tanlangan yozuvlar oʻchirilsinmi? Buni ortga qaytarib boʻlmaydi."
     ),
-    "query.integer_range": "`{name}` must be an integer between 1 and {maximum}.",
+    "action.delete_selected.result": {
+        "one": "Oʻchirildi: {count}",
+        "other": "Oʻchirildi: {count}",
+    },
+    "dashboard.none": "(yoʻq)",
+    "dashboard.other": "Boshqalar",
+    "dashboard.count": "Soni",
+    "dashboard.yes": "Ha",
+    "dashboard.no": "Yoʻq",
+    "export.label_column": "{label} (nomi)",
+    "error.export_rows": {
+        "one": (
+            "Koʻpi bilan {limit} ta qatorni eksport qilish mumkin; "
+            "roʻyxatni qidiruv yoki filtrlar bilan toraytiring."
+        ),
+        "other": (
+            "Koʻpi bilan {limit} ta qatorni eksport qilish mumkin; "
+            "roʻyxatni qidiruv yoki filtrlar bilan toraytiring."
+        ),
+    },
+    "error.export_running": "Sizning eksportingiz hali bajarilmoqda.",
+    "issue.excel_extra": "Excel eksporti uchun faststudio[excel] qoʻshimcha paketi kerak.",
+    "password.empty": "Parolni kiriting.",
+    "password.max_length": {
+        "one": "Koʻpi bilan {count} ta belgi ishlating.",
+        "other": "Koʻpi bilan {count} ta belgi ishlating.",
+    },
+    "password.nul": "NUL belgisini olib tashlang.",
+    "password.min_length": {
+        "one": "Kamida {count} ta belgi ishlating.",
+        "other": "Kamida {count} ta belgi ishlating.",
+    },
+    "password.numeric": "Faqat raqamlardan iborat parol ishlatmang.",
+    "password.similar": "Parol hisob nomi yoki e-pochtasiga juda oʻxshash.",
+    "password.common": "Bu parol juda keng tarqalgan.",
+    "issue.current_incorrect": "Joriy parol notoʻgʻri.",
+    "issue.password_reused": "Bu yerda avval ishlatmagan parolingizni tanlang.",
+    "error.set_own": "Oʻz parolingizni oʻzgartirish uchun POST /auth/password dan foydalaning.",
+    "guard.delete_self": "Oʻz hisobingizni oʻchira olmaysiz.",
+    "guard.own_status": "Oʻzingizning faollik yoki administrator holatingizni oʻzgartira olmaysiz.",
+    "query.unknown_parameter": "Nomaʼlum soʻrov parametri.",
+    "query.repeated": "Soʻrov parametrlari takrorlanmasligi kerak.",
+    "query.page": "`page` musbat butun son boʻlishi kerak.",
+    "query.page_past": (
+        "`page` oxirgi mavjud sahifadan keyin; natijalarni qidiruv yoki filtrlar bilan toraytiring."
+    ),
+    "query.integer_range": "`{name}` 1 dan {maximum} gacha boʻlgan butun son boʻlishi kerak.",
     "query.q_length": {
-        "one": "`q` must be at most {count} characters.",
-        "other": "`q` must be at most {count} characters.",
+        "one": "`q` koʻpi bilan {count} ta belgidan iborat boʻlishi kerak.",
+        "other": "`q` koʻpi bilan {count} ta belgidan iborat boʻlishi kerak.",
     },
-    "query.q_control": "`q` must not contain control characters.",
+    "query.q_control": "`q` da boshqaruv belgilari boʻlmasligi kerak.",
     "query.ordering_count": {
-        "one": "`ordering` accepts at most {count} fields.",
-        "other": "`ordering` accepts at most {count} fields.",
+        "one": "`ordering` koʻpi bilan {count} ta maydonni qabul qiladi.",
+        "other": "`ordering` koʻpi bilan {count} ta maydonni qabul qiladi.",
     },
-    "query.ordering_field": "`ordering` contains a field that cannot be sorted.",
-    "query.filter_choice": "A filter value is not one of the allowed choices.",
-    "query.unknown_filter": "Unknown filter.",
-    "query.format": "`format` must be `csv` or `xlsx`.",
-    "query.related_pair": "`related_to` and `parent` must be given together.",
-    "query.related_format": "`related_to` must be `<model identity>.<relationship>`.",
-    "query.related_panel": "`related_to` is not a related panel of this model.",
+    "query.ordering_field": "`ordering` da saralab boʻlmaydigan maydon bor.",
+    "query.filter_choice": "Filtr qiymati ruxsat etilgan variantlardan biri emas.",
+    "query.unknown_filter": "Nomaʼlum filtr.",
+    "query.format": "`format` `csv` yoki `xlsx` boʻlishi kerak.",
+    "query.related_pair": "`related_to` va `parent` birga berilishi kerak.",
+    "query.related_format": (
+        "`related_to` `<model identity>.<relationship>` koʻrinishida boʻlishi kerak."
+    ),
+    "query.related_panel": "`related_to` bu modelning bogʻliq paneli emas.",
 }

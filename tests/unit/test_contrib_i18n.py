@@ -82,6 +82,27 @@ def test_english_is_unchanged(factory: Callable[[], type[ModelAdmin]]) -> None:
     assert set(_labels(registered, "ru")) == set(_labels(baseline, "en"))
 
 
+#: The same word in English: acronyms and loanwords.
+_SAME_AS_ENGLISH = {("uz", "ID"), ("ru", "ID"), ("uz", "Model")}
+
+
+@pytest.mark.parametrize("factory", FACTORIES)
+@pytest.mark.parametrize("locale", ["uz", "ru"])
+def test_uzbek_and_russian_are_translated(
+    factory: Callable[[], type[ModelAdmin]], locale: str
+) -> None:
+    registered = _resolve(factory())
+    english, translated = _labels(registered, "en"), _labels(registered, locale)
+    left = {
+        english[key]
+        for key in english
+        if translated[key] == english[key] and (locale, english[key]) not in _SAME_AS_ENGLISH
+    }
+    assert left == set()
+    assert translate(registered.name, locale) != translate(registered.name, "en")
+    assert translate(registered.name_plural, locale) != translate(registered.name_plural, "en")
+
+
 def test_names_are_the_documented_ones() -> None:
     names = [(_resolve(f()).name, _resolve(f()).name_plural) for f in FACTORIES]
     assert names == [

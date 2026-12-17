@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 
 import { LOCALES_PORT } from "./ports";
 
-import { expectClean, signIn, watch } from "./helpers";
+import { PASSWORD, USERNAME, expectClean, signIn, watch } from "./helpers";
 
 // tests/e2e/locales_server.py: locales en, uz and ru, with the title and the
-// model's names given per locale (ADR-0025). The uz and ru catalogs are
-// English placeholders until M53, so the host labels show the switch.
+// model's names given per locale (ADR-0025), and five notes: "Apple" finds
+// three and "Bread" one. Nothing here writes, so the tests run in parallel.
 test.use({ baseURL: `http://127.0.0.1:${LOCALES_PORT}/admin/` });
 
 test("the first visit follows the browser's language", async ({ browser }) => {
@@ -18,6 +18,45 @@ test("the first visit follows the browser's language", async ({ browser }) => {
   await expect(page).toHaveTitle("Daftar");
   await expect(page.getByRole("heading", { level: 1, name: "Daftar" })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveValue("uz");
+  await expect(page.getByRole("button", { name: "Kirish" })).toBeVisible();
+
+  // Signed in, the built-in text and the host's labels are Uzbek.
+  await page.getByLabel("Foydalanuvchi nomi").fill(USERNAME);
+  await page.getByLabel("Parol").fill(PASSWORD);
+  state.signedIn = true;
+  await page.getByRole("button", { name: "Kirish" }).click();
+  const nav = page.getByRole("navigation", { name: "Modellar" });
+  await nav.getByRole("link", { name: "Eslatmalar" }).click();
+  await expect(page.getByRole("columnheader", { name: "Matn" })).toBeVisible();
+  await expect(page.getByText("5 ta yozuv")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Tanlash: eslatma 1" })).toBeVisible();
+  await expectClean(page, state);
+  await context.close();
+});
+
+test("Russian counts take their plural forms", async ({ browser }) => {
+  const context = await browser.newContext({ locale: "ru-RU" });
+  const page = await context.newPage();
+  const state = await watch(page);
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/login`);
+  await page.getByLabel("Имя пользователя").fill(USERNAME);
+  await page.getByLabel("Пароль").fill(PASSWORD);
+  state.signedIn = true;
+  await page.getByRole("button", { name: "Войти" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Панель" })).toBeVisible();
+
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/models/notes`);
+  await expect(page.getByText("5 записей")).toBeVisible(); // many
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/models/notes?q=Apple`);
+  await expect(page.getByText("3 записи")).toBeVisible(); // few
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/models/notes?q=Bread`);
+  await expect(page.getByText("1 запись")).toBeVisible(); // one
+
+  // An action's selection names the host's plural after a colon.
+  await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/models/notes?q=Apple`);
+  await page.getByRole("checkbox", { name: "Выбрать: заметка 1" }).check();
+  await page.getByRole("checkbox", { name: "Выбрать: заметка 2" }).check();
+  await expect(page.getByText("Выбрано (заметки: 2)")).toBeVisible();
   await expectClean(page, state);
   await context.close();
 });

@@ -19,33 +19,35 @@ if TYPE_CHECKING:
 
 __all__ = ["audit_admin"]
 
-# Texts per built-in locale (ADR-0025 §5); uz and ru are English until translated (M53).
+# Texts per built-in locale (ADR-0025 §5).
 
 _EVENT_NAME: LocalizedText = MappingProxyType(
-    {"en": "Audit event", "uz": "Audit event", "ru": "Audit event"}
+    {"en": "Audit event", "uz": "Audit hodisasi", "ru": "Событие аудита"}
 )
-_EVENTS: LocalizedText = MappingProxyType({"en": "Audit log", "uz": "Audit log", "ru": "Audit log"})
+_EVENTS: LocalizedText = MappingProxyType(
+    {"en": "Audit log", "uz": "Audit jurnali", "ru": "Журнал аудита"}
+)
 
 _LABELS: Mapping[str, LocalizedText] = MappingProxyType(
     {
         "id": {"en": "ID", "uz": "ID", "ru": "ID"},
-        "occurred_at": {"en": "Occurred at", "uz": "Occurred at", "ru": "Occurred at"},
-        "source": {"en": "Source", "uz": "Source", "ru": "Source"},
-        "actor_id": {"en": "Actor ID", "uz": "Actor ID", "ru": "Actor ID"},
-        "actor_label": {"en": "Actor label", "uz": "Actor label", "ru": "Actor label"},
-        "client": {"en": "Client", "uz": "Client", "ru": "Client"},
-        "action": {"en": "Action", "uz": "Action", "ru": "Action"},
-        "effect": {"en": "Effect", "uz": "Effect", "ru": "Effect"},
-        "subject_id": {"en": "Subject ID", "uz": "Subject ID", "ru": "Subject ID"},
-        "subject_label": {"en": "Subject label", "uz": "Subject label", "ru": "Subject label"},
+        "occurred_at": {"en": "Occurred at", "uz": "Vaqti", "ru": "Время"},
+        "source": {"en": "Source", "uz": "Manba", "ru": "Источник"},
+        "actor_id": {"en": "Actor ID", "uz": "Bajaruvchi ID", "ru": "ID исполнителя"},
+        "actor_label": {"en": "Actor label", "uz": "Bajaruvchi", "ru": "Исполнитель"},
+        "client": {"en": "Client", "uz": "Mijoz", "ru": "Клиент"},
+        "action": {"en": "Action", "uz": "Amal", "ru": "Действие"},
+        "effect": {"en": "Effect", "uz": "Natija", "ru": "Результат"},
+        "subject_id": {"en": "Subject ID", "uz": "Obyekt ID", "ru": "ID объекта"},
+        "subject_label": {"en": "Subject label", "uz": "Obyekt", "ru": "Объект"},
         "submitted_username": {
             "en": "Submitted username",
-            "uz": "Submitted username",
-            "ru": "Submitted username",
+            "uz": "Kiritilgan foydalanuvchi nomi",
+            "ru": "Введённое имя пользователя",
         },
-        "model": {"en": "Model", "uz": "Model", "ru": "Model"},
-        "key": {"en": "Key", "uz": "Key", "ru": "Key"},
-        "changes": {"en": "Changes", "uz": "Changes", "ru": "Changes"},
+        "model": {"en": "Model", "uz": "Model", "ru": "Модель"},
+        "key": {"en": "Key", "uz": "Kalit", "ru": "Ключ"},
+        "changes": {"en": "Changes", "uz": "Oʻzgarishlar", "ru": "Изменения"},
     }
 )
 

@@ -57,6 +57,8 @@ class NoteAdmin(ModelAdmin, model=Note):
     name_plural = {"en": "Notes", "uz": "Eslatmalar", "ru": "Заметки"}  # noqa: RUF012
     column_labels = {"text": {"en": "Text", "uz": "Matn", "ru": "Текст"}}  # noqa: RUF012
     list_display = ("id", "text")
+    search_fields = ("text",)
+    actions = ("delete_selected",)  # selection only; the E2E test never runs it
 
 
 def build(database_url: str, admin_user: tuple[str, str] | None) -> FastAPI:
@@ -68,7 +70,10 @@ def build(database_url: str, admin_user: tuple[str, str] | None) -> FastAPI:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with maker() as session:
-            session.add_all([Note(id=1, text="First"), Note(id=2, text="Second")])
+            # Five notes; searching "Apple" finds 3 and "Bread" finds 1, so the
+            # Russian list total shows its one, few and many forms.
+            texts = ("Apple pie", "Apple tart", "Apple jam", "Bread", "Butter")
+            session.add_all([Note(id=key, text=text) for key, text in enumerate(texts, 1)])
             if admin_user is not None:
                 session.add(
                     Staff(username=admin_user[0], password_hash=hash_password(admin_user[1]))

@@ -1,8 +1,8 @@
 """Built-in `Text` behind public `str` APIs reaches the client translated (ADR-0025 §4, §8).
 
 Each producer (password validators and limits, the password routes and
-`FlagAccountGuard`) is checked end to end in `ru`. `ru` is an English copy
-until M53, so each test replaces the catalog entries it reads.
+`FlagAccountGuard`) is checked end to end in `ru`. Each test replaces the
+catalog entries it reads, so it checks the lookup, not the wording.
 """
 
 from __future__ import annotations

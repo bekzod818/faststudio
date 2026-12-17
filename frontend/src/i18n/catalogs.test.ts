@@ -79,3 +79,29 @@ it("never names a group key like a plural category", () => {
         ]);
   expect(groups(en, "")).toEqual([]);
 });
+
+/** Texts that read the same as in English: placeholders, punctuation and units. */
+const SAME_AS_ENGLISH: Record<"uz" | "ru", ReadonlySet<string>> = {
+  uz: new Set([
+    "dashboard.chart.hint",
+    "actions.title",
+    "form.file.megabytes",
+    "form.file.kilobytes",
+  ]),
+  ru: new Set(["dashboard.chart.hint", "actions.title"]),
+};
+
+describe.each(["uz", "ru"] as const)("the %s translation", (locale) => {
+  it("leaves no message in English (M53)", () => {
+    const left = [...new Map(entries(CATALOGS[locale])).entries()]
+      .filter(([key, node]) => {
+        const english = source.get(key) ?? "";
+        const forms = (value: Node) =>
+          typeof value === "string" ? [value] : Object.values(value).map(String);
+        return forms(node).some((form) => forms(english).includes(form));
+      })
+      .map(([key]) => key)
+      .filter((key) => !SAME_AS_ENGLISH[locale].has(key));
+    expect(left).toEqual([]);
+  });
+});

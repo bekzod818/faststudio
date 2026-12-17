@@ -1,7 +1,7 @@
 """FastStudio's own issue texts are `_i18n.Text`, translated per request (ADR-0025 §4).
 
-`uz` and `ru` are English copies until M53, so these tests replace single
-catalog entries to see the lookup; English output must stay byte-identical.
+These tests replace single catalog entries to see the lookup without
+depending on the wording; English output must stay byte-identical.
 """
 
 from __future__ import annotations

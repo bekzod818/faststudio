@@ -136,7 +136,7 @@ async def test_error_messages_follow_the_locale(
     english = await client.get("/admin/api/v1/nope", headers={"accept-language": "en"})
     assert english.json()["error"]["message"] == "Not found."
     uzbek = await client.get("/admin/api/v1/nope", headers={"accept-language": "uz"})
-    assert uzbek.json()["error"]["message"] == "Not found."  # uz is an English copy until M53
+    assert uzbek.json()["error"]["message"] == "Topilmadi."
 
 
 async def test_csrf_and_origin_refusals_are_translated(
