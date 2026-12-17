@@ -122,6 +122,7 @@ def test_many_processes_starting_at_once(kind: str, tmp_path: Path) -> None:
         except Exception as exc:
             warnings.warn(f"could not drop the test tables: {exc!r}", stacklevel=1)
     racing = 0
+    attempts: list[list[int]] = []  # per process: codenames found missing on each attempt
     for worker, (out, err) in zip(workers, results, strict=True):
         assert worker.returncode == 0, err
         assert "Traceback" not in err, err
@@ -131,4 +132,6 @@ def test_many_processes_starting_at_once(kind: str, tmp_path: Path) -> None:
         assert 1 <= len(report["missing"]) <= RACE_ATTEMPTS  # a lost race may retry
         assert stored == set(report["expected"])  # every permission, nothing else
         racing += report["missing"][0] > 0
-    assert racing >= 2  # the processes really raced to insert the same codenames
+        attempts.append(report["missing"])
+    # The processes really raced to insert the same codenames.
+    assert racing >= 2, f"missing codenames per process and attempt: {attempts}"
