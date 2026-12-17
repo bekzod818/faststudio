@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,7 +13,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from examples.basic.app import create_app
+from examples.basic.app import BRANDING, create_app
 from examples.basic.db import PRODUCT_COUNT, TAG_NAMES, create_or_update_admin
 from faststudio.introspection._fields import humanize
 
@@ -219,6 +221,41 @@ async def test_the_example_speaks_three_languages(database_url: str) -> None:
                 for field, other in zip(model["fields"], translated["fields"], strict=True):
                     if field["label"] not in {"ID", "SKU"}:
                         assert other["label"] != field["label"], (locale, field["name"])
+
+
+@pytest.mark.usefixtures("secret")
+async def test_the_example_serves_its_theme(
+    database_url: str, static_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The example's theme (ADR-0026): stylesheet, favicon and both logos, public."""
+    monkeypatch.setattr("faststudio.admin._STATIC_DIR", static_dir)
+    app = create_app(database_url)
+    async with _started(app) as client:
+        page = await client.get("/admin/")
+        assert page.status_code == 200
+        links = dict(
+            re.findall(r'<link rel="(stylesheet|icon)" href="\./branding/([^"]+)">', page.text)
+        )
+        assert set(links) == {"stylesheet", "icon"}
+        found = re.search(r'id="fs-config">(.*?)</script>', page.text, re.DOTALL)
+        assert found is not None
+        config = json.loads(found.group(1))
+        assert config["logo_url"].startswith("/admin/branding/logo.")
+        assert config["logo_dark_url"].startswith("/admin/branding/logo-dark.")
+
+        # Signed out: the login page is branded, so every file is public.
+        css = await client.get(f"/admin/branding/{links['stylesheet']}")
+        assert css.status_code == 200
+        assert "--fs-primary: #0f766e" in css.text
+        assert "--fs-primary: #2dd4bf" in css.text
+        icon = await client.get(f"/admin/branding/{links['icon']}")
+        assert (icon.status_code, icon.headers["content-type"]) == (200, "image/png")
+        assert icon.content == (BRANDING / "favicon.png").read_bytes()
+        for key, file in (("logo_url", "logo.svg"), ("logo_dark_url", "logo-dark.svg")):
+            logo = await client.get(config[key])
+            assert logo.status_code == 200
+            assert logo.headers["content-type"].startswith("image/svg+xml")
+            assert logo.content == (BRANDING / file).read_bytes()
 
 
 @pytest.mark.usefixtures("secret")

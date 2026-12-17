@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { ApiError } from "@/api/client";
 import { queryKeys, useLogin } from "@/api/hooks";
+import { Brand } from "@/app/theme/Brand";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -84,7 +85,9 @@ export function LoginPage() {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <div className="flex items-start justify-between gap-2">
-            <CardTitle as="h1">{title}</CardTitle>
+            <CardTitle as="h1">
+              <Brand title={title} logoClassName="h-10" />
+            </CardTitle>
             <LocaleSwitcher />
           </div>
           <p className="text-sm text-muted-foreground">{t("login.subtitle")}</p>
