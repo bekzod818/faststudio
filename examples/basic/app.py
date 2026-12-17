@@ -33,13 +33,39 @@ from examples.basic.models import (
 )
 from faststudio import Admin, ModelAdmin, ModelUserBackend
 from faststudio.dashboard import Chart, Metric, RecentRecords
+from faststudio.i18n import LocalizedText
 from faststudio.storage import LocalStorage, Upload
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./example.db"
 DEFAULT_UPLOADS = "./example-uploads"
+#: The admin speaks English, Uzbek and Russian; the browser's language picks
+#: one on the first visit, and the switcher in the account bar changes it.
+LOCALES = ("en", "uz", "ru")
+
+
+def _t(en: str, uz: str, ru: str) -> LocalizedText:
+    """One text per locale (ADR-0025); the English text is FastStudio's own label."""
+    return {"en": en, "uz": uz, "ru": ru}
+
+
+_ID = _t("ID", "ID", "ID")
+_NAME = _t("Name", "Nomi", "Название")
+_CREATED_AT = _t("Created at", "Yaratilgan vaqti", "Создано")
+_STATUS = _t("Status", "Holati", "Статус")
+_CATEGORY = _t("Category", "Toifa", "Категория")
 
 
 class UserAdmin(ModelAdmin, model=User):
+    name = _t("User", "Foydalanuvchi", "Пользователь")
+    name_plural = _t("Users", "Foydalanuvchilar", "Пользователи")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "id": _ID,
+        "username": _t("Username", "Foydalanuvchi nomi", "Имя пользователя"),
+        "email": _t("Email", "E-pochta", "Эл. почта"),
+        "is_active": _t("Is active", "Faol", "Активен"),
+        "is_admin": _t("Is admin", "Administrator", "Администратор"),
+        "created_at": _CREATED_AT,
+    }
     list_display = ("id", "username", "email", "is_active", "is_admin")
     search_fields = ("username", "email")
     list_filter = ("is_active", "is_admin")
@@ -51,6 +77,13 @@ class UserAdmin(ModelAdmin, model=User):
 
 
 class CategoryAdmin(ModelAdmin, model=Category):
+    name = _t("Category", "Toifa", "Категория")
+    name_plural = _t("Categories", "Toifalar", "Категории")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "id": _ID,
+        "name": _NAME,
+        "description": _t("Description", "Tavsif", "Описание"),
+    }
     list_display = ("id", "name")
     search_fields = ("name",)
     # A panel of this category's products on its record page.
@@ -72,7 +105,21 @@ class ProductAdmin(ModelAdmin, model=Product):
     list_filter = ("in_stock", "status")
     ordering = ("id",)
     page_size = 10
-    column_labels: ClassVar[dict[str, str]] = {"sku": "SKU"}
+    name = _t("Product", "Mahsulot", "Товар")
+    name_plural = _t("Products", "Mahsulotlar", "Товары")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "id": _ID,
+        "name": _NAME,
+        "sku": "SKU",  # a plain string is the same in every locale
+        "price": _t("Price", "Narxi", "Цена"),
+        "in_stock": _t("In stock", "Mavjud", "В наличии"),
+        "status": _STATUS,
+        "category_id": _CATEGORY,
+        "attributes": _t("Attributes", "Xususiyatlar", "Атрибуты"),
+        "created_at": _CREATED_AT,
+        "photo": _t("Photo", "Rasm", "Фото"),
+        "manual": _t("Manual", "Qoʻllanma", "Инструкция"),
+    }
     related = ("stock_levels",)
     # Export buttons on the list (CSV; Excel with `faststudio[excel]`).
     can_export = True
@@ -85,6 +132,21 @@ class ProductAdmin(ModelAdmin, model=Product):
 
 
 class TaskAdmin(ModelAdmin, model=Task):
+    name = _t("Task", "Vazifa", "Задача")
+    name_plural = _t("Tasks", "Vazifalar", "Задачи")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "id": _ID,
+        "title": _t("Title", "Sarlavha", "Название"),
+        "done": _t("Done", "Bajarildi", "Выполнено"),
+        "priority": _t("Priority", "Ustuvorlik", "Приоритет"),
+        "estimate": _t("Estimate", "Taxminiy vaqt", "Оценка"),
+        "due": _t("Due", "Muddat", "Срок"),
+        "status": _STATUS,
+        "category_id": _CATEGORY,
+        "notes": _t("Notes", "Izohlar", "Заметки"),
+        "created_at": _CREATED_AT,
+        "tags": _t("Tags", "Teglar", "Теги"),
+    }
     list_display = ("id", "title", "done", "priority", "category_id")
     search_fields = ("title",)
     list_filter = ("done", "status")
@@ -97,11 +159,21 @@ class TaskAdmin(ModelAdmin, model=Task):
 
 
 class TagAdmin(ModelAdmin, model=Tag):
+    name = _t("Tag", "Teg", "Тег")
+    name_plural = _t("Tags", "Teglar", "Теги")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {"id": _ID, "name": _NAME}
     list_display = ("id", "name")
     search_fields = ("name",)
 
 
 class StockLevelAdmin(ModelAdmin, model=StockLevel):
+    name = _t("Stock level", "Ombor qoldigʻi", "Остаток")
+    name_plural = _t("Stock levels", "Ombor qoldiqlari", "Остатки")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "product_id": _t("Product", "Mahsulot", "Товар"),
+        "warehouse": _t("Warehouse", "Ombor", "Склад"),
+        "quantity": _t("Quantity", "Miqdor", "Количество"),
+    }
     # Both key columns are listed first by default; set on create, never changed.
     list_display = ("product_id", "warehouse", "quantity")
     search_fields = ("warehouse",)
@@ -110,6 +182,13 @@ class StockLevelAdmin(ModelAdmin, model=StockLevel):
 
 
 class TaskAssignmentAdmin(ModelAdmin, model=TaskAssignment):
+    name = _t("Task assignment", "Biriktirish", "Назначение")
+    name_plural = _t("Task assignments", "Biriktirishlar", "Назначения")
+    column_labels: ClassVar[dict[str, LocalizedText]] = {
+        "task_id": _t("Task", "Vazifa", "Задача"),
+        "user_id": _t("User", "Foydalanuvchi", "Пользователь"),
+        "role": _t("Role", "Rol", "Роль"),
+    }
     list_display = ("task_id", "user_id", "role")
     list_filter = ("role",)
 
@@ -117,25 +196,42 @@ class TaskAssignmentAdmin(ModelAdmin, model=TaskAssignment):
 def dashboard() -> list[Metric | RecentRecords | Chart]:
     """The home page widgets (ADR-0024), computed by FastStudio, in this order."""
     return [
-        Metric(Product, "Products"),
+        Metric(Product, _t("Products", "Mahsulotlar", "Товары")),
         # `where` keys must be in the model's list_filter.
-        Metric(Product, "In stock", where={"in_stock": True}),
+        Metric(Product, _t("In stock", "Mavjud", "В наличии"), where={"in_stock": True}),
         # A Numeric(10, 2) column: a decimal string at the column's scale.
-        Metric(Product, "Average price", aggregate="avg", field="price"),
+        Metric(
+            Product,
+            _t("Average price", "Oʻrtacha narx", "Средняя цена"),
+            aggregate="avg",
+            field="price",
+        ),
         RecentRecords(
             Product,
-            "Latest products",
+            _t("Latest products", "Soʻnggi mahsulotlar", "Последние товары"),
             ordering=["-created_at"],
             fields=["name", "price", "status", "category_id"],
         ),
-        Chart(Product, "Products by category", group_by="category_id"),
+        Chart(
+            Product,
+            _t("Products by category", "Toifalar boʻyicha mahsulotlar", "Товары по категориям"),
+            group_by="category_id",
+        ),
         # Products without a status are the "(none)" bar.
-        Chart(Product, "Products by status", group_by="status"),
+        Chart(
+            Product,
+            _t("Products by status", "Holat boʻyicha mahsulotlar", "Товары по статусам"),
+            group_by="status",
+        ),
         # The demo products are dated January 2026; months without rows show 0.
         # 36 months keep them in view until the end of 2028.
         Chart(
             Product,
-            "Products added per month",
+            _t(
+                "Products added per month",
+                "Oyma-oy qoʻshilgan mahsulotlar",
+                "Новые товары по месяцам",
+            ),
             group_by="created_at",
             bucket="month",
             kind="line",
@@ -190,6 +286,7 @@ def create_app(
         auth_backend=ModelUserBackend(User),
         storage=LocalStorage(root),
         dashboard=dashboard(),
+        locales=LOCALES,
     )
     for model_admin in (
         UserAdmin,

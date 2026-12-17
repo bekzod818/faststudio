@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { ModelListRoute } from "@/features/list/ListPage";
 import { RecordRoute } from "@/features/record/RecordPages";
 import { getToasts, toast } from "@/lib/toast";
+import { translatorFor } from "@/i18n/translate";
 import { testModel } from "@/test/fixtures";
 import { fakeClient, renderRoutes } from "@/test/render";
 
@@ -121,6 +122,14 @@ describe("action helpers", () => {
     const model = testModel();
     expect(countText(1, model)).toBe("1 user");
     expect(countText(3, model)).toBe("3 users");
+  });
+
+  it("uses the host's plural for Russian counts in the `one` category", () => {
+    const ru = translatorFor("ru");
+    const model = { ...testModel(), name: "Заметка", name_plural: "Заметки" };
+    expect(countText(1, model, ru)).toBe("заметки: 1");
+    expect(countText(21, model, ru)).toBe("заметки: 21");
+    expect(countText(5, model, ru)).toBe("заметки: 5");
   });
 });
 

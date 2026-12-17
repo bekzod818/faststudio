@@ -39,7 +39,7 @@ def test_ctx_is_read_but_never_sent() -> None:
     assert json.loads(body)["error"]["details"] == [
         {
             "loc": ["body", "name"],
-            "msg": "String should have at most 3 characters",
+            "msg": "Строка должна содержать не более 3 символов",
             "type": "string_too_long",
         }
     ]

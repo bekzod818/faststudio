@@ -83,7 +83,9 @@ those tests is skipped.
 - Every text the admin UI shows comes from `frontend/src/i18n/en.ts`, read
   with `t()`, `plural()` or `rich()` from `useI18n()` (or `translate()`
   outside React). Add the key to `en.ts` and the same key, placeholders and
-  plural forms to `uz.ts` and `ru.ts`; `catalogs.test.ts` checks them and
+  plural forms to `uz.ts` and `ru.ts` (in a plural entry, `{name}` and
+  `{plural}` are one host-noun slot: a locale may use either throughout);
+  `catalogs.test.ts` checks them and
   `literals.test.ts` fails on hard-coded English.
 - Public API changes are deliberate. The public modules are listed in
   `docs/architecture.md` ("Public API"); in a public module the public names

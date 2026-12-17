@@ -110,10 +110,10 @@ def test_russian_uses_the_table(
 
 def test_limits_fill_the_placeholders() -> None:
     assert translate(issue_message(_error({"required": 1, "short": "abcd"})), "ru") == (
-        "String should have at most 3 characters"
+        "Строка должна содержать не более 3 символов"
     )
     assert translate(issue_message(_error({"required": 1, "low": 0})), "uz") == (
-        "Input should be greater than or equal to 1"
+        "Qiymat kamida 1 boʻlishi kerak"  # noqa: RUF001 - Uzbek letter
     )
 
 

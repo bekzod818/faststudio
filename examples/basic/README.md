@@ -36,6 +36,12 @@ rights and optionally reset its password), use
 
 ## What to look at
 
+- Languages: the admin runs in English, Uzbek and Russian
+  (`Admin(locales=LOCALES)`). The first visit follows the browser's
+  language; the switcher in the account bar changes it. Model names, column
+  labels and dashboard titles are given per locale with `_t(en, uz, ru)`;
+  the English texts are the labels FastStudio would derive anyway.
+
 - `app.py`: one `ModelAdmin` per model. `UserAdmin` excludes the password
   hash and disables creating users from the admin (accounts come from
   `faststudio createadmin`); `ProductAdmin` shows search, filters, default ordering

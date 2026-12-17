@@ -38,46 +38,58 @@ SECRET_FIELDS = ("password_hash", "session_token")
 #: `permissions` fields hold up to this many codenames (A3).
 _PERMISSION_LIMIT = MappingProxyType({"permissions": 10_000})  # the documented maximum
 
-# Texts per built-in locale (ADR-0025 §5); uz and ru are English until translated (M53).
+# Texts per built-in locale (ADR-0025 §5).
 
-_USER_NAME: LocalizedText = MappingProxyType({"en": "User", "uz": "User", "ru": "User"})
-_USERS: LocalizedText = MappingProxyType({"en": "Users", "uz": "Users", "ru": "Users"})
-_GROUP_NAME: LocalizedText = MappingProxyType({"en": "Group", "uz": "Group", "ru": "Group"})
-_GROUPS: LocalizedText = MappingProxyType({"en": "Groups", "uz": "Groups", "ru": "Groups"})
+_USER_NAME: LocalizedText = MappingProxyType(
+    {"en": "User", "uz": "Foydalanuvchi", "ru": "Пользователь"}
+)
+_USERS: LocalizedText = MappingProxyType(
+    {"en": "Users", "uz": "Foydalanuvchilar", "ru": "Пользователи"}
+)
+_GROUP_NAME: LocalizedText = MappingProxyType({"en": "Group", "uz": "Guruh", "ru": "Группа"})
+_GROUPS: LocalizedText = MappingProxyType({"en": "Groups", "uz": "Guruhlar", "ru": "Группы"})
 _PERMISSION_NAME: LocalizedText = MappingProxyType(
-    {"en": "Permission", "uz": "Permission", "ru": "Permission"}
+    {"en": "Permission", "uz": "Ruxsat", "ru": "Право доступа"}
 )
 _PERMISSIONS: LocalizedText = MappingProxyType(
-    {"en": "Permissions", "uz": "Permissions", "ru": "Permissions"}
+    {"en": "Permissions", "uz": "Ruxsatlar", "ru": "Права доступа"}
 )
 
 _USER_LABELS: Mapping[str, LocalizedText] = MappingProxyType(
     {
         "id": {"en": "ID", "uz": "ID", "ru": "ID"},
-        "username": {"en": "Username", "uz": "Username", "ru": "Username"},
-        "email": {"en": "Email", "uz": "Email", "ru": "Email"},
-        "is_active": {"en": "Is active", "uz": "Is active", "ru": "Is active"},
-        "is_superuser": {"en": "Is superuser", "uz": "Is superuser", "ru": "Is superuser"},
-        "date_joined": {"en": "Date joined", "uz": "Date joined", "ru": "Date joined"},
-        "last_login": {"en": "Last login", "uz": "Last login", "ru": "Last login"},
-        "groups": {"en": "Groups", "uz": "Groups", "ru": "Groups"},
-        "permissions": {"en": "Permissions", "uz": "Permissions", "ru": "Permissions"},
+        "username": {"en": "Username", "uz": "Foydalanuvchi nomi", "ru": "Имя пользователя"},
+        "email": {"en": "Email", "uz": "E-pochta", "ru": "Эл. почта"},
+        "is_active": {"en": "Is active", "uz": "Faol", "ru": "Активен"},
+        "is_superuser": {
+            "en": "Is superuser",
+            "uz": "Superfoydalanuvchi",
+            "ru": "Суперпользователь",
+        },
+        "date_joined": {
+            "en": "Date joined",
+            "uz": "Roʻyxatdan oʻtgan sana",
+            "ru": "Дата регистрации",
+        },
+        "last_login": {"en": "Last login", "uz": "Oxirgi kirish", "ru": "Последний вход"},
+        "groups": {"en": "Groups", "uz": "Guruhlar", "ru": "Группы"},
+        "permissions": {"en": "Permissions", "uz": "Ruxsatlar", "ru": "Права доступа"},
     }
 )
 
 _GROUP_LABELS: Mapping[str, LocalizedText] = MappingProxyType(
     {
         "id": {"en": "ID", "uz": "ID", "ru": "ID"},
-        "name": {"en": "Name", "uz": "Name", "ru": "Name"},
-        "permissions": {"en": "Permissions", "uz": "Permissions", "ru": "Permissions"},
+        "name": {"en": "Name", "uz": "Nomi", "ru": "Название"},
+        "permissions": {"en": "Permissions", "uz": "Ruxsatlar", "ru": "Права доступа"},
     }
 )
 
 _PERMISSION_LABELS: Mapping[str, LocalizedText] = MappingProxyType(
     {
         "id": {"en": "ID", "uz": "ID", "ru": "ID"},
-        "codename": {"en": "Codename", "uz": "Codename", "ru": "Codename"},
-        "name": {"en": "Name", "uz": "Name", "ru": "Name"},
+        "codename": {"en": "Codename", "uz": "Kod nomi", "ru": "Кодовое имя"},
+        "name": {"en": "Name", "uz": "Nomi", "ru": "Название"},
     }
 )
 

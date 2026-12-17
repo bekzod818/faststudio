@@ -14,7 +14,7 @@ from faststudio._i18n import CATALOGS, Text, localize, translate
 
 @pytest.fixture
 def catalog() -> Iterator[None]:
-    """Test-only messages in every catalog (uz and ru are English copies until M53)."""
+    """Test-only messages in every catalog."""
     added = {
         "test.plain": ("Plain.", "Oddiy.", "Prostoy."),
         "test.named": ("Hello, {name}.", "Salom, {name}.", "Privet, {name}."),
