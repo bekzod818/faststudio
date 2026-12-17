@@ -255,10 +255,14 @@ def _check_path(name: str, value: object) -> None:
 def _read(name: str, path: Path, cap: int) -> bytes:
     """Read a regular file of at most `cap` bytes, once."""
     not_regular = f"Theme: {name} must be a regular file: {path}."
+    # O_NONBLOCK: opening a FIFO or a device swapped in after `is_file()` never
+    # blocks; the descriptor is then checked, so only a regular file is read.
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
     try:
-        if not path.is_file():  # never open a FIFO or a device, which may block
+        if not path.is_file():
             _fail(not_regular)
-        with path.open("rb") as handle:
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):  # swapped since the check
                 _fail(not_regular)
             data = handle.read(cap + 1)

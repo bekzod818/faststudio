@@ -435,11 +435,11 @@ def test_a_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
 def test_an_unreadable_file_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     logo = files.write(tmp_path, "logo.png", files.PNG)
 
-    def refuse(self: Path, mode: str = "r") -> Any:
-        del self, mode
+    def refuse(path: Any, flags: int, mode: int = 0o777) -> int:
+        del path, flags, mode
         raise PermissionError("denied")
 
-    monkeypatch.setattr(Path, "open", refuse)
+    monkeypatch.setattr(os, "open", refuse)
     with pytest.raises(ConfigurationError, match="logo could not be read"):
         Theme(logo=logo)
 
@@ -447,16 +447,26 @@ def test_an_unreadable_file_is_refused(tmp_path: Path, monkeypatch: pytest.Monke
 def test_a_file_replaced_after_the_check_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The regular-file check is repeated on the open handle (no check-then-use gap)."""
-    logo = files.write(tmp_path, "logo.png", files.PNG)
-    real_open = Path.open
-
-    def swap(self: Path, mode: str = "r") -> Any:
-        return real_open(Path(os.devnull), mode) if self == logo else real_open(self, mode)
-
-    monkeypatch.setattr(Path, "open", swap)
+    """The regular-file check is repeated on the open descriptor (no check-then-use gap)."""
+    real_is_file = Path.is_file
+    monkeypatch.setattr(
+        Path, "is_file", lambda self: self == Path(os.devnull) or real_is_file(self)
+    )
     with pytest.raises(ConfigurationError, match="logo must be a regular file"):
-        Theme(logo=logo)
+        Theme(logo=Path(os.devnull))
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFOs")
+def test_a_fifo_swapped_in_after_the_check_does_not_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FIFO with no writer would block a plain open(); O_NONBLOCK refuses it at once."""
+    fifo = tmp_path / "logo.png"
+    os.mkfifo(fifo)
+    real_is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda self: self == fifo or real_is_file(self))
+    with pytest.raises(ConfigurationError, match="logo must be a regular file"):
+        Theme(logo=fifo)
 
 
 @pytest.mark.parametrize("option", ["logo", "logo_dark", "favicon", "font_file"])
