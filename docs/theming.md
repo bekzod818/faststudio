@@ -161,9 +161,9 @@ GET {base_url}/branding/{name}
   exist; any other name is a `404`. Changing a file changes its name, so
   browsers never see a stale copy.
 - **Public.** The login page is branded, so these files answer without a
-  session, like login and the admin page with its bundled `/assets/`. Every
-  other route needs a session. The route serves nothing but the files you
-  configured.
+  session, like login and the admin page with its bundled files (`/assets/`
+  and top-level files such as `favicon.svg`). Every other route needs a
+  session. The route serves nothing but the files you configured.
 - **Cached.** Responses are `Cache-Control: public, max-age=31536000,
   immutable`, like the admin's own assets, with an `ETag` (`304` on
   revalidation). A `404` is never cached.
