@@ -5,6 +5,10 @@
 - Date: 2026-12-15
 - Builds on: ADR-0003, ADR-0005, ADR-0006, ADR-0007, ADR-0015, ADR-0022,
   ADR-0024. Plan: docs/plans/v0.6.md
+- Errata: 2026-12-18 (maintainer approval, after the M56 docs review):
+  §5 no longer lists guards among the callers of `request_locale` (an
+  `AccountGuard` receives no request), and §7 spells "Oʻzbekcha" with
+  U+02BB, as the code does. No decision changes.
 
 ## Context
 
@@ -188,9 +192,11 @@ The new public module `faststudio.i18n` exports:
 - `LocalizedText = str | Mapping[str, str]`;
 - `request_locale(request: Request) -> str`. It returns the request's
   locale, which is always a configured one. Host code that receives
-  `request` (actions, `visible_rows`, guards, `has_*_permission`) can use
-  it to pick its own text, for example for `ActionRefused`, an action's
-  return message or a custom `WriteRefused`. Outside an admin request
+  `request` (actions, `visible_rows`, `has_*_permission`) can use it to
+  pick its own text, for example for `ActionRefused` or an action's return
+  message. Guards receive no request (`AccountGuard.before_write(session,
+  user, intent)`), so a host guard's `WriteRefused` carries one text.
+  Outside an admin request
   (no negotiated locale in the scope), it raises `FastStudioError`.
 
 These options accept `LocalizedText`:
@@ -200,8 +206,9 @@ These options accept `LocalizedText`:
 - the `title` of `Metric`, `RecentRecords` and `Chart`;
 - `Admin(title=…)`.
 
-`ActionRefused`, action return messages and `WriteRefused` stay `str`:
-they are created at request time, where `request_locale` is available.
+`ActionRefused`, action return messages and `WriteRefused` stay `str`.
+The first two are created where `request_locale` is available; a host
+`WriteRefused` is one text (built-in guards raise translated `Text`).
 
 **Mapping rules:**
 - Keys must be built-in locales (`en`, `uz`, `ru`); an unknown key is a
@@ -276,7 +283,7 @@ Exports carry no `Vary: Accept-Language`.
     again.
 - **Switcher.** It appears in the account menu and on the login page,
   only when `locales` has more than one entry. Each language is named in
-  its own language: "English", "O'zbekcha", "Русский".
+  its own language: "English", "Oʻzbekcha", "Русский".
 - **Dependencies.** None: no i18next, FormatJS or Babel.
 
 ### 8. Guards
