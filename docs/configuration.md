@@ -26,9 +26,9 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
 | `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
 | `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
-| `locales` | `Sequence[str]` | `("en",)` | – | UI and API languages (ADR-0025), from `"en"`, `"uz"` (Uzbek, Latin script) and `"ru"`, as a tuple such as `("en", "ru")`; a bare string, duplicates and other codes are refused. Each request uses the best match for its `Accept-Language` header (the SPA sends the user's choice). With more than one locale, responses carry `Vary: Accept-Language` and `Content-Language`. A request for `uz-Cyrl` gets the Latin-script `uz` catalog until a Cyrillic one ships. A client that refuses every configured locale with `q=0` still gets `default_locale`. |
-| `default_locale` | `str \| None` | `None` | – | The locale used when no configured locale matches; one of `locales`. `None` means the first entry. |
-| `theme` | `Theme \| None` | `None` | – | The admin's primary color (light and dark), logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026). Colors need 4.5:1 contrast against the admin's backgrounds; file types come from the content (logo PNG, JPEG, WebP or SVG up to 512 KiB; favicon PNG or ICO up to 64 KiB; one WOFF2 font up to 1 MiB). Invalid values fail startup. The files are served at `{base_url}/branding/`, the only public route besides login. The logo is shown at a fixed height before the title in the header and on the login page, with the title as its `alt`; `logo_dark` replaces it while the dark theme is active. In an SVG logo, prefer presentation attributes (`fill="#7c3aed"`) to a `<style>` element or `style=` attributes: the files are served with a strict CSP, which some browsers may apply inside SVG images. `None` keeps FastStudio's look. |
+| `locales` | `Sequence[str]` | `("en",)` | – | UI and API languages (ADR-0025), from `"en"`, `"uz"` (Uzbek, Latin script) and `"ru"`, as a tuple such as `("en", "ru")`; a bare string, duplicates and other codes are refused. Each request uses the best match for its `Accept-Language` header (the SPA sends the user's choice). With more than one locale, responses carry `Vary: Accept-Language` and `Content-Language`. A request for `uz-Cyrl` gets the Latin-script `uz` catalog until a Cyrillic one ships. A client that refuses every configured locale with `q=0` still gets `default_locale`. See [i18n.md](i18n.md). |
+| `default_locale` | `str \| None` | `None` | – | The locale used when no configured locale matches; one of `locales`. `None` means the first entry. Exports and `Admin.title` always use it. |
+| `theme` | `Theme \| None` | `None` | – | The admin's primary color (light and dark), logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026). Colors need 4.5:1 contrast against the admin's backgrounds; file types come from the content (logo PNG, JPEG, WebP or SVG up to 512 KiB; favicon PNG or ICO up to 64 KiB; one WOFF2 font up to 1 MiB). Invalid values fail startup. The files are served at `{base_url}/branding/`, the only public route besides login. The logo is shown at a fixed height before the title in the header and on the login page, with the title as its `alt`; `logo_dark` replaces it while the dark theme is active. In an SVG logo, prefer presentation attributes (`fill="#7c3aed"`) to a `<style>` element or `style=` attributes: the files are served with a strict CSP, which some browsers may apply inside SVG images. `None` keeps FastStudio's look. See [theming.md](theming.md). |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
@@ -751,7 +751,8 @@ admin = Admin(
 )
 ```
 
-Every argument after the title is keyword-only.
+Every argument after the title is keyword-only. The title is a str or a
+mapping per locale ([Localized text](#localized-text)).
 
 | Widget | Options |
 |---|---|
@@ -1159,7 +1160,9 @@ the key. Rotating the key signs everyone out.
 
 ## Localized text
 
-With more than one locale (`Admin(locales=...)`), host text can be given per
+The [languages guide](i18n.md) covers locales end to end: how the language
+is chosen, what is translated, Uzbek spelling and a full example. In short:
+with more than one locale (`Admin(locales=...)`), host text can be given per
 locale. These options take `faststudio.i18n.LocalizedText`, a plain `str`
 (used in every locale) or a mapping from built-in locale codes to texts:
 `Admin(title=...)`, `ModelAdmin.name`, `name_plural` and the values of
@@ -1193,8 +1196,10 @@ async def ship(request, session, objects): ...
 - Exports, permission descriptions (`"Can export orders"`) and `Admin.title`
   use one fixed text: exports and `Admin.title` the `default_locale` text,
   permission descriptions the `"en"` text (else the default one).
-- Your own messages (action results, `ActionRefused`, guards) are plain
-  strings; choose them with `faststudio.i18n.request_locale(request)`.
+- Your own messages (action results, `ActionRefused`, a guard's
+  `WriteRefused`) are plain strings; in code that receives the admin
+  request (actions, `visible_rows`, the `has_*_permission` hooks), choose
+  them with `faststudio.i18n.request_locale(request)`.
 
 **In the browser.** With more than one locale, the account bar and the login
 page show a language switcher, each language named in itself. The first

@@ -2,12 +2,55 @@
 
 ## 0.5.x → 0.6 (unreleased)
 
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** An app written for 0.5 starts and behaves as
+before: with the defaults `locales=("en",)` and `theme=None` the admin is
+English, has no language switcher and no branding, and sends no new
+response headers. The same routes and responses (apart from the items
+below), the same session cookie, the same database schema and no new
+dependency. `tests/compat/` now also runs a frozen copy of the v0.5.0
+README and `examples/basic` against the current code on every change.
+
+### Visible in every app
+
+- **`{base_url}/branding/...` answers `404`.** The path is reserved for
+  theme files, also without a theme. Before, it served the admin page,
+  whose router then showed its own "not found" page. Nothing links there
+  unless you did.
+- **Dates, numbers and file sizes** in the admin UI are formatted in the
+  admin's language (English by default) instead of the browser's own
+  locale, so an English-only admin shows English formats in every browser.
+- **The `delete_selected` result message** is now `Deleted: <count>`
+  instead of `<count> <name> deleted.`; match on the response's `count`,
+  not its text.
+
 ### Check these if they apply to you
 
-- **Code that reads `ModelAdmin` options** (`name`, `name_plural`,
-  `column_labels` values), `@action` `label`/`confirm`, or a widget's
-  `title` must expect the wider `LocalizedText` type: a `str` or a
-  read-only mapping of locale to text. With plain strings nothing changes.
+- **Option types widened from `str` to `LocalizedText`.** `Admin(title=)`,
+  `ModelAdmin.name`, `name_plural` and the `column_labels` values,
+  `@action(label=, confirm=)` and the `title` of `Metric`, `RecentRecords`
+  and `Chart` accept `faststudio.i18n.LocalizedText`: a `str` or a mapping
+  of locale to text. Passing strings works as before. Code that **reads
+  these attributes back** (`SomeAdmin.name`, `widget.title`, your own type
+  annotations or checks) must expect a mapping too, and type checkers will
+  say so where you annotate them as `str`. `Admin.title` still returns a
+  `str` (the `default_locale` text).
+- **`@action` `label` and `confirm`** now refuse control and invisible
+  formatting characters (bidi overrides, NUL, zero-width spaces), like
+  `ModelAdmin.name` already did. An action with such characters fails at
+  startup.
+- **API clients** (not the bundled UI) may see new, additive things:
+  - `SpaConfig` (the shell's JSON config block) gains `locale`, `locales`,
+    `titles`, `logo_url` and `logo_dark_url`, at their defaults (`"en"`,
+    `["en"]`, `{}`, `null`, `null`) unless you configure locales or a
+    theme; `schema_version` stays `"1"`;
+  - with more than one locale, error `message`s and validation issue
+    `msg`s follow `Accept-Language`, and responses carry
+    `Vary: Accept-Language` and `Content-Language`. Error `code`s and issue
+    `type`s and `loc`s never change.
 - **The `delete_selected` result message** is now `Deleted: <count>`
   instead of `<count> <name> deleted.`; match on the response's `count`,
   not its text.
@@ -22,6 +65,30 @@
   validators may be a `str` subclass that the admin translates per request.
   Only `str` behaviour is guaranteed: any `str` operation on them
   (formatting, slicing, `strip()`) gives the English text.
+- **Imports from private modules** stay private. 0.6 adds two public
+  modules, `faststudio.i18n` (`LocalizedText`, `request_locale`) and
+  `faststudio.theme` (`Theme`), and changes no existing public name.
+
+### New in 0.6, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| The admin in Uzbek and Russian, with a language switcher | `Admin(locales=("en", "uz", "ru"))` | [i18n.md](i18n.md) |
+| Your labels per language | `name = {"en": "Order", "ru": "Заказ"}` (and the other `LocalizedText` options) | [i18n.md](i18n.md#your-labels-per-locale), [configuration.md](configuration.md#localized-text) |
+| Brand color, logo, favicon and font | `Admin(theme=Theme(primary="#0f766e", logo=Path(...)))` | [theming.md](theming.md) |
+
+### Before you turn things on
+
+- **Locales:** give `name_plural` wherever `name` has non-English texts
+  (startup fails otherwise), and let any cache in front of the admin
+  respect `Vary`. Exports keep using `default_locale`, whatever the user's
+  language.
+- **Theme:** colors need 4.5:1 contrast against the admin's backgrounds,
+  and file types are checked by content, so try the theme once locally;
+  every problem fails at startup with a message saying what to change
+  ([troubleshooting](theming.md#troubleshooting)). Theme files are public
+  to anyone who can reach the admin's address: serve only files you may
+  publish, fonts included.
 
 ## 0.4.x → 0.5
 

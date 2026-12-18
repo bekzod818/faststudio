@@ -51,6 +51,9 @@ inside the Python wheel.
   adapters for custom column types.
 - **Typed end to end**: `mypy --strict` clean, ships `py.typed`; the
   frontend's API types are generated from the backend's Pydantic contract.
+- **Languages and branding**: the admin in English, Uzbek and Russian with
+  a language switcher and your labels per language, and your primary color,
+  logo, favicon and font, under the same strict CSP.
 - Light and dark mode, responsive layout, accessible components.
 
 ## Quickstart
@@ -157,6 +160,8 @@ app covering every field type:
 | `sync_permissions_on_startup` | – | `False` | Create missing permissions on the first admin request (backends with a permission schema, e.g. `contrib.auth`); never deletes. |
 
 Full reference: [docs/configuration.md](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md).
+Guides: [languages](https://github.com/bekzod818/faststudio/blob/main/docs/i18n.md) (locales, the switcher, labels per
+language) and [theming](https://github.com/bekzod818/faststudio/blob/main/docs/theming.md) (colors, logo, favicon, font).
 
 ## Users and permissions
 

@@ -31,8 +31,9 @@ listed under **Changed** or **Removed** with migration notes.
   outside one.
 - The shell's `<html lang>` follows the request locale, and `SpaConfig`
   gains `locale`, `locales` and `titles` (additive, with defaults;
-  `schema_version` stays `"1"`). A custom `index.html` must start with
-  `<html lang="...">` (after the doctype), as the bundled one does.
+  `schema_version` stays `"1"`). An SPA rebuilt from source must keep
+  `<html lang="...">` first in its `index.html` (after the doctype), as the
+  bundled one does; hosts cannot supply their own.
 - **Localized host text** (ADR-0025 §5): `Admin(title=)`, `ModelAdmin.name`,
   `name_plural` and `column_labels` values, `@action(label=, confirm=)` and
   dashboard widget titles accept `LocalizedText`, a str or a mapping such as
@@ -122,11 +123,22 @@ listed under **Changed** or **Removed** with migration notes.
   code that reads them must expect a mapping (see docs/upgrading.md).
 - `{base_url}/branding/...` paths answer `404` in every app, also without a
   theme; before, they served the SPA shell (whose router showed its own
-  "not found" page). A custom `index.html` must contain exactly one
-  `</head>`, as the bundled one does.
+  "not found" page). An SPA rebuilt from source must keep
+  exactly one `</head>` in its `index.html`, as the bundled one does.
 
 ### Documentation
 
+- Two new guides: `docs/i18n.md` (configuring locales, how the language is
+  chosen, what is and is not translated, labels per locale and their rules,
+  `request_locale`, the response headers, and notes for Uzbek and Russian
+  translators) and `docs/theming.md` (every `Theme` option and its checks,
+  the generated stylesheet and its selectors, the logo and favicon, the
+  `/branding/` route, SVG and font licensing advice, and the startup errors
+  with their fixes). `docs/upgrading.md` gains the 0.5 → 0.6 guide;
+  `configuration.md`, `architecture.md` (status, package layout, the
+  `faststudio.i18n` public API row), `api-contract.md` (the `/branding/`
+  route), the threat model (T13b: at most two theme links) and the READMEs
+  link the guides.
 - The v0.6 plan (`docs/plans/v0.6.md`) and ADRs 0025 (internationalization:
   English, Uzbek and Russian) and 0026 (theming: colors, logo, favicon and
   font), accepted after the M50 architect review. The ROADMAP moves synchronous sessions, SQLModel and
