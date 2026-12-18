@@ -1,8 +1,7 @@
 # Architecture
 
-> Status: v0.5.0 released (uploads and dashboard widgets); v0.6 in progress
-> (languages and theming: English, Uzbek and Russian, and brand colors, logo,
-> favicon and font). v0.1 milestones are listed below; later ones are in
+> Status: v0.6.0 released (languages and theming: English, Uzbek and
+> Russian, and brand colors, logo, favicon and font). v0.1 milestones are listed below; later ones are in
 > [plans/](plans/) ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md)).
 > Guides: [languages](i18n.md), [theming](theming.md).
@@ -95,8 +94,9 @@ holds the light/dark mode and the theme logo.
 The public names of a public module are exactly its `__all__`; any other
 name, and every module not listed here, is private and may change without
 notice. `tests/unit/test_package.py` pins each `__all__` (ADR-0011 "Public
-API at 0.2.0", "at 0.3.0", "at 0.4.0" and "at 0.5.0"; the v0.6 modules are
-pinned there too and freeze at 0.6.0).
+API at 0.2.0", "at 0.3.0", "at 0.4.0" and "at 0.5.0"; the v0.6 modules,
+`faststudio.i18n` and `faststudio.theme`, are pinned there too and frozen
+at 0.6.0).
 
 | Module | Public names |
 |---|---|

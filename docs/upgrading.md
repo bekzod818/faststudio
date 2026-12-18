@@ -1,6 +1,6 @@
 # Upgrading
 
-## 0.5.x → 0.6 (unreleased)
+## 0.5.x → 0.6
 
 ```bash
 pip install -U faststudio

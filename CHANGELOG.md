@@ -9,6 +9,13 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+Internationalization and theming: the admin in English, Uzbek (Latin) and
+Russian, with your labels per locale, and your brand color, logo, favicon
+and font. Upgrading from 0.5 needs no changes; see
+[docs/upgrading.md](docs/upgrading.md#05x--06).
+
 ### Added
 
 - **Locales** (ADR-0025, part of M51): `Admin(locales=("en", "uz", "ru"),
@@ -850,7 +857,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.5.0
 [0.4.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.4.0
 [0.3.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.3.1
