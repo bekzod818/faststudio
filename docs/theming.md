@@ -162,7 +162,7 @@ GET {base_url}/branding/{name}
   browsers never see a stale copy.
 - **Public.** The login page is branded, so these files answer without a
   session, like login and the admin page with its bundled files (`/assets/`
-  and top-level files such as `favicon.svg`). Every other route needs a
+  and any top-level files of the build). Every other route needs a
   session. The route serves nothing but the files you configured.
 - **Cached.** Responses are `Cache-Control: public, max-age=31536000,
   immutable`, like the admin's own assets, with an `ETag` (`304` on
