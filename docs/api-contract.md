@@ -31,6 +31,7 @@ are published as `null` (the server still enforces bounds), and integer
 | (exactly `base_url`) | 307 redirect to `base_url/` (query string kept) |
 | `/api/...` | JSON API; unknown paths are JSON `404`, never the SPA. Cross-origin browser requests (any method) get `403 csrf_failed` (ADR-0008). |
 | `/assets/...` | hashed SPA assets (`Cache-Control: public, max-age=31536000, immutable`); missing files are JSON `404` |
+| `/branding/{name}` | the theme's files (ADR-0026; see [theming.md](theming.md#where-the-files-are-served)): only content-hashed names built at startup, no session needed, immutable caching, the download CSP, no cookies; every other `/branding/...` path is a `404`, also without a theme |
 | `/<file>` | a top-level file of the built SPA (e.g. `favicon.svg`), matched exactly against an allowlist built at startup; never `index.html`, dotfiles or symlinks |
 | anything else (GET/HEAD) | the SPA shell (history fallback); other methods get `405` |
 

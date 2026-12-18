@@ -6,7 +6,7 @@ request: the request locale, then the admin's ``default_locale``, then
 ``"en"``.
 
 `request_locale` gives host code that receives the admin request (actions,
-``visible_rows``, guards, ``has_*_permission``) the negotiated locale, so it
+``visible_rows``, ``has_*_permission``) the negotiated locale, so it
 can choose its own text, for example for ``ActionRefused``::
 
     from faststudio.i18n import request_locale
