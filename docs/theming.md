@@ -178,7 +178,7 @@ behind a proxy prefix.
 
 `{base_url}/branding/` is reserved in every app: without a theme, every
 path under it is a `404` (before 0.6 these paths served the admin page; see
-[upgrading.md](upgrading.md#05x--06-unreleased)).
+[upgrading.md](upgrading.md#05x--06)).
 
 ## SVG logos
 
