@@ -194,10 +194,10 @@ The new public module `faststudio.i18n` exports:
   locale, which is always a configured one. Host code that receives
   `request` (actions, `visible_rows`, `has_*_permission`) can use it to
   pick its own text, for example for `ActionRefused` or an action's return
-  message. Guards receive no request (`AccountGuard.before_write(session,
-  user, intent)`), so a host guard's `WriteRefused` carries one text.
-  Outside an admin request
-  (no negotiated locale in the scope), it raises `FastStudioError`.
+  message. Outside an admin request (no negotiated locale in the scope),
+  `request_locale` raises `FastStudioError`. Guards receive no request
+  (`AccountGuard.before_write(session, user, intent)`), so a host guard's
+  `WriteRefused` carries one text.
 
 These options accept `LocalizedText`:
 - `ModelAdmin.name`, `ModelAdmin.name_plural`, and the values of
@@ -208,7 +208,8 @@ These options accept `LocalizedText`:
 
 `ActionRefused`, action return messages and `WriteRefused` stay `str`.
 The first two are created where `request_locale` is available; a host
-`WriteRefused` is one text (built-in guards raise translated `Text`).
+`WriteRefused` is one text (built-in guards raise `Text`, which the API
+layer translates).
 
 **Mapping rules:**
 - Keys must be built-in locales (`en`, `uz`, `ru`); an unknown key is a
