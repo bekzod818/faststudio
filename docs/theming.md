@@ -14,7 +14,7 @@ Without `Admin(theme=...)` the admin looks as before.
 ```python
 from pathlib import Path
 
-from faststudio import Admin
+from faststudio import Admin, ModelUserBackend
 from faststudio.theme import Theme
 
 BRANDING = Path(__file__).parent / "branding"
@@ -160,8 +160,9 @@ GET {base_url}/branding/{name}
   `theme.<hash>.css` or `font.<hash>.woff2`. Only the names built at startup
   exist; any other name is a `404`. Changing a file changes its name, so
   browsers never see a stale copy.
-- **Public.** The login page is branded, so this is the only route besides
-  login that answers without a session. It serves nothing but the files you
+- **Public.** The login page is branded, so these files answer without a
+  session, like login and the admin page with its bundled `/assets/`. Every
+  other route needs a session. The route serves nothing but the files you
   configured.
 - **Cached.** Responses are `Cache-Control: public, max-age=31536000,
   immutable`, like the admin's own assets, with an `ETag` (`304` on
@@ -202,6 +203,7 @@ never run, and a direct visit gets the sandboxing CSP.
 ```python
 from pathlib import Path
 
+from faststudio import Admin, ModelUserBackend
 from faststudio.theme import Theme
 
 BRANDING = Path(__file__).parent / "branding"
@@ -256,6 +258,7 @@ and values are yours):
 | `Theme: font_file must be a WOFF2 font: ...` | Convert TTF or OTF to WOFF2. |
 | `Theme: logo_dark needs logo (the light-mode logo).` | Set `logo` too. |
 | `Theme: font_file needs font_family (the name the font is declared with).` | Set `font_family`. |
+| `Theme: logo could not be read: /srv/app/branding/logo.svg (PermissionError).` | Check the file's permissions for the user the app runs as. |
 | `theme must be a faststudio.theme.Theme, got dict.` | Build a `Theme(...)`. |
 
 The same messages name `logo_dark`, `favicon` and `font_file` for those

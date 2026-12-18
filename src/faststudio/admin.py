@@ -220,7 +220,7 @@ class Admin:
                 one of ``locales``. ``None`` (the default) means the first.
             theme: The admin's colors, logo, favicon and font, a
                 `faststudio.theme.Theme` (ADR-0026). Its files are served at
-                ``{base_url}/branding/``, the only public route besides login.
+                ``{base_url}/branding/``, public like login and the admin page.
                 ``None`` (the default) keeps FastStudio's look.
 
         Raises:

@@ -51,9 +51,6 @@ README and `examples/basic` against the current code on every change.
     `msg`s follow `Accept-Language`, and responses carry
     `Vary: Accept-Language` and `Content-Language`. Error `code`s and issue
     `type`s and `loc`s never change.
-- **The `delete_selected` result message** is now `Deleted: <count>`
-  instead of `<count> <name> deleted.`; match on the response's `count`,
-  not its text.
 - **The `contrib.auth` and `contrib.audit` admins** set `name`,
   `name_plural` and `column_labels` as mappings for every built-in locale
   (English texts unchanged). A subclass that sets its own `column_labels`
@@ -74,7 +71,7 @@ README and `examples/basic` against the current code on every change.
 | Feature | Turn it on | Read |
 |---|---|---|
 | The admin in Uzbek and Russian, with a language switcher | `Admin(locales=("en", "uz", "ru"))` | [i18n.md](i18n.md) |
-| Your labels per language | `name = {"en": "Order", "ru": "Заказ"}` (and the other `LocalizedText` options) | [i18n.md](i18n.md#your-labels-per-locale), [configuration.md](configuration.md#localized-text) |
+| Your labels per language | `name = {"en": "Order", "ru": "Заказ"}`, `name_plural = {"en": "Orders", "ru": "Заказы"}` (and the other `LocalizedText` options) | [i18n.md](i18n.md#your-labels-per-locale), [configuration.md](configuration.md#localized-text) |
 | Brand color, logo, favicon and font | `Admin(theme=Theme(primary="#0f766e", logo=Path(...)))` | [theming.md](theming.md) |
 
 ### Before you turn things on

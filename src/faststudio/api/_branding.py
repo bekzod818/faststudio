@@ -1,6 +1,6 @@
 """`GET {base_url}/branding/{name}`: the theme's files (ADR-0026 §3; private).
 
-The only public route besides login. It serves exactly the names of the map
+Public, like login and the admin page with its `/assets/`. It serves exactly the names of the map
 built at startup from the host's `Theme`; anything else is a `404`. Headers
 come from `SecurityHeadersMiddleware` through the branding mark, set only on
 a hit.

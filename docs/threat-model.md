@@ -329,7 +329,8 @@ configured language for itself.
 ### T13b. Public branding route (ADR-0026)
 
 Attackers: an anonymous visitor who probes `GET {base_url}/branding/{name}`
-(the only public route besides login) for other files, uses it to plant a
+(the only route besides login, the admin page and its `/assets/` that
+answers without a session) for other files, uses it to plant a
 per-user cookie in a shared cache, or gets a branding file run as a
 document; a host value that injects CSS, or a hostile or huge file passed
 as a theme file.
