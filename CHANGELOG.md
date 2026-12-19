@@ -14,6 +14,7 @@ listed under **Changed** or **Removed** with migration notes.
 - The release workflow refuses a tag whose version is not a final release
   or an `a`/`b`/`rc` pre-release, so a development version such as
   `0.7.0.dev0` can never be published to PyPI, even when the tag matches.
+  The tag check moved into `scripts/check_release_tag.py`, with unit tests.
 
 ### Documentation
 

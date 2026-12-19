@@ -44,8 +44,9 @@ block, where `{root}` is the browser-visible mount root (any proxy
 <script type="application/json" id="fs-config">{"api_url": "/admin/api/v1", "base_url": "/admin", "locale": "en", "locales": ["en"], "logo_dark_url": null, "logo_url": null, "max_list_offset": 10000, "schema_version": "1", "title": "FastStudio", "titles": {}}</script>
 ```
 
-With `locales=("en", "uz", "ru")`, a per-locale `title` and a theme with
-both logos (as in `examples/basic`), a browser asking for Uzbek gets:
+With `title={"en": "Shop", "uz": "Doʻkon", "ru": "Магазин"}` and the
+locales and theme of `examples/basic` (`("en", "uz", "ru")`, both logos),
+a browser asking for Uzbek gets:
 
 ```html
 <script type="application/json" id="fs-config">{"api_url": "/admin/api/v1", "base_url": "/admin", "locale": "uz", "locales": ["en", "uz", "ru"], "logo_dark_url": "/admin/branding/logo-dark.1da9ed71e9b0478a.svg", "logo_url": "/admin/branding/logo.6c7c89671ece0f5e.svg", "max_list_offset": 10000, "schema_version": "1", "title": "Do\u02bbkon", "titles": {"en": "Shop", "ru": "\u041c\u0430\u0433\u0430\u0437\u0438\u043d", "uz": "Do\u02bbkon"}}</script>
