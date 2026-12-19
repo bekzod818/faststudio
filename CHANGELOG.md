@@ -21,6 +21,15 @@ listed under **Changed** or **Removed** with migration notes.
 - `docs/api-contract.md` shows the full `SpaConfig` block as the server
   renders it, including `locale`, `locales`, `titles`, `max_list_offset` and
   the logo URLs, with a second example for three locales and a theme.
+- The v0.7 plan (`docs/plans/v0.7.md`) and ADR-0027 (synchronous
+  SQLAlchemy engines behind a private async wrapper); the ROADMAP's v0.7
+  section links them.
+
+### Tests
+
+- `tests/compat/test_v0_6_0.py` runs a frozen copy of the v0.6.0 README and
+  `examples/basic` (three locales, a theme, uploads and dashboard widgets)
+  against the current code.
 
 ## [0.6.0] - 2026-12-18
 
