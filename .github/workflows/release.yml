@@ -90,6 +90,9 @@ jobs:
         run: |
           version=$(uv run --no-project python -c "import re,pathlib;print(re.search(r'__version__ = \"(.+?)\"', pathlib.Path('src/faststudio/__init__.py').read_text()).group(1))")
           test "v${version}" = "${GITHUB_REF_NAME}" || { echo "::error::tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+          # Only final releases and a/b/rc pre-releases reach PyPI: a dev,
+          # post or local version (e.g. main's 0.7.0.dev0) is refused.
+          echo "${version}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$' || { echo "::error::v${version} is not a releasable version (X.Y.Z or X.Y.Z{a,b,rc}N)"; exit 1; }
       # Full gate on the exact commit being released: a tag on a red commit
       # must not publish.
       - run: uv sync --locked

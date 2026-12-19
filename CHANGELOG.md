@@ -9,6 +9,18 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow refuses a tag whose version is not a final release
+  or an `a`/`b`/`rc` pre-release, so a development version such as
+  `0.7.0.dev0` can never be published to PyPI, even when the tag matches.
+
+### Documentation
+
+- `docs/api-contract.md` shows the full `SpaConfig` block as the server
+  renders it, including `locale`, `locales`, `titles`, `max_list_offset` and
+  the logo URLs, with a second example for three locales and a theme.
+
 ## [0.6.0] - 2026-12-18
 
 Internationalization and theming: the admin in English, Uzbek (Latin) and
