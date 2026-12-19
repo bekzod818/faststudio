@@ -1,8 +1,9 @@
 # ADR-0027: Synchronous SQLAlchemy engines
 
-- Status: Proposed (2026-12-19, M58). The maintainer chose this approach
-  on 2026-12-19, after the feasibility spike in docs/plans/v0.7.md §2. It
-  was revised after the M58 architect review (docs/plans/v0.7.md §8).
+- Status: Accepted (2026-12-19, maintainer approval of PR #94, after the
+  M58 architect review, docs/plans/v0.7.md §8). The maintainer chose this
+  approach on 2026-12-19, after the feasibility spike in
+  docs/plans/v0.7.md §2.
 - Date: 2026-12-19
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
