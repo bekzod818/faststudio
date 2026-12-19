@@ -69,12 +69,13 @@ Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
 - Theming API: primary colors, logo, favicon and font under the
   unchanged CSP *(ADR-0026)*
 
-## v0.7 — Ecosystem
+## v0.7 — Ecosystem (planned: [docs/plans/v0.7.md](docs/plans/v0.7.md))
 
-- Synchronous SQLAlchemy sessions (moved from v0.6)
-- SQLModel-specific conveniences; evaluate Tortoise ORM / Beanie support
-  *(ADR)* (moved from v0.6)
-- Documentation website (moved from v0.6)
+- Synchronous SQLAlchemy engines: `Admin(engine=Engine)` with your sync
+  driver, the core staying async *(ADR-0027)*
+- SQLModel support: tests, fixes, example and guide
+- Evaluate Tortoise ORM / Beanie support *(ADR-0028, no code)*
+- Documentation website (MkDocs Material on GitHub Pages)
 
 ## v1.0
 
