@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 from fastapi import FastAPI
-from sqlalchemy import String
+from sqlalchemy import Engine, String, create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -85,6 +86,20 @@ def contrib() -> Admin:
         auth_backend=DatabaseAuthBackend(AUTH),
         secret_key=SECRET,
     )
+    admin.register(NoteAdmin)
+    return admin
+
+
+#: The host's sync engine of `sync_engine` (ADR-0027): the CLI must never dispose it.
+SYNC_HOSTS: list[Engine] = []
+
+
+def sync_engine() -> Admin:
+    """contrib.auth over a host's sync `Engine` (sync SQLite only)."""
+    url = make_url(DATABASE_URL).set(drivername="sqlite+pysqlite")
+    host = create_engine(url)
+    SYNC_HOSTS.append(host)
+    admin = Admin(FastAPI(), engine=host, auth_backend=DatabaseAuthBackend(AUTH), secret_key=SECRET)
     admin.register(NoteAdmin)
     return admin
 

@@ -9,6 +9,42 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- **Synchronous SQLAlchemy engines** (ADR-0027). `Admin(engine=...)` also
+  takes a sync `Engine`, and `Admin(session_maker=...)` a sync
+  `sessionmaker`. FastStudio runs them behind a private `AsyncEngine` whose
+  connections come from your engine's own pool, each on a worker thread, so
+  hooks still receive an `AsyncSession`. A sync `sessionmaker` keeps its
+  `Session` class, listeners and options (with `expire_on_commit=False` for
+  FastStudio's sessions only, leaving your factory unchanged); an
+  `async_sessionmaker` is used as it is. Checkouts are capped per host pool
+  (`pool_size + max_overflow`, or 32), a wait for a slot always ends (the
+  pool's `pool_timeout`, else 30 s) and a slot is freed only once its
+  connection is back in the pool, also when a request is cancelled; an
+  exhausted cap raises `sqlalchemy.exc.TimeoutError`, as an exhausted async
+  pool does. What carries over from your engine: its pool (size,
+  `connect_args`, `creator`, pool events), its dialect state and dialect
+  events, its URL, `echo`, `echo_pool`, `logging_name`, `hide_parameters`,
+  `query_cache_size` and engine-level `execution_options` (such as
+  `schema_translate_map`). Engine connection events (`before_cursor_execute`
+  and the like) do not fire for admin queries yet (planned for M60). A
+  connection SQLAlchemy invalidates is invalidated in your pool too,
+  a connection always goes back to your pool rolled back (also when a
+  request is cancelled, and whatever your `pool_reset_on_return`), with
+  settings such as an `isolation_level` set through `execution_options`
+  restored, and driver objects never leave FastStudio's worker threads. Thread-bound
+  pools (`SingletonThreadPool`, `AssertionPool`), SQLite with
+  `check_same_thread=True`, async drivers in a sync engine, a sync
+  `Connection`, `Connection` binds, mixed binds, a missing bind and a
+  `Session` class overriding `get_bind()` are refused at startup; a custom
+  `creator=` must pass `check_same_thread=False` itself. Drivers other than
+  `pysqlite`, `psycopg2`, psycopg 3 and `pymysql` log a one-time warning.
+  `contrib.sessions.DatabaseSessionStore` still takes only an
+  `async_sessionmaker`. See "Synchronous engines" in
+  `docs/configuration.md` and threat model T14. CI runs the whole suite on
+  sync SQLite engines, also with the lowest supported dependencies.
+
 ### Changed
 
 - The release workflow refuses a tag whose version is not a final release

@@ -8,8 +8,8 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | Option | Type | Default | Env var | Description |
 |---|---|---|---|---|
 | `app` | `FastAPI` | required | – | Host application to mount on. |
-| `engine` | `AsyncEngine` | – | – | Async engine; FastStudio creates its own `async_sessionmaker`. |
-| `session_maker` | `async_sessionmaker[AsyncSession]` | – | – | Use instead of `engine` to share your session factory. Exactly one is required. |
+| `engine` | `AsyncEngine \| Engine` | – | – | An async engine, or a sync one ([Synchronous engines](#synchronous-engines)); FastStudio creates its own `async_sessionmaker`. |
+| `session_maker` | `async_sessionmaker[Any] \| sessionmaker[Any]` | – | – | Use instead of `engine` to share your session factory: an `async_sessionmaker` is used as it is, a sync `sessionmaker` is wrapped ([Synchronous engines](#synchronous-engines)). Exactly one is required. |
 | `auth_backend` | `AuthBackend` | required | – | An *instance* with async `authenticate()` and `get_user()`, e.g. `ModelUserBackend(User)`. |
 | `secret_key` | `str` | env | `FASTSTUDIO_SECRET_KEY` | Signs sessions and CSRF tokens. ≥ 32 characters, random; weak or placeholder values fail startup. |
 | `title` | `LocalizedText` | `"FastStudio"` | – | UI title, 1–100 characters (surrounding whitespace stripped). A mapping gives one title per locale (see [Localized text](#localized-text)); `Admin.title` is the `default_locale` text. |
@@ -344,6 +344,106 @@ both.
 - Other databases with an async SQLAlchemy driver may work; FastStudio uses
   a savepoint per insert where it cannot rely on an "insert, skip
   duplicates" statement.
+
+### Synchronous engines
+
+FastStudio also takes a sync SQLAlchemy `Engine`, or a sync `sessionmaker`
+bound to one, with a sync driver such as `pysqlite` (`sqlite://`),
+`psycopg2`, psycopg 3 or `pymysql` (ADR-0027):
+
+```python
+from sqlalchemy import create_engine
+
+engine = create_engine("postgresql+psycopg2://app@db/app")  # your app's engine
+admin = Admin(app, engine=engine, auth_backend=backend)
+```
+
+FastStudio stays async inside: it puts the engine behind an `AsyncEngine` of
+its own, whose connections are checked out of **your engine's pool** (its
+size, `connect_args`, pool events, pre-ping and recycle all apply), each on a
+worker thread, so the event loop never blocks. Hooks still receive an
+`AsyncSession`; call `await session.run_sync(fn)` for sync helpers. The
+supported drivers are `pysqlite`, `psycopg2`, psycopg 3 and `pymysql`. CI
+runs the whole suite on `pysqlite` today; the server drivers join it in a
+later 0.7 milestone (M60). Other drivers log a one-time warning.
+
+- **Concurrency is capped per pool**: `pool_size + max_overflow` checkouts
+  for the default `QueuePool`, 32 for an unbounded `QueuePool`, `NullPool`,
+  `StaticPool` and other pool classes. A request waits for a free slot at
+  most the pool's `pool_timeout` (30 s when it has none), then fails with
+  `sqlalchemy.exc.TimeoutError`, as with an exhausted async pool. The admin
+  shares the pool with your app, so at capacity it can slow your own
+  endpoints.
+- **Refused at startup**: `SingletonThreadPool` (the default for in-memory
+  SQLite) and `AssertionPool`; SQLite with `check_same_thread=True` (given
+  in `connect_args` or the URL, or SQLite's default for an in-memory
+  database); an engine with an async driver (pass an `AsyncEngine` instead,
+  or the `AsyncEngine` itself rather than its `.sync_engine`); a sync
+  `Connection` (pass its `Engine`). For in-memory SQLite use
+  `poolclass=StaticPool` with `connect_args={"check_same_thread": False}`;
+  statements then run one at a time on one thread, and every checkout
+  shares one connection, so one request's give-back rolls back another's
+  open transaction. Use it for development and tests only.
+- **A custom `creator=` is not checked.** FastStudio cannot see the
+  arguments your creator passes to `sqlite3.connect`, so it must pass
+  `check_same_thread=False` itself:
+  `create_engine("sqlite://", creator=lambda: sqlite3.connect(path, check_same_thread=False))`.
+- **A sync `sessionmaker`**: FastStudio's sessions use its `Session` class,
+  its listeners (a `before_flush` hook runs on admin writes too) and its
+  options, but always with `expire_on_commit=False`; your factory itself is
+  not changed. It must have a `bind` or `binds=`; a `Session` class that
+  overrides `get_bind()`, a `Connection` bind and binds mixing sync and
+  async engines are refused. An `async_sessionmaker` is used as it is.
+- **Per-request database state goes in a `checkout` event, never
+  `connect`.** Pool events run on FastStudio's worker threads but in the
+  request's context, so a `checkout` listener sees the request's context
+  variables. A `connect` listener runs once per new connection, in whichever
+  request opened it, and the connection is then reused by other requests.
+  For example, a PostgreSQL row-level-security tenant:
+
+  ```python
+  @event.listens_for(engine, "checkout")
+  def _tenant(dbapi_connection, _record, _proxy):
+      tenant_id = tenant.get(None)
+      with dbapi_connection.cursor() as cursor:
+          if tenant_id is None:  # outside a request (CLI, startup): clear, never inherit
+              cursor.execute("RESET app.tenant_id")
+          else:
+              cursor.execute("SELECT set_config('app.tenant_id', %s, false)", (tenant_id,))
+  ```
+
+  The setting outlives the checkout (`false`: not transaction-local), so a
+  checkout without a tenant must clear it rather than skip it, or it would
+  keep the previous request's tenant. After `RESET`,
+  `current_setting('app.tenant_id', true)` returns `''`, not `NULL`: write
+  policies so that `''` means no tenant, for example
+  `USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::int)`,
+  which matches no rows.
+
+- **What carries over from your engine**, exactly:
+  - its pool, with its size, `connect_args`, `creator`, pre-ping, recycle
+    and pool events (`connect`, `checkout`, `checkin`, `reset`, ...);
+  - its dialect state: the server version, type handling, JSON
+    serializers, the `isolation_level` given to `create_engine`, and
+    dialect events (`do_execute`, `do_connect`, ...);
+  - its URL, `echo`, `echo_pool`, `logging_name`, `hide_parameters` and
+    `query_cache_size`;
+  - its engine-level `execution_options` (`schema_translate_map`,
+    `isolation_level`, ...). Passing `engine.execution_options(...)` as
+    `engine=` gives the admin that variant's options. Connections go back
+    to your pool with your engine's defaults restored, also when an admin
+    request is cancelled.
+
+  **Engine connection events do not fire for admin queries yet**:
+  `before_cursor_execute`, `after_cursor_execute`, `begin`, `commit` and
+  the other `ConnectionEvents` registered on your `Engine` (as tracing tools
+  do) are planned for M60. Listen for pool events such as SQLite's
+  `PRAGMA foreign_keys` on your engine itself (not on `.sync_engine`).
+- `contrib.sessions.DatabaseSessionStore` still takes an
+  `async_sessionmaker` only. With a sync engine, keep the default in-memory
+  session store, or use `RedisSessionStore` for several workers
+  (ADR-0027 §1).
+- The CLI disposes FastStudio's wrapper, never your engine.
 
 ## Writes and database constraints
 

@@ -12,7 +12,9 @@ from typing import Any, TypeVar, cast, overload
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -115,8 +117,8 @@ class Admin:
         self,
         app: FastAPI,
         *,
-        engine: AsyncEngine | None = None,
-        session_maker: async_sessionmaker[AsyncSession] | None = None,
+        engine: AsyncEngine | Engine | None = None,
+        session_maker: async_sessionmaker[Any] | sessionmaker[Any] | None = None,
         auth_backend: AuthBackend,
         secret_key: str | None = None,
         title: LocalizedText = "FastStudio",
@@ -145,9 +147,20 @@ class Admin:
 
         Args:
             app: The host FastAPI application.
-            engine: An ``AsyncEngine``; FastStudio creates its own session factory.
-            session_maker: Alternatively, your own ``async_sessionmaker``.
-                Exactly one of ``engine`` and ``session_maker`` is required.
+            engine: An ``AsyncEngine``, or a sync ``Engine`` (ADR-0027); FastStudio
+                creates its own session factory. A sync engine runs behind an
+                ``AsyncEngine`` of FastStudio's on worker threads. Its pool (and so
+                its pool events, ``connect_args``, ``creator`` and size), dialect
+                state (and so its dialect events), URL, ``echo``,
+                ``hide_parameters``, query cache size and engine-level
+                ``execution_options`` apply; checkouts are capped by the pool's
+                size. Engine connection events (``before_cursor_execute``, ...)
+                do not fire for FastStudio's queries yet.
+            session_maker: Alternatively, your own ``async_sessionmaker`` (used as
+                it is) or sync ``sessionmaker`` (FastStudio's sessions then use
+                its Session class, listeners and options over the same wrapper,
+                with ``expire_on_commit=False``). Exactly one of ``engine`` and
+                ``session_maker`` is required.
             auth_backend: Authenticates admins, e.g. ``ModelUserBackend(User)``.
             secret_key: Signs sessions and CSRF tokens. Defaults to the
                 ``FASTSTUDIO_SECRET_KEY`` environment variable. Must be at least
@@ -705,23 +718,34 @@ def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:
 
 
 def _resolve_session_maker(
-    engine: AsyncEngine | None,
-    session_maker: async_sessionmaker[AsyncSession] | None,
-) -> async_sessionmaker[AsyncSession]:
+    engine: AsyncEngine | Engine | None,
+    session_maker: async_sessionmaker[Any] | sessionmaker[Any] | None,
+) -> async_sessionmaker[Any]:
     if (engine is None) == (session_maker is None):
         msg = "Pass exactly one of engine= or session_maker= to Admin()."
         raise ConfigurationError(msg)
     if session_maker is not None:
-        maker: async_sessionmaker[AsyncSession] = _require_instance(
+        if isinstance(session_maker, async_sessionmaker):
+            return session_maker  # the host's, used as it is
+        maker = _require_instance(
             session_maker,
-            async_sessionmaker,
-            "session_maker must be an sqlalchemy.ext.asyncio.async_sessionmaker.",
+            sessionmaker,
+            "session_maker must be an sqlalchemy async_sessionmaker or a sync sessionmaker.",
         )
-        return maker
-    async_engine = _require_instance(
-        engine,
-        AsyncEngine,
-        "engine must be an sqlalchemy AsyncEngine (use create_async_engine() with an "
-        "async driver such as aiosqlite or asyncpg).",
-    )
+        from faststudio._sync_engine import coerce_sessionmaker  # noqa: PLC0415  (ADR-0027 §4)
+
+        return coerce_sessionmaker(maker)
+    if isinstance(engine, AsyncEngine):
+        async_engine = engine
+    elif isinstance(engine, Engine | Connection):  # a Connection gets wrap_engine's advice
+        # Imported only here: async admins never load the sync-engine wrapper.
+        from faststudio._sync_engine import wrap_engine  # noqa: PLC0415
+
+        async_engine = wrap_engine(engine)
+    else:
+        msg = (
+            "engine must be an sqlalchemy AsyncEngine or a sync Engine (create_async_engine() "
+            "or create_engine())."
+        )
+        raise ConfigurationError(msg)
     return async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)

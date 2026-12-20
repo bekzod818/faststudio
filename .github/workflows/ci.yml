@@ -57,12 +57,33 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync
       - run: uv run pytest --cov --cov-report=term --cov-report=xml
+      # The project floor is 90 %; the sync engine wrapper (ADR-0027 §5) must stay at 100 %.
+      - name: Sync engine wrapper fully covered
+        run: uv run coverage report --include='*/faststudio/_sync_engine.py' --fail-under=100
       - if: matrix.python == '3.12'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: coverage.xml
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  test-sync:
+    # ADR-0027: the whole suite again, every aiosqlite engine swapped for a sync
+    # pysqlite Engine behind FastStudio's wrapper (tests/_sync_engines.py).
+    # `python -m pytest` puts the repository on sys.path before `-p` loads the plugin.
+    # The plugin fails the run if it wrapped fewer than MIN_WRAPPED engines.
+    name: Test (sync engines, SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
 
   test-postgres:
     # FOR UPDATE and snapshot isolation (ADR-0009) cannot be exercised on SQLite.
@@ -200,7 +221,10 @@ jobs:
           uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e ".[excel]"
           # aiosqlite range: keep in sync with the dev group (tests/_leaks.py relies on it).
           uv pip install --python /tmp/lowest/bin/python pytest pytest-asyncio httpx "aiosqlite>=0.22.1,<0.23" uvicorn alembic
-      - run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider
+      # e2e tests need a built wheel; deselect them in both runs, as the sync job does.
+      - run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -m "not e2e"
+      - name: The same on sync engines (ADR-0027 shims on SQLAlchemy 2.0.30)
+        run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
 
   security:
     name: Security scans

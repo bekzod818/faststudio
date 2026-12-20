@@ -1,0 +1,1050 @@
+"""A host's synchronous SQLAlchemy ``Engine`` behind a real ``AsyncEngine`` (ADR-0027).
+
+FastStudio's core stays async. When the host gives a sync ``Engine`` (or a
+``sessionmaker`` bound to one), FastStudio builds an ``AsyncEngine`` whose
+"DBAPI connections" are checkouts from the host engine's own pool, each pinned
+to a worker thread. Every DBAPI call runs on that thread and is awaited through
+SQLAlchemy's greenlet bridge, as with ``aiosqlite``, so the event loop never
+blocks.
+
+Resource bounds (ADR-0027 §2, §5):
+
+- checkouts are capped per host pool (the cap table in `_limits`);
+- waiting for a slot always has a finite bound, then raises
+  ``sqlalchemy.exc.TimeoutError``;
+- a slot is released only on the worker thread, after the connection is back
+  in the host pool, never when the awaiting request is cancelled; so live
+  worker threads and checked-out host connections never exceed the cap.
+
+Everything that depends on SQLAlchemy internals lives here, behind
+feature-detected shims (§4). This module is private.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import contextlib
+import contextvars
+import datetime
+import decimal
+import functools
+import inspect
+import itertools
+import logging
+import math
+import queue
+import threading
+import uuid
+import weakref
+from collections.abc import Callable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from sqlalchemy import event as sa_event
+from sqlalchemy import exc as sa_exc
+from sqlalchemy import pool as sa_pool
+from sqlalchemy import util as sa_util
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.util import concurrency as _concurrency
+
+from faststudio.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine.characteristics import ConnectionCharacteristic
+    from sqlalchemy.engine.interfaces import DBAPIConnection, DBAPICursor, Dialect
+    from sqlalchemy.pool import PoolProxiedConnection
+
+__all__ = ["coerce_sessionmaker", "wrap_engine"]
+
+logger = logging.getLogger("faststudio.sync_engine")
+
+_T = TypeVar("_T")
+
+# --------------------------------------------------------------------------- shims (§4)
+
+# Resolved with getattr: a SQLAlchemy without them must not break ``import faststudio``
+# or async engines; only wrapping a sync engine is then refused (`_check_engine`).
+#: SQLAlchemy 2.1 renamed ``await_only`` to ``await_`` (the old name goes in 2.2).
+_AWAIT: Callable[[Any], Any] | None = getattr(_concurrency, "await_", None) or getattr(
+    _concurrency, "await_only", None
+)
+_IN_GREENLET: Callable[[], bool] | None = getattr(_concurrency, "in_greenlet", None)
+
+
+def _await(awaitable: object) -> object:
+    return cast("Callable[[Any], Any]", _AWAIT)(awaitable)
+
+
+def _in_greenlet() -> bool:
+    return cast("Callable[[], bool]", _IN_GREENLET)()
+
+
+# --------------------------------------------------------------------------- limits
+
+#: The cap for pools without a usable size (``NullPool``, ``StaticPool``, ...).
+DEFAULT_CAP = 32
+#: The wait, in seconds, for pools without a usable positive finite ``timeout``.
+DEFAULT_WAIT = 30.0
+#: Worker thread names start with this (the test suite's leak guard relies on it).
+THREAD_NAME_PREFIX = "faststudio-sync-db"
+#: The supported sync drivers (ADR-0027 §4). CI runs the whole suite on pysqlite;
+#: psycopg2, psycopg and pymysql join it in M60. Others work but log a warning.
+TESTED_DRIVERS = frozenset({"pysqlite", "psycopg2", "psycopg", "pymysql"})
+_KNOWN_POOLS = (sa_pool.QueuePool, sa_pool.NullPool, sa_pool.StaticPool)
+_REFUSED_POOLS = (sa_pool.SingletonThreadPool, sa_pool.AssertionPool)
+
+_LOCK = threading.RLock()
+#: One-time warnings already logged (driver and pool class names).
+_WARNED: set[str] = set()
+#: Cap state per host pool, and the last state each host engine used (so a pool that
+#: ``host.dispose()`` replaced keeps the old one's checkouts counted); wrapper engines
+#: per host engine. Values never hold the key.
+_POOL_STATES: weakref.WeakKeyDictionary[sa_pool.Pool, _PoolState] = weakref.WeakKeyDictionary()
+_ENGINE_STATES: weakref.WeakKeyDictionary[Engine, _PoolState] = weakref.WeakKeyDictionary()
+_WRAPPERS: weakref.WeakKeyDictionary[Engine, weakref.ref[AsyncEngine]] = weakref.WeakKeyDictionary()
+_DIALECT_CLASSES: dict[type[Dialect], type[Dialect]] = {}
+
+
+def _limits(pool: sa_pool.Pool) -> tuple[int, float, bool]:
+    """Return (cap, wait in seconds, one shared worker thread) for a host pool."""
+    timeout: object = None
+    cap = DEFAULT_CAP
+    if isinstance(pool, sa_pool.QueuePool):
+        overflow: int = getattr(pool, "_max_overflow", -1)
+        cap = pool.size() + overflow if overflow >= 0 else DEFAULT_CAP
+        timeout = pool.timeout()
+    usable = isinstance(timeout, int | float) and math.isfinite(timeout) and timeout > 0
+    wait = float(cast("float", timeout)) if usable else DEFAULT_WAIT
+    return cap, wait, isinstance(pool, sa_pool.StaticPool)
+
+
+def _state_for(host: Engine) -> _PoolState:
+    """Return the cap state shared by every wrapper over `host`'s pool.
+
+    ``host.dispose()`` swaps in a new pool while checkouts from the old one may
+    still be out; the new pool inherits the engine's state, so they still count
+    (its limits are those the state was created with).
+    """
+    with _LOCK:
+        pool = host.pool
+        state = _POOL_STATES.get(pool)
+        if state is None:
+            state = _ENGINE_STATES.get(host) or _PoolState(*_limits(pool))
+            _POOL_STATES[pool] = state
+        _ENGINE_STATES[host] = state
+        return state
+
+
+# --------------------------------------------------------------------------- worker threads
+
+
+class _WorkerStoppedError(RuntimeError):
+    """A call reached a connection whose worker has already been given back.
+
+    Not a `FastStudioError`: it surfaces where a driver error would (inside
+    SQLAlchemy, like a call on a closed DBAPI connection), not as a FastStudio
+    configuration or API error; the API maps it like any other database error.
+    """
+
+
+def _settle(waiter: asyncio.Future[object], result: object, error: BaseException | None) -> None:
+    if waiter.done():  # the caller stopped waiting (cancelled); the work still ran
+        return
+    if error is None:
+        waiter.set_result(result)
+    else:
+        waiter.set_exception(error)
+
+
+class _Worker(threading.Thread):
+    """One daemon thread running queued calls in order; it never drops a queued call."""
+
+    _ids = itertools.count(1)
+
+    def __init__(self) -> None:
+        super().__init__(name=f"{THREAD_NAME_PREFIX}-{next(self._ids)}", daemon=True)
+        self._calls: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
+        self._guard = threading.Lock()
+        self._stopped = False
+
+    def run(self) -> None:
+        """Run queued calls until `stop`.
+
+        Each call is dropped once run: one kept while the thread waits for the
+        next would keep its objects alive (a dropped connection's last cursor
+        call would pin it, and its finalizer would never give it back).
+        """
+        while (item := self._calls.get()) is not None:
+            item()
+            del item
+
+    def _put(self, item: Callable[[], None]) -> bool:
+        with self._guard:
+            if not self._stopped:
+                self._calls.put(item)
+            return not self._stopped
+
+    def stop(self) -> None:
+        """Exit after the calls queued so far; later calls are refused."""
+        with self._guard:
+            self._stopped = True
+            self._calls.put(None)
+
+    def post(self, fn: Callable[[], object], context: contextvars.Context | None = None) -> None:
+        """Run `fn` on this thread, in `context` (default: the caller's); don't wait.
+
+        Any error, even a `BaseException`, is logged and dropped: the worker
+        must keep running the calls queued after it (a ``StaticPool`` shares it).
+        """
+        run_in = contextvars.copy_context() if context is None else context.copy()
+
+        def item() -> None:
+            try:
+                run_in.run(fn)
+            except BaseException:  # the thread must outlive any posted call
+                logger.debug("A background database call failed", exc_info=True)
+
+        self._put(item)
+
+    def call(self, fn: Callable[..., _T], *args: object) -> _T:
+        """Run ``fn(*args)`` here and await it from SQLAlchemy's greenlet.
+
+        The call runs in a copy of the awaiting task's context, so host pool
+        events see the request's context variables. Cancelling the awaiting
+        task never cancels the call: it still runs, in order.
+        """
+        if not _in_greenlet():
+            msg = (
+                "FastStudio's sync engine wrapper was called outside SQLAlchemy's greenlet; "
+                "use the AsyncEngine / AsyncSession API."
+            )
+            raise sa_exc.MissingGreenlet(msg)
+        loop = asyncio.get_running_loop()
+        waiter: asyncio.Future[object] = loop.create_future()
+        context = contextvars.copy_context()
+
+        def item() -> None:
+            result: object = None
+            error: BaseException | None = None
+            try:
+                result = context.run(fn, *args)
+            except BaseException as exc:  # handed to the awaiting greenlet
+                error = exc
+            with contextlib.suppress(RuntimeError):  # the loop is closed: nobody waits
+                loop.call_soon_threadsafe(_settle, waiter, result, error)
+
+        if not self._put(item):
+            msg = "The database connection is closed."
+            raise _WorkerStoppedError(msg)
+        return cast("_T", _await(waiter))
+
+
+# --------------------------------------------------------------------------- the cap
+
+
+class _PoolState:
+    """The concurrency cap of one host pool, shared by every wrapper over it.
+
+    A slot is taken before a checkout starts its worker and released by that
+    worker after the connection is back in the host pool. Waiters are served in
+    order; the hand-off survives a waiter that stops waiting at the same time.
+    """
+
+    def __init__(self, cap: int, wait: float, shared_thread: bool) -> None:
+        self.cap = cap
+        self.wait = wait
+        self.shared_thread = shared_thread
+        self.in_use = 0
+        self._lock = threading.Lock()
+        self._waiters: collections.deque[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]]
+        self._waiters = collections.deque()
+        #: Hand-offs scheduled on a waiter's loop but not yet run there.
+        self._handoffs: dict[asyncio.Future[None], asyncio.AbstractEventLoop] = {}
+        self._exiting: list[threading.Thread] = []
+        self._shared: _Worker | None = None
+        self._shared_users = 0
+
+    async def acquire(self) -> None:
+        """Take a slot, waiting at most `wait` seconds (then ``sqlalchemy.exc.TimeoutError``)."""
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            self._reclaim_locked()
+            if self.in_use < self.cap and not self._waiters:
+                self.in_use += 1
+                return
+            waiter: asyncio.Future[None] = loop.create_future()
+            entry = (loop, waiter)
+            self._waiters.append(entry)
+        try:
+            async with asyncio.timeout(self.wait):
+                await waiter
+        except BaseException as exc:
+            with self._lock:
+                queued = entry in self._waiters
+                if queued:
+                    self._waiters.remove(entry)
+            if not queued and waiter.done() and not waiter.cancelled():
+                self.release()  # granted just as the wait ended: pass it on
+            if isinstance(exc, TimeoutError):
+                msg = (
+                    f"FastStudio's sync engine wrapper: all {self.cap} connection slot(s) of the "
+                    f"host pool are in use; waited {self.wait:g} s."
+                )
+                raise sa_exc.TimeoutError(msg) from None
+            raise
+
+    def release(self) -> None:
+        """Free one slot (from any thread): hand it to the oldest live waiter, if any."""
+        with self._lock:
+            self._release_locked()
+
+    def _release_locked(self) -> None:
+        self._reclaim_locked()
+        self._hand_on_locked()
+
+    def _reclaim_locked(self) -> None:
+        """Take back slots handed to a loop that closed before running the hand-off.
+
+        (Sequential ``asyncio.run()`` calls over one host pool.) A loop that
+        stops without closing keeps its slot until it is closed.
+        """
+        lost = [waiter for waiter, loop in self._handoffs.items() if loop.is_closed()]
+        for waiter in lost:
+            del self._handoffs[waiter]
+            self._hand_on_locked()
+
+    def _hand_on_locked(self) -> None:
+        while self._waiters:
+            loop, waiter = self._waiters.popleft()
+            try:
+                loop.call_soon_threadsafe(self._grant, waiter)
+            except RuntimeError:  # that waiter's event loop is closed
+                continue
+            self._handoffs[waiter] = loop
+            return
+        self.in_use -= 1
+
+    def _grant(self, waiter: asyncio.Future[None]) -> None:
+        with self._lock:  # running here means this loop isn't closed: never reclaimed
+            self._handoffs.pop(waiter, None)
+        if waiter.done():  # it stopped waiting meanwhile: pass the slot on
+            self.release()
+        else:
+            waiter.set_result(None)
+
+    def lease(self) -> _Worker:
+        """Return the worker thread of a new checkout; call while holding a slot.
+
+        Threads that gave their slot back are joined first (they have nothing
+        left to run), so live workers never outnumber the cap. The join is
+        bounded: such a thread has only to return from the give-back it is in,
+        but until then this checkout (on the event loop) waits for it.
+        """
+        with self._lock:
+            for thread in self._exiting:
+                thread.join()
+            self._exiting.clear()
+            if self._shared is not None:
+                self._shared_users += 1
+                return self._shared
+            worker = _Worker()
+            worker.start()
+            if self.shared_thread:
+                self._shared, self._shared_users = worker, 1
+            return worker
+
+    def finish(self, worker: _Worker) -> None:
+        """End a checkout, on its worker thread: retire the worker if unused, free the slot."""
+        with self._lock:
+            retire = True
+            if worker is self._shared:
+                self._shared_users -= 1
+                retire = self._shared_users == 0
+                if retire:
+                    self._shared = None
+            if retire:
+                worker.stop()
+                self._exiting.append(worker)
+            # Under the same lock: once listed as exiting, this thread never
+            # takes the lock again, so `lease` can join it while holding it.
+            self._release_locked()
+
+
+def _characteristics(dialect: Dialect) -> Mapping[str, ConnectionCharacteristic]:
+    """Return the per-connection settings ``execution_options`` can change (``DefaultDialect``)."""
+    found: Mapping[str, ConnectionCharacteristic] = getattr(
+        dialect, "connection_characteristics", {}
+    )
+    return found
+
+
+def _restore(
+    proxied: PoolProxiedConnection,
+    changed: set[str] | None,
+    originals: dict[str, object] | None,
+    dialect: Dialect | None,
+) -> None:
+    """Put the host connection back as it was checked out, on the worker.
+
+    1. Roll back, always: SQLAlchemy skips its rollback when it terminates a
+       connection (cancellation, garbage collection), and the host pool may
+       not reset returned connections (``pool_reset_on_return=None``). A
+       cancelled admin write, flushed but never committed, must not reach
+       the host's next ``commit()``, nor keep its locks.
+    2. Put back driver attributes written through the wrapper, to their
+       values before the first write (in reverse order).
+    3. Reset the connection characteristics the wrapper set (isolation
+       level, ...) with the host's dialect, to its defaults: SQLAlchemy
+       skips that on terminate too.
+    """
+    dbapi_connection = cast("DBAPIConnection", proxied.dbapi_connection)
+    dbapi_connection.rollback()
+    for name, value in reversed(list((originals or {}).items())):
+        setattr(dbapi_connection, name, value)
+    if changed and dialect is not None:
+        for name in sorted(changed):
+            _characteristics(dialect)[name].reset_characteristic(dialect, dbapi_connection)
+
+
+def _give_back(
+    state: _PoolState,
+    worker: _Worker,
+    proxied: PoolProxiedConnection | None,
+    *,
+    invalidated: list[BaseException | None] | None = None,
+    changed: set[str] | None = None,
+    originals: dict[str, object] | None = None,
+    dialect: Dialect | None = None,
+) -> None:
+    """On the worker: return the host connection to the host pool, then end the checkout.
+
+    A connection the wrapper pool invalidated (a disconnect, an explicit
+    ``invalidate()``) is invalidated in the host pool too, so it is never
+    reused; one invalidated by an exit exception (cancellation) is returned.
+    Every connection returned is first rolled back and restored (`_restore`);
+    if that fails in any way, it is invalidated instead of returned.
+    """
+    try:
+        if proxied is None:
+            return
+        error = invalidated[0] if invalidated else None
+        if invalidated and not (error is not None and sa_util.is_exit_exception(error)):
+            proxied.invalidate(error)
+            return
+        try:
+            _restore(proxied, changed, originals, dialect)
+        except BaseException as exc:  # never hand the host a connection in an unknown state
+            logger.debug("Rolling back or restoring a connection failed", exc_info=True)
+            proxied.invalidate(exc)
+            return
+        proxied.close()
+    finally:
+        state.finish(worker)
+
+
+# --------------------------------------------------------------------------- DBAPI adapters
+
+
+#: Driver methods known to return driver objects (cursors, blobs, generators bound
+#: to the driver connection); refused before they run. `_plain` catches the rest.
+_DRIVER_OBJECT_METHODS = frozenset(
+    {
+        "backup",
+        "blobopen",
+        "copy",
+        "executescript",
+        "iterdump",
+        "lobject",
+        "notifies",
+        "pipeline",
+        "stream",
+        "transaction",
+        "xid",
+    }
+)
+_PLAIN_SCALARS = (
+    type(None),
+    bool,
+    int,
+    float,
+    complex,
+    str,
+    bytes,
+    decimal.Decimal,
+    datetime.date,
+    datetime.time,
+    datetime.timedelta,
+    uuid.UUID,
+)
+_PLAIN_DEPTH = 4
+
+
+def _is_plain(value: object, depth: int = 0) -> bool:
+    """Whether `value` is data, holding nothing bound to the driver connection."""
+    if isinstance(value, _PLAIN_SCALARS):
+        return True
+    if depth >= _PLAIN_DEPTH:
+        return False
+    if isinstance(value, tuple | list | set | frozenset):
+        return all(_is_plain(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        return all(_is_plain(k, depth + 1) and _is_plain(v, depth + 1) for k, v in value.items())
+    return False
+
+
+def _refuse(name: str, error: type[Exception]) -> Exception:
+    msg = (
+        f"{name} gives a driver object, which FastStudio's sync engine wrapper keeps on its "
+        "worker thread (used elsewhere, or after the connection went back to the host pool, "
+        "it would reach a connection serving another checkout). Use the wrapped connection's "
+        "cursor() or execute() instead."
+    )
+    return error(msg)
+
+
+def _plain(value: object, name: str, error: type[Exception]) -> object:
+    """Return `value` if it is data; refuse a driver object."""
+    if _is_plain(value):
+        return value
+    raise _refuse(name, error)
+
+
+def _forward(connection: _Connection, target: object, name: str) -> object:
+    """Read a driver attribute, or wrap a driver method, on the worker; data only."""
+    if name in _DRIVER_OBJECT_METHODS:
+        raise _refuse(name, AttributeError)
+    value = connection._call(getattr, target, name)
+    if inspect.isroutine(value):  # not callable(): sqlite3.Connection is callable
+        return functools.partial(_call_method, connection, value, name)
+    return _plain(value, name, AttributeError)
+
+
+def _call_method(
+    connection: _Connection, method: Callable[..., object], name: str, *args: object, **kw: object
+) -> object:
+    result = connection._call(functools.partial(method, *args, **kw))
+    return _plain(result, f"{name}()", TypeError)
+
+
+class _Cursor:
+    """A DBAPI cursor on the worker; rows are buffered after each execute.
+
+    A cursor asked for with arguments (a ``psycopg2`` named cursor, a
+    ``pymysql`` ``SSCursor``) is server-side: its rows are fetched lazily.
+    """
+
+    __slots__ = (
+        "_connection",
+        "_cursor",
+        "_rows",
+        "_server_side",
+        "arraysize",
+        "description",
+        "lastrowid",
+        "rowcount",
+    )
+
+    _connection: _Connection
+    _cursor: DBAPICursor
+    _rows: collections.deque[object]
+    _server_side: bool
+    arraysize: int
+    description: object
+    lastrowid: object
+    rowcount: int
+
+    def __init__(
+        self, connection: _Connection, args: tuple[object, ...], kw: dict[str, object]
+    ) -> None:
+        self._connection = connection
+        self._server_side = bool(args or kw)
+        self._cursor = connection._call(functools.partial(connection._dbapi.cursor, *args, **kw))
+        self._rows = collections.deque()
+        self.description = None
+        self.rowcount = -1
+        self.lastrowid = None
+        self.arraysize = 1
+
+    def _run(self, method: str, *args: object) -> None:
+        def run() -> tuple[object, int, object, list[object]]:
+            cursor = self._cursor
+            getattr(cursor, method)(*args)
+            description: object = cursor.description  # None without a result set
+            buffer = description is not None and not self._server_side
+            rows = list(cursor.fetchall()) if buffer else []
+            return description, cursor.rowcount, getattr(cursor, "lastrowid", None), rows
+
+        self.description, self.rowcount, self.lastrowid, rows = self._connection._call(run)
+        self._rows = collections.deque(rows)
+
+    def execute(self, operation: object, parameters: object = None) -> None:
+        """Run a statement; buffer its rows unless server-side."""
+        if parameters is None:
+            self._run("execute", operation)
+        else:
+            self._run("execute", operation, parameters)
+
+    def executemany(self, operation: object, seq_of_parameters: object) -> None:
+        """Run a statement once per parameter set."""
+        self._run("executemany", operation, seq_of_parameters)
+
+    def fetchone(self) -> object:
+        """Return the next row, or None."""
+        if self._server_side:
+            return self._connection._call(self._cursor.fetchone)
+        return self._rows.popleft() if self._rows else None
+
+    def fetchmany(self, size: int | None = None) -> list[object]:
+        """Return up to `size` rows (default `arraysize`)."""
+        size = self.arraysize if size is None else size
+        if self._server_side:
+            return list(self._connection._call(self._cursor.fetchmany, size))
+        rows = self._rows
+        return [rows.popleft() for _ in range(min(size, len(rows)))]
+
+    def fetchall(self) -> list[object]:
+        """Return the remaining rows."""
+        if self._server_side:
+            return list(self._connection._call(self._cursor.fetchall))
+        rows = list(self._rows)
+        self._rows.clear()
+        return rows
+
+    def __iter__(self) -> Iterator[object]:
+        while (row := self.fetchone()) is not None:
+            yield row
+
+    async def _async_soft_close(self) -> None:
+        """Do nothing: SQLAlchemy >= 2.0.44 calls this, and the rows are already buffered."""
+
+    def close(self) -> None:
+        """Close on the worker, after the calls queued before.
+
+        Never blocks: SQLAlchemy closes a buffered result's cursor outside its
+        greenlet, when the result is consumed. Once the connection is closed
+        its DBAPI connection may serve another checkout, so nothing more is
+        sent: the driver cursor goes with the connection.
+        """
+        self._rows.clear()
+        if not self._connection._closed:
+            self._connection._worker.post(self._cursor.close)
+
+    def __getattr__(self, name: str) -> object:  # nextset, setinputsizes, driver extras
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _forward(self._connection, self._cursor, name)
+
+
+class _Connection:
+    """The wrapper pool's DBAPI connection: one host-pool checkout pinned to one worker."""
+
+    __slots__ = (
+        "__weakref__",
+        "_changed",
+        "_closed",
+        "_dbapi",
+        "_dialect",
+        "_finalizer",
+        "_invalidated",
+        "_originals",
+        "_proxied",
+        "_state",
+        "_worker",
+    )
+
+    _closed: bool
+    _dbapi: DBAPIConnection
+    _finalizer: weakref.finalize[Any, Any]
+    _changed: set[str]
+    _dialect: Dialect
+    _invalidated: list[BaseException | None]
+    _originals: dict[str, object]
+    _proxied: PoolProxiedConnection
+    _state: _PoolState
+    _worker: _Worker
+
+    def __init__(
+        self,
+        state: _PoolState,
+        worker: _Worker,
+        proxied: PoolProxiedConnection,
+        dialect: Dialect,
+        changed_by_default: set[str],
+    ) -> None:
+        init = object.__setattr__
+        init(self, "_state", state)
+        init(self, "_worker", worker)
+        init(self, "_proxied", proxied)
+        init(self, "_dbapi", proxied.dbapi_connection)
+        init(self, "_closed", False)
+        init(self, "_invalidated", [])
+        #: Connection characteristics the wrapper sets, restored at give-back. Those of
+        #: the engine's options are known now: SQLAlchemy sets them as it connects.
+        init(self, "_changed", set(changed_by_default))
+        init(self, "_dialect", dialect)
+        #: Driver attributes written through the wrapper: their values before the first write.
+        init(self, "_originals", {})
+        # A connection dropped without close() still goes back (and frees its slot),
+        # in the checkout's context, not that of whatever triggered the collection.
+        give_back = functools.partial(
+            _give_back,
+            state,
+            worker,
+            proxied,
+            invalidated=self._invalidated,
+            changed=self._changed,
+            originals=self._originals,
+            dialect=dialect,
+        )
+        finalizer = weakref.finalize(self, worker.post, give_back, contextvars.copy_context())
+        finalizer.atexit = False  # at exit the daemon workers are gone: nothing would run it
+        init(self, "_finalizer", finalizer)
+
+    def _call(self, fn: Callable[..., _T], *args: object) -> _T:
+        """Run a driver call on the worker; refused once the connection is closed.
+
+        A closed connection is (or soon is) back in the host pool, possibly
+        serving another checkout, and a ``StaticPool`` shares one worker.
+        """
+        if self._closed:
+            msg = "The database connection is closed."
+            raise _WorkerStoppedError(msg)
+        return self._worker.call(fn, *args)
+
+    def cursor(self, *args: object, **kw: object) -> _Cursor:
+        """Open a cursor on the worker."""
+        return _Cursor(self, args, kw)
+
+    def execute(self, operation: object, parameters: object = None) -> _Cursor:
+        """Run a statement on a new cursor (the ``sqlite3`` shortcut); return the cursor."""
+        cursor = _Cursor(self, (), {})
+        cursor.execute(operation, parameters)
+        return cursor
+
+    def executemany(self, operation: object, seq_of_parameters: object) -> _Cursor:
+        """Run a statement per parameter set on a new cursor; return the cursor."""
+        cursor = _Cursor(self, (), {})
+        cursor.executemany(operation, seq_of_parameters)
+        return cursor
+
+    def commit(self) -> None:
+        """Commit on the worker."""
+        self._call(self._dbapi.commit)
+
+    def rollback(self) -> None:
+        """Roll back on the worker."""
+        self._call(self._dbapi.rollback)
+
+    def _shutdown(self, *, wait: bool) -> None:
+        if self._closed:
+            return
+        object.__setattr__(self, "_closed", True)
+        self._finalizer.detach()
+        give_back = functools.partial(
+            _give_back,
+            self._state,
+            self._worker,
+            self._proxied,
+            invalidated=self._invalidated,
+            changed=self._changed,
+            originals=self._originals,
+            dialect=self._dialect,
+        )
+        if wait:
+            self._worker.call(give_back)
+        else:
+            self._worker.post(give_back)
+
+    def close(self) -> None:
+        """Return the host connection, queued behind any running statement."""
+        self._shutdown(wait=_in_greenlet())
+
+    def terminate(self) -> None:
+        """Close without waiting (cancellation, invalidation, garbage collection)."""
+        self._shutdown(wait=False)
+
+    def __getattr__(self, name: str) -> object:  # isolation_level, create_function, ...
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _forward(self, self._dbapi, name)
+
+    def __setattr__(self, name: str, value: object) -> None:  # isolation_level, autocommit
+        """Write a driver attribute on the worker; the give-back puts its old value back.
+
+        SQLAlchemy's dialects set isolation and autocommit this way, so writes
+        can't be refused; host code doing the same is undone like they are.
+        """
+        dbapi_connection, originals = self._dbapi, self._originals
+
+        def write() -> None:
+            if name not in originals:
+                originals[name] = getattr(dbapi_connection, name)
+            setattr(dbapi_connection, name, value)
+
+        self._call(write)
+
+
+def _checkout(host: Engine) -> _Connection:
+    """Check out for the wrapper pool: a slot, a worker, then a host-pool checkout on it."""
+    state = _state_for(host)
+    _await(state.acquire())
+    try:
+        worker = state.lease()
+    except BaseException:
+        state.release()
+        raise
+    received: list[PoolProxiedConnection] = []
+
+    def check_out() -> PoolProxiedConnection:
+        received.append(host.raw_connection())  # the host's pool, events and connect_args
+        return received[0]
+
+    try:
+        proxied = worker.call(check_out)
+    except BaseException:
+        # Failed, or cancelled while the worker was checking out: give the
+        # connection back once it arrives (same thread, in order), then free the slot.
+        worker.post(lambda: _give_back(state, worker, received[0] if received else None))
+        raise
+    dialect = host.dialect
+    engine_wide = set(_characteristics(dialect)).intersection(host.get_execution_options())
+    return _Connection(state, worker, proxied, dialect, engine_wide)
+
+
+# --------------------------------------------------------------------------- dialect and engine
+
+
+def _record_invalidation(
+    dbapi_connection: object, _record: object, exception: BaseException | None
+) -> None:
+    """Remember a wrapper-pool invalidation, so the give-back invalidates the host's too."""
+    # The wrapper pool only ever holds `_Connection`s (its creator is `_checkout`).
+    cast("_Connection", dbapi_connection)._invalidated.append(exception)
+
+
+def _do_terminate(self: Dialect, dbapi_connection: _Connection) -> None:
+    dbapi_connection.terminate()
+
+
+def _tracking_execution_options(base: type[Dialect]) -> Callable[..., None]:
+    set_options = base.set_connection_execution_options
+
+    def set_connection_execution_options(
+        self: Dialect, connection: Connection, opts: Mapping[str, Any]
+    ) -> None:
+        """Record characteristics set per connection, so every give-back restores them.
+
+        (``conn.execution_options(isolation_level=...)``; the engine's own are
+        recorded at checkout.) Recorded before they are set: a set cancelled
+        half-way is still undone.
+        """
+        names = set(_characteristics(self)).intersection(opts)
+        if names:
+            dbapi_connection = connection.connection.dbapi_connection
+            cast("_Connection", dbapi_connection)._changed.update(names)
+        set_options(self, connection, opts)
+
+    return set_connection_execution_options
+
+
+def _threaded_dialect_class(base: type[Dialect]) -> type[Dialect]:
+    with _LOCK:
+        cls = _DIALECT_CLASSES.get(base)
+        if cls is None:
+            namespace = {
+                "__module__": __name__,
+                "is_async": True,
+                "has_terminate": True,
+                "do_terminate": _do_terminate,
+                "set_connection_execution_options": _tracking_execution_options(base),
+                # Read from the class itself by SQLAlchemy; keep the host's answer.
+                "supports_statement_cache": base.__dict__.get("supports_statement_cache"),
+            }
+            name = f"FastStudioThreaded{base.__name__}"
+            cls = _DIALECT_CLASSES[base] = type(name, (base,), namespace)
+        return cls
+
+
+def _connect_params(host: Engine) -> Mapping[str, object]:
+    """Return the DBAPI connect keywords of an engine from ``create_engine`` (else empty).
+
+    They live in the closure of the pool's default creator; a host ``creator=``
+    hides them.
+    """
+    creator = getattr(host.pool, "_creator", None)
+    names = getattr(getattr(creator, "__code__", None), "co_freevars", ())
+    cells = dict(zip(names, getattr(creator, "__closure__", None) or (), strict=False))
+    params = getattr(cells.get("cparams"), "cell_contents", None)
+    return params if isinstance(params, Mapping) else {}
+
+
+def _warn_once(key: str, message: str, *args: object) -> None:
+    with _LOCK:
+        if key in _WARNED:
+            return
+        _WARNED.add(key)
+    logger.warning(message, *args)
+
+
+def _check_engine(host: object, role: str) -> Engine:
+    """Refuse the configurations of ADR-0027 §3; warn about untested ones."""
+    if isinstance(host, Connection):
+        msg = (
+            f"{role} is a sync Connection; FastStudio opens its own connections: "
+            "pass the Engine instead."
+        )
+        raise ConfigurationError(msg)
+    if not isinstance(host, Engine):
+        msg = f"{role} must be an sqlalchemy Engine, got {type(host).__name__}."
+        raise ConfigurationError(msg)
+    if _AWAIT is None or _IN_GREENLET is None:
+        msg = (
+            f"{role} is a sync Engine, which needs SQLAlchemy's greenlet bridge (await_only, "
+            "in_greenlet); this SQLAlchemy has none. FastStudio supports SQLAlchemy >= 2.0.30 "
+            "with greenlet installed."
+        )
+        raise ConfigurationError(msg)
+    dialect = host.dialect
+    if dialect.is_async:
+        retrieve = getattr(AsyncEngine, "_retrieve_proxy_for_target", None)
+        owner = retrieve(host, regenerate=False) if retrieve is not None else None
+        msg = (
+            f"{role} is the .sync_engine of an AsyncEngine: pass the AsyncEngine itself."
+            if owner is not None
+            else f"{role} uses the async driver {dialect.name}+{dialect.driver}: create it "
+            "with create_async_engine(), or use a sync driver."
+        )
+        raise ConfigurationError(msg)
+    pool = host.pool
+    if isinstance(pool, _REFUSED_POOLS):
+        msg = (
+            f"{role} uses {type(pool).__name__}, which ties connections to one thread or one "
+            "checkout; FastStudio runs each checkout on its own worker thread. Use the default "
+            "QueuePool or a file database; for an in-memory SQLite database use "
+            "poolclass=StaticPool with connect_args={'check_same_thread': False}."
+        )
+        raise ConfigurationError(msg)
+    if _connect_params(host).get("check_same_thread"):
+        msg = (
+            f"{role} opens SQLite connections with check_same_thread=True (explicitly, or as "
+            "SQLite's default for an in-memory database), but FastStudio's checkouts move "
+            "between worker threads: pass connect_args={'check_same_thread': False}."
+        )
+        raise ConfigurationError(msg)
+    if dialect.driver not in TESTED_DRIVERS:
+        _warn_once(
+            f"driver:{dialect.name}+{dialect.driver}",
+            "The sync driver %s+%s is not one of FastStudio's supported sync drivers (%s); "
+            "it may work, but it is untested.",
+            dialect.name,
+            dialect.driver,
+            ", ".join(sorted(TESTED_DRIVERS)),
+        )
+    if not isinstance(pool, _KNOWN_POOLS):
+        _warn_once(
+            f"pool:{type(pool).__qualname__}",
+            "FastStudio has not been tested with the pool class %s; it caps its checkouts "
+            "at %d and waits at most %g s.",
+            type(pool).__qualname__,
+            DEFAULT_CAP,
+            DEFAULT_WAIT,
+        )
+    return host
+
+
+def _build(host: Engine) -> AsyncEngine:
+    base = type(host.dialect)
+    _ = host.dialect.dispatch  # bind the dialect's event dispatcher to the host's dialect
+    dialect: Dialect = object.__new__(_threaded_dialect_class(base))
+    # Share the host dialect's state, so its initialization (server version,
+    # type processors, isolation level, JSON serializers) is ours too.
+    dialect.__dict__ = host.dialect.__dict__
+
+    def creator() -> _Connection:
+        return _checkout(host)
+
+    host_pool = host.pool
+    pool = sa_pool.NullPool(
+        cast("Callable[[], DBAPIConnection]", creator),
+        echo=host_pool.echo,
+        logging_name=getattr(host_pool, "logging_name", None),
+        dialect=dialect,
+    )
+    sa_event.listen(pool, "invalidate", _record_invalidation)
+    engine: Engine = Engine(
+        pool,
+        dialect,
+        host.url,
+        logging_name=getattr(host, "logging_name", None),
+        echo=host.echo,
+        query_cache_size=getattr(host._compiled_cache, "capacity", 0),
+        hide_parameters=host.hide_parameters,
+    )
+    # Engine-level options (schema_translate_map, isolation_level, ...) apply as
+    # on the host; an ``engine.execution_options(...)`` variant keeps its own.
+    options = host.get_execution_options()
+    if options:
+        engine = engine.execution_options(**options)
+    return AsyncEngine(engine)
+
+
+def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngine:
+    """Return FastStudio's ``AsyncEngine`` over the host's sync engine (one per engine)."""
+    host = _check_engine(host, role)
+    with _LOCK:
+        ref = _WRAPPERS.get(host)
+        wrapper = ref() if ref is not None else None
+        if wrapper is None:
+            wrapper = _build(host)
+            _WRAPPERS[host] = weakref.ref(wrapper)
+        return wrapper
+
+
+def coerce_sessionmaker(
+    maker: sessionmaker[Any], *, role: str = "session_maker"
+) -> async_sessionmaker[Any]:
+    """Return an ``async_sessionmaker`` over FastStudio's wrappers of `maker`'s engines.
+
+    It keeps `maker`'s Session class (and so its listeners) and options, but
+    forces ``expire_on_commit=False``; `maker` itself is left unchanged.
+    """
+    session_class: type[Session] = maker.class_
+    if session_class.get_bind is not Session.get_bind:
+        msg = (
+            f"{role}: its Session class overrides get_bind(), which could hand FastStudio the "
+            "host's sync engine directly. Route with sessionmaker(binds={Model: engine}) or "
+            "pass engine= instead."
+        )
+        raise ConfigurationError(msg)
+    options = dict(maker.kw)
+    bind = options.pop("bind", None)
+    binds: dict[object, object] = dict(options.pop("binds", None) or {})
+    targets = [*binds.values()] if bind is None else [bind, *binds.values()]
+    if not targets:
+        msg = (
+            f"{role} has neither bind nor binds: create it with sessionmaker(engine) or "
+            "sessionmaker(binds={Model: engine}). A get_bind() override is not supported."
+        )
+        raise ConfigurationError(msg)
+    async_targets = sum(isinstance(target, AsyncEngine) for target in targets)
+    if async_targets:
+        msg = (
+            f"{role} mixes Engine and AsyncEngine binds; bind it to sync engines only."
+            if async_targets < len(targets)
+            else f"{role} is a sync sessionmaker bound to an AsyncEngine: use async_sessionmaker."
+        )
+        raise ConfigurationError(msg)
+    bind_role = f"a bind of {role}"
+    options["expire_on_commit"] = False
+    if binds:
+        options["binds"] = {
+            key: wrap_engine(cast("Engine", value), role=bind_role) for key, value in binds.items()
+        }
+    return async_sessionmaker(
+        None if bind is None else wrap_engine(bind, role=bind_role),
+        class_=AsyncSession,
+        sync_session_class=session_class,
+        **options,
+    )

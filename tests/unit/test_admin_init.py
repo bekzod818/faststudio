@@ -87,11 +87,14 @@ def test_rejects_both_engine_and_session_maker(
         )
 
 
-def test_rejects_sync_engine(app: FastAPI, auth_backend: StubAuthBackend, secret_key: str) -> None:
-    sync_engine = create_engine("sqlite://")
+def test_rejects_sync_engine_with_a_thread_bound_pool(
+    app: FastAPI, auth_backend: StubAuthBackend, secret_key: str
+) -> None:
+    """Sync engines are accepted since ADR-0027, but not one whose pool binds threads (§3)."""
+    sync_engine = create_engine("sqlite://")  # in-memory SQLite: SingletonThreadPool
     try:
-        with pytest.raises(ConfigurationError, match="AsyncEngine"):
-            Admin(app, engine=sync_engine, auth_backend=auth_backend, secret_key=secret_key)  # type: ignore[arg-type]  # deliberately wrong type
+        with pytest.raises(ConfigurationError, match="SingletonThreadPool"):
+            Admin(app, engine=sync_engine, auth_backend=auth_backend, secret_key=secret_key)
     finally:
         sync_engine.dispose()
 
