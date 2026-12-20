@@ -490,7 +490,15 @@ How the coupling is contained:
 - A timeout or cancellation takes effect only when the running statement
   returns, as with `aiosqlite`.
 - Under `StaticPool`, statements run one at a time on one thread, and
-  checkouts share one transaction state, as with `aiosqlite`.
+  checkouts share one transaction state, as with `aiosqlite`. Because every
+  give-back rolls back, one checkout's give-back also rolls back another
+  checkout's open transaction on that shared connection, and can undo its
+  raw driver attribute writes. `StaticPool` is for development and tests
+  only.
+- Every give-back rolls back, so with the host pool's default
+  `pool_reset_on_return="rollback"` a normal close rolls back twice: one
+  extra round trip per admin checkout on a server database. The M60 load
+  test measures it.
 - Per-request database state belongs in `checkout` events, not `connect`
   events, because pooled connections are reused across requests.
 - There is no admin-specific concurrency cap.

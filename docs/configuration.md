@@ -381,8 +381,9 @@ later 0.7 milestone (M60). Other drivers log a one-time warning.
   or the `AsyncEngine` itself rather than its `.sync_engine`); a sync
   `Connection` (pass its `Engine`). For in-memory SQLite use
   `poolclass=StaticPool` with `connect_args={"check_same_thread": False}`;
-  statements then run one at a time on one thread, for development and
-  tests only.
+  statements then run one at a time on one thread, and every checkout
+  shares one connection, so one request's give-back rolls back another's
+  open transaction. Use it for development and tests only.
 - **A custom `creator=` is not checked.** FastStudio cannot see the
   arguments your creator passes to `sqlite3.connect`, so it must pass
   `check_same_thread=False` itself:
