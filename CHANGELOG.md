@@ -29,8 +29,11 @@ listed under **Changed** or **Removed** with migration notes.
   `query_cache_size` and engine-level `execution_options` (such as
   `schema_translate_map`). Engine connection events (`before_cursor_execute`
   and the like) do not fire for admin queries yet (planned for M60). A
-  connection SQLAlchemy invalidates is invalidated in your pool too, and
-  driver objects never leave FastStudio's worker threads. Thread-bound
+  connection SQLAlchemy invalidates is invalidated in your pool too,
+  settings such as an `isolation_level` set through `execution_options`
+  are restored before a connection goes back to your pool (also when a
+  request is cancelled), and driver objects never leave FastStudio's worker
+  threads. Thread-bound
   pools (`SingletonThreadPool`, `AssertionPool`), SQLite with
   `check_same_thread=True`, async drivers in a sync engine, a sync
   `Connection`, `Connection` binds, mixed binds, a missing bind and a

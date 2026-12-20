@@ -22,7 +22,10 @@
   `host.dispose()`; posted calls never stop a worker; a hand-off to a closed
   event loop is reclaimed; a dropped connection goes back in its checkout's
   context; the deviations and every SQLAlchemy internal relied on are
-  recorded (§2, §3, §4, §5).
+  recorded (§2, §3, §4, §5). Second review round: every give-back path
+  restores the connection settings the wrapper changed (isolation level
+  and other connection characteristics), and the psycopg 3
+  `connection.info` gap is recorded (§2, §4).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -173,6 +176,19 @@ Admin(
   terminates a connection on cancellation, invalidation and garbage
   collection. The wrapper then returns the host connection to the host
   pool, which resets it; it does not close the DBAPI connection itself.
+- **Every give-back restores the host's connection settings (M59 reviews,
+  second round).** `execution_options` such as `isolation_level` (and
+  PostgreSQL's `postgresql_readonly`/`postgresql_deferrable`) change the
+  driver connection itself. SQLAlchemy undoes them on a normal check-in,
+  but not when it terminates a connection, so a cancelled request would
+  return, say, an AUTOCOMMIT connection to the host pool, where the host's
+  `rollback()` would no longer undo anything. The wrapper records every
+  such setting: the engine's at checkout, a connection's own through its
+  dialect's `set_connection_execution_options`, before it is applied. On
+  every give-back path (close, cancellation, garbage collection) the
+  worker rolls back, then resets each recorded setting with the host
+  dialect on the driver connection, to the host's default. If that fails,
+  the connection is invalidated in the host pool instead of returned.
 - **Invalidation reaches the host pool (M59 reviews).** The wrapper pool's
   `invalidate` event is recorded on the connection. A connection
   invalidated by a disconnect or an explicit `invalidate()` is then
@@ -190,6 +206,9 @@ Admin(
   attribute giving a driver object is refused when it returns. A driver
   object used from the event loop, or after its connection went back to
   the host pool, would act on a connection serving another checkout.
+  psycopg 3's `connection.info` (read by SQLAlchemy's psycopg dialect in
+  `get_isolation_level` and two-phase) is refused until M60 adds a
+  read-only proxy for it; the check is not loosened.
 
 **One wrapper per host engine.**
 - Cap state is memoised per host pool, and wrapper engines per host
@@ -358,6 +377,11 @@ is the complete list (M59 reviews):
   `getattr`: without them `import faststudio` and async engines still
   work, and only wrapping a sync engine raises `ConfigurationError`;
 - `util.is_exit_exception`, to tell a cancellation from a disconnect;
+- `DefaultDialect.connection_characteristics` and each characteristic's
+  `reset_characteristic(dialect, dbapi_connection)`, to restore settings
+  at give-back (`getattr`; a dialect without them has none to restore),
+  and overriding `Dialect.set_connection_execution_options` to record a
+  connection's own settings;
 - the cursor's `_async_soft_close`, which the async result calls from
   2.0.44 on;
 - `QueuePool._max_overflow`, for the cap (`getattr`, default unbounded);

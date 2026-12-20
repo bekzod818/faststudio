@@ -155,7 +155,7 @@ class Admin:
                 ``hide_parameters``, query cache size and engine-level
                 ``execution_options`` apply; checkouts are capped by the pool's
                 size. Engine connection events (``before_cursor_execute``, ...)
-                do not fire for FastStudio's queries yet (planned for M60).
+                do not fire for FastStudio's queries yet.
             session_maker: Alternatively, your own ``async_sessionmaker`` (used as
                 it is) or sync ``sessionmaker`` (FastStudio's sessions then use
                 its Session class, listeners and options over the same wrapper,

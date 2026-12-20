@@ -52,6 +52,7 @@ from sqlalchemy.util import concurrency as _concurrency
 from faststudio.exceptions import ConfigurationError
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine.characteristics import ConnectionCharacteristic
     from sqlalchemy.engine.interfaces import DBAPIConnection, DBAPICursor, Dialect
     from sqlalchemy.pool import PoolProxiedConnection
 
@@ -365,18 +366,47 @@ class _PoolState:
             self._release_locked()
 
 
+def _characteristics(dialect: Dialect) -> Mapping[str, ConnectionCharacteristic]:
+    """Return the per-connection settings ``execution_options`` can change (``DefaultDialect``)."""
+    found: Mapping[str, ConnectionCharacteristic] = getattr(
+        dialect, "connection_characteristics", {}
+    )
+    return found
+
+
+def _restore(dialect: Dialect, proxied: PoolProxiedConnection, changed: set[str]) -> None:
+    """Undo the connection characteristics the wrapper set (isolation level, ...).
+
+    SQLAlchemy resets them when a connection is checked in normally, but not
+    when it is terminated (cancellation, garbage collection): the host pool
+    would then get the connection back in, say, AUTOCOMMIT. Rolled back
+    first, as SQLAlchemy resets after its own rollback (a driver may refuse
+    to switch inside a transaction); then reset with the host's dialect, to
+    its default level, on the driver connection itself.
+    """
+    dbapi_connection = cast("DBAPIConnection", proxied.dbapi_connection)
+    dbapi_connection.rollback()
+    for name in sorted(changed):
+        _characteristics(dialect)[name].reset_characteristic(dialect, dbapi_connection)
+
+
 def _give_back(
     state: _PoolState,
     worker: _Worker,
     proxied: PoolProxiedConnection | None,
+    *,
     invalidated: list[BaseException | None] | None = None,
+    changed: set[str] | None = None,
+    dialect: Dialect | None = None,
 ) -> None:
     """On the worker: return the host connection to the host pool, then end the checkout.
 
     A connection the wrapper pool invalidated (a disconnect, an explicit
     ``invalidate()``) is invalidated in the host pool too, so it is never
     reused; one invalidated by an exit exception (cancellation) is only
-    returned, and the host pool's reset rolls it back.
+    returned, and the host pool's reset rolls it back. On every path that
+    returns it, the characteristics the wrapper changed are restored first;
+    if that fails, the connection is invalidated instead of returned.
     """
     try:
         if proxied is None:
@@ -384,8 +414,15 @@ def _give_back(
         error = invalidated[0] if invalidated else None
         if invalidated and not (error is not None and sa_util.is_exit_exception(error)):
             proxied.invalidate(error)
-        else:
-            proxied.close()
+            return
+        if changed and dialect is not None:
+            try:
+                _restore(dialect, proxied, changed)
+            except Exception as exc:  # never hand the host a connection in the wrong state
+                logger.debug("Restoring a connection's settings failed", exc_info=True)
+                proxied.invalidate(exc)
+                return
+        proxied.close()
     finally:
         state.finish(worker)
 
@@ -588,8 +625,10 @@ class _Connection:
 
     __slots__ = (
         "__weakref__",
+        "_changed",
         "_closed",
         "_dbapi",
+        "_dialect",
         "_finalizer",
         "_invalidated",
         "_proxied",
@@ -600,12 +639,21 @@ class _Connection:
     _closed: bool
     _dbapi: DBAPIConnection
     _finalizer: weakref.finalize[Any, Any]
+    _changed: set[str]
+    _dialect: Dialect
     _invalidated: list[BaseException | None]
     _proxied: PoolProxiedConnection
     _state: _PoolState
     _worker: _Worker
 
-    def __init__(self, state: _PoolState, worker: _Worker, proxied: PoolProxiedConnection) -> None:
+    def __init__(
+        self,
+        state: _PoolState,
+        worker: _Worker,
+        proxied: PoolProxiedConnection,
+        dialect: Dialect,
+        changed_by_default: set[str],
+    ) -> None:
         init = object.__setattr__
         init(self, "_state", state)
         init(self, "_worker", worker)
@@ -613,9 +661,21 @@ class _Connection:
         init(self, "_dbapi", proxied.dbapi_connection)
         init(self, "_closed", False)
         init(self, "_invalidated", [])
+        #: Connection characteristics the wrapper sets, restored at give-back. Those of
+        #: the engine's options are known now: SQLAlchemy sets them as it connects.
+        init(self, "_changed", set(changed_by_default))
+        init(self, "_dialect", dialect)
         # A connection dropped without close() still goes back (and frees its slot),
         # in the checkout's context, not that of whatever triggered the collection.
-        give_back = functools.partial(_give_back, state, worker, proxied, self._invalidated)
+        give_back = functools.partial(
+            _give_back,
+            state,
+            worker,
+            proxied,
+            invalidated=self._invalidated,
+            changed=self._changed,
+            dialect=dialect,
+        )
         finalizer = weakref.finalize(self, worker.post, give_back, contextvars.copy_context())
         finalizer.atexit = False  # at exit the daemon workers are gone: nothing would run it
         init(self, "_finalizer", finalizer)
@@ -661,7 +721,13 @@ class _Connection:
         object.__setattr__(self, "_closed", True)
         self._finalizer.detach()
         give_back = functools.partial(
-            _give_back, self._state, self._worker, self._proxied, self._invalidated
+            _give_back,
+            self._state,
+            self._worker,
+            self._proxied,
+            invalidated=self._invalidated,
+            changed=self._changed,
+            dialect=self._dialect,
         )
         if wait:
             self._worker.call(give_back)
@@ -707,7 +773,9 @@ def _checkout(host: Engine) -> _Connection:
         # connection back once it arrives (same thread, in order), then free the slot.
         worker.post(lambda: _give_back(state, worker, received[0] if received else None))
         raise
-    return _Connection(state, worker, proxied)
+    dialect = host.dialect
+    engine_wide = set(_characteristics(dialect)).intersection(host.get_execution_options())
+    return _Connection(state, worker, proxied, dialect, engine_wide)
 
 
 # --------------------------------------------------------------------------- dialect and engine
@@ -725,6 +793,27 @@ def _do_terminate(self: Dialect, dbapi_connection: _Connection) -> None:
     dbapi_connection.terminate()
 
 
+def _tracking_execution_options(base: type[Dialect]) -> Callable[..., None]:
+    set_options = base.set_connection_execution_options
+
+    def set_connection_execution_options(
+        self: Dialect, connection: Connection, opts: Mapping[str, Any]
+    ) -> None:
+        """Record characteristics set per connection, so every give-back restores them.
+
+        (``conn.execution_options(isolation_level=...)``; the engine's own are
+        recorded at checkout.) Recorded before they are set: a set cancelled
+        half-way is still undone.
+        """
+        names = set(_characteristics(self)).intersection(opts)
+        if names:
+            dbapi_connection = connection.connection.dbapi_connection
+            cast("_Connection", dbapi_connection)._changed.update(names)
+        set_options(self, connection, opts)
+
+    return set_connection_execution_options
+
+
 def _threaded_dialect_class(base: type[Dialect]) -> type[Dialect]:
     with _LOCK:
         cls = _DIALECT_CLASSES.get(base)
@@ -734,6 +823,7 @@ def _threaded_dialect_class(base: type[Dialect]) -> type[Dialect]:
                 "is_async": True,
                 "has_terminate": True,
                 "do_terminate": _do_terminate,
+                "set_connection_execution_options": _tracking_execution_options(base),
                 # Read from the class itself by SQLAlchemy; keep the host's answer.
                 "supports_statement_cache": base.__dict__.get("supports_statement_cache"),
             }

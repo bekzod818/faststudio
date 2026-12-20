@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -1213,3 +1214,138 @@ async def test_a_disconnect_invalidates_the_host_connection(make_host: HostFacto
     assert invalidated == [disconnect]  # the wrapper's own error, not a failed reset
     async with engine.connect() as conn:
         assert await conn.scalar(text("select 1")) == 1
+
+
+# --------------------------------------------------------------------------- isolation reset
+
+
+def _gated_isolation_factory(gate: Gate) -> type[sqlite3.Connection]:
+    """A driver connection whose switch to autocommit blocks on `gate`."""
+    level = cast("Any", sqlite3.Connection.isolation_level)
+
+    def get_level(self: sqlite3.Connection) -> object:
+        return level.__get__(self)
+
+    def set_level(self: sqlite3.Connection, value: object) -> None:
+        if value is None:
+            gate()
+        level.__set__(self, value)
+
+    return type(
+        "GatedConnection",
+        (sqlite3.Connection,),
+        {"isolation_level": property(get_level, set_level)},
+    )
+
+
+def _host_level_and_rows(host: Engine) -> tuple[object, int]:
+    """The host's own view: its connection's level, and whether its rollback undoes."""
+    with host.connect() as conn:
+        level = cast("Any", conn.connection.dbapi_connection).isolation_level
+        conn.exec_driver_sql("insert into t values (1)")
+        conn.rollback()
+        return level, conn.exec_driver_sql("select count(*) from t").scalar_one()
+
+
+@pytest.mark.parametrize("phase", ["checkout", "setting the level", "statement"])
+async def test_a_cancelled_request_never_leaks_its_isolation_level(
+    make_host: HostFactory, gate: Gate, phase: str
+) -> None:
+    kw: dict[str, Any] = {"pool_size": 1, "max_overflow": 0, "pool_timeout": 5}
+    if phase == "setting the level":
+        kw["connect_args"] = {"factory": _gated_isolation_factory(gate)}
+    host = make_host(**kw)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x integer)")
+    if phase == "checkout":
+        event.listen(host, "checkout", gate)
+    autocommit = wrap_engine(host.execution_options(isolation_level="AUTOCOMMIT"))
+
+    async def request() -> None:
+        async with autocommit.connect() as conn:
+            await conn.execute(select(func.gate()))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        task = asyncio.create_task(request())
+        await gate.entered()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gate.open()
+        gc.collect()
+        await _settled(host)
+    dropped = [w for w in caught if "garbage collector" in str(w.message)]
+    # Cancelled inside `engine_connect`, SQLAlchemy drops the connection unclosed;
+    # the wrapper's finalizer gives it back (and resets it) instead.
+    assert len(dropped) == (phase == "setting the level"), [str(w.message) for w in caught]
+    if phase == "checkout":
+        event.remove(host, "checkout", gate)
+    assert _host_level_and_rows(host) == ("", 0)  # the host's default, and its rollback works
+
+
+async def test_a_cancelled_per_connection_isolation_level_is_restored(
+    make_host: HostFactory, gate: Gate
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=5)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x integer)")
+    engine = wrap_engine(host)
+
+    async def request() -> None:
+        async with engine.connect() as conn:
+            autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await autocommit.execute(select(func.gate()))
+
+    task = asyncio.create_task(request())
+    await gate.entered()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gate.open()
+    await _settled(host)
+    assert _host_level_and_rows(host) == ("", 0)
+
+
+async def test_a_failed_isolation_reset_invalidates_the_host_connection(
+    make_host: HostFactory, gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=5)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x integer)")
+    autocommit = wrap_engine(host.execution_options(isolation_level="AUTOCOMMIT"))
+    invalidated: list[BaseException | None] = []
+    event.listen(host, "invalidate", lambda _dbapi, _record, exc: invalidated.append(exc))
+    broken = RuntimeError("cannot reset")
+
+    def refuse(_dbapi_connection: object) -> None:
+        raise broken
+
+    async def request() -> None:
+        async with autocommit.connect() as conn:
+            await conn.execute(select(func.gate()))
+
+    task = asyncio.create_task(request())
+    await gate.entered()
+    monkeypatch.setattr(host.dialect, "reset_isolation_level", refuse)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gate.open()
+    await _settled(host)
+    monkeypatch.undo()
+    assert invalidated == [broken]  # discarded, never returned in autocommit
+    assert _host_level_and_rows(host) == ("", 0)  # a fresh connection
+
+
+async def test_a_normal_close_restores_the_level_once_more_harmlessly(
+    make_host: HostFactory,
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x integer)")
+    serializable = wrap_engine(host.execution_options(isolation_level="SERIALIZABLE"))
+    async with serializable.connect() as conn:
+        await conn.execute(text("select 1"))
+    await _settled(host)
+    assert _host_level_and_rows(host) == ("", 0)

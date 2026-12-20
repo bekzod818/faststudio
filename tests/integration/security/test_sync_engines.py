@@ -185,7 +185,8 @@ async def test_timed_out_waiters_never_exceed_the_cap(host: Engine, gates: Gates
     with _Sampler(host) as sampler:
         tasks = [asyncio.create_task(request()) for _ in range(3 * CAP)]
         await gates.current.entered(CAP)  # CAP slots held until the gate opens...
-        await all_timed_out.wait()  # ...so every other request times out (0.3 s wait)
+        async with asyncio.timeout(10):  # a hang fails the test instead of the run
+            await all_timed_out.wait()  # ...so every other request times out (0.3 s wait)
         gates.current.open()
         results = await asyncio.gather(*tasks, return_exceptions=True)
         await _drained(host)

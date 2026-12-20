@@ -413,7 +413,11 @@ later 0.7 milestone (M60). Other drivers log a one-time warning.
 
   The setting outlives the checkout (`false`: not transaction-local), so a
   checkout without a tenant must clear it rather than skip it, or it would
-  keep the previous request's tenant.
+  keep the previous request's tenant. After `RESET`,
+  `current_setting('app.tenant_id', true)` returns `''`, not `NULL`: write
+  policies so that `''` means no tenant, for example
+  `USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::int)`,
+  which matches no rows.
 
 - **What carries over from your engine**, exactly:
   - its pool, with its size, `connect_args`, `creator`, pre-ping, recycle
@@ -425,7 +429,9 @@ later 0.7 milestone (M60). Other drivers log a one-time warning.
     `query_cache_size`;
   - its engine-level `execution_options` (`schema_translate_map`,
     `isolation_level`, ...). Passing `engine.execution_options(...)` as
-    `engine=` gives the admin that variant's options.
+    `engine=` gives the admin that variant's options. Connections go back
+    to your pool with your engine's defaults restored, also when an admin
+    request is cancelled.
 
   **Engine connection events do not fire for admin queries yet**:
   `before_cursor_execute`, `after_cursor_execute`, `begin`, `commit` and
