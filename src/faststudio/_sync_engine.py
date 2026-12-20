@@ -170,9 +170,15 @@ class _Worker(threading.Thread):
         self._stopped = False
 
     def run(self) -> None:
-        """Run queued calls until `stop`."""
+        """Run queued calls until `stop`.
+
+        Each call is dropped once run: one kept while the thread waits for the
+        next would keep its objects alive (a dropped connection's last cursor
+        call would pin it, and its finalizer would never give it back).
+        """
         while (item := self._calls.get()) is not None:
             item()
+            del item
 
     def _put(self, item: Callable[[], None]) -> bool:
         with self._guard:
@@ -374,20 +380,32 @@ def _characteristics(dialect: Dialect) -> Mapping[str, ConnectionCharacteristic]
     return found
 
 
-def _restore(dialect: Dialect, proxied: PoolProxiedConnection, changed: set[str]) -> None:
-    """Undo the connection characteristics the wrapper set (isolation level, ...).
+def _restore(
+    proxied: PoolProxiedConnection,
+    changed: set[str] | None,
+    originals: dict[str, object] | None,
+    dialect: Dialect | None,
+) -> None:
+    """Put the host connection back as it was checked out, on the worker.
 
-    SQLAlchemy resets them when a connection is checked in normally, but not
-    when it is terminated (cancellation, garbage collection): the host pool
-    would then get the connection back in, say, AUTOCOMMIT. Rolled back
-    first, as SQLAlchemy resets after its own rollback (a driver may refuse
-    to switch inside a transaction); then reset with the host's dialect, to
-    its default level, on the driver connection itself.
+    1. Roll back, always: SQLAlchemy skips its rollback when it terminates a
+       connection (cancellation, garbage collection), and the host pool may
+       not reset returned connections (``pool_reset_on_return=None``). A
+       cancelled admin write, flushed but never committed, must not reach
+       the host's next ``commit()``, nor keep its locks.
+    2. Put back driver attributes written through the wrapper, to their
+       values before the first write (in reverse order).
+    3. Reset the connection characteristics the wrapper set (isolation
+       level, ...) with the host's dialect, to its defaults: SQLAlchemy
+       skips that on terminate too.
     """
     dbapi_connection = cast("DBAPIConnection", proxied.dbapi_connection)
     dbapi_connection.rollback()
-    for name in sorted(changed):
-        _characteristics(dialect)[name].reset_characteristic(dialect, dbapi_connection)
+    for name, value in reversed(list((originals or {}).items())):
+        setattr(dbapi_connection, name, value)
+    if changed and dialect is not None:
+        for name in sorted(changed):
+            _characteristics(dialect)[name].reset_characteristic(dialect, dbapi_connection)
 
 
 def _give_back(
@@ -397,16 +415,16 @@ def _give_back(
     *,
     invalidated: list[BaseException | None] | None = None,
     changed: set[str] | None = None,
+    originals: dict[str, object] | None = None,
     dialect: Dialect | None = None,
 ) -> None:
     """On the worker: return the host connection to the host pool, then end the checkout.
 
     A connection the wrapper pool invalidated (a disconnect, an explicit
     ``invalidate()``) is invalidated in the host pool too, so it is never
-    reused; one invalidated by an exit exception (cancellation) is only
-    returned, and the host pool's reset rolls it back. On every path that
-    returns it, the characteristics the wrapper changed are restored first;
-    if that fails, the connection is invalidated instead of returned.
+    reused; one invalidated by an exit exception (cancellation) is returned.
+    Every connection returned is first rolled back and restored (`_restore`);
+    if that fails in any way, it is invalidated instead of returned.
     """
     try:
         if proxied is None:
@@ -415,13 +433,12 @@ def _give_back(
         if invalidated and not (error is not None and sa_util.is_exit_exception(error)):
             proxied.invalidate(error)
             return
-        if changed and dialect is not None:
-            try:
-                _restore(dialect, proxied, changed)
-            except Exception as exc:  # never hand the host a connection in the wrong state
-                logger.debug("Restoring a connection's settings failed", exc_info=True)
-                proxied.invalidate(exc)
-                return
+        try:
+            _restore(proxied, changed, originals, dialect)
+        except BaseException as exc:  # never hand the host a connection in an unknown state
+            logger.debug("Rolling back or restoring a connection failed", exc_info=True)
+            proxied.invalidate(exc)
+            return
         proxied.close()
     finally:
         state.finish(worker)
@@ -631,6 +648,7 @@ class _Connection:
         "_dialect",
         "_finalizer",
         "_invalidated",
+        "_originals",
         "_proxied",
         "_state",
         "_worker",
@@ -642,6 +660,7 @@ class _Connection:
     _changed: set[str]
     _dialect: Dialect
     _invalidated: list[BaseException | None]
+    _originals: dict[str, object]
     _proxied: PoolProxiedConnection
     _state: _PoolState
     _worker: _Worker
@@ -665,6 +684,8 @@ class _Connection:
         #: the engine's options are known now: SQLAlchemy sets them as it connects.
         init(self, "_changed", set(changed_by_default))
         init(self, "_dialect", dialect)
+        #: Driver attributes written through the wrapper: their values before the first write.
+        init(self, "_originals", {})
         # A connection dropped without close() still goes back (and frees its slot),
         # in the checkout's context, not that of whatever triggered the collection.
         give_back = functools.partial(
@@ -674,6 +695,7 @@ class _Connection:
             proxied,
             invalidated=self._invalidated,
             changed=self._changed,
+            originals=self._originals,
             dialect=dialect,
         )
         finalizer = weakref.finalize(self, worker.post, give_back, contextvars.copy_context())
@@ -727,6 +749,7 @@ class _Connection:
             self._proxied,
             invalidated=self._invalidated,
             changed=self._changed,
+            originals=self._originals,
             dialect=self._dialect,
         )
         if wait:
@@ -748,7 +771,19 @@ class _Connection:
         return _forward(self, self._dbapi, name)
 
     def __setattr__(self, name: str, value: object) -> None:  # isolation_level, autocommit
-        self._call(setattr, self._dbapi, name, value)
+        """Write a driver attribute on the worker; the give-back puts its old value back.
+
+        SQLAlchemy's dialects set isolation and autocommit this way, so writes
+        can't be refused; host code doing the same is undone like they are.
+        """
+        dbapi_connection, originals = self._dbapi, self._originals
+
+        def write() -> None:
+            if name not in originals:
+                originals[name] = getattr(dbapi_connection, name)
+            setattr(dbapi_connection, name, value)
+
+        self._call(write)
 
 
 def _checkout(host: Engine) -> _Connection:

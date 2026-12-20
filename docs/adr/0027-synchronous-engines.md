@@ -25,7 +25,10 @@
   recorded (§2, §3, §4, §5). Second review round: every give-back path
   restores the connection settings the wrapper changed (isolation level
   and other connection characteristics), and the psycopg 3
-  `connection.info` gap is recorded (§2, §4).
+  `connection.info` gap is recorded (§2, §4). Third round: a give-back
+  always rolls back, whatever the host's `pool_reset_on_return`; driver
+  attributes written through the wrapper are put back; a worker no longer
+  keeps its last call alive (§2, Limits).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -171,7 +174,27 @@ Admin(
 - Each of its connections is checked out from the host `Engine`'s pool
   with `host.raw_connection()`. So the host's pool size, `connect_args`,
   custom `creator`, pool events, pre-ping and recycle all apply.
-- Connections go back to the host pool, which resets them (rolls back).
+- Connections go back to the host pool. **A give-back always rolls back
+  first, on the worker, whatever the host's `pool_reset_on_return`** (M59
+  reviews, third round). SQLAlchemy skips its own rollback when it
+  terminates a connection (cancellation, garbage collection), and a host
+  pool with `pool_reset_on_return=None` would not roll back either; a
+  cancelled admin write, flushed but not committed (the ADR-0016 §4
+  post-write visibility check and the ADR-0014 audit both flush, then roll
+  back on failure), would then be committed by the host's next `commit()`
+  on that connection, and its locks held meanwhile. If the rollback, or
+  any restore below, fails in any way (even a `BaseException`), the
+  connection is invalidated in the host pool instead of returned.
+- **Driver attribute writes are undone (third round).** SQLAlchemy's
+  dialects set `isolation_level`, `autocommit`, `readonly` and the like as
+  attributes of the driver connection, so such writes cannot be refused.
+  Every attribute written through the wrapped connection records its
+  value before the first write, and the give-back puts it back (after the
+  rollback, before the characteristic resets below).
+- **A worker keeps no call alive (third round).** A worker drops each call
+  once it has run. Otherwise the last call, waiting for the next, kept its
+  objects alive: a dropped connection's last cursor call pinned the
+  connection, so its finalizer never gave it back.
 - **Terminate is a give-back, not a close (M59 reviews).** SQLAlchemy
   terminates a connection on cancellation, invalidation and garbage
   collection. The wrapper then returns the host connection to the host
@@ -186,9 +209,10 @@ Admin(
   such setting: the engine's at checkout, a connection's own through its
   dialect's `set_connection_execution_options`, before it is applied. On
   every give-back path (close, cancellation, garbage collection) the
-  worker rolls back, then resets each recorded setting with the host
-  dialect on the driver connection, to the host's default. If that fails,
-  the connection is invalidated in the host pool instead of returned.
+  worker rolls back, puts back written driver attributes, then resets each
+  recorded setting with the host dialect on the driver connection, to the
+  host's default. If that fails, the connection is invalidated in the host
+  pool instead of returned.
 - **Invalidation reaches the host pool (M59 reviews).** The wrapper pool's
   `invalidate` event is recorded on the connection. A connection
   invalidated by a disconnect or an explicit `invalidate()` is then
@@ -470,6 +494,14 @@ How the coupling is contained:
 - Per-request database state belongs in `checkout` events, not `connect`
   events, because pooled connections are reused across requests.
 - There is no admin-specific concurrency cap.
+- **Session-level `SET` statements are not undone.** State changed with
+  SQL (`SET search_path`, `SET SESSION ...`, `set_config(..., false)`) on
+  a connection the admin used goes back to the host pool as it is, as
+  with SQLAlchemy's own connections. FastStudio's core never runs such
+  statements; host code that does (in hooks or pool events) owns undoing
+  them, for example in a `checkin` or `reset` pool event. Driver
+  attribute writes and `execution_options` settings, by contrast, are put
+  back (§2).
 
 ## Alternatives considered
 

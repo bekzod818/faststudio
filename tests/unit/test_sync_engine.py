@@ -867,7 +867,13 @@ def test_giving_back_always_finishes_the_checkout() -> None:
         def finish(self, worker: object) -> None:
             finished.append(worker)
 
+    class Driver:
+        def rollback(self) -> None:
+            pass
+
     class Broken:
+        dbapi_connection = Driver()
+
         def close(self) -> None:
             msg = "close failed"
             raise OSError(msg)
@@ -1344,8 +1350,181 @@ async def test_a_normal_close_restores_the_level_once_more_harmlessly(
     host = make_host(pool_size=1, max_overflow=0)
     with host.begin() as conn:
         conn.exec_driver_sql("create table t (x integer)")
-    serializable = wrap_engine(host.execution_options(isolation_level="SERIALIZABLE"))
-    async with serializable.connect() as conn:
+    # AUTOCOMMIT changes pysqlite's `isolation_level` (to None), so the
+    # assertion fails unless a give-back restores it; SERIALIZABLE would not.
+    autocommit = wrap_engine(host.execution_options(isolation_level="AUTOCOMMIT"))
+    async with autocommit.connect() as conn:
         await conn.execute(text("select 1"))
     await _settled(host)
     assert _host_level_and_rows(host) == ("", 0)
+
+
+# --------------------------------------------------------------------------- rollback at give-back
+
+
+def _no_reset_host(make_host: HostFactory, **kw: Any) -> Engine:
+    """A host pool that never rolls back returned connections itself."""
+    options = {"pool_size": 1, "max_overflow": 0, "pool_timeout": 5, **kw}
+    host = make_host(pool_reset_on_return=None, **options)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x text)")
+    return host
+
+
+def _host_commits_on_the_returned_connection(host: Engine) -> tuple[bool, list[str]]:
+    """Whether the returned connection is mid-transaction, and what a host commit persists."""
+    with host.connect() as conn:
+        in_transaction = cast("Any", conn.connection.dbapi_connection).in_transaction
+        conn.exec_driver_sql("insert into t values ('host')")
+        conn.commit()
+    with host.connect() as conn:
+        return in_transaction, list(conn.exec_driver_sql("select x from t").scalars())
+
+
+async def test_a_cancelled_write_never_reaches_a_host_pool_without_reset(
+    make_host: HostFactory, gate: Gate
+) -> None:
+    host = _no_reset_host(make_host)
+    engine = wrap_engine(host)
+
+    async def request() -> None:
+        async with AsyncSession(engine) as session:
+            await session.execute(text("insert into t values ('admin-uncommitted')"))
+            await session.execute(select(func.gate()))
+
+    task = asyncio.create_task(request())
+    await gate.entered()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gate.open()
+    await _settled(host)
+    assert _host_commits_on_the_returned_connection(host) == (False, ["host"])
+
+
+async def test_a_dropped_connection_is_rolled_back_without_host_reset(
+    make_host: HostFactory,
+) -> None:
+    host = _no_reset_host(make_host, pool_size=2)  # one held, one dropped
+    engine = wrap_engine(host)
+    dropped: list[object] = []
+    async with engine.connect() as conn:
+        pool = cast("Any", conn.sync_engine.pool)
+
+        def write(_sync: object) -> None:
+            raw = pool._creator()  # a wrapper checkout nobody closes
+            raw.cursor().execute("insert into t values ('admin-uncommitted')")
+            dropped.append(raw)
+
+        await conn.run_sync(write)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        dropped.clear()
+        gc.collect()  # the finalizer gives it back
+    await _settled(host)
+    assert _host_commits_on_the_returned_connection(host) == (False, ["host"])
+
+
+async def test_a_cancelled_checkout_is_rolled_back_without_host_reset(
+    make_host: HostFactory, gate: Gate
+) -> None:
+    host = _no_reset_host(make_host)
+    engine = wrap_engine(host)
+
+    def checkout(dbapi_connection: Any, *_: object) -> None:
+        dbapi_connection.execute("insert into t values ('checkout-uncommitted')")
+        gate()
+
+    event.listen(host, "checkout", checkout)
+
+    async def request() -> None:
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+
+    task = asyncio.create_task(request())
+    await gate.entered()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gate.open()
+    await _settled(host)
+    event.remove(host, "checkout", checkout)
+    assert _host_commits_on_the_returned_connection(host) == (False, ["host"])
+
+
+class _Interrupt(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("rollback failed"), _Interrupt()])
+async def test_a_failed_give_back_rollback_invalidates(
+    make_host: HostFactory, gate: Gate, error: BaseException
+) -> None:
+    failing: list[BaseException] = []
+
+    class FailingRollback(sqlite3.Connection):
+        def rollback(self) -> None:
+            if failing:
+                raise failing[0]
+            super().rollback()
+
+    host = _no_reset_host(make_host, connect_args={"factory": FailingRollback})
+    engine = wrap_engine(host)
+    invalidated: list[BaseException | None] = []
+    event.listen(host, "invalidate", lambda _dbapi, _record, exc: invalidated.append(exc))
+
+    async def request() -> None:
+        async with AsyncSession(engine) as session:
+            await session.execute(text("insert into t values ('admin-uncommitted')"))
+            await session.execute(select(func.gate()))
+
+    task = asyncio.create_task(request())
+    await gate.entered()
+    failing.append(error)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gate.open()
+    await _settled(host)
+    failing.clear()
+    assert invalidated == [error]  # discarded with its transaction, never returned
+    assert _host_commits_on_the_returned_connection(host) == (False, ["host"])
+
+
+# --------------------------------------------------------------------------- raw driver writes
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_raw_driver_attribute_writes_are_undone_at_give_back(
+    make_host: HostFactory, gate: Gate, cancel: bool
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=5)
+    with host.begin() as conn:
+        conn.exec_driver_sql("create table t (x text)")
+    engine = wrap_engine(host)
+
+    async def request() -> None:
+        async with engine.connect() as conn:
+
+            def write(sync: Any) -> None:
+                dbapi = sync.connection.dbapi_connection
+                dbapi.isolation_level = None  # pysqlite autocommit, behind SQLAlchemy's back
+                dbapi.isolation_level = "IMMEDIATE"
+                assert dbapi.isolation_level == "IMMEDIATE"
+
+            await conn.run_sync(write)
+            if cancel:
+                await conn.execute(select(func.gate()))
+
+    if cancel:
+        task = asyncio.create_task(request())
+        await gate.entered()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gate.open()
+    else:
+        await request()
+    await _settled(host)
+    with host.connect() as conn:  # back to the value before the first write
+        assert cast("Any", conn.connection.dbapi_connection).isolation_level == ""
