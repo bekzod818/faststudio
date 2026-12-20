@@ -5,12 +5,21 @@
   approach on 2026-12-19, after the feasibility spike in
   docs/plans/v0.7.md §2.
 - Date: 2026-12-19
+- Amended: 2026-12-20 (M59, maintainer approval of carrying the M58
+  security review into M59): cap slots are released only when the worker
+  returns the connection; the wait always has a finite bound; worker calls
+  run in the request's context; a custom `get_bind` and a host
+  `async_sessionmaker` are settled (§2, §3, §5).
+- Amended: 2026-12-20 (M59, maintainer decision): `DatabaseSessionStore`
+  stays async-only. `contrib` may use only the public API, and the
+  wrapper is private, so the store cannot wrap a sync factory without a
+  new public name or a boundary exception. A sync-engine app uses the
+  in-memory or Redis session store (§1).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
-- Amends:
-  - ADR-0012 §6: the CLI disposes FastStudio's wrapper engine, never the
-    host's sync `Engine`;
-  - ADR-0017 §12: `DatabaseSessionStore` accepts a sync `sessionmaker`.
+- Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
+  never the host's sync `Engine`. (ADR-0017 §12 is unchanged: the
+  database session store still takes an `async_sessionmaker`.)
 - **Locked decision kept: "SQLAlchemy 2.0 async".** The core stays async;
   only the accepted input types widen. The project description in
   `CLAUDE.md` and `docs/configuration.md` will say "async or sync engine"
@@ -95,8 +104,16 @@ Admin(
   type. So `sessionmaker(class_=MySession)` (a SQLModel `Session`, for
   example) is not a `sessionmaker[Session]` under mypy. The same is true
   today of `async_sessionmaker[AsyncSession]`.
-- **The session store.** `contrib.sessions.DatabaseSessionStore` takes the
-  same `session_maker` types.
+- **The session store stays async-only.**
+  `contrib.sessions.DatabaseSessionStore` still takes an
+  `async_sessionmaker`.
+  - `contrib` may import only the public API (a test enforces it), and
+    the wrapper is private.
+  - Accepting a sync factory would need a new public name or an exception
+    to that rule. The maintainer chose neither (2026-12-20).
+  - A sync-engine app keeps the default in-memory session store or uses
+    `RedisSessionStore`; the docs say so.
+  - This can be revisited in a later ADR if users ask for it.
 - **No new exported names.** Every hook keeps receiving an `AsyncSession`.
   Host code that wants sync helpers calls `await session.run_sync(fn)`, as
   it does today.
@@ -137,8 +154,8 @@ Admin(
 **One wrapper per host engine.**
 - Cap state is memoised per host pool, and wrapper engines per host
   `Engine`, both in weak-keyed caches.
-- So `Admin(session_maker=sm)` and `DatabaseSessionStore(..., sm)` over
-  the same engine share one wrapper and one concurrency cap.
+- So `Admin(engine=e)` and `Admin(session_maker=sm)` over the same
+  engine, in one process, share one wrapper and one concurrency cap.
 - The cap state is shared per pool. Copied settings and wrapper engines
   are per host `Engine`, so `engine.execution_options(...)` variants keep
   their own settings.
@@ -155,8 +172,17 @@ Admin(
   idle timeout. Reuse lands in M60.
 - FastStudio does not use anyio's shared thread limiter, so it never takes
   tokens from password hashing or from the host's sync endpoints.
-- Host pool events (`connect`, `checkout`) run in worker threads without
-  the request's context variables, and the docs say so.
+- **Worker calls run in the request's context.** Every call handed to a
+  worker runs under `contextvars.copy_context()` taken from the awaiting
+  task, so a host pool `checkout` event sees the request's context
+  variables, as `asyncio.to_thread` does.
+  - A `connect` event fires once per new DBAPI connection, in whichever
+    request opened it, and pooled connections are reused across requests.
+    So per-request database state, such as a PostgreSQL row-level-security
+    tenant set with `SET app.tenant_id`, belongs in a `checkout` event,
+    never in `connect`. The docs and the threat model say so.
+  - A test pins this: a `checkout` listener reads a context variable set
+    by the request.
 
 **Concurrency cap.** Checkouts per wrapper are capped by the host pool's
 class:
@@ -169,11 +195,19 @@ class:
 | `SingletonThreadPool`, `AssertionPool` | refused (§3) |
 | any other pool class | 32, with a startup warning |
 
-- A caller waits for the cap at most the host pool's `timeout` (30 s by
-  default). It then gets `sqlalchemy.exc.TimeoutError`, as an exhausted
-  async pool gives today.
-- The session store maps that error to `StoreUnavailable`, which becomes a
-  503, as it does for async pools.
+- **The wait always has a finite bound.** It is the host pool's `timeout`
+  when that is a positive finite number. It is 30 s when the pool has no
+  usable timeout: `NullPool`, `StaticPool`, other pool classes, or a
+  `QueuePool` with `timeout=None`. The caller then gets
+  `sqlalchemy.exc.TimeoutError`, as an exhausted async pool gives today.
+- **A slot is released only when the worker is done with it.** That
+  means the worker has finished its statement and returned the
+  connection to the host pool. Cancelling the awaiting request does not
+  free the slot early. So cancelled requests can never leave more running
+  threads or checked-out connections than the cap.
+- A database session store over an exhausted pool maps that error to
+  `StoreUnavailable`, which becomes a 503, as it does for async pools. A
+  test pins this over the wrapper.
 - A request can hold two checkouts at once:
   - an export holds the request session and the label session;
   - the audit log and the session store each open a second session.
@@ -204,9 +238,10 @@ Effects:
   class. So listeners on the host's `sessionmaker` and on its `Session`
   class both apply, and a host `before_flush` hook runs on admin writes. A
   test covers this.
-- A host `async_sessionmaker` passed as `session_maker=` is still used as
-  it is (today's behaviour). Whether to validate or document that path is
-  an open follow-up.
+- **A host `async_sessionmaker` is used as it is,** as today: it is
+  already async, so nothing is wrapped. The docs say so, and a test pins
+  it. Its `sync_session_class` cannot reach a sync engine, because its
+  binds are async engines.
 
 **Ownership and disposal.**
 - The wrapper belongs to FastStudio. The host `Engine` stays the host's.
@@ -237,6 +272,10 @@ has a 100 % branch coverage target, like `auth/`, `security/` and `query/`.
 - **A sessionmaker with neither `bind` nor `binds`.** A routing
   `get_bind` override would return the unwrapped host engine. The docs
   point to `binds=`.
+- **A sync sessionmaker whose `Session` class overrides `get_bind`.** The
+  override could return the unwrapped host engine even when `bind` is set,
+  and FastStudio cannot wrap what it returns. The message points to
+  `binds=` or `engine=`.
 
 ### 4. Version coupling, contained
 
@@ -274,9 +313,20 @@ How the coupling is contained:
 - **SQL building does not change.** The wrapper sits below SQLAlchemy's
   compiler. So allowlists, bound parameters, `page_size` caps and row
   locks (`with_for_update`) behave as on the async path.
-- **Resource use.** The per-engine checkout cap and the wait timeout (§2)
-  bound threads and connections. The threat model gains a row for thread
-  exhaustion through the admin.
+- **Resource use.** The per-pool checkout cap, the finite wait and slot
+  release only after the worker returns (§2) bound threads and
+  connections, including under cancellation. Tests:
+  - cancel more requests than the cap during slow statements, and assert
+    that live worker threads and checked-out host connections never
+    exceed the cap;
+  - the wait timeout for each pool class in the cap table;
+  - the session store answers 503 on that timeout;
+  - no worker threads are left after the cancellation and timeout tests.
+  The threat model gains a row for thread exhaustion through the admin.
+- **Request context in pool events.** Worker calls carry the request's
+  context, and per-request database state belongs in `checkout` events
+  (§2). The threat model gains a row for this, because state set in a
+  `connect` event from a context variable would leak across requests.
 - **Secrets in errors.** `hide_parameters` carries over (§2).
 - **Driver errors.** `api/_db_errors.py` already reads driver-neutral
   codes: `sqlite_errorcode`, `pgcode`/`sqlstate`, and MySQL `args[0]`.
@@ -305,7 +355,8 @@ How the coupling is contained:
   returns, as with `aiosqlite`.
 - Under `StaticPool`, statements run one at a time on one thread, and
   checkouts share one transaction state, as with `aiosqlite`.
-- Host pool events run without the request's context variables.
+- Per-request database state belongs in `checkout` events, not `connect`
+  events, because pooled connections are reused across requests.
 - There is no admin-specific concurrency cap.
 
 ## Alternatives considered

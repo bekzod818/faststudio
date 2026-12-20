@@ -351,6 +351,24 @@ allowed as an amendment of ADR-0023 §9; it is shown only as an `<img>`
 not sanitized. Branding files are public to anyone who can reach the admin
 mount, like the SPA bundle.
 
+### T14. Synchronous engines (ADR-0027)
+
+Attackers: an admin (or anyone who can reach login) who starts many slow
+requests, or cancels them, to pile up worker threads or host connections
+when the host passes a sync `Engine` or `sessionmaker`; host code that keeps
+per-request database state (a row-level-security tenant) on pooled
+connections.
+
+| Control | Tests |
+|---|---|
+| **Thread and connection exhaustion.** Each checkout of FastStudio's wrapper takes a slot of a cap shared per host pool: `pool_size + max_overflow` for a `QueuePool`, 32 for `NullPool`, `StaticPool` (one shared worker thread) and unknown pool classes; `SingletonThreadPool` and `AssertionPool` are refused at startup. Waiting for a slot always ends: after the pool's `timeout` when it is a positive finite number, else after 30 s, with `sqlalchemy.exc.TimeoutError` (the session store answers `503`). A slot is released only by the worker thread itself, after the connection is back in the host pool, never when the awaiting request is cancelled; a new worker starts only after finished ones are joined. So live worker threads and checked-out host connections never exceed the cap, also under cancellation, and two checkouts in one request time out rather than deadlock. | `tests/integration/security/test_sync_engines.py::test_cancelled_requests_never_exceed_the_cap`, `::test_timed_out_waiters_never_exceed_the_cap`, `::test_a_cap_timeout_in_the_session_store_answers_503`, `tests/unit/test_sync_engine.py::test_cap_and_wait_follow_the_pool_class`, `::test_the_wait_for_a_queue_pool_slot_is_its_timeout`, `::test_pools_without_a_usable_timeout_still_wait_a_bounded_time`, `::test_a_second_checkout_times_out_instead_of_deadlocking`, `::test_cancelling_a_statement_rolls_back_and_returns_the_connection`, `::test_cancelling_during_checkout_returns_the_connection_later`, `::test_a_dropped_connection_is_given_back_by_the_garbage_collector`, `tests/unit/test_sync_engine.py::test_refused_engines`, the worker-thread leak guard in `tests/conftest.py` |
+| **Per-request database state in `checkout`, never `connect`.** Every call handed to a worker runs in a copy of the awaiting request's context, so a host pool `checkout` event sees the request's context variables. A `connect` event runs once per new DBAPI connection, in whichever request opened it, and the connection is then reused by other requests: state set there from a context variable (such as `SET app.tenant_id` for PostgreSQL row-level security) would leak into other tenants' requests. Hosts must set it in a `checkout` event (docs/configuration.md). | `tests/integration/security/test_sync_engines.py::test_checkout_events_see_the_requests_context`, `tests/unit/test_sync_engine.py::test_worker_calls_run_in_the_callers_context` |
+
+The wrapper sits below SQLAlchemy's compiler, so T4's allowlists, bound
+parameters and caps are unchanged. The host engine's `hide_parameters`
+carries over, keeping bound values out of error text and logs
+(`tests/unit/test_sync_engine.py::test_hide_parameters_keeps_bound_values_out_of_errors`).
+
 ## Known limitations
 
 - A repeated session or CSRF cookie is refused (T3). Besides a sibling

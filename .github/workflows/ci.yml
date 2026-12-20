@@ -64,6 +64,23 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  test-sync:
+    # ADR-0027: the whole suite again, every aiosqlite engine swapped for a sync
+    # pysqlite Engine behind FastStudio's wrapper (tests/_sync_engines.py).
+    # `python -m pytest` puts the repository on sys.path before `-p` loads the plugin.
+    name: Test (sync engines, SQLite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
+
   test-postgres:
     # FOR UPDATE and snapshot isolation (ADR-0009) cannot be exercised on SQLite.
     name: Test (PostgreSQL 17)
@@ -201,6 +218,8 @@ jobs:
           # aiosqlite range: keep in sync with the dev group (tests/_leaks.py relies on it).
           uv pip install --python /tmp/lowest/bin/python pytest pytest-asyncio httpx "aiosqlite>=0.22.1,<0.23" uvicorn alembic
       - run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider
+      - name: The same on sync engines (ADR-0027 shims on SQLAlchemy 2.0.30)
+        run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
 
   security:
     name: Security scans

@@ -55,6 +55,36 @@ def assert_no_leaked_workers(before: set[threading.Thread], *, timeout: float = 
         )
 
 
+#: Name prefix of the worker threads of FastStudio's sync-engine wrapper (ADR-0027 §2).
+SYNC_WORKER_PREFIX = "faststudio-sync-db"
+
+
+def sync_workers() -> set[threading.Thread]:
+    """Return the live worker threads of FastStudio's sync-engine wrapper."""
+    return {
+        t for t in threading.enumerate() if t.is_alive() and t.name.startswith(SYNC_WORKER_PREFIX)
+    }
+
+
+def assert_no_leaked_sync_workers(before: set[threading.Thread], *, timeout: float = 2.0) -> None:
+    """Fail if sync-engine worker threads started since `before` outlive `timeout`.
+
+    A worker exits once its checkout has gone back to the host pool, so a live
+    one means a session or connection was left open (or a slot leaked).
+    """
+    leaked = []
+    for thread in sync_workers() - before:
+        thread.join(timeout)
+        if thread.is_alive():
+            leaked.append(thread.name)
+    if leaked:
+        pytest.fail(
+            f"Test left {len(leaked)} sync-engine worker thread(s) running: close every "
+            f"session and connection. Threads: {sorted(leaked)}",
+            pytrace=False,
+        )
+
+
 def check_identifiable() -> None:
     """Fail loudly if aiosqlite worker threads can no longer be recognised."""
 

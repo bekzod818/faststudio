@@ -9,7 +9,13 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from tests._leaks import aiosqlite_workers, assert_no_leaked_workers, check_identifiable
+from tests._leaks import (
+    aiosqlite_workers,
+    assert_no_leaked_sync_workers,
+    assert_no_leaked_workers,
+    check_identifiable,
+    sync_workers,
+)
 from tests._stubs import StubAuthBackend
 
 
@@ -59,7 +65,11 @@ def _leak_guard_can_see_aiosqlite() -> None:
 
 @pytest.fixture(autouse=True)
 def _no_leaked_db_connections() -> Iterator[None]:
-    """Fail the test that leaves an aiosqlite connection open (see tests/_leaks.py)."""
-    before = aiosqlite_workers()
+    """Fail the test that leaves an aiosqlite connection or a sync-engine worker open.
+
+    See tests/_leaks.py; the sync-engine workers are those of ADR-0027.
+    """
+    before, before_sync = aiosqlite_workers(), sync_workers()
     yield
     assert_no_leaked_workers(before)
+    assert_no_leaked_sync_workers(before_sync)

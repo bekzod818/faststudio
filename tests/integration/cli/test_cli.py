@@ -702,6 +702,28 @@ def test_engines_routed_by_binds_are_used_and_disposed(terminal: FakeTerminal, d
     assert len(_codenames(db)) == 12  # users, groups, permissions
 
 
+def test_a_sync_engine_is_never_disposed_by_the_cli(
+    terminal: FakeTerminal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CLI disposes FastStudio's wrapper engine, never the host's (ADR-0027 amends 0012 §6)."""
+    url = f"sqlite+aiosqlite:///{tmp_path}/sync-cli.db"
+    monkeypatch.setattr(apps, "DATABASE_URL", url)
+    monkeypatch.setattr(apps, "SYNC_HOSTS", [])
+    _run(_reset(url))
+    assert cli(terminal, "syncpermissions", "--app", f"{APP}:sync_engine") == 0, terminal.text
+    (host,) = apps.SYNC_HOSTS
+    try:
+        pool = host.pool
+        assert pool.checkedin() >= 1  # type: ignore[attr-defined]  # still pooled, not disposed
+        assert _run(_query(url, select(AUTH.permission.codename)))
+        with host.connect() as conn:  # the host engine keeps working
+            assert host.pool is pool
+            assert conn.scalar(select(AUTH.permission.codename).limit(1))
+    finally:
+        host.dispose()
+        _run(_drop(url))
+
+
 def test_other_databases_use_a_savepoint_per_insert(
     terminal: FakeTerminal, db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

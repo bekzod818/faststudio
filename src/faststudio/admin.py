@@ -12,12 +12,15 @@ from typing import Any, TypeVar, cast, overload
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from faststudio._branding import build_branding
 from faststudio._dashboard import Dashboard, validate_dashboard
+from faststudio._sync_engine import coerce_sessionmaker, wrap_engine
 from faststudio.api._app import create_admin_app, wrap_admin_app
 from faststudio.api._context import AdminContext
 from faststudio.api._escalation import EscalationRules
@@ -115,8 +118,8 @@ class Admin:
         self,
         app: FastAPI,
         *,
-        engine: AsyncEngine | None = None,
-        session_maker: async_sessionmaker[AsyncSession] | None = None,
+        engine: AsyncEngine | Engine | None = None,
+        session_maker: async_sessionmaker[Any] | sessionmaker[Any] | None = None,
         auth_backend: AuthBackend,
         secret_key: str | None = None,
         title: LocalizedText = "FastStudio",
@@ -145,9 +148,15 @@ class Admin:
 
         Args:
             app: The host FastAPI application.
-            engine: An ``AsyncEngine``; FastStudio creates its own session factory.
-            session_maker: Alternatively, your own ``async_sessionmaker``.
-                Exactly one of ``engine`` and ``session_maker`` is required.
+            engine: An ``AsyncEngine``, or a sync ``Engine`` (ADR-0027); FastStudio
+                creates its own session factory. A sync engine runs behind an
+                ``AsyncEngine`` of FastStudio's on worker threads, using the
+                engine's own pool; its checkouts are capped by the pool's size.
+            session_maker: Alternatively, your own ``async_sessionmaker`` (used as
+                it is) or sync ``sessionmaker`` (FastStudio's sessions then use
+                its Session class, listeners and options over the same wrapper,
+                with ``expire_on_commit=False``). Exactly one of ``engine`` and
+                ``session_maker`` is required.
             auth_backend: Authenticates admins, e.g. ``ModelUserBackend(User)``.
             secret_key: Signs sessions and CSRF tokens. Defaults to the
                 ``FASTSTUDIO_SECRET_KEY`` environment variable. Must be at least
@@ -705,23 +714,29 @@ def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:
 
 
 def _resolve_session_maker(
-    engine: AsyncEngine | None,
-    session_maker: async_sessionmaker[AsyncSession] | None,
-) -> async_sessionmaker[AsyncSession]:
+    engine: AsyncEngine | Engine | None,
+    session_maker: async_sessionmaker[Any] | sessionmaker[Any] | None,
+) -> async_sessionmaker[Any]:
     if (engine is None) == (session_maker is None):
         msg = "Pass exactly one of engine= or session_maker= to Admin()."
         raise ConfigurationError(msg)
     if session_maker is not None:
-        maker: async_sessionmaker[AsyncSession] = _require_instance(
+        if isinstance(session_maker, async_sessionmaker):
+            return session_maker  # the host's, used as it is
+        maker = _require_instance(
             session_maker,
-            async_sessionmaker,
-            "session_maker must be an sqlalchemy.ext.asyncio.async_sessionmaker.",
+            sessionmaker,
+            "session_maker must be an sqlalchemy async_sessionmaker or a sync sessionmaker.",
         )
-        return maker
-    async_engine = _require_instance(
-        engine,
-        AsyncEngine,
-        "engine must be an sqlalchemy AsyncEngine (use create_async_engine() with an "
-        "async driver such as aiosqlite or asyncpg).",
-    )
+        return coerce_sessionmaker(maker)
+    if isinstance(engine, AsyncEngine):
+        async_engine = engine
+    else:
+        sync_engine = _require_instance(
+            engine,
+            Engine,
+            "engine must be an sqlalchemy AsyncEngine or a sync Engine (create_async_engine() "
+            "or create_engine()).",
+        )
+        async_engine = wrap_engine(sync_engine)
     return async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
