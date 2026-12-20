@@ -9,6 +9,13 @@ the sync path. Other URLs (PostgreSQL, MySQL) are left alone.
 An in-memory database gets ``StaticPool`` (as aiosqlite has) and
 ``check_same_thread=False``. Disposing the returned engine disposes the host
 engine too, as a test that disposes its engine expects.
+
+The patch is applied on import, before tests/conftest.py binds
+``create_async_engine`` (a ``pytest_configure`` hook would run too late);
+the plugin's own unit test undoes it. A full run (no paths given) that
+wrapped fewer than `MIN_WRAPPED` engines fails: the mode must not pass
+vacuously, say after the tests stop creating engines through
+``create_async_engine``.
 """
 
 from __future__ import annotations
@@ -26,6 +33,8 @@ from faststudio._sync_engine import wrap_engine
 
 _real_create_async_engine = sa_asyncio.create_async_engine
 _created = [0]
+#: A full run wraps about 2000 engines; far fewer means the patch stopped applying.
+MIN_WRAPPED = 100
 
 
 def create_async_engine(url: str | URL, **kw: Any) -> AsyncEngine:
@@ -61,3 +70,13 @@ def pytest_report_header() -> str:
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     terminalreporter.write_line(f"faststudio: {_created[0]} sync SQLite engine(s) wrapped")
+    if _created[0] < MIN_WRAPPED:
+        terminalreporter.write_line(
+            f"faststudio: a full run must wrap at least {MIN_WRAPPED}; partial runs are exempt"
+        )
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    full_run = session.config.args_source is pytest.Config.ArgsSource.TESTPATHS
+    if full_run and session.exitstatus == 0 and _created[0] < MIN_WRAPPED:
+        session.exitstatus = 1

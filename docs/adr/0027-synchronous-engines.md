@@ -15,6 +15,14 @@
   wrapper is private, so the store cannot wrap a sync factory without a
   new public name or a boundary exception. A sync-engine app uses the
   in-memory or Redis session store (§1).
+- Amended: 2026-12-20 (M59 reviews: security, architect, code): engine
+  `execution_options` carry over in M59 (pulled forward from M60; engine
+  connection events stay in M60); an invalidated connection is invalidated
+  in the host pool; driver objects never leave the worker; the cap survives
+  `host.dispose()`; posted calls never stop a worker; a hand-off to a closed
+  event loop is reclaimed; a dropped connection goes back in its checkout's
+  context; the deviations and every SQLAlchemy internal relied on are
+  recorded (§2, §3, §4, §5).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -139,28 +147,63 @@ Admin(
 - `hide_parameters` matters most. It keeps bound values, such as password
   hashes and tokens, out of exception text and logs.
 - A test proves `hide_parameters` carries over.
-- Engine `execution_options` and engine events (`before_cursor_execute`,
-  `begin` and the like, used by tracing tools) are forwarded in M60. If
-  SQLAlchemy 2.0.30 offers no supported way to forward events, M60 stops
-  and asks the maintainer.
+- **Engine `execution_options` (M59, pulled forward from M60).** The
+  wrapper applies `host.get_execution_options()` (public API), so
+  `schema_translate_map`, `isolation_level` and the like apply to admin
+  queries. An `engine.execution_options(...)` variant passed as `engine=`
+  gets its own wrapper and keeps its own options. An isolation level set
+  this way is reset before the connection goes back to the host pool, as
+  SQLAlchemy does for its own connections; a test pins both.
+- **Dialect events already fire.** The wrapper's dialect shares the host
+  dialect's state (`__dict__`), including its event dispatcher, so host
+  `DialectEvents` (`do_execute`, `do_connect`, ...) fire for admin queries.
+- **Engine connection events do not fire yet.** `ConnectionEvents`
+  registered on the host `Engine` (`before_cursor_execute`, `begin` and
+  the like, used by tracing tools) are forwarded in M60. If SQLAlchemy
+  2.0.30 offers no supported way to forward them, M60 stops and asks the
+  maintainer. Pool events always apply: they belong to the host pool.
 
 **Pool.**
 - The wrapper's own pool is a `NullPool`.
 - Each of its connections is checked out from the host `Engine`'s pool
   with `host.raw_connection()`. So the host's pool size, `connect_args`,
   custom `creator`, pool events, pre-ping and recycle all apply.
-- Connections go back to the host pool.
+- Connections go back to the host pool, which resets them (rolls back).
+- **Terminate is a give-back, not a close (M59 reviews).** SQLAlchemy
+  terminates a connection on cancellation, invalidation and garbage
+  collection. The wrapper then returns the host connection to the host
+  pool, which resets it; it does not close the DBAPI connection itself.
+- **Invalidation reaches the host pool (M59 reviews).** The wrapper pool's
+  `invalidate` event is recorded on the connection. A connection
+  invalidated by a disconnect or an explicit `invalidate()` is then
+  invalidated in the host pool too (`proxied.invalidate(e)`), so the host
+  never reuses it. One invalidated by an exit exception (cancellation) is
+  only returned, and the host pool's reset rolls it back.
+- **Driver objects stay on the worker (M59 reviews).** The wrapped DBAPI
+  connection and cursor forward driver attributes and methods to the
+  worker, but only data (numbers, strings, bytes, dates and containers of
+  them) comes back. `execute`/`executemany` on the connection (the
+  `sqlite3` shortcuts) return wrapped cursors. Methods known to return
+  driver objects (`executescript`, `iterdump`, `backup`, `blobopen`,
+  `lobject`, `xid`, `pipeline`, `copy`, `stream`, `notifies`,
+  `transaction`) are refused before they run; any other method or
+  attribute giving a driver object is refused when it returns. A driver
+  object used from the event loop, or after its connection went back to
+  the host pool, would act on a connection serving another checkout.
 
 **One wrapper per host engine.**
 - Cap state is memoised per host pool, and wrapper engines per host
-  `Engine`, both in weak-keyed caches.
+  `Engine`, both in weak-keyed caches. `host.dispose()` replaces the host
+  pool; the new pool inherits the engine's cap state, so connections still
+  out from the old pool keep counting (M59 reviews).
 - So `Admin(engine=e)` and `Admin(session_maker=sm)` over the same
   engine, in one process, share one wrapper and one concurrency cap.
 - The cap state is shared per pool. Copied settings and wrapper engines
   are per host `Engine`, so `engine.execution_options(...)` variants keep
   their own settings.
-- Cache values reference the host only weakly, so an entry is freed with
-  its engine.
+- Cache values are weak references to the wrapper, and keys are weak, so
+  the caches keep nothing alive; but a live wrapper keeps its host engine
+  alive (M59 reviews).
 
 **Threads.**
 - Each checkout is pinned to one worker thread for its whole life, so a
@@ -170,6 +213,15 @@ Admin(
   on that same thread, never run next to it.
 - Workers are daemon threads. They are reused while idle and exit after an
   idle timeout. Reuse lands in M60.
+- **Retired workers are joined before a new one starts (M59 reviews).** A
+  worker gives its slot back as the last thing it does, so the live
+  threads never outnumber the cap. A new checkout may therefore briefly
+  block the event loop until retired workers exit (they only have to
+  return). M60's worker reuse must keep idle workers inside the cap.
+- **Calls posted without waiting never stop a worker (M59 reviews).** Any
+  error, even a `BaseException`, in a posted call (a cursor close, a
+  give-back) is logged and dropped, so the calls queued after it still
+  run; a `StaticPool` worker is shared by every checkout.
 - FastStudio does not use anyio's shared thread limiter, so it never takes
   tokens from password hashing or from the host's sync endpoints.
 - **Worker calls run in the request's context.** Every call handed to a
@@ -183,14 +235,19 @@ Admin(
     never in `connect`. The docs and the threat model say so.
   - A test pins this: a `checkout` listener reads a context variable set
     by the request.
+  - A connection dropped without being closed is given back by a
+    finalizer that runs in the context captured at checkout, not in
+    whatever context triggered garbage collection (M59 reviews). The
+    finalizer does not run at interpreter exit (`atexit = False`): the
+    daemon workers are gone by then.
 
-**Concurrency cap.** Checkouts per wrapper are capped by the host pool's
-class:
+**Concurrency cap.** There is one cap per host pool, shared by every
+wrapper over it. It depends on the host pool's class:
 
 | Host pool | Cap |
 |---|---|
 | `QueuePool` (the default) | `size() + max_overflow` |
-| `QueuePool` with `max_overflow=-1`, or `NullPool` | 32 |
+| `QueuePool` with `max_overflow=-1` (also `pool_size=0`, which SQLAlchemy treats as unbounded), or `NullPool` | 32 |
 | `StaticPool` | 32; every checkout shares the single connection's one worker thread, so calls are queued as with `aiosqlite`. Development and tests only |
 | `SingletonThreadPool`, `AssertionPool` | refused (§3) |
 | any other pool class | 32, with a startup warning |
@@ -205,9 +262,15 @@ class:
   connection to the host pool. Cancelling the awaiting request does not
   free the slot early. So cancelled requests can never leave more running
   threads or checked-out connections than the cap.
-- A database session store over an exhausted pool maps that error to
-  `StoreUnavailable`, which becomes a 503, as it does for async pools. A
-  test pins this over the wrapper.
+- An exhausted cap surfaces as `sqlalchemy.exc.TimeoutError`, as an
+  exhausted async pool does. The session store's 503 mapping is pinned
+  over the wrapper as a regression guard, not a supported configuration:
+  the store takes only an `async_sessionmaker` (§1).
+- **A hand-off survives a closed event loop (M59 reviews).** A freed slot
+  is handed to the oldest waiter on that waiter's loop. If that loop is
+  closed before the hand-off runs (sequential `asyncio.run()` calls over
+  one host pool), the next acquire or release reclaims the slot. A loop
+  that stops without closing keeps its slot until it is closed.
 - A request can hold two checkouts at once:
   - an export holds the request session and the label session;
   - the audit log and the session store each open a second session.
@@ -260,8 +323,12 @@ has a 100 % branch coverage target, like `auth/`, `security/` and `query/`.
   connections to threads, so each worker would see its own empty
   database. The message says to use `poolclass=StaticPool` with
   `connect_args={"check_same_thread": False}`, or a file database.
-- **`check_same_thread=True` passed explicitly to SQLite.** Checkouts
-  move between worker threads.
+- **An effective `check_same_thread=True` for SQLite**, as
+  `create_engine` passes it to `sqlite3.connect`: given explicitly in
+  `connect_args` or the URL, or SQLite's default for an in-memory database
+  under `StaticPool`. Checkouts move between worker threads. An engine
+  built with `creator=` hides its connect arguments and is not inspected:
+  its creator must pass `check_same_thread=False` itself (the docs say so).
 - **An `Engine` whose dialect is already async.** For example
   `create_engine("postgresql+asyncpg://")`. The message says to use
   `create_async_engine`. When the engine is an `AsyncEngine`'s
@@ -279,13 +346,32 @@ has a 100 % branch coverage target, like `auth/`, `security/` and `query/`.
 
 ### 4. Version coupling, contained
 
-The wrapper relies on parts of SQLAlchemy that are not public API:
+The wrapper relies on parts of SQLAlchemy that are not public API. This
+is the complete list (M59 reviews):
 - the dialect `is_async` contract;
-- `util.concurrency.await_only`, which SQLAlchemy 2.2 renames to
-  `await_`;
+- the dialect `has_terminate`/`do_terminate` contract: SQLAlchemy calls
+  `do_terminate` on cancellation, invalidation and garbage collection;
+- sharing the host dialect's `__dict__` with a runtime subclass instance
+  (which is also why host `DialectEvents` fire);
+- `util.concurrency.await_only` (renamed `await_` in 2.1, the old name
+  removed in 2.2) and `util.concurrency.in_greenlet`, resolved with
+  `getattr`: without them `import faststudio` and async engines still
+  work, and only wrapping a sync engine raises `ConfigurationError`;
+- `util.is_exit_exception`, to tell a cancellation from a disconnect;
 - the cursor's `_async_soft_close`, which the async result calls from
   2.0.44 on;
-- building an `AsyncEngine` around a hand-made `Engine`.
+- `QueuePool._max_overflow`, for the cap (`getattr`, default unbounded);
+- the closure of the pool creator that `create_engine` builds
+  (`pool._creator.__closure__`, its `cparams` cell), to read the
+  effective `check_same_thread` (`getattr`; an unreadable one counts as
+  not set);
+- `Engine._compiled_cache.capacity`, to copy `query_cache_size`
+  (`getattr`, default 0);
+- `AsyncEngine._retrieve_proxy_for_target`, only to word the refusal of
+  an `AsyncEngine`'s `.sync_engine` (`getattr`; without it the generic
+  async-driver message is given);
+- building an `Engine` by hand (`Engine(pool, dialect, url, ...)`) and an
+  `AsyncEngine` around it.
 
 How the coupling is contained:
 - **One module.** All of it lives in `_sync_engine.py`, behind small shims
@@ -319,8 +405,10 @@ How the coupling is contained:
   - cancel more requests than the cap during slow statements, and assert
     that live worker threads and checked-out host connections never
     exceed the cap;
-  - the wait timeout for each pool class in the cap table;
-  - the session store answers 503 on that timeout;
+  - the wait timeout for each pool class in the cap table, surfacing as
+    `sqlalchemy.exc.TimeoutError`;
+  - the session store's 503 on that timeout, pinned over the wrapper as a
+    regression guard only (the store is async-only, §1);
   - no worker threads are left after the cancellation and timeout tests.
   The threat model gains a row for thread exhaustion through the admin.
 - **Request context in pool events.** Worker calls carry the request's

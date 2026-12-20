@@ -25,6 +25,8 @@ import threading
 import aiosqlite
 import pytest
 
+from faststudio._sync_engine import THREAD_NAME_PREFIX
+
 #: Thread target of aiosqlite's per-connection worker (`aiosqlite.core`). Python >= 3.10
 #: appends the target's name to default thread names: `Thread-N (_connection_worker_thread)`
 #: (aiosqlite 0.22+; 0.21 used a different target).
@@ -56,7 +58,7 @@ def assert_no_leaked_workers(before: set[threading.Thread], *, timeout: float = 
 
 
 #: Name prefix of the worker threads of FastStudio's sync-engine wrapper (ADR-0027 §2).
-SYNC_WORKER_PREFIX = "faststudio-sync-db"
+SYNC_WORKER_PREFIX = THREAD_NAME_PREFIX
 
 
 def sync_workers() -> set[threading.Thread]:

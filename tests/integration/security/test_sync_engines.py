@@ -1,8 +1,14 @@
 """Sync engines: resource bounds and request context (ADR-0027 §2, §5; threat model T14).
 
-- Cancelling more requests than the cap, during slow statements, never leaves
-  more live worker threads or checked-out host connections than the cap.
-- A cap timeout in the session store answers 503, as an exhausted async pool does.
+- Cancelling more requests than the cap (as they start, inside the host's
+  checkout, and inside a statement) never leaves more live worker threads or
+  checked-out host connections than the cap.
+- An exhausted cap surfaces as ``sqlalchemy.exc.TimeoutError``, as an exhausted
+  async pool does. The session store's 503 for it is pinned over the wrapper as
+  a regression guard only: the store takes an ``async_sessionmaker``, so this is
+  not a configuration users can build from a sync engine.
+- Workers are held by gates the test opens, never by sleeps, so the counts
+  asserted here never depend on timing.
 - A host `checkout` event sees the request's context variables.
 - No worker thread outlives a test (the autouse guard in tests/conftest.py).
 """
@@ -14,7 +20,7 @@ import contextvars
 import secrets
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +28,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import Boolean, Engine, String, create_engine, event, func, select, text
+from sqlalchemy import exc as sa_exc
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -29,6 +36,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from faststudio import Admin, ModelAdmin, ModelUserBackend, hash_password
 from faststudio._sync_engine import wrap_engine
 from faststudio.contrib.sessions import DatabaseSessionStore, SessionModels
+from tests._gate import Gates
 from tests._leaks import sync_workers
 from tests.integration.security._accounts import ORIGIN, PASSWORD
 
@@ -58,20 +66,22 @@ class StaffAdmin(ModelAdmin, model=Staff):
 SESSIONS = SessionModels(_Base)
 
 
-def _slow(seconds: float) -> float:
-    time.sleep(seconds)
-    return seconds
+@pytest.fixture
+def gates() -> Iterator[Gates]:
+    armed = Gates()
+    yield armed
+    armed.current.open()  # never leave a worker blocked
 
 
 @pytest.fixture
-def host(tmp_path: Path) -> Iterator[Engine]:
+def host(tmp_path: Path, gates: Gates) -> Iterator[Engine]:
     engine = create_engine(
         f"sqlite:///{tmp_path}/sync.sqlite", pool_size=CAP, max_overflow=0, pool_timeout=0.3
     )
 
     @event.listens_for(engine, "connect")
     def _register(dbapi_connection: Any, _record: Any) -> None:
-        dbapi_connection.create_function("slow", 1, _slow)
+        dbapi_connection.create_function("gate", 0, gates)
 
     _Base.metadata.create_all(engine)
     with Session(engine) as session, session.begin():
@@ -112,45 +122,76 @@ async def _drained(host: Engine) -> None:
         await asyncio.sleep(0.01)
 
 
-async def test_cancelled_requests_never_exceed_the_cap(host: Engine) -> None:
-    engine = wrap_engine(host)
-    requests = 4 * CAP
+async def _no_wait(_gates: Gates) -> None:
+    await asyncio.sleep(0)  # every task has started: CAP hold slots, the rest queue
 
-    async def slow_request() -> None:
+
+async def _in_checkout(gates: Gates) -> None:
+    await gates.current.entered(CAP)  # CAP workers inside the host's checkout
+
+
+async def _in_statement(gates: Gates) -> None:
+    await gates.current.entered(CAP)  # CAP workers inside `select gate()`
+
+
+@pytest.mark.parametrize("phase", [_no_wait, _in_checkout, _in_statement])
+async def test_cancelled_requests_never_exceed_the_cap(
+    host: Engine, gates: Gates, phase: Callable[[Gates], Awaitable[None]]
+) -> None:
+    engine = wrap_engine(host)
+    if phase is _in_checkout:
+        event.listen(host, "checkout", gates)
+
+    async def request() -> None:
         async with AsyncSession(engine) as session, session.begin():
+            await session.execute(select(func.gate()))
             session.add(Staff(username=secrets.token_hex(8), password_hash="x"))
             await session.flush()
-            await session.execute(select(func.slow(0.3)))
 
     with _Sampler(host) as sampler:
-        for _ in range(3):  # cancel while running, while queued, and while checking out
-            tasks = [asyncio.create_task(slow_request()) for _ in range(requests)]
-            await asyncio.sleep(0.05)
-            for task in tasks:
-                task.cancel()
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            assert all(isinstance(r, asyncio.CancelledError) for r in results), results
-            assert len(sync_workers()) <= CAP
+        tasks = [asyncio.create_task(request()) for _ in range(4 * CAP)]
+        await phase(gates)
+        for task in tasks:
+            task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        assert all(isinstance(r, asyncio.CancelledError) for r in results), results
+        assert len(sync_workers()) <= CAP
+        gates.current.open()
         await _drained(host)
-    assert 1 <= sampler.max_workers <= CAP
-    assert 1 <= sampler.max_checked_out <= CAP
+    if phase is _in_checkout:
+        event.remove(host, "checkout", gates)
+    assert sampler.max_workers <= CAP
+    assert sampler.max_checked_out <= CAP
     assert not sync_workers()
     async with AsyncSession(engine) as session:  # every slot came back; nothing was committed
         assert await session.scalar(select(func.count(Staff.id))) == 1
 
 
-async def test_timed_out_waiters_never_exceed_the_cap(host: Engine) -> None:
+async def test_timed_out_waiters_never_exceed_the_cap(host: Engine, gates: Gates) -> None:
     engine = wrap_engine(host)
+    timeouts: list[BaseException] = []
+    all_timed_out = asyncio.Event()
 
     async def request() -> object:
-        async with AsyncSession(engine) as session:
-            return await session.scalar(select(func.slow(0.6)))
+        try:
+            async with AsyncSession(engine) as session:
+                return await session.scalar(select(func.gate()))
+        except Exception as exc:
+            timeouts.append(exc)
+            if len(timeouts) == 2 * CAP:
+                all_timed_out.set()
+            raise
 
     with _Sampler(host) as sampler:
-        results = await asyncio.gather(*(request() for _ in range(3 * CAP)), return_exceptions=True)
+        tasks = [asyncio.create_task(request()) for _ in range(3 * CAP)]
+        await gates.current.entered(CAP)  # CAP slots held until the gate opens...
+        await all_timed_out.wait()  # ...so every other request times out (0.3 s wait)
+        gates.current.open()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
         await _drained(host)
-    timeouts = [r for r in results if type(r).__name__ == "TimeoutError"]
-    assert len(timeouts) == 2 * CAP  # the wait (0.3 s) ended before a slot came free
+    assert results.count(1) == CAP
+    assert all(type(exc).__name__ == "TimeoutError" for exc in timeouts), timeouts
+    assert isinstance(timeouts[0], sa_exc.TimeoutError)
     assert sampler.max_workers <= CAP
     assert sampler.max_checked_out <= CAP
 
@@ -229,6 +270,13 @@ async def test_checkout_events_see_the_requests_context(
 async def test_a_cap_timeout_in_the_session_store_answers_503(
     host: Engine, http: httpx.AsyncClient
 ) -> None:
+    """Regression guard, not a supported configuration (ADR-0027 §5).
+
+    Users can't put the store on a sync engine (it takes an
+    ``async_sessionmaker``); an exhausted cap reaches them as
+    ``sqlalchemy.exc.TimeoutError``. Pinned so the store's 503 mapping keeps
+    holding over the wrapper, which this test builds by hand.
+    """
     await _login(http)
     engine = wrap_engine(host)
     async with AsyncSession(engine) as first, AsyncSession(engine) as second:

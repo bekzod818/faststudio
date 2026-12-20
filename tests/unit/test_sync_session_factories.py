@@ -176,6 +176,11 @@ def test_admin_uses_a_host_async_sessionmaker_as_it_is(host: Engine) -> None:
     assert maker.kw["expire_on_commit"] is True  # never forced on the host's factory
 
 
+def test_admin_explains_a_connection_given_as_engine(host: Engine) -> None:
+    with host.connect() as conn, pytest.raises(ConfigurationError, match="pass the Engine"):
+        _admin(engine=conn)
+
+
 def test_admin_refuses_other_types(host: Engine) -> None:
     with pytest.raises(ConfigurationError, match="AsyncEngine or a sync Engine"):
         _admin(engine=object())
