@@ -1076,6 +1076,7 @@ async def test_the_cap_survives_host_dispose(make_host: HostFactory) -> None:
     state = _sync_engine._state_for(host)
     held = await engine.connect()
     await held.execute(text("select 1"))
+    old_pool = host.pool
     host.dispose()  # a new host pool; the checkout above still counts
     assert _sync_engine._state_for(host) is state
     with pytest.raises(sa_exc.TimeoutError):
@@ -1086,6 +1087,10 @@ async def test_the_cap_survives_host_dispose(make_host: HostFactory) -> None:
         assert await second.scalar(text("select 1")) == 1
     await _settled(host)
     assert state.in_use == 0
+    # `held` went back to the pool that `host.dispose()` replaced, as with plain
+    # SQLAlchemy; close it there, or it is only closed by the garbage collector
+    # (an unclosed-connection ResourceWarning on Python 3.13).
+    old_pool.dispose()
 
 
 # --------------------------------------------------------------------------- posted calls (S3)
