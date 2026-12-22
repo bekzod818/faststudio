@@ -344,6 +344,9 @@ both.
 - Other databases with an async SQLAlchemy driver may work; FastStudio uses
   a savepoint per insert where it cannot rely on an "insert, skip
   duplicates" statement.
+- **SQLModel** table models are SQLAlchemy models and work as they are; see
+  the [SQLModel guide](sqlmodel.md) for sessions, `datetime` fields and
+  caveats.
 
 ### Synchronous engines
 
@@ -1430,5 +1433,31 @@ composite key is shown as a plain value, and many-to-many sides need
 single-column keys (ADR-0010).
 Joined-table inheritance models are supported. Attributes defined by SQL
 expressions or by columns of other tables are not fields. Columns whose type
-depends on the database dialect (`with_variant`, `TypeDecorator` overriding
-`load_dialect_impl`) cannot be used in `search_fields` or `list_filter`.
+depends on the database dialect (`with_variant`, or a `TypeDecorator`
+overriding `load_dialect_impl` that loads a different type on some dialect)
+are read-only and cannot be used in `search_fields` or `list_filter`.
+
+A `load_dialect_impl` override is classified by its `impl` only if it
+stores the same type everywhere FastStudio can check. FastStudio calls it
+with the dialect of every driver SQLAlchemy registers for SQLite,
+PostgreSQL, MySQL, MariaDB, SQL Server and Oracle, and with a generic
+dialect, each at an unknown, the oldest and the newest server version. On
+each, the override must return, without raising, a type of exactly the
+`impl`'s class (no `TypeDecorator`, no subclass, no variants) with the same
+parameters FastStudio reads: `collation` for strings; members, enum class,
+`native_enum`, `values_callable` and length for `Enum`; `timezone` for
+`DateTime` and `Time`; `asdecimal`, precision and scales for `Numeric` and
+`Float`; `as_uuid` and `native_uuid` for `Uuid`; `none_as_null` for `JSON`.
+Other classes (`Integer` and its subclasses, `Boolean`, `Date`) must match
+exactly, and any class not listed here stays read-only. A string's length
+alone may differ: FastStudio then publishes and enforces the smallest
+length any dialect stores. SQLModel's `AutoString` qualifies (a `str`
+without `max_length` gets 255, its length on MySQL and MariaDB). Most
+overrides that wrap their result in `dialect.type_descriptor(...)` do not,
+because some drivers adapt the class.
+
+The probe dialects are not connected to a database: an override that reads
+state they do not have (connection settings, `sql_mode`, options given to
+`create_engine`, a third-party dialect it names) is not seen, and is
+classified by its `impl`. Failures are logged at debug level on
+`faststudio.introspection` (the type and dialect names only).

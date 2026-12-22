@@ -717,6 +717,31 @@ def _validate_audit_log(sink: AuditSink | None) -> AuditSink | None:
     return sink
 
 
+#: SQLModel's async session class, recognised without importing SQLModel (M61).
+_SQLMODEL_ASYNC_SESSION = ("sqlmodel.ext.asyncio.session", "AsyncSession")
+
+
+def _warn_sqlmodel_async_session(maker: async_sessionmaker[Any]) -> None:
+    """Log once per admin when `maker` makes SQLModel's ``AsyncSession`` (or a subclass).
+
+    SQLModel deprecates its ``execute()`` at runtime, and FastStudio's queries
+    call it. The host's maker is still used as it is (ADR-0027): replacing its
+    session class could drop the host's own session behaviour.
+    """
+    if not any(
+        (getattr(cls, "__module__", None), getattr(cls, "__qualname__", None))
+        == _SQLMODEL_ASYNC_SESSION
+        for cls in maker.class_.__mro__
+    ):
+        return
+    logger.warning(
+        "session_maker makes SQLModel's AsyncSession (%s), which deprecates execute(): every "
+        "FastStudio query calls execute() and so emits a DeprecationWarning. Pass engine= "
+        "instead, or an async_sessionmaker of SQLAlchemy's AsyncSession (docs/sqlmodel.md).",
+        maker.class_.__qualname__,
+    )
+
+
 def _resolve_session_maker(
     engine: AsyncEngine | Engine | None,
     session_maker: async_sessionmaker[Any] | sessionmaker[Any] | None,
@@ -726,6 +751,7 @@ def _resolve_session_maker(
         raise ConfigurationError(msg)
     if session_maker is not None:
         if isinstance(session_maker, async_sessionmaker):
+            _warn_sqlmodel_async_session(session_maker)
             return session_maker  # the host's, used as it is
         maker = _require_instance(
             session_maker,

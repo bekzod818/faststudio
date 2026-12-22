@@ -467,7 +467,8 @@ for create without view; see Authorization).
   - enums: member names;
   - dates and datetimes: ISO 8601 strings only (no timestamps). A naive column
     rejects timezone-aware values; a timezone-aware column treats naive values
-    as UTC;
+    as UTC and converts aware values to UTC before writing (SQLite and MySQL
+    `DATETIME` store no offset, so a value read back from them is UTC);
   - UUIDs: canonical `8-4-4-4-12` form;
   - JSON: finite numbers, integers within ±(2^53 − 1), no NUL in strings or keys.
     Integers beyond ±(2^53 − 1) are *read* as strings (see Rows), so saving
@@ -653,7 +654,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Uuid`, `postgresql.UUID` | `uuid` | string | UUID | text | monospace |
 | `String(n >= 133)`, `Text` listed in `ModelAdmin.uploads` (ADR-0023) | `file` or `image` | `{"name": str}` or `null`; written as an upload token | a token for this admin, model and field | file input | name, linked to the download |
 | `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
-| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
+| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, a `TypeDecorator` whose `load_dialect_impl` loads a different type on some dialect; see [configuration](configuration.md#modeladmin-options)), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
 
 Custom `TypeDecorator`s (and direct subclasses of built-in types) are
 classified by their base type **only if they do not convert values**: no
