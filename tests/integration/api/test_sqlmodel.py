@@ -253,7 +253,7 @@ HERO_FIELDS = {
     "profile": ("json", False, True, False, None, False),  # sa_column=Column(JSON)
     "skills": ("json", False, False, False, None, True),  # sa_type=JSON
     "notes": ("text", False, True, False, None, False),
-    "motto": ("string", False, False, False, None, True),  # AutoString() without max_length
+    "motto": ("string", False, False, False, 255, True),  # AutoString(): 255, as on MySQL
     "team_id": ("foreign_key", False, True, False, None, False),
     "powers": ("many_to_many", False, False, False, None, True),  # no keys by default
 }
@@ -280,11 +280,12 @@ async def test_help_text_comes_from_the_column_comment(api: httpx.AsyncClient) -
     assert "The hero's motto" not in (await api.get(f"{API}/meta")).text
 
 
-async def test_a_string_without_max_length_is_required_and_unbounded(
+async def test_a_string_without_max_length_gets_the_smallest_stored_length(
     api: httpx.AsyncClient,
 ) -> None:
+    """``str`` is VARCHAR(255) on MySQL and MariaDB: FastStudio publishes 255 everywhere."""
     fields = await _fields(api, "teams")
-    assert _flags(fields["headquarters"]) == ("string", True, False, False, None, False)
+    assert _flags(fields["headquarters"]) == ("string", True, False, False, 255, False)
     assert _flags(fields["name"]) == ("string", True, False, False, 40, False)
 
 
@@ -383,7 +384,9 @@ async def test_create_with_relations_and_defaults(api: httpx.AsyncClient, db: As
     assert isinstance(hero.ref, uuid.UUID)  # default_factory
     assert isinstance(hero.joined_at, datetime)
     assert hero.seen_at is not None
-    assert hero.seen_at.astimezone(UTC).replace(tzinfo=None) == datetime(2026, 1, 1, 22, 4, 5)
+    # A naive value from SQLite or MySQL is UTC (docs/configuration.md); strict on the instant.
+    seen = hero.seen_at if hero.seen_at.tzinfo else hero.seen_at.replace(tzinfo=UTC)
+    assert seen == datetime(2026, 1, 1, 22, 4, 5, tzinfo=UTC)
     assert (hero.profile, hero.skills, hero.motto) == ({"tier": 1}, ["a", "b"], "Never give up")
     assert await _power_ids(db, pk) == [2, 3]
 
@@ -439,14 +442,14 @@ async def test_delete(api: httpx.AsyncClient, db: AsyncEngine) -> None:
     assert await _list(api) == ["Ann", "Cid"]
 
 
-async def test_an_unbounded_string_is_limited_only_by_the_database(
-    api: httpx.AsyncClient, db: AsyncEngine
+async def test_a_string_without_max_length_is_refused_over_255_everywhere(
+    api: httpx.AsyncClient,
 ) -> None:
-    """SQLModel stores ``str`` as VARCHAR(255) on MySQL: longer values are a 422 there."""
-    body = {"name": "Long", "headquarters": "h" * 300}
+    """Never silently truncated by a non-strict MySQL: FastStudio refuses it first."""
+    body = {"name": "Long", "headquarters": "h" * 256}
     response = await api.post(f"{API}/models/teams/items", json=body, headers=_headers(api))
-    if db.dialect.name == "mysql":
-        assert response.status_code == 422, response.text
-        assert response.json()["error"]["details"][0]["type"] == "database"
-    else:
-        assert response.status_code == 201, response.text
+    assert response.status_code == 422, response.text
+    assert [issue["loc"] for issue in response.json()["error"]["details"]] == [["headquarters"]]
+    body["headquarters"] = "h" * 255
+    response = await api.post(f"{API}/models/teams/items", json=body, headers=_headers(api))
+    assert response.status_code == 201, response.text

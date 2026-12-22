@@ -125,7 +125,12 @@ _TIME_PATTERN = r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$"
 
 
 def _assume_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    """Return `value` in UTC: naive input is UTC, aware input is converted.
+
+    SQLite and MySQL ``DATETIME`` drop the offset, so only a UTC value keeps
+    the instant there (docs/configuration.md, "Date buckets").
+    """
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _string(spec: FieldSpec) -> _Annotation:

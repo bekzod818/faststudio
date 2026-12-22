@@ -60,7 +60,7 @@ Pass `engine=`: FastStudio's own sessions are then SQLAlchemy's
 
 | SQLModel field | Column | In the admin |
 |---|---|---|
-| `name: str`, `str \| None` | `AutoString` | string; searchable; no length limit (but see [MySQL](#caveats)) |
+| `name: str`, `str \| None` | `AutoString` | string; searchable; at most 255 characters (see [Caveats](#caveats)) |
 | `Field(max_length=50)` | `AutoString(length=50)` | string with `max_length` 50 |
 | `id: int \| None = Field(default=None, primary_key=True)` | `INTEGER` key | numbered by the database, read-only |
 | `int`, `float`, `bool`, `Decimal`, `date` | `Integer`, `Float`, `Boolean`, `Numeric`, `Date` | the matching field types |
@@ -159,11 +159,17 @@ Your own code can keep using SQLModel's sessions and `exec()`.
   in Pydantic (`Field(gt=0)`, `pattern=`, `EmailStr`) are not enforced by
   the admin. Add database constraints (`CheckConstraint`, `UniqueConstraint`)
   for rules that must hold.
-- **MySQL and MariaDB.** SQLModel creates a `str` field without
-  `max_length` as `VARCHAR(255)` there. The admin publishes no limit (the
-  type has none on other databases), so a longer value is refused by the
-  database with `422 validation_error`. Set `max_length` to get the limit in
-  the form.
+- **Set `max_length` on every `str` field.** Without it, SQLModel creates
+  a `VARCHAR(255)` on MySQL and MariaDB and an unbounded `VARCHAR` elsewhere.
+  FastStudio publishes and enforces the smallest of these, 255, on every
+  database, so the admin never writes a value MySQL would refuse (in strict
+  SQL mode) or silently truncate (without it). Your own code is not held to
+  that limit; with `max_length`, the column, the form and the validation
+  agree.
+- **Secret columns become editable.** `str` columns such as
+  `password_hash` are now strings, not read-only. `exclude` password hashes
+  and other secrets in every `ModelAdmin` that registers such a model,
+  for example a user model.
 - **One shared metadata.** Every table model of the process lives in
   `SQLModel.metadata`; create your tables with your migrations, or with
   `SQLModel.metadata.create_all(...)` on the engine they belong to.

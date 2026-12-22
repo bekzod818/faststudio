@@ -194,3 +194,15 @@ def test_excluding_both_attributes_is_accepted(admin: Admin) -> None:
 def test_marking_both_attributes_readonly_is_accepted(admin: Admin) -> None:
     twin = _reg(admin, Twin, readonly_fields=["label", "label_alias"])
     assert _keys(twin.update_schema) == set()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["2026-01-02T08:04:05+05:00", "2026-01-01T23:04:05-04:00", "2026-01-02T03:04:05Z"],
+)
+def test_aware_values_are_converted_to_utc(all_types: RegisteredModel, value: str) -> None:
+    """SQLite and MySQL drop the offset, so only UTC keeps the instant (docs/configuration.md)."""
+    parsed = _parse(all_types.update_schema, {"dt_aware": value})["dt_aware"]
+    assert isinstance(parsed, datetime)
+    assert parsed.tzinfo is UTC
+    assert parsed.replace(tzinfo=None) == datetime(2026, 1, 2, 3, 4, 5)

@@ -1,19 +1,44 @@
-"""`TypeDecorator`s that override `load_dialect_impl` (M61).
+"""`TypeDecorator`s that override `load_dialect_impl` (M61, threat model T5).
 
-Such a type is classified by its declared ``impl`` only when it loads the same
-kind of type on every built-in dialect (and on a dialect it does not know).
-That is the shape of SQLModel's ``AutoString`` (a ``VARCHAR(255)`` on MySQL and
-MariaDB, the declared ``String`` elsewhere), reproduced here without SQLModel.
-Anything else stays fail-closed: ``unsupported`` and read-only.
+Such a type is classified by its declared ``impl`` only if, on every probed
+dialect (each driver of each built-in backend, at an unknown, the oldest and
+the newest server version, plus a generic dialect), it loads a plain type of
+exactly the ``impl``'s class with the same parameters FastStudio reads. Only a
+string's length may differ, and the published ``max_length`` is then the
+smallest length any dialect stores. That is the shape of SQLModel's
+``AutoString`` (a ``VARCHAR(255)`` on MySQL and MariaDB, the declared
+``String`` elsewhere), reproduced here without SQLModel. Anything else stays
+fail-closed: ``unsupported`` and read-only.
 """
 
 from __future__ import annotations
 
-import builtins
+import enum
+import logging
+from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import ARRAY, BigInteger, Column, Integer, String, Text
+from sqlalchemy import (
+    ARRAY,
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Enum,
+    Integer,
+    LargeBinary,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    Time,
+    Unicode,
+    Uuid,
+)
+from sqlalchemy.dialects import registry
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator, TypeEngine
 
@@ -24,61 +49,49 @@ from faststudio.introspection._fields import build_field_spec
 _BUILT_IN = {"sqlite", "postgresql", "mysql", "mariadb", "mssql", "oracle"}
 
 
+class C(enum.Enum):
+    a = 1
+    b = 2
+
+
+class D(enum.Enum):
+    x = 1
+    y = 2
+
+
+Loaded = Callable[[Dialect], "TypeEngine[Any] | None"]
+
+
+def switching(impl: TypeEngine[Any], per_dialect: Loaded) -> TypeDecorator[Any]:
+    """A decorator over `impl` that loads ``per_dialect(dialect)`` where it is not None."""
+
+    class Switching(TypeDecorator[Any]):
+        cache_ok = True
+
+        def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
+            loaded = per_dialect(dialect)
+            return self.impl_instance if loaded is None else loaded
+
+    Switching.impl = impl
+    return Switching()
+
+
+def on(name: str, loaded: TypeEngine[Any]) -> Loaded:
+    return lambda dialect: loaded if dialect.name == name else None
+
+
 class PortableString(TypeDecorator[str]):
-    """A longer ``VARCHAR`` on MySQL and MariaDB when no length is given."""
+    """A ``VARCHAR(255)`` on MySQL and MariaDB when no length is given (SQLModel's AutoString)."""
 
     impl = String
     cache_ok = True
 
     def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
         impl = self.impl_instance
-        if (
-            isinstance(impl, String)
-            and impl.length is None
-            and dialect.name
-            in {
-                "mysql",
-                "mariadb",
-            }
-        ):
+        assert isinstance(impl, String)
+        if impl.length is None and dialect.name in {"mysql", "mariadb"}:
             return dialect.type_descriptor(String(255))
         return super().load_dialect_impl(dialect)
-
-
-class WideInteger(TypeDecorator[int]):
-    """A ``BIGINT`` on PostgreSQL: still an integer everywhere."""
-
-    impl = Integer
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        if dialect.name == "postgresql":
-            return dialect.type_descriptor(BigInteger())
-        return super().load_dialect_impl(dialect)
-
-
-class TextOnMariaDB(TypeDecorator[str]):
-    """A different kind of type on one dialect only: MariaDB must be probed too."""
-
-    impl = String(20)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        if dialect.name == "mariadb":
-            return dialect.type_descriptor(Text())
-        return super().load_dialect_impl(dialect)
-
-
-class IntegerElsewhere(TypeDecorator[str]):
-    """A string on the built-in dialects, an integer on any other one."""
-
-    impl = String(20)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        if dialect.name in _BUILT_IN:
-            return super().load_dialect_impl(dialect)
-        return dialect.type_descriptor(Integer())
 
 
 class FailsOnOracle(TypeDecorator[str]):
@@ -97,46 +110,6 @@ class Inner(TypeDecorator[str]):
     cache_ok = True
 
 
-class LoadsADecorator(TypeDecorator[str]):
-    """Loads another `TypeDecorator`: never followed (SQLAlchemy expects a plain type)."""
-
-    impl = String(20)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        return Inner()
-
-
-class LoadsAConverter(TypeDecorator[str]):
-    """Loads a built-in subclass that converts values: fail closed."""
-
-    impl = String(20)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        return _Converting(20)
-
-
-class LoadsAVariant(TypeDecorator[str]):
-    """Loads a type that is itself dialect-dependent (``with_variant``): fail closed."""
-
-    impl = String(20)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        return String(20).with_variant(Text(), "postgresql")
-
-
-class ArrayOnPostgres(TypeDecorator[list[int]]):
-    """Declares a kind FastStudio does not classify: never relaxed."""
-
-    impl = ARRAY(Integer)
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        return super().load_dialect_impl(dialect)
-
-
 class _Converting(String):
     def bind_processor(self, dialect: Dialect) -> Any:
         return lambda value: value
@@ -146,35 +119,118 @@ def _spec(type_: TypeEngine[Any]) -> Any:
     return build_field_spec("value", Column("value", type_), label=None, readonly=False)
 
 
+# --------------------------------------------------------------------------- accepted
+
+
 @pytest.mark.parametrize(
-    ("type_", "max_length"), [(PortableString(), None), (PortableString(40), 40)]
+    ("type_", "max_length"),
+    [
+        (PortableString(), 255),  # the VARCHAR(255) of MySQL/MariaDB, published everywhere
+        (PortableString(40), 40),
+        (switching(String(1000), on("mysql", String(5))), 5),  # the smallest length stored
+        (switching(String(40), on("postgresql", String())), 40),  # unbounded on one: still 40
+        (switching(Unicode(40), on("mssql", Unicode(30))), 30),
+    ],
+    ids=["autostring", "autostring-40", "shorter-on-mysql", "unbounded-on-pg", "unicode"],
 )
-def test_a_string_on_every_dialect_is_a_string(type_: TypeEngine[Any], max_length: int) -> None:
+def test_a_string_publishes_the_smallest_stored_length(
+    type_: TypeEngine[Any], max_length: int
+) -> None:
     spec = _spec(type_)
-    assert (spec.type, spec.readonly, spec.max_length) == ("string", False, max_length)
+    assert (spec.readonly, spec.max_length) == (False, max_length)
+    assert spec.type in {"string", "text"}
     assert is_text(Column("value", type_))  # searchable
 
 
-def test_the_declared_impl_decides_within_one_kind() -> None:
-    spec = _spec(WideInteger())
-    assert (spec.type, spec.readonly) == ("integer", False)
-    assert spec.max_value == 2**31 - 1  # the declared Integer, the narrower range
-    assert type(base_type(WideInteger())) is Integer
+def test_a_text_keeps_the_smallest_stored_length() -> None:
+    """``text`` fields publish no ``max_length`` (as any ``Text`` column); the type has it."""
+    type_ = switching(Text(), on("oracle", Text(4000)))
+    effective = base_type(type_)
+    assert isinstance(effective, Text)
+    assert effective.length == 4000
+    assert _spec(type_).type == "text"
 
 
 @pytest.mark.parametrize(
-    "type_",
+    ("impl", "field_type"),
     [
-        TextOnMariaDB(),
-        IntegerElsewhere(),
-        FailsOnOracle(),
-        LoadsADecorator(),
-        LoadsAConverter(),
-        LoadsAVariant(),
-        ArrayOnPostgres(),
+        (Enum(C), "enum"),
+        (Enum("a", "b", name="letters"), "enum"),
+        (DateTime(timezone=True), "datetime"),
+        (BigInteger(), "integer"),
+        (Numeric(10, 2), "decimal"),
+        (Uuid(), "uuid"),
+        (JSON(), "json"),
+        (Boolean(), "boolean"),
+        (Date(), "date"),
     ],
-    ids=lambda t: type(t).__name__,
+    ids=repr,
 )
+def test_an_override_loading_its_impl_everywhere_is_classified(
+    impl: TypeEngine[Any], field_type: str
+) -> None:
+    type_ = switching(impl, lambda _dialect: None)
+    spec = _spec(type_)
+    assert (spec.type, spec.readonly) == (field_type, False)
+    assert type(base_type(type_)) is type(impl)
+
+
+# --------------------------------------------------------------------------- rejected
+
+
+def _on_driver(driver: str, loaded: TypeEngine[Any]) -> Loaded:
+    return lambda dialect: loaded if dialect.driver == driver else None
+
+
+REJECTED: dict[str, TypeEngine[Any]] = {
+    # The security review's probe (M61), one case each.
+    "enum-class-swap": switching(Enum(C), on("sqlite", Enum(D))),
+    "enum-values-swap": switching(
+        Enum("a", "b", name="e"), on("postgresql", Enum("x", "y", name="e"))
+    ),
+    "enum-native-flip": switching(Enum(C), on("mysql", Enum(C, native_enum=False))),
+    "timezone-flip": switching(DateTime(timezone=True), on("postgresql", DateTime())),
+    "time-timezone-flip": switching(Time(), on("postgresql", Time(timezone=True))),
+    "bigint-to-smallint": switching(BigInteger(), on("postgresql", SmallInteger())),
+    "int-to-bigint": switching(Integer(), on("postgresql", BigInteger())),  # was accepted
+    "numeric-to-float": switching(
+        Numeric(10, 2), on("postgresql", Numeric(10, 2, asdecimal=False))
+    ),
+    "numeric-precision": switching(Numeric(10, 2), on("postgresql", Numeric(3, 0))),
+    "uuid-as-string": switching(Uuid(), on("sqlite", Uuid(as_uuid=False))),
+    "uuid-not-native": switching(Uuid(), on("postgresql", Uuid(native_uuid=False))),
+    "json-none-as-null": switching(JSON(), on("sqlite", JSON(none_as_null=True))),
+    "string-to-unicode": switching(String(10), lambda _dialect: Unicode(10)),
+    "string-to-binary": switching(String(10), on("mysql", LargeBinary())),
+    "string-collation": switching(String(10), on("mysql", String(10, collation="utf8mb4_bin"))),
+    "string-to-text": switching(String(20), on("mariadb", Text())),  # MariaDB is probed
+    "driver-dependent": switching(String(10), _on_driver("asyncpg", LargeBinary())),
+    "server-version-dependent": switching(
+        String(10),
+        lambda d: LargeBinary() if (d.server_version_info or (0,)) >= (8,) else None,
+    ),
+    "async-dependent": switching(
+        String(10), lambda d: LargeBinary() if getattr(d, "is_async", False) else None
+    ),
+    "mariadb-flag-dependent": switching(
+        String(10), lambda d: Text() if getattr(d, "is_mariadb", False) else None
+    ),
+    # Other ways to fail.
+    "integer-elsewhere": switching(
+        String(20), lambda d: None if d.name in _BUILT_IN else Integer()
+    ),
+    "fails-on-oracle": FailsOnOracle(),
+    "loads-a-decorator": switching(String(20), lambda _dialect: Inner()),
+    "loads-a-converter": switching(String(20), lambda _dialect: _Converting(20)),
+    "loads-a-variant": switching(
+        String(20), lambda _dialect: String(20).with_variant(Text(), "postgresql")
+    ),
+    "unknown-kind": switching(ARRAY(Integer), lambda _dialect: None),
+    "declared-converter": switching(_Converting(20), lambda _dialect: None),
+}
+
+
+@pytest.mark.parametrize("type_", list(REJECTED.values()), ids=list(REJECTED))
 def test_anything_else_stays_unsupported(type_: TypeEngine[Any]) -> None:
     spec = _spec(type_)
     assert (spec.type, spec.readonly) == ("unsupported", True)
@@ -182,19 +238,49 @@ def test_anything_else_stays_unsupported(type_: TypeEngine[Any]) -> None:
     assert not is_text(Column("value", type_))
 
 
-def test_without_the_probe_dialects_every_override_stays_unsupported(
+def test_a_failing_probe_is_logged_without_the_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="faststudio"):
+        assert base_type(FailsOnOracle()) is None
+    [record] = [r for r in caplog.records if "load_dialect_impl" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+    assert record.name.startswith("faststudio")
+    message = record.getMessage()
+    assert "FailsOnOracle" in message
+    assert "oracle" in message
+    assert "NotImplementedError" in message
+    assert "not on Oracle" not in message  # never the exception's text
+    assert record.exc_info is None
+    assert record.args is not None
+    assert not any(isinstance(arg, BaseException) for arg in record.args)
+
+
+def test_the_probe_covers_drivers_versions_and_flags() -> None:
+    dialects = _columns._probe_dialects()
+    assert dialects is not None
+    assert {d.name for d in dialects} >= _BUILT_IN | {"default"}
+    assert {"asyncpg", "psycopg2", "aiomysql", "pymysql", "aiosqlite", "pysqlite"} <= {
+        d.driver for d in dialects
+    }
+    assert {True, False} <= {bool(d.is_async) for d in dialects}
+    assert {True, False} <= {bool(getattr(d, "is_mariadb", False)) for d in dialects}
+    assert {None, (0,), (999,)} <= {d.server_version_info for d in dialects}
+
+
+def test_without_a_backend_every_override_stays_unsupported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """If a dialect cannot be imported (e.g. SQLAlchemy without greenlet), fail closed."""
-    real_import = builtins.__import__
+    """If a backend's dialects cannot be loaded (e.g. SQLAlchemy without greenlet), fail closed."""
+    real_load = registry.load
 
-    def no_mssql(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name.startswith("sqlalchemy.dialects.mssql"):
+    def no_mssql(name: str) -> Any:
+        if name.startswith("mssql"):
             raise ImportError(name)
-        return real_import(name, *args, **kwargs)
+        return real_load(name)
 
     _columns._probe_dialects.cache_clear()
-    monkeypatch.setattr(builtins, "__import__", no_mssql)
+    monkeypatch.setattr(registry, "load", no_mssql)
     try:
         type_ = PortableString(40)
         assert base_type(type_) is None
@@ -203,6 +289,26 @@ def test_without_the_probe_dialects_every_override_stays_unsupported(
         monkeypatch.undo()
         _columns._probe_dialects.cache_clear()
     assert _spec(PortableString(40)).type == "string"
+
+
+def test_a_driver_that_cannot_be_loaded_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_load = registry.load
+
+    def no_asyncpg(name: str) -> Any:
+        if name == "postgresql.asyncpg":
+            raise ImportError(name)
+        return real_load(name)
+
+    _columns._probe_dialects.cache_clear()
+    monkeypatch.setattr(registry, "load", no_asyncpg)
+    try:
+        dialects = _columns._probe_dialects()
+        assert dialects is not None
+        assert "asyncpg" not in {d.driver for d in dialects}
+        assert "psycopg2" in {d.driver for d in dialects}
+    finally:
+        monkeypatch.undo()
+        _columns._probe_dialects.cache_clear()
 
 
 class UnhashableString(PortableString):

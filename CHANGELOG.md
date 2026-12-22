@@ -84,15 +84,29 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Fixed
 
+- **Aware datetimes with a non-UTC offset were stored shifted on SQLite and
+  MySQL.** A `DateTime(timezone=True)` field written as
+  `2026-01-02T03:04:05+05:00` was passed on with its offset, which SQLite
+  and MySQL `DATETIME` drop: they stored the wall time `03:04:05`, which
+  reads back as 03:04:05 UTC, five hours off. Aware input is now converted
+  to UTC before writing, as documented (naive input was already UTC), so
+  every database stores the same instant. PostgreSQL was not affected.
+  **Upgrade impact:** rows written earlier through the admin with a non-UTC
+  offset on SQLite or MySQL keep their shifted wall time; FastStudio does
+  not rewrite them.
 - **SQLModel `str` fields were read-only.** SQLModel's `AutoString` (a
   `VARCHAR(255)` on MySQL and MariaDB, the declared `String` elsewhere)
   overrides `load_dialect_impl`, and FastStudio classified every such type
-  as `unsupported`. A `TypeDecorator` whose `load_dialect_impl` loads the
-  same kind of type as its `impl` on every built-in dialect is now
-  classified by that `impl`, so these fields are now strings: editable,
-  searchable, with `max_length` from the declared length. Types that load a
-  different kind of type on some dialect, fail to load, or load a converting
-  or dialect-dependent type stay `unsupported`.
+  as `unsupported`. Such a type is now classified by its `impl` when, on the
+  dialect of every registered driver of the built-in backends and a generic
+  dialect (each at three server versions), it loads exactly the `impl`'s
+  class with the parameters FastStudio reads (collation, enum members,
+  timezone, numeric precision and scale, UUID and JSON options); only a
+  string's length may differ, and the smallest one is published and
+  enforced. So SQLModel `str` fields are now strings: editable, searchable,
+  with `max_length` 255 when none is declared (their length on MySQL), or
+  the declared one. Anything else stays `unsupported`; probe failures are
+  logged at debug level. See `docs/configuration.md`.
 - **A MySQL lock-wait timeout answered 500 instead of 409.** pymysql (also
   under aiomysql) reports error 1205 with the generic SQLSTATE `HY000`, and
   the conflict check read the SQLSTATE first and stopped there. MySQL's
@@ -108,6 +122,11 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Changed
 
+- **Upgrade note: SQLModel `str` columns are now editable.** They were
+  read-only (`unsupported`) before; now they are strings (see **Fixed**).
+  On a registered model that includes secret columns, such as
+  `password_hash` on a SQLModel user model, `exclude` them in its
+  `ModelAdmin`, as for any SQLAlchemy model.
 - The release workflow refuses a tag whose version is not a final release
   or an `a`/`b`/`rc` pre-release, so a development version such as
   `0.7.0.dev0` can never be published to PyPI, even when the tag matches.
