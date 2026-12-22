@@ -363,9 +363,9 @@ its own, whose connections are checked out of **your engine's pool** (its
 size, `connect_args`, pool events, pre-ping and recycle all apply), each on a
 worker thread, so the event loop never blocks. Hooks still receive an
 `AsyncSession`; call `await session.run_sync(fn)` for sync helpers. The
-supported drivers are `pysqlite`, `psycopg2`, psycopg 3 and `pymysql`. CI
-runs the whole suite on `pysqlite` today; the server drivers join it in a
-later 0.7 milestone (M60). Other drivers log a one-time warning.
+supported drivers are `pysqlite`, `psycopg2`, psycopg 3 and `pymysql`; CI
+runs the whole suite on each (SQLite, PostgreSQL 17 and MySQL 8.4). Other
+drivers log a one-time warning.
 
 - **Concurrency is capped per pool**: `pool_size + max_overflow` checkouts
   for the default `QueuePool`, 32 for an unbounded `QueuePool`, `NullPool`,
@@ -374,6 +374,20 @@ later 0.7 milestone (M60). Other drivers log a one-time warning.
   `sqlalchemy.exc.TimeoutError`, as with an exhausted async pool. The admin
   shares the pool with your app, so at capacity it can slow your own
   endpoints.
+- **Worker threads are reused.** A worker whose checkout ended waits for
+  the next one, and exits after 30 s unused; idle workers count against the
+  cap, so the admin never runs more threads than the cap. Disposing the
+  admin's engine (the CLI does) stops them.
+- **Exports stream** through a lazily fetched cursor on every supported
+  driver, SQLite included, so a large CSV or Excel export holds only a batch
+  of rows at a time.
+- **Each checkout rolls back when it goes back to your pool**, whatever your
+  `pool_reset_on_return`, so a cancelled admin write is never committed by
+  your next `commit()`. With the default `"rollback"` reset that adds two
+  driver `rollback()` calls per admin checkout. `psycopg2`, psycopg 3 and
+  `sqlite3` skip a rollback when no transaction is open, so they cost no
+  round trip; `pymysql` always sends one, so an admin checkout on MySQL
+  costs two extra round trips (measured by the M60 load test).
 - **Refused at startup**: `SingletonThreadPool` (the default for in-memory
   SQLite) and `AssertionPool`; SQLite with `check_same_thread=True` (given
   in `connect_args` or the URL, or SQLite's default for an in-memory
@@ -434,11 +448,23 @@ later 0.7 milestone (M60). Other drivers log a one-time warning.
     to your pool with your engine's defaults restored, also when an admin
     request is cancelled.
 
-  **Engine connection events do not fire for admin queries yet**:
-  `before_cursor_execute`, `after_cursor_execute`, `begin`, `commit` and
-  the other `ConnectionEvents` registered on your `Engine` (as tracing tools
-  do) are planned for M60. Listen for pool events such as SQLite's
-  `PRAGMA foreign_keys` on your engine itself (not on `.sync_engine`).
+  Driver objects never leave the worker thread: code running in an admin
+  session (`run_sync`, hooks) gets wrapped connections and cursors that
+  return data only. psycopg's `connection.info` is a read-only view
+  exposing `transaction_status`, the one value SQLAlchemy reads from it.
+
+  **Engine connection events fire for admin queries**:
+  `before_cursor_execute`, `after_cursor_execute`, `begin`, `commit`,
+  `rollback` and the other `ConnectionEvents` registered on your `Engine`
+  (as tracing tools do), also those added after the `Admin` is built;
+  `retval=True` listeners can rewrite statements and parameters. They run
+  in the request's context on the event loop, as on an async engine, and
+  receive FastStudio's wrapped connection and cursor. So your listeners see
+  the admin's statements and parameters: set `hide_parameters=True` on your
+  engine to keep values out of logs and errors. Disposing the admin's
+  engine does not fire your `engine_disposed`. Listen for pool events such
+  as SQLite's `PRAGMA foreign_keys` on your engine itself (not on
+  `.sync_engine`).
 - `contrib.sessions.DatabaseSessionStore` still takes an
   `async_sessionmaker` only. With a sync engine, keep the default in-memory
   session store, or use `RedisSessionStore` for several workers

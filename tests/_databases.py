@@ -12,6 +12,10 @@ throwaway database whose name ends in ``_test`` (tables there are dropped):
 
 The CI jobs select them with ``-m postgres`` / ``-m mysql`` / ``-m redis`` and
 fail on skips.
+
+Sync engines (ADR-0027) run on the same servers through the sync driver
+`sync_drivername` maps each async one to: ``psycopg2`` for PostgreSQL (psycopg 3
+with ``FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER=psycopg``) and ``pymysql`` for MySQL.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ import os
 from typing import Any
 
 import pytest
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 
 POSTGRES_URL = os.environ.get("FASTSTUDIO_TEST_POSTGRES_URL", "")
 MYSQL_URL = os.environ.get("FASTSTUDIO_TEST_MYSQL_URL", "")
@@ -53,6 +57,33 @@ def mysql_param(value: str) -> Any:
             pytest.mark.skipif(not MYSQL_URL, reason="set FASTSTUDIO_TEST_MYSQL_URL"),
         ],
     )
+
+
+#: ``FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER`` values: the sync PostgreSQL drivers tested.
+POSTGRES_DRIVERS = frozenset({"psycopg2", "psycopg"})
+
+
+def sync_drivername(drivername: str) -> str | None:
+    """Return the sync driver URL scheme for an async one, or None if there is none."""
+    if drivername == "sqlite+aiosqlite":
+        return "sqlite+pysqlite"
+    if drivername == "postgresql+asyncpg":
+        driver = os.environ.get("FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER", "psycopg2")
+        if driver not in POSTGRES_DRIVERS:
+            msg = f"FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER must be one of {sorted(POSTGRES_DRIVERS)}"
+            raise ValueError(msg)
+        return f"postgresql+{driver}"
+    if drivername == "mysql+aiomysql":
+        return "mysql+pymysql"
+    return None
+
+
+def sync_url(url: str) -> URL:
+    """Return `url` with its async driver swapped for the sync one (see `sync_drivername`)."""
+    parsed = make_url(url)
+    drivername = sync_drivername(parsed.drivername)
+    assert drivername is not None, f"no sync driver for {parsed.drivername}"
+    return parsed.set(drivername=drivername)
 
 
 def throwaway(url: str) -> str:

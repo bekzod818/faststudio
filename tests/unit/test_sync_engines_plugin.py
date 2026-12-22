@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import importlib
 from types import ModuleType, SimpleNamespace
 
@@ -40,7 +41,7 @@ def test_a_full_run_must_wrap_enough_engines(
     short: int,
     status: int,
 ) -> None:
-    monkeypatch.setattr(plugin, "_created", [plugin.MIN_WRAPPED - short])
+    monkeypatch.setattr(plugin, "_created", collections.Counter(sqlite=plugin.MIN_WRAPPED - short))
     session = _session(source)
     plugin.pytest_sessionfinish(session, 0)
     assert session.exitstatus == status
@@ -49,7 +50,53 @@ def test_a_full_run_must_wrap_enough_engines(
 def test_a_failing_run_keeps_its_status(
     plugin: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(plugin, "_created", [0])
+    monkeypatch.setattr(plugin, "_created", collections.Counter())
     session = _session(TESTPATHS, status=2)
     plugin.pytest_sessionfinish(session, 2)
     assert session.exitstatus == 2
+
+
+@pytest.mark.parametrize(
+    ("async_driver", "postgres_driver", "expected"),
+    [
+        ("sqlite+aiosqlite", None, "sqlite+pysqlite"),
+        ("postgresql+asyncpg", None, "postgresql+psycopg2"),
+        ("postgresql+asyncpg", "psycopg2", "postgresql+psycopg2"),
+        ("postgresql+asyncpg", "psycopg", "postgresql+psycopg"),
+        ("mysql+aiomysql", None, "mysql+pymysql"),
+        ("mysql+asyncmy", None, None),  # left alone
+    ],
+)
+def test_async_urls_map_to_the_tested_sync_drivers(
+    plugin: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    async_driver: str,
+    postgres_driver: str | None,
+    expected: str | None,
+) -> None:
+    if postgres_driver is None:
+        monkeypatch.delenv("FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER", raising=False)
+    else:
+        monkeypatch.setenv("FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER", postgres_driver)
+    assert plugin.sync_drivername(async_driver) == expected
+
+
+def test_an_unknown_postgres_driver_is_refused(
+    plugin: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER", "pg8000")
+    with pytest.raises(ValueError, match="FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER"):
+        plugin.sync_drivername("postgresql+asyncpg")
+
+
+@pytest.mark.parametrize(("server", "status"), [(0, 1), (100, 0)])
+def test_a_server_run_counts_only_the_expected_driver(
+    plugin: ModuleType, monkeypatch: pytest.MonkeyPatch, server: int, status: int
+) -> None:
+    """A server job must not pass by wrapping SQLite engines only."""
+    monkeypatch.setenv("FASTSTUDIO_TEST_SYNC_EXPECT", "mysql+pymysql")
+    counts = collections.Counter({"sqlite+pysqlite": 500, "mysql+pymysql": server})
+    monkeypatch.setattr(plugin, "_created", counts)
+    session = _session(TESTPATHS)
+    plugin.pytest_sessionfinish(session, 0)
+    assert session.exitstatus == status

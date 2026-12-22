@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from faststudio import Admin, ModelAdmin, ModelUserBackend, hash_password
+from faststudio import Admin, ModelAdmin, ModelUserBackend, _sync_engine, hash_password
 from faststudio._sync_engine import wrap_engine
 from faststudio.contrib.sessions import DatabaseSessionStore, SessionModels
 from tests._gate import Gates
@@ -87,6 +87,7 @@ def host(tmp_path: Path, gates: Gates) -> Iterator[Engine]:
     with Session(engine) as session, session.begin():
         session.add(Staff(id=1, username="ann", password_hash=hash_password(PASSWORD)))
     yield engine
+    wrap_engine(engine).sync_engine.dispose()  # stops the idle workers
     engine.dispose()
 
 
@@ -116,9 +117,19 @@ class _Sampler:
 
 
 async def _drained(host: Engine) -> None:
+    """Wait until every slot and host connection is back, then for every worker to exit.
+
+    Workers wait idle between checkouts; disposing the wrapper stops them. One
+    still serving a checkout never exits, so a leak fails the wait.
+    """
+    state = _sync_engine._state_for(host)
     deadline = time.monotonic() + 5
-    while sync_workers() or host.pool.checkedout():  # type: ignore[attr-defined]
-        assert time.monotonic() < deadline, (sync_workers(), host.pool.status())
+    while state.in_use or host.pool.checkedout():  # type: ignore[attr-defined]
+        assert time.monotonic() < deadline, (state.in_use, host.pool.status())
+        await asyncio.sleep(0.01)
+    await wrap_engine(host).dispose()
+    while sync_workers():
+        assert time.monotonic() < deadline, sync_workers()
         await asyncio.sleep(0.01)
 
 

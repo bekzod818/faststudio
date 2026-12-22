@@ -29,6 +29,14 @@
   always rolls back, whatever the host's `pool_reset_on_return`; driver
   attributes written through the wrapper are put back; a worker no longer
   keeps its last call alive (§2, Limits).
+- Amended: 2026-12-22 (M60): the server drivers run the whole suite in CI;
+  psycopg's `connection.info` gets a read-only proxy; SQLite streams
+  through a lazily fetched cursor; workers are reused and exit when idle;
+  the give-back rollback is measured (§2, §4, Limits). Engine connection
+  events are forwarded: no public SQLAlchemy API does it on 2.0.30, so the
+  question went to the maintainer, as §2 required, and the maintainer chose
+  (2026-12-22) to build the wrapper engine on SQLAlchemy's internal
+  `OptionEngine` (§2, §4).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -148,7 +156,8 @@ Admin(
   - `echo` and `echo_pool`;
   - `logging_name`;
   - `insertmanyvalues_page_size`;
-  - `query_cache_size`;
+  - `query_cache_size` (since M60 the host's compiled cache itself is
+    shared; cache keys include the dialect, so entries never mix);
   - `enable_from_linting`.
 - `hide_parameters` matters most. It keeps bound values, such as password
   hashes and tokens, out of exception text and logs.
@@ -163,11 +172,27 @@ Admin(
 - **Dialect events already fire.** The wrapper's dialect shares the host
   dialect's state (`__dict__`), including its event dispatcher, so host
   `DialectEvents` (`do_execute`, `do_connect`, ...) fire for admin queries.
-- **Engine connection events do not fire yet.** `ConnectionEvents`
-  registered on the host `Engine` (`before_cursor_execute`, `begin` and
-  the like, used by tracing tools) are forwarded in M60. If SQLAlchemy
-  2.0.30 offers no supported way to forward them, M60 stops and asks the
-  maintainer. Pool events always apply: they belong to the host pool.
+- **Engine connection events fire (M60).** `ConnectionEvents` registered
+  on the host `Engine` (`before_cursor_execute`, `after_cursor_execute`,
+  `begin`, `commit`, `rollback` and the like, used by tracing tools) fire
+  for admin queries. The wrapper engine is built the way
+  `host.execution_options()` builds a variant: it is a subclass of
+  SQLAlchemy's `OptionEngine` over the host, with its own pool and
+  dialect. So it shares the host's listeners, including those added after
+  it is built (`event.remove` on the host stops them), and `retval=True`
+  listeners rewrite statements and parameters. `Engine` class-level
+  listeners fire once, as for any variant; an `engine.execution_options()`
+  variant passed as `engine=` brings its own listeners and its parent's.
+  No public API offers this on 2.0.30; the maintainer chose this internal
+  (2026-12-22, §4). Listeners run where SQLAlchemy runs them, in the
+  request's greenlet on the event loop with the request's context (as on
+  the async path), and receive the wrapped connection and cursor, never
+  driver objects. A listener's exception surfaces like a driver error; the
+  connection is still given back. Disposing the wrapper does not fire the
+  host's `engine_disposed`. If `OptionEngine` is missing, or no longer
+  shares the host's listeners, wrapping a sync engine raises
+  `ConfigurationError`: events are never dropped silently. Pool events
+  always apply: they belong to the host pool.
 
 **Pool.**
 - The wrapper's own pool is a `NullPool`.
@@ -230,9 +255,14 @@ Admin(
   attribute giving a driver object is refused when it returns. A driver
   object used from the event loop, or after its connection went back to
   the host pool, would act on a connection serving another checkout.
-  psycopg 3's `connection.info` (read by SQLAlchemy's psycopg dialect in
-  `get_isolation_level` and two-phase) is refused until M60 adds a
-  read-only proxy for it; the check is not loosened.
+  psycopg 3's `connection.info` is a driver object too, read by
+  SQLAlchemy's psycopg dialect in `get_isolation_level` and two-phase.
+  Since M60 the wrapped connection's `info` is a read-only proxy exposing
+  only `transaction_status`, the one attribute that dialect reads (in
+  2.0.30 and 2.1), read on the worker and checked to be data; other names
+  and writes are refused, and the general check is not loosened. A wrapped
+  cursor's `connection` is the wrapped connection (M60): `psycopg2`'s
+  dialect reads its notices from it.
 
 **One wrapper per host engine.**
 - Cap state is memoised per host pool, and wrapper engines per host
@@ -254,13 +284,21 @@ Admin(
   all checkouts share the one connection's thread.
 - A cancelled statement's rollback is queued behind the running statement
   on that same thread, never run next to it.
-- Workers are daemon threads. They are reused while idle and exit after an
-  idle timeout. Reuse lands in M60.
-- **Retired workers are joined before a new one starts (M59 reviews).** A
-  worker gives its slot back as the last thing it does, so the live
-  threads never outnumber the cap. A new checkout may therefore briefly
-  block the event loop until retired workers exit (they only have to
-  return). M60's worker reuse must keep idle workers inside the cap.
+- Workers are daemon threads. **They are reused while idle and exit after
+  an idle timeout (M60).** A worker frees its checkout's slot as the last
+  step of the give-back, then waits idle, holding no slot, for the next
+  checkout of that host pool, which takes the most recently used idle
+  worker. After 30 s unused (`WORKER_IDLE_TIMEOUT`) it exits; disposing a
+  wrapper over the pool stops the idle ones at once. A new thread starts
+  only when no worker is idle, so live threads (busy, idle or exiting)
+  never outnumber the cap.
+- **Exited workers are joined before a new one starts (M59 reviews).**
+  `lease` joins them while holding the cap state's lock, so the count
+  above holds at every instant. A new checkout may therefore briefly block
+  the event loop until they exit (they only have to return). An idle
+  worker whose timeout ends only *tries* that lock (M60): if `lease` holds
+  it, joining another thread, the worker stays idle and asks again after
+  the next timeout; once listed as exiting, it never takes the lock again.
 - **Calls posted without waiting never stop a worker (M59 reviews).** Any
   error, even a `BaseException`, in a posted call (a cursor close, a
   give-back) is logged and dropped, so the calls queued after it still
@@ -325,8 +363,15 @@ wrapper over it. It depends on the host pool's class:
 **Cursors.**
 - Rows are buffered after each `execute`.
 - Server-side cursors are fetched lazily. They serve exports with
-  `yield_per`, on PostgreSQL and MySQL, and on SQLite from M60.
-- So the CSV and Excel export keeps its streaming memory bound.
+  `yield_per`, on PostgreSQL and MySQL, and on SQLite (M60): `pysqlite` has
+  no server-side cursors, so the wrapper's dialect declares them for SQLite
+  and opens a plain `sqlite3` cursor that it fetches lazily, as aiosqlite
+  does. A `psycopg2` named cursor's `description` is read again after each
+  fetch: it is set only after the first.
+- So the CSV and Excel export keeps its streaming memory bound. A
+  100 000-row export peaks under 8 MiB of traced memory (`tracemalloc`) on
+  every supported driver: 2.6 to 2.7 MiB measured, against 20.3 MiB on
+  SQLite with every row buffered (M60, docs/plans/v0.7.md §10).
 
 **Session factories.** A sync `sessionmaker` is turned into an
 `async_sessionmaker`:
@@ -408,18 +453,27 @@ is the complete list (M59 reviews):
   connection's own settings;
 - the cursor's `_async_soft_close`, which the async result calls from
   2.0.44 on;
+- for SQLite streaming (M60): the dialect's `supports_server_side_cursors`
+  and `execution_ctx_cls`, and an execution context subclass overriding
+  `create_server_side_cursor` that reads the context's
+  `_dbapi_connection`;
 - `QueuePool._max_overflow`, for the cap (`getattr`, default unbounded);
 - the closure of the pool creator that `create_engine` builds
   (`pool._creator.__closure__`, its `cparams` cell), to read the
   effective `check_same_thread` (`getattr`; an unreadable one counts as
   not set);
-- `Engine._compiled_cache.capacity`, to copy `query_cache_size`
-  (`getattr`, default 0);
 - `AsyncEngine._retrieve_proxy_for_target`, only to word the refusal of
   an `AsyncEngine`'s `.sync_engine` (`getattr`; without it the generic
   async-driver message is given);
-- building an `Engine` by hand (`Engine(pool, dialect, url, ...)`) and an
-  `AsyncEngine` around it.
+- `sqlalchemy.engine.base.OptionEngine` (M60, the maintainer's choice):
+  the wrapper engine subclasses it, calls its `__init__(host, {})` (which
+  joins the host's event dispatch, and copies the URL, logging, echo,
+  `hide_parameters`, compiled cache and execution options), overrides its
+  `pool` property, `update_execution_options` and `dispose`, and replaces
+  its `dialect`. Resolved with `getattr`; at wrap time the joined dispatch
+  (`dispatch.parent`) and the `_has_events` property are checked, and a
+  `ConfigurationError` is raised if either is missing;
+- an `AsyncEngine` built around that engine.
 
 How the coupling is contained:
 - **One module.** All of it lives in `_sync_engine.py`, behind small shims
@@ -432,9 +486,9 @@ How the coupling is contained:
   (`>=2.0.30`) does not move.
 - **CI from M59.** The sync suite runs in the lowest-dependencies job
   (SQLAlchemy 2.0.30) and on the latest SQLAlchemy.
-- **Drivers from M60:**
-  - PostgreSQL with `psycopg2` and with psycopg 3 in sync mode;
-  - MySQL with `pymysql`;
+- **Drivers, each running the whole suite in CI:**
+  - PostgreSQL with `psycopg2` and with psycopg 3 in sync mode (M60);
+  - MySQL with `pymysql` (M60);
   - SQLite with `pysqlite`, from M59.
   Any other sync driver logs a one-time startup warning that it is
   untested.
@@ -496,9 +550,14 @@ How the coupling is contained:
   raw driver attribute writes. `StaticPool` is for development and tests
   only.
 - Every give-back rolls back, so with the host pool's default
-  `pool_reset_on_return="rollback"` a normal close rolls back twice: one
-  extra round trip per admin checkout on a server database. The M60 load
-  test measures it.
+  `pool_reset_on_return="rollback"` a normal close calls the driver's
+  `rollback()` three times where the host's own `Connection` calls it once:
+  SQLAlchemy's own rollback, the give-back's, and the host pool's reset
+  (which a host `Connection` skips after its own rollback). The M60 load
+  test counts it. `psycopg2`, psycopg 3 and `sqlite3` skip a rollback with
+  no transaction open, so the two extra calls send nothing; `pymysql`
+  always sends one, so an admin checkout on MySQL costs two extra round
+  trips (docs/plans/v0.7.md §10).
 - Per-request database state belongs in `checkout` events, not `connect`
   events, because pooled connections are reused across requests.
 - There is no admin-specific concurrency cap.
