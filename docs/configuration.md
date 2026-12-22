@@ -375,9 +375,17 @@ drivers log a one-time warning.
   shares the pool with your app, so at capacity it can slow your own
   endpoints.
 - **Worker threads are reused.** A worker whose checkout ended waits for
-  the next one, and exits after 30 s unused; idle workers count against the
-  cap, so the admin never runs more threads than the cap. Disposing the
-  admin's engine (the CLI does) stops them.
+  the next one, and exits after 30 s unused; idle workers hold no slot, and
+  live threads never exceed the cap. Disposing the admin's engine (the CLI
+  does) stops them. Because a thread serves many requests, keep
+  per-request state in pool listeners in `contextvars`, never in
+  `threading.local` or a thread-scoped `scoped_session`: those would be
+  seen by the next request on that thread.
+- **Forking** (gunicorn `--preload`, Celery prefork, `multiprocessing` with
+  fork): FastStudio resets its worker threads and slots in the child by
+  itself. As SQLAlchemy documents for any engine, call
+  `engine.dispose(close=False)` on your engine in the child before using
+  it, so the child never uses the parent's connections.
 - **Exports stream** through a lazily fetched cursor on every supported
   driver, SQLite included, so a large CSV or Excel export holds only a batch
   of rows at a time.
@@ -409,9 +417,10 @@ drivers log a one-time warning.
   overrides `get_bind()`, a `Connection` bind and binds mixing sync and
   async engines are refused. An `async_sessionmaker` is used as it is.
 - **Per-request database state goes in a `checkout` event, never
-  `connect`.** Pool events run on FastStudio's worker threads but in the
-  request's context, so a `checkout` listener sees the request's context
-  variables. A `connect` listener runs once per new connection, in whichever
+  `connect`, and in context variables, never thread-locals.** Pool events
+  run on FastStudio's worker threads but in the request's context, so a
+  `checkout` listener sees the request's context variables. Workers are
+  reused across requests, so `threading.local` state is not per request. A `connect` listener runs once per new connection, in whichever
   request opened it, and the connection is then reused by other requests.
   For example, a PostgreSQL row-level-security tenant:
 
@@ -432,7 +441,9 @@ drivers log a one-time warning.
   `current_setting('app.tenant_id', true)` returns `''`, not `NULL`: write
   policies so that `''` means no tenant, for example
   `USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::int)`,
-  which matches no rows.
+  which matches no rows. A transaction-scoped alternative, set again in
+  every transaction, is `set_config(..., true)` in a `begin` event on
+  your engine.
 
 - **What carries over from your engine**, exactly:
   - its pool, with its size, `connect_args`, `creator`, pre-ping, recycle
@@ -448,10 +459,15 @@ drivers log a one-time warning.
     to your pool with your engine's defaults restored, also when an admin
     request is cancelled.
 
-  Driver objects never leave the worker thread: code running in an admin
-  session (`run_sync`, hooks) gets wrapped connections and cursors that
-  return data only. psycopg's `connection.info` is a read-only view
-  exposing `transaction_status`, the one value SQLAlchemy reads from it.
+  Driver objects never reach your code: code running in an admin session
+  (`run_sync`, hooks) gets wrapped connections and cursors that return
+  data only. psycopg's `connection.info` is a read-only view exposing
+  `transaction_status`, the one value SQLAlchemy reads from it. Driver
+  errors keep their class, message and codes (SQLSTATE, errno), but are
+  handed back without traceback and without driver objects: a `psycopg2`
+  error's `cursor` is `None` and its `diag` is empty (use `pgcode` and
+  `pgerror`). Their worker traceback is logged at debug level on the
+  `faststudio.sync_engine` logger (frames only).
 
   **Engine connection events fire for admin queries**:
   `before_cursor_execute`, `after_cursor_execute`, `begin`, `commit`,
@@ -461,7 +477,12 @@ drivers log a one-time warning.
   in the request's context on the event loop, as on an async engine, and
   receive FastStudio's wrapped connection and cursor. So your listeners see
   the admin's statements and parameters: set `hide_parameters=True` on your
-  engine to keep values out of logs and errors. Disposing the admin's
+  engine to keep values out of logs and errors. A listener's exception
+  reaches the caller unchanged. Options you set on your engine after the
+  `Admin` is built reach it as they reach any `execution_options()`
+  variant: connection characteristics such as `isolation_level` do, other
+  options such as `schema_translate_map` do not. Admin statements share
+  your engine's compiled cache. Disposing the admin's
   engine does not fire your `engine_disposed`. Listen for pool events such
   as SQLite's `PRAGMA foreign_keys` on your engine itself (not on
   `.sync_engine`).

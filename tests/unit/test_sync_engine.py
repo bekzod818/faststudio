@@ -14,6 +14,7 @@ import contextvars
 import gc
 import logging
 import math
+import os
 import sqlite3
 import subprocess
 import sys
@@ -36,7 +37,7 @@ from sqlalchemy.util import concurrency, greenlet_spawn
 from faststudio import ConfigurationError, _sync_engine
 from faststudio._sync_engine import wrap_engine
 from tests._gate import Gate
-from tests._leaks import sync_workers
+from tests._leaks import driver_objects_in, sync_workers
 
 T = TypeVar("T")
 
@@ -1607,7 +1608,7 @@ async def test_idle_workers_exit_after_the_idle_timeout(
     engine = wrap_engine(host)
     async with engine.connect() as conn:
         await conn.execute(text("select 1"))
-    (worker,) = sync_workers()
+        (worker,) = sync_workers()  # captured while busy: no timing assumption
     await asyncio.to_thread(worker.join, 10)
     assert not worker.is_alive()
     state = _sync_engine._state_for(host)
@@ -2057,3 +2058,429 @@ async def test_the_wrapper_engine_takes_later_options_and_dispose_without_close(
     await engine.dispose(close=False)  # a new wrapper pool; the old one is left alone
     async with engine.connect() as conn:
         assert await conn.scalar(text("select 1")) == 1
+
+
+# --------------------------------------------------------------------------- driver errors (M60)
+
+
+class LeakyCursor(sqlite3.Cursor):
+    """Raises errors that hold driver objects, as ``psycopg2.Error.cursor`` does."""
+
+    def execute(self, sql: str, parameters: Any = (), /) -> LeakyCursor:
+        try:
+            return super().execute(sql, parameters)
+        except sqlite3.Error as exc:
+            error = sqlite3.OperationalError(*exc.args)
+            error.sqlite_errorcode = exc.sqlite_errorcode
+            error.cursor = self  # type: ignore[attr-defined]
+            error.handles = [self.connection]  # type: ignore[attr-defined]
+            raise error from exc
+
+
+class LeakyConnection(sqlite3.Connection):
+    def cursor(self, factory: Any = LeakyCursor) -> Any:
+        return super().cursor(factory)
+
+
+async def test_driver_errors_reach_the_caller_without_driver_objects(
+    make_host: HostFactory,
+) -> None:
+    host = make_host(connect_args={"factory": LeakyConnection})
+    engine = wrap_engine(host)
+    listener_saw: list[list[str]] = []
+
+    @event.listens_for(host, "handle_error")
+    def _seen(context: Any) -> None:
+        listener_saw.append(driver_objects_in(context.original_exception))
+
+    async with engine.connect() as conn:
+        with pytest.raises(sa_exc.OperationalError) as caught:
+            await conn.execute(text("select * from missing_table"))
+    orig = cast("Any", caught.value.orig)
+    assert type(orig) is sqlite3.OperationalError  # the driver's class...
+    assert "missing_table" in str(orig)  # ...message...
+    assert orig.sqlite_errorcode == 1  # ...and error code survive
+    assert getattr(orig, "cursor", "missing") is None  # the driver objects do not
+    assert getattr(orig, "handles", "missing") is None
+    assert driver_objects_in(caught.value) == []
+    assert listener_saw == [[]]
+
+
+#: Fails on its third row, so a lazily fetched cursor fails in a fetch, not in execute.
+FAILS_ON_THIRD_ROW = (
+    "select abs(x) from (select 1 as x union all select 2 union all select -9223372036854775808)"
+)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_tracebacks_of_driver_errors_hold_no_driver_objects(
+    make_host: HostFactory, stream: bool
+) -> None:
+    """The worker's frames (its cursor, its error) are cut off the traceback."""
+    engine = wrap_engine(make_host(connect_args={"factory": LeakyConnection}))
+
+    async def run() -> None:
+        async with engine.connect() as conn:
+            if stream:  # a lazily fetched cursor: the error comes from a fetch
+                result = await conn.stream(text(FAILS_ON_THIRD_ROW))
+                await result.all()
+            else:
+                await conn.execute(text("select * from missing_table"))
+
+    with pytest.raises(sa_exc.DBAPIError) as caught:
+        await run()
+    assert driver_objects_in(caught.value) == []
+
+
+async def test_a_refused_driver_object_never_reaches_the_event_loop(
+    make_host: HostFactory,
+) -> None:
+    """Driver objects are refused on the worker: not even the refusal's traceback holds one."""
+    host = make_host(pool_size=1, max_overflow=0, connect_args={"factory": HandleConnection})
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+
+        def use(sync: Any) -> BaseException:
+            with pytest.raises(TypeError, match="driver object") as returned:
+                sync.connection.dbapi_connection.handle()
+            return returned.value
+
+        error = await conn.run_sync(use)
+    assert driver_objects_in(error) == []
+
+
+def test_sanitizing_keeps_plain_errors_and_cuts_unsafe_ones() -> None:
+    class OpaqueError(Exception):
+        def __init__(self, handle: object) -> None:
+            super().__init__(handle)  # driver object in args
+
+        def __reduce__(self) -> Any:
+            msg = "cannot copy"
+            raise TypeError(msg)
+
+    plain = ValueError("plain")
+    assert _sync_engine._sanitized(plain) is plain  # nothing to strip
+    handle = sqlite3.connect(":memory:")
+    try:
+        opaque = _sync_engine._sanitized(OpaqueError(handle))
+        assert driver_objects_in(opaque) == []
+        assert isinstance(opaque, Exception)
+        assert "sqlite3.Connection" in str(opaque)  # the message survives, as text
+        chained = ValueError("outer")
+        chained.__cause__ = OpaqueError(handle)
+        chained.__context__ = chained  # a cycle: walked once
+        clean = _sync_engine._sanitized(chained)
+        assert driver_objects_in(clean) == []
+        assert clean.__context__ is clean
+    finally:
+        handle.close()
+
+
+class SlottedError(Exception):
+    """Holds a driver object in a slot that refuses writes."""
+
+    __slots__ = ("handle",)
+
+    def __init__(self, handle: object) -> None:
+        object.__setattr__(self, "handle", handle)
+        super().__init__(handle)  # a copy holds it again; clearing it is refused
+
+    def __setattr__(self, name: str, value: object) -> None:
+        msg = "read-only"
+        raise AttributeError(msg)
+
+
+class SlotStickyError(Exception):
+    """A slot that every copy fills with a driver object again, but that can be cleared."""
+
+    __slots__ = ("handle",)
+    default: object = None
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.handle = SlotStickyError.default
+
+
+class NeedsTwoError(BaseException):
+    def __init__(self, first: object, second: object) -> None:
+        super().__init__(first, second)
+
+    def __reduce__(self) -> Any:
+        msg = "cannot copy"
+        raise TypeError(msg)
+
+
+class StickyError(Exception):
+    """Picks up a driver object whatever it is built from."""
+
+    handle: object = None
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.handle = StickyError.handle
+
+    def __reduce__(self) -> Any:
+        msg = "cannot copy"
+        raise TypeError(msg)
+
+
+class BrokenStrError(Exception):
+    def __str__(self) -> str:
+        msg = "no message"
+        raise ValueError(msg)
+
+
+def test_sanitizing_falls_back_to_plain_errors() -> None:
+    handle = sqlite3.connect(":memory:")
+    try:
+        copyable = _sync_engine._sanitized(ValueError(handle))  # copied, args made text
+        assert type(copyable) is ValueError
+        assert copyable.args == (str(ValueError(handle)),)
+        read_only = _sync_engine._sanitized(SlottedError(handle))  # can't clear: rebuilt
+        assert type(read_only) is SlottedError
+        assert read_only.args == (str(SlottedError(handle)),)
+        assert isinstance(getattr(read_only, "handle", None), str)
+        SlotStickyError.default = handle
+        cleared = _sync_engine._sanitized(SlotStickyError("data"))  # copied, slot cleared
+        assert type(cleared) is SlotStickyError
+        assert (cleared.args, getattr(cleared, "handle", "missing")) == (("data",), None)
+        outer = ValueError("outer")
+        outer.inner = ValueError(handle)  # type: ignore[attr-defined]
+        nested = _sync_engine._sanitized(outer)  # an exception field is sanitized too
+        assert nested is outer
+        base = _sync_engine._sanitized(NeedsTwoError(handle, 2))  # no constructor fits
+        assert type(base) is BaseException
+        StickyError.handle = handle
+        sticky = _sync_engine._sanitized(StickyError(handle))  # every rebuild holds it
+        assert type(sticky) is Exception
+        broken = BrokenStrError(handle)
+        assert _sync_engine._message(broken) == "BrokenStrError"
+        for error in (
+            copyable,
+            read_only,
+            cleared,
+            nested,
+            base,
+            sticky,
+            _sync_engine._sanitized(broken),
+        ):
+            assert driver_objects_in(error) == []
+    finally:
+        StickyError.handle = SlotStickyError.default = None
+        handle.close()
+
+
+async def test_worker_tracebacks_are_logged_at_debug_level_without_values(
+    make_host: HostFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="faststudio.sync_engine")
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+        with pytest.raises(sa_exc.OperationalError):
+            await conn.execute(text("select * from missing_table where x = :x"), {"x": "s3cr3t"})
+    logged = [r.getMessage() for r in caplog.records if "failed on the worker" in r.getMessage()]
+    assert logged
+    assert "OperationalError" in logged[0]
+    assert "s3cr3t" not in "".join(logged)  # frames only: no parameters, no message
+
+
+async def test_driver_methods_stay_on_the_worker(make_host: HostFactory) -> None:
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+
+        def read(sync: Any) -> tuple[str, object]:
+            method = sync.connection.dbapi_connection.getlimit
+            return repr(method), method(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+
+        shown, returned = await conn.run_sync(read)
+    assert shown == "<driver method 'getlimit' (FastStudio sync engine wrapper)>"
+    assert isinstance(returned, int)
+
+
+# --------------------------------------------------------------------------- fork (M60)
+
+
+async def _scalar(engine: AsyncEngine) -> object:
+    async with engine.connect() as conn:
+        return await conn.scalar(text("select 1"))
+
+
+def _in_forked_child(work: Callable[[], object], timeout: float = 20.0) -> str:
+    """Run `work` in a forked child, on a new thread there; return what it gave, as text.
+
+    The child reports "HANG" if `work` doesn't finish within `timeout`.
+    """
+    read_end, write_end = os.pipe()
+    with warnings.catch_warnings():  # "This process is multi-threaded, use of fork() ..."
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child (coverage isn't saved there)
+        outcome = "HANG"
+        try:
+            os.close(read_end)
+            box: list[str] = []
+
+            def run() -> None:
+                try:
+                    box.append(repr(work()))
+                except BaseException as exc:
+                    box.append(f"error {type(exc).__name__}: {exc}")
+
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            thread.join(timeout)
+            outcome = box[0] if box else outcome
+        finally:
+            os.write(write_end, outcome.encode())
+            os._exit(0)
+    os.close(write_end)
+    deadline = time.monotonic() + timeout + 10
+    while os.waitpid(pid, os.WNOHANG) == (0, 0):
+        if time.monotonic() > deadline:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            pytest.fail("the forked child never exited")
+        time.sleep(0.01)
+    with os.fdopen(read_end, "rb") as reader:
+        return reader.read().decode()
+
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on this platform")
+
+
+@needs_fork
+@pytest.mark.parametrize("static", [False, True], ids=["queue-pool", "static-pool"])
+def test_a_forked_child_checks_out_on_its_own_threads(make_host: HostFactory, static: bool) -> None:
+    """The parent's idle (or StaticPool shared) workers don't exist in the child."""
+    kw: dict[str, Any] = {}
+    if static:
+        kw = {
+            "url": "sqlite://",
+            "poolclass": sa_pool.StaticPool,
+            "connect_args": {"check_same_thread": False},
+        }
+    host = make_host(**kw)
+    engine = wrap_engine(host)
+    assert asyncio.run(_scalar(engine)) == 1
+    state = _sync_engine._state_for(host)
+    assert len(state._idle) == 1  # the parent's worker waits idle
+
+    def child() -> object:
+        host.dispose(close=False)  # SQLAlchemy's fork recipe
+        reset = (state.in_use, list(state._idle), state._shared)
+        return reset, asyncio.run(_scalar(engine))
+
+    assert _in_forked_child(child) == repr(((0, [], None), 1))
+    assert asyncio.run(_scalar(engine)) == 1  # the parent is untouched
+    state.stop_idle()
+
+
+@needs_fork
+async def test_checkouts_in_flight_at_a_fork_free_their_slots_in_the_child(
+    make_host: HostFactory,
+) -> None:
+    """With a cap of 1 held by a checkout at the fork, the child still checks out."""
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=2)
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        raw = await conn.get_raw_connection()
+        stale = cast("Any", raw.dbapi_connection)  # the wrapper's connection
+
+        def child() -> object:
+            host.dispose(close=False)  # the parent's driver connection stays the parent's
+            refused = not stale._worker._put(lambda: None)  # its worker is gone here
+            return refused, asyncio.run(_scalar(engine))
+
+        assert _in_forked_child(child) == repr((True, 1))
+        assert await conn.scalar(text("select 2")) == 2  # the parent's checkout goes on
+    await _settled(host)
+
+
+async def test_dead_idle_workers_are_never_reused(make_host: HostFactory) -> None:
+    host = make_host(pool_size=2, max_overflow=0)
+    engine = wrap_engine(host)
+    assert await _scalar(engine) == 1
+    state = _sync_engine._state_for(host)
+    (alive,) = state._idle
+    dead = _sync_engine._Worker()  # never started: as a parent's thread in a forked child
+    state._idle.append(dead)  # taken first (LIFO)
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+        assert state._idle == []  # the dead one dropped, the live one leased
+    assert state._idle == [alive]
+    await _settled(host)
+
+
+async def test_a_dead_shared_worker_is_replaced(make_host: HostFactory) -> None:
+    host = make_host(
+        url="sqlite://",
+        poolclass=sa_pool.StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    engine = wrap_engine(host)
+    state: Any = _sync_engine._state_for(host)
+    dead = _sync_engine._Worker()
+    state._shared, state._shared_users = dead, 1  # a checkout's worker that is gone
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+        assert state._shared is not None
+        assert state._shared is not dead
+        assert state._shared_users == 1
+    assert state._shared is None
+    await _settled(host)
+
+
+def test_the_fork_reset_forgets_the_parents_threads_and_checkouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What `os.register_at_fork` runs in the child, on states and workers of its own."""
+    state: Any = _sync_engine._PoolState(cap=2, wait=1.0, shared_thread=False)
+    worker = _sync_engine._Worker()
+    loop = asyncio.new_event_loop()
+    try:
+        state.in_use = 2
+        state._waiters.append((loop, loop.create_future()))
+        state._handoffs[loop.create_future()] = loop
+        state._idle.append(worker)
+        state._exiting.append(worker)
+        state._shared, state._shared_users = worker, 3
+        old_lock, old_state_lock = _sync_engine._LOCK, state._lock
+        pool_states: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+        holder = sa_pool.NullPool(lambda: cast("Any", None))
+        pool_states[holder] = state
+        monkeypatch.setattr(_sync_engine, "_POOL_STATES", pool_states)
+        monkeypatch.setattr(_sync_engine, "_ENGINE_STATES", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(_sync_engine, "_WORKERS", weakref.WeakSet([worker]))
+        monkeypatch.setattr(_sync_engine, "_LOCK", old_lock)
+        _sync_engine._after_fork_in_child()
+        assert _sync_engine._LOCK is not old_lock
+        assert state._lock is not old_state_lock
+        assert state.in_use == 0
+        assert not state._waiters
+        assert not state._handoffs
+        assert (state._idle, state._exiting) == ([], [])
+        assert (state._shared, state._shared_users) == (None, 0)
+        assert worker._put(lambda: None) is False  # every later call is refused
+    finally:
+        loop.close()
+
+
+async def test_an_error_that_cannot_be_sanitized_is_replaced(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker survives, and the caller gets a plain error, never the original."""
+
+    def broken(error: BaseException, seen: object = None) -> BaseException:
+        msg = "sanitizer bug"
+        raise ValueError(msg)
+
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+        monkeypatch.setattr(_sync_engine, "_sanitized", broken)
+        with pytest.raises(RuntimeError, match="could not be passed on") as caught:
+            await conn.execute(text("select * from missing_table"))
+        monkeypatch.undo()
+        await conn.rollback()
+        assert await conn.scalar(text("select 1")) == 1  # the same worker goes on
+    assert driver_objects_in(caught.value) == []

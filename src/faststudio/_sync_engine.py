@@ -29,6 +29,7 @@ import asyncio
 import collections
 import contextlib
 import contextvars
+import copy
 import datetime
 import decimal
 import functools
@@ -36,8 +37,11 @@ import inspect
 import itertools
 import logging
 import math
+import os
 import queue
 import threading
+import traceback
+import types
 import uuid
 import weakref
 from collections.abc import Callable, Iterator, Mapping
@@ -117,6 +121,8 @@ _WARNED: set[str] = set()
 _POOL_STATES: weakref.WeakKeyDictionary[sa_pool.Pool, _PoolState] = weakref.WeakKeyDictionary()
 _ENGINE_STATES: weakref.WeakKeyDictionary[Engine, _PoolState] = weakref.WeakKeyDictionary()
 _WRAPPERS: weakref.WeakKeyDictionary[Engine, weakref.ref[AsyncEngine]] = weakref.WeakKeyDictionary()
+#: Every worker created in this process (for the fork reset, `_after_fork_in_child`).
+_WORKERS: weakref.WeakSet[_Worker] = weakref.WeakSet()
 _DIALECT_CLASSES: dict[type[Dialect], type[Dialect]] = {}
 _ENGINE_CLASSES: dict[type[Engine], type[Engine]] = {}
 
@@ -187,6 +193,7 @@ class _Worker(threading.Thread):
         self._guard = threading.Lock()
         self._stopped = False
         self._retire_idle = retire_idle
+        _WORKERS.add(self)
 
     def run(self) -> None:
         """Run queued calls until `stop`, or until retired while idle.
@@ -212,6 +219,14 @@ class _Worker(threading.Thread):
             if not self._stopped:
                 self._calls.put(item)
             return not self._stopped
+
+    def forget_after_fork(self) -> None:
+        """In a forked child, where this thread does not exist: refuse every later call.
+
+        A call queued here would never run, and its caller would wait forever.
+        """
+        self._guard = threading.Lock()  # another thread may have held it at the fork
+        self._stopped = True
 
     def stop(self) -> None:
         """Exit after the calls queued so far; later calls are refused."""
@@ -253,19 +268,163 @@ class _Worker(threading.Thread):
         context = contextvars.copy_context()
 
         def item() -> None:
-            result: object = None
+            result: _Boxed | None = None
             error: BaseException | None = None
             try:
-                result = context.run(fn, *args)
-            except BaseException as exc:  # handed to the awaiting greenlet
-                error = exc
+                result = _Boxed(context.run(fn, *args))
+            except BaseException as exc:  # handed to the awaiting greenlet, sanitized
+                error = _handed_back(exc)
             with contextlib.suppress(RuntimeError):  # the loop is closed: nobody waits
                 loop.call_soon_threadsafe(_settle, waiter, result, error)
 
         if not self._put(item):
             msg = "The database connection is closed."
             raise _WorkerStoppedError(msg)
-        return cast("_T", _await(waiter))
+        return cast("_T", cast("_Boxed", _await(waiter))._value)
+
+
+class _Boxed:
+    """A worker call's result on its way to the greenlet.
+
+    SQLAlchemy's ``greenlet_spawn`` keeps the last value it passed on in a
+    local; boxed, a traceback through that frame holds no driver object.
+    """
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: object) -> None:
+        self._value = value
+
+
+def _handed_back(error: BaseException) -> BaseException:
+    """Return `error`, raised on the worker, as the event loop may see it.
+
+    Its traceback (worker frames whose locals hold the driver cursor and
+    connection) is logged at debug level, as text without values, and cut;
+    driver objects in it or its chain are stripped (`_sanitized`).
+    """
+    if logger.isEnabledFor(logging.DEBUG):
+        frames = "".join(traceback.format_tb(error.__traceback__))
+        logger.debug("A database call failed on the worker (%s):\n%s", type(error).__name__, frames)
+    try:
+        return _sanitized(error)
+    except Exception:  # never let the worker die, nor hand back the unsanitized error
+        logger.debug("Sanitizing a database error failed", exc_info=True)
+        msg = f"A database call failed ({type(error).__name__}); its error could not be passed on."
+        return RuntimeError(msg)
+
+
+def _instance_dict(error: BaseException) -> dict[str, object]:
+    """Return a copy of `error`'s instance attributes, without creating its ``__dict__``.
+
+    Reading ``error.__dict__`` creates an empty one, and ``psycopg2`` then
+    pickles (and copies) its errors without ``pgcode`` and ``pgerror``.
+    """
+    reduced = BaseException.__reduce__(error)
+    return dict(cast("dict[str, object]", reduced[2])) if len(reduced) > 2 else {}  # noqa: PLR2004
+
+
+def _error_fields(error: BaseException) -> dict[str, object]:
+    """Return what an exception carries: ``args``, instance and slot/C-member attributes."""
+    fields = _instance_dict(error)
+    for cls in type(error).__mro__:
+        for name, attr in vars(cls).items():
+            if isinstance(attr, types.MemberDescriptorType) and not name.startswith("__"):
+                fields[name] = getattr(error, name, None)  # psycopg2's Error.cursor
+    fields["args"] = error.args
+    return fields
+
+
+def _is_clean(error: BaseException) -> bool:
+    """Whether every field of `error` is data or an exception (sanitized on its own)."""
+    return all(
+        isinstance(value, BaseException) or _is_plain(value)
+        for value in _error_fields(error).values()
+    )
+
+
+def _message(error: BaseException) -> str:
+    try:
+        return str(error)
+    except Exception:  # a broken __str__
+        return type(error).__name__
+
+
+def _sanitized(error: BaseException, seen: dict[int, BaseException] | None = None) -> BaseException:
+    """Return `error` with no driver object reachable from it (ADR-0027 §2, T14).
+
+    An exception holding only data is kept; one holding a driver object (a
+    ``psycopg2`` error's ``cursor``, a ``psycopg`` error's result and
+    connection) is replaced by a copy without it (`_stripped`). Its cause and
+    context are sanitized the same way, and every traceback is cut.
+    """
+    seen = {} if seen is None else seen
+    if id(error) in seen:
+        return seen[id(error)]
+    clean = error if _is_clean(error) else _stripped(error)
+    seen[id(error)] = clean
+    clean.with_traceback(None)
+    for name, value in _error_fields(clean).items():
+        if isinstance(value, BaseException):
+            _set_field(clean, name, _sanitized(value, seen))
+    # The exception's own __setattr__ may refuse writes: these are BaseException's.
+    chain = {"__cause__": error.__cause__, "__context__": error.__context__}
+    for name, linked in chain.items():
+        if linked is not None:
+            object.__setattr__(clean, name, _sanitized(linked, seen))
+    object.__setattr__(clean, "__suppress_context__", error.__suppress_context__)
+    return clean
+
+
+def _set_field(error: BaseException, name: str, value: object) -> None:
+    if name in _instance_dict(error):
+        error.__dict__[name] = value
+    else:
+        setattr(error, name, value)
+
+
+def _stripped(error: BaseException) -> BaseException:
+    """Copy `error` without its driver objects; else a plain error of its class, with its message.
+
+    The copy (by pickling protocol, as drivers support it) keeps the class,
+    ``args`` and data fields, so SQLAlchemy and FastStudio still map it
+    (SQLSTATE, error numbers); fields holding driver objects become None.
+    """
+    message = _message(error)
+    try:
+        duplicate: BaseException | None = copy.copy(error)
+    except Exception:  # not copyable
+        duplicate = None
+    if duplicate is not None:
+        try:
+            for name, value in _error_fields(duplicate).items():
+                if name == "args" and not _is_plain(value):
+                    duplicate.args = (message,)
+                elif not isinstance(value, BaseException) and not _is_plain(value):
+                    _set_field(duplicate, name, None)
+        except Exception:  # a read-only field
+            duplicate = None
+    if duplicate is not None and _is_clean(duplicate):
+        return duplicate
+    return _plain_error(error, message)
+
+
+def _plain_error(error: BaseException, message: str) -> BaseException:
+    """Return the nearest class of `error` (the driver's DBAPI class first) built from `message`."""
+    classes = [cls for cls in type(error).__mro__ if issubclass(cls, BaseException)]
+    for cls in classes[:-1]:
+        candidate = _built(cls, message)
+        if candidate is not None and _is_clean(candidate):
+            return candidate
+    return BaseException(message)
+
+
+def _built(cls: type[BaseException], message: str) -> BaseException | None:
+    """Return ``cls(message)``, or None if its constructor wants more."""
+    try:
+        return cls(message)
+    except Exception:  # a constructor wanting other arguments: the caller tries the base
+        return None
 
 
 # --------------------------------------------------------------------------- the cap
@@ -381,12 +540,16 @@ class _PoolState:
             for thread in self._exiting:
                 thread.join()
             self._exiting.clear()
-            if self._shared is not None:
+            if self._shared is not None and self._shared.is_alive():
                 self._shared_users += 1
                 return self._shared
-            if self._idle:
+            self._shared = None  # gone (a forked child has none of its parent's threads)
+            worker = None
+            while worker is None and self._idle:
                 worker = self._idle.pop()
-            else:
+                if not worker.is_alive():  # never reuse a thread that is gone
+                    worker = None
+            if worker is None:
                 worker = _Worker(self._retire_idle)
                 worker.start()
             if self.shared_thread:
@@ -426,6 +589,24 @@ class _PoolState:
         finally:
             self._lock.release()
 
+    def reset_after_fork(self) -> None:
+        """In a forked child: forget the parent's checkouts, waiters and threads.
+
+        None of the parent's worker threads exist here, so its checkouts can
+        never be given back: their slots are freed now (their wrapper
+        connections refuse every call, see `_Worker.forget_after_fork`).
+        Their driver connections belong to the parent: SQLAlchemy's recipe,
+        ``host.dispose(close=False)`` in the child, keeps the host pool from
+        handing them out again.
+        """
+        self._lock = threading.Lock()  # another thread may have held it at the fork
+        self.in_use = 0
+        self._waiters.clear()
+        self._handoffs.clear()
+        self._exiting.clear()
+        self._idle.clear()
+        self._shared, self._shared_users = None, 0
+
     def stop_idle(self) -> None:
         """Stop the idle workers (a wrapper over this pool was disposed)."""
         with self._lock:
@@ -437,6 +618,25 @@ class _PoolState:
             worker.stop()
             self._exiting.append(worker)
         self._idle.clear()
+
+
+def _after_fork_in_child() -> None:
+    """Reset the cap states and workers a forked child inherited.
+
+    (gunicorn ``--preload``, Celery prefork, ``multiprocessing`` with fork.)
+    The child has none of the parent's threads.
+    """
+    global _LOCK  # noqa: PLW0603 - another thread may have held it at the fork
+    _LOCK = threading.RLock()
+    for worker in list(_WORKERS):
+        worker.forget_after_fork()
+    states = {id(state): state for state in [*_POOL_STATES.values(), *_ENGINE_STATES.values()]}
+    for state in states.values():
+        state.reset_after_fork()
+
+
+# Where there is no fork (Windows), nothing to register.
+getattr(os, "register_at_fork", lambda **_: None)(after_in_child=_after_fork_in_child)
 
 
 def _characteristics(dialect: Dialect) -> Mapping[str, ConnectionCharacteristic]:
@@ -572,27 +772,63 @@ def _refuse(name: str, error: type[Exception]) -> Exception:
 
 
 def _plain(value: object, name: str, error: type[Exception]) -> object:
-    """Return `value` if it is data; refuse a driver object."""
+    """Return `value` if it is data; refuse a driver object.
+
+    Called on the worker, so a refused object never leaves it (the refusal
+    is sanitized like any error raised there).
+    """
     if _is_plain(value):
         return value
     raise _refuse(name, error)
 
 
-def _forward(connection: _Connection, target: object, name: str) -> object:
-    """Read a driver attribute, or wrap a driver method, on the worker; data only."""
-    if name in _DRIVER_OBJECT_METHODS:
-        raise _refuse(name, AttributeError)
-    value = connection._call(getattr, target, name)
+#: What `_attribute` returns for a driver method (the method itself stays on the worker).
+_METHOD = object()
+
+
+def _attribute(target: Callable[[], object], name: str) -> object:
+    """On the worker: a driver attribute's value if data, `_METHOD` for a method."""
+    value = getattr(target(), name)
     if inspect.isroutine(value):  # not callable(): sqlite3.Connection is callable
-        return functools.partial(_call_method, connection, value, name)
+        return _METHOD
     return _plain(value, name, AttributeError)
 
 
-def _call_method(
-    connection: _Connection, method: Callable[..., object], name: str, *args: object, **kw: object
-) -> object:
-    result = connection._call(functools.partial(method, *args, **kw))
-    return _plain(result, f"{name}()", TypeError)
+def _forward(connection: _Connection, target: Callable[[], object], name: str) -> object:
+    """Read a driver attribute, or wrap a driver method, on the worker; data only.
+
+    `target` returns the driver object, on the worker: nothing on the event
+    loop (locals, closures, a ``functools.partial``) holds it.
+    """
+    if name in _DRIVER_OBJECT_METHODS:
+        raise _refuse(name, AttributeError)
+    value = connection._call(_attribute, target, name)
+    if value is _METHOD:
+        return _DriverMethod(connection, target, name)
+    return value
+
+
+class _DriverMethod:
+    """A driver method, called on the worker; its result must be data."""
+
+    __slots__ = ("_connection", "_name", "_target")
+
+    def __init__(self, connection: _Connection, target: Callable[[], object], name: str) -> None:
+        self._connection = connection
+        self._target = target
+        self._name = name
+
+    def __call__(self, *args: object, **kw: object) -> object:
+        target, name = self._target, self._name
+
+        def call() -> object:
+            result = getattr(target(), name)(*args, **kw)
+            return _plain(result, f"{name}()", TypeError)
+
+        return self._connection._call(call)
+
+    def __repr__(self) -> str:
+        return f"<driver method {self._name!r} (FastStudio sync engine wrapper)>"
 
 
 #: What `_ConnectionInfo` reads from the driver connection's ``info``: only what
@@ -620,9 +856,9 @@ class _ConnectionInfo:
             msg = f"info.{name} is not exposed by FastStudio's sync engine wrapper."
             raise AttributeError(msg)
         connection = self._connection
-        dbapi_connection = connection._dbapi
-        value = connection._call(lambda: getattr(dbapi_connection.info, name))
-        return _plain(value, f"info.{name}", AttributeError)
+        return connection._call(
+            lambda: _plain(getattr(connection._dbapi.info, name), f"info.{name}", AttributeError)
+        )
 
     def __setattr__(self, name: str, value: object) -> None:
         msg = "The connection's info is read-only through FastStudio's sync engine wrapper."
@@ -671,7 +907,7 @@ class _Cursor:
     ) -> None:
         self._connection = connection
         self._server_side = server_side or bool(args or kw)
-        self._cursor = connection._call(functools.partial(connection._dbapi.cursor, *args, **kw))
+        self._cursor = connection._call(lambda: connection._dbapi.cursor(*args, **kw))
         self._rows = collections.deque()
         self.description = None
         self.rowcount = -1
@@ -765,7 +1001,7 @@ class _Cursor:
     def __getattr__(self, name: str) -> object:  # nextset, setinputsizes, driver extras
         if name.startswith("_"):
             raise AttributeError(name)
-        return _forward(self._connection, self._cursor, name)
+        return _forward(self._connection, lambda: self._cursor, name)
 
 
 class _Connection:
@@ -857,10 +1093,13 @@ class _Connection:
     @property
     def info(self) -> _ConnectionInfo:
         """A read-only data view of the driver connection's ``info`` (psycopg); else no such."""
-        dbapi_connection = self._dbapi
-        if not self._call(hasattr, dbapi_connection, "info"):
-            msg = f"{type(dbapi_connection).__name__} has no attribute 'info'"
-            raise AttributeError(msg)
+
+        def check() -> None:  # one worker call; no driver object on the event loop
+            if not hasattr(self._dbapi, "info"):
+                msg = f"{type(self._dbapi).__name__} has no attribute 'info'"
+                raise AttributeError(msg)
+
+        self._call(check)
         return _ConnectionInfo(self)
 
     def execute(self, operation: object, parameters: object = None) -> _Cursor:
@@ -877,11 +1116,15 @@ class _Connection:
 
     def commit(self) -> None:
         """Commit on the worker."""
-        self._call(self._dbapi.commit)
+        self._call(self._driver_call, "commit")
 
     def rollback(self) -> None:
         """Roll back on the worker."""
-        self._call(self._dbapi.rollback)
+        self._call(self._driver_call, "rollback")
+
+    def _driver_call(self, name: str) -> object:
+        """On the worker: call a driver connection method (none is bound on the event loop)."""
+        return getattr(self._dbapi, name)()
 
     def _shutdown(self, *, wait: bool) -> None:
         if self._closed:
@@ -914,7 +1157,7 @@ class _Connection:
     def __getattr__(self, name: str) -> object:  # isolation_level, create_function, ...
         if name.startswith("_"):
             raise AttributeError(name)
-        return _forward(self, self._dbapi, name)
+        return _forward(self, lambda: self._dbapi, name)
 
     def __setattr__(self, name: str, value: object) -> None:  # isolation_level, autocommit
         """Write a driver attribute on the worker; the give-back puts its old value back.
@@ -922,9 +1165,9 @@ class _Connection:
         SQLAlchemy's dialects set isolation and autocommit this way, so writes
         can't be refused; host code doing the same is undone like they are.
         """
-        dbapi_connection, originals = self._dbapi, self._originals
 
-        def write() -> None:
+        def write() -> None:  # the driver connection is only read on the worker
+            dbapi_connection, originals = self._dbapi, self._originals
             if name not in originals:
                 originals[name] = getattr(dbapi_connection, name)
             setattr(dbapi_connection, name, value)
@@ -941,18 +1184,20 @@ def _checkout(host: Engine) -> _Connection:
     except BaseException:
         state.release()
         raise
-    received: list[PoolProxiedConnection] = []
+    received = _Boxed(None)  # a private slot: a traceback through here reaches no connection
 
     def check_out() -> PoolProxiedConnection:
-        received.append(host.raw_connection())  # the host's pool, events and connect_args
-        return received[0]
+        received._value = host.raw_connection()  # the host's pool, events and connect_args
+        return received._value
 
     try:
         proxied = worker.call(check_out)
     except BaseException:
         # Failed, or cancelled while the worker was checking out: give the
         # connection back once it arrives (same thread, in order), then free the slot.
-        worker.post(lambda: _give_back(state, worker, received[0] if received else None))
+        worker.post(
+            lambda: _give_back(state, worker, cast("PoolProxiedConnection | None", received._value))
+        )
         raise
     dialect = host.dialect
     engine_wide = set(_characteristics(dialect)).intersection(host.get_execution_options())

@@ -36,7 +36,12 @@
   events are forwarded: no public SQLAlchemy API does it on 2.0.30, so the
   question went to the maintainer, as §2 required, and the maintainer chose
   (2026-12-22) to build the wrapper engine on SQLAlchemy's internal
-  `OptionEngine` (§2, §4).
+  `OptionEngine` (§2, §4). M60 reviews (security, architect, code):
+  driver errors are sanitized on the worker and handed back without
+  traceback, so no driver object reaches the caller or a `handle_error`
+  listener (§2); a forked child resets the cap states and workers it
+  inherited (§2, Limits); per-request state in pool events belongs in
+  context variables, not thread-locals (§2, Limits).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -162,13 +167,22 @@ Admin(
 - `hide_parameters` matters most. It keeps bound values, such as password
   hashes and tokens, out of exception text and logs.
 - A test proves `hide_parameters` carries over.
-- **Engine `execution_options` (M59, pulled forward from M60).** The
-  wrapper applies `host.get_execution_options()` (public API), so
-  `schema_translate_map`, `isolation_level` and the like apply to admin
-  queries. An `engine.execution_options(...)` variant passed as `engine=`
-  gets its own wrapper and keeps its own options. An isolation level set
-  this way is reset before the connection goes back to the host pool, as
-  SQLAlchemy does for its own connections; a test pins both.
+- **Engine `execution_options` (M59; mechanism since M60).** The wrapper
+  engine is an `OptionEngine` over the host (below, and §4), so it
+  inherits the host's `_execution_options`: `schema_translate_map`,
+  `isolation_level` and the like apply to admin queries. Connection
+  characteristics (`isolation_level`, `postgresql_readonly`, ...) are
+  applied by the `engine_connect` listener SQLAlchemy registers on the
+  host, which the wrapper shares. `host.get_execution_options()` (public
+  API) is read only at checkout, to record which characteristics the
+  give-back must restore. An `engine.execution_options(...)` variant
+  passed as `engine=` gets its own wrapper and keeps its own options. An
+  isolation level set this way is reset before the connection goes back
+  to the host pool, as SQLAlchemy does for its own connections; a test
+  pins both. Options set on the host after the wrapper is built reach it
+  as they reach any `execution_options()` variant: characteristics do
+  (through the shared listener); other options, such as a
+  `schema_translate_map` set later, do not.
 - **Dialect events already fire.** The wrapper's dialect shares the host
   dialect's state (`__dict__`), including its event dispatcher, so host
   `DialectEvents` (`do_execute`, `do_connect`, ...) fire for admin queries.
@@ -187,7 +201,8 @@ Admin(
   (2026-12-22, §4). Listeners run where SQLAlchemy runs them, in the
   request's greenlet on the event loop with the request's context (as on
   the async path), and receive the wrapped connection and cursor, never
-  driver objects. A listener's exception surfaces like a driver error; the
+  driver objects (nor errors holding them, below). A listener's exception
+  propagates to the caller unchanged, as on an async engine; the
   connection is still given back. Disposing the wrapper does not fire the
   host's `engine_disposed`. If `OptionEngine` is missing, or no longer
   shares the host's listeners, wrapping a sync engine raises
@@ -259,10 +274,36 @@ Admin(
   SQLAlchemy's psycopg dialect in `get_isolation_level` and two-phase.
   Since M60 the wrapped connection's `info` is a read-only proxy exposing
   only `transaction_status`, the one attribute that dialect reads (in
-  2.0.30 and 2.1), read on the worker and checked to be data; other names
-  and writes are refused, and the general check is not loosened. A wrapped
-  cursor's `connection` is the wrapped connection (M60): `psycopg2`'s
-  dialect reads its notices from it.
+  2.0.30 and 2.1, checked by reading their source; CI runs the server
+  drivers on the latest SQLAlchemy only), read on the worker and checked
+  to be data; other names and writes are refused, and the general check
+  is not loosened. A wrapped cursor's `connection` is the wrapped
+  connection (M60): `psycopg2`'s dialect reads its notices from it.
+- **Errors carry no driver objects (M60 reviews).** An exception raised on
+  the worker is sanitized there before it is handed back:
+  - its traceback is cut (the worker's frames hold the driver cursor and
+    connection in their locals); it is first logged at debug level as
+    frames only, without the message or values;
+  - an exception holding a driver object in its fields (`args`, instance
+    attributes, slots and C members, such as `psycopg2.Error.cursor` or
+    psycopg 3's result and connection) is replaced by a copy without it,
+    made through the driver's pickling support: the class, message,
+    SQLSTATE/`pgcode`/`pgerror`/errno stay, so SQLAlchemy's exception
+    mapping and `api/_db_errors.py` work unchanged (`psycopg2` keeps
+    `pgcode` and `pgerror` but not `diag`, which reads from the dropped C
+    result). One that cannot be copied clean becomes an error of the
+    nearest class in its MRO that can be built from the message, the
+    driver's DBAPI class first; its cause and context chain are treated
+    the same way. If sanitizing itself fails, the caller gets a
+    `RuntimeError` naming the error type, never the original.
+  - The data-only check runs on the worker too: a refused value never
+    leaves it, a driver method is called there by name (no bound method
+    reaches the event loop), and results cross to the greenlet boxed, so
+    SQLAlchemy's `greenlet_spawn` frame does not hold a raw cursor.
+  The proxies still hold their driver objects in private slots
+  (`_Cursor._cursor`, `_Connection._dbapi`), touched only on the worker;
+  reaching them through private attributes is out of scope, as for any
+  private API.
 
 **One wrapper per host engine.**
 - Cap state is memoised per host pool, and wrapper engines per host
@@ -291,7 +332,26 @@ Admin(
   worker. After 30 s unused (`WORKER_IDLE_TIMEOUT`) it exits; disposing a
   wrapper over the pool stops the idle ones at once. A new thread starts
   only when no worker is idle, so live threads (busy, idle or exiting)
-  never outnumber the cap.
+  never outnumber the cap. A reused worker is reused only if its thread is
+  alive.
+- **Fork (M60 reviews).** A forked child (gunicorn `--preload`, Celery
+  prefork, `multiprocessing` with fork) has none of its parent's threads.
+  `os.register_at_fork(after_in_child=...)` resets every cap state in the
+  child: new locks, no idle, exiting or shared worker, no waiters, and
+  `in_use = 0`. Checkouts in flight at the fork can never be given back in
+  the child, so their slots are freed; their parent workers are marked
+  stopped, so their wrapped connections refuse every call instead of
+  waiting forever. Their driver connections belong to the parent: as
+  SQLAlchemy documents for any engine, the child calls
+  `host.dispose(close=False)` before using the engine, so the host pool
+  never hands them out. Tests fork for real (POSIX), with an idle worker,
+  a `StaticPool` and a checkout in flight at a cap of 1, and simulate dead
+  idle and shared workers.
+- **Thread-locals carry over between checkouts (M60 reviews).** A reused
+  worker runs many requests' calls, so `threading.local` state set in a
+  host pool event (or a thread-scoped `scoped_session`) is seen by the
+  next request on that thread. Per-request state belongs in context
+  variables, which each call gets from its request.
 - **Exited workers are joined before a new one starts (M59 reviews).**
   `lease` joins them while holding the cap state's lock, so the count
   above holds at every instant. A new checkout may therefore briefly block
@@ -485,7 +545,9 @@ How the coupling is contained:
   `ConfigurationError` that names the minimum version. The async floor
   (`>=2.0.30`) does not move.
 - **CI from M59.** The sync suite runs in the lowest-dependencies job
-  (SQLAlchemy 2.0.30) and on the latest SQLAlchemy.
+  (SQLAlchemy 2.0.30, on SQLite) and on the latest SQLAlchemy. The server
+  drivers run on the latest SQLAlchemy only; what they rely on in 2.0.30
+  (psycopg's `transaction_status`) was checked by reading its source.
 - **Drivers, each running the whole suite in CI:**
   - PostgreSQL with `psycopg2` and with psycopg 3 in sync mode (M60);
   - MySQL with `pymysql` (M60);
@@ -535,6 +597,9 @@ How the coupling is contained:
 **Cost:**
 - A private module coupled to SQLAlchemy internals, guarded by the
   lowest/latest CI matrix.
+- Admin statements share the host's compiled cache (`query_cache_size`,
+  M60): their entries can evict the host's own, so a host with a small
+  cache may compile more often.
 - About four more CI jobs: sync SQLite, PostgreSQL with `psycopg2` and
   psycopg 3, and MySQL.
 - `psycopg2-binary`, `psycopg[binary]` and `pymysql` become dev
@@ -559,7 +624,13 @@ How the coupling is contained:
   always sends one, so an admin checkout on MySQL costs two extra round
   trips (docs/plans/v0.7.md §10).
 - Per-request database state belongs in `checkout` events, not `connect`
-  events, because pooled connections are reused across requests.
+  events, because pooled connections are reused across requests; and in
+  context variables, not `threading.local` (or a thread-scoped
+  `scoped_session`), because workers are reused across requests.
+- After `os.fork()`, the child must call `host.dispose(close=False)`
+  before using the engine (SQLAlchemy's recipe); the wrapper resets its
+  own state at the fork (§2).
+- `psycopg2` errors reach the caller without `diag` (§2).
 - There is no admin-specific concurrency cap.
 - **Session-level `SET` statements are not undone.** State changed with
   SQL (`SET search_path`, `SET SESSION ...`, `set_config(..., false)`) on

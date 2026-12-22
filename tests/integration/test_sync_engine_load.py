@@ -218,8 +218,16 @@ async def test_waits_are_bounded_and_time_out_only_when_the_cap_is_held(
         assert all(isinstance(r, sa_exc.TimeoutError) for r in refused), refused
         for conn in held:
             await conn.close()
+        # Served: at most CAP at a time, so none waits for a slot (the 0.3 s wait
+        # is meant for the refused phase only; a loaded runner must not time it).
+        bound = asyncio.Semaphore(CAP)
+
+        async def bounded() -> object:
+            async with bound:
+                return await request()
+
         async with asyncio.timeout(30):
-            served = await asyncio.gather(*(request() for _ in range(4 * CAP)))
+            served = await asyncio.gather(*(bounded() for _ in range(4 * CAP)))
         assert served == [1] * (4 * CAP)
     assert peak.workers <= CAP
     assert peak.checked_out <= CAP

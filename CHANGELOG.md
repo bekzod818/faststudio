@@ -64,6 +64,14 @@ listed under **Changed** or **Removed** with migration notes.
   on `psycopg2`, psycopg 3 and `sqlite3`, two on `pymysql`.
   `psycopg2-binary`, `psycopg[binary]` and `pymysql` are new dev
   dependencies; there is no new runtime dependency.
+  Driver errors keep their class, message and codes but reach your code
+  (and your `handle_error` listeners) without traceback and without driver
+  objects (a `psycopg2` error's `cursor` is `None`, its `diag` empty); the
+  worker traceback is logged at debug level. A forked child (gunicorn
+  `--preload`, Celery prefork) resets FastStudio's worker threads and
+  slots by itself; call `engine.dispose(close=False)` on your engine in the
+  child, as SQLAlchemy documents. Keep per-request state in pool listeners
+  in `contextvars`, not `threading.local`: workers serve many requests.
 
 ### Changed
 

@@ -25,7 +25,7 @@ import threading
 import aiosqlite
 import pytest
 
-from faststudio._sync_engine import THREAD_NAME_PREFIX
+from faststudio._sync_engine import THREAD_NAME_PREFIX, WORKER_IDLE_TIMEOUT
 
 #: Thread target of aiosqlite's per-connection worker (`aiosqlite.core`). Python >= 3.10
 #: appends the target's name to default thread names: `Thread-N (_connection_worker_thread)`
@@ -71,8 +71,9 @@ def sync_workers() -> set[threading.Thread]:
 def assert_no_leaked_sync_workers(before: set[threading.Thread], *, timeout: float = 2.0) -> None:
     """Fail if sync-engine worker threads started since `before` outlive `timeout`.
 
-    A worker exits once its checkout has gone back to the host pool, so a live
-    one means a session or connection was left open (or a slot leaked).
+    Workers wait idle for later checkouts (`WORKER_IDLE_TIMEOUT`, 30 s) unless
+    the wrapper engine is disposed, so a live one means a session or connection
+    was left open, a slot leaked, or the engine/wrapper was not disposed.
     """
     leaked = []
     for thread in sync_workers() - before:
@@ -82,7 +83,8 @@ def assert_no_leaked_sync_workers(before: set[threading.Thread], *, timeout: flo
     if leaked:
         pytest.fail(
             f"Test left {len(leaked)} sync-engine worker thread(s) running: close every "
-            f"session and connection. Threads: {sorted(leaked)}",
+            f"session and connection, or dispose the engine/wrapper (idle workers live "
+            f"{WORKER_IDLE_TIMEOUT:g} s). Threads: {sorted(leaked)}",
             pytrace=False,
         )
 
@@ -102,3 +104,53 @@ def check_identifiable() -> None:
             "internals changed: update tests/_leaks.py.",
             pytrace=False,
         )
+
+
+#: Top-level modules of the drivers whose objects must never reach the event loop.
+DRIVER_MODULES = frozenset({"sqlite3", "psycopg2", "psycopg", "psycopg_binary", "pymysql"})
+
+
+def _is_driver_object(value: object) -> bool:
+    if isinstance(value, BaseException):
+        return False  # exceptions are walked themselves
+    return any(
+        cls.__module__.split(".")[0].lstrip("_") in DRIVER_MODULES for cls in type(value).__mro__
+    )
+
+
+def driver_objects_in(error: BaseException) -> list[str]:
+    """Describe every driver object reachable from `error` (ADR-0027 §2, M60 review).
+
+    Walks the exception's fields (instance attributes, C-level members,
+    `args`), its cause and context chain, and the local variables of every
+    frame in each traceback: where a host `handle_error` listener or the
+    caller could reach a cursor or connection.
+    """
+    found: list[str] = []
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending:
+        exc = pending.pop()
+        if id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        fields: dict[str, object] = dict(getattr(exc, "__dict__", {}))
+        for cls in type(exc).__mro__:
+            for name, attr in vars(cls).items():
+                if type(attr).__name__ == "member_descriptor" and not name.startswith("__"):
+                    fields[name] = getattr(exc, name, None)
+        fields.update({f"args[{i}]": arg for i, arg in enumerate(exc.args)})
+        for name, value in fields.items():
+            if isinstance(value, BaseException):
+                pending.append(value)
+            elif _is_driver_object(value):
+                found.append(f"{type(exc).__name__}.{name}: {type(value).__name__}")
+        tb = exc.__traceback__
+        while tb is not None:
+            frame = tb.tb_frame
+            for name, value in frame.f_locals.items():
+                if _is_driver_object(value):
+                    found.append(f"frame {frame.f_code.co_name}.{name}: {type(value).__name__}")
+            tb = tb.tb_next
+        pending.extend(e for e in (exc.__cause__, exc.__context__) if e is not None)
+    return found

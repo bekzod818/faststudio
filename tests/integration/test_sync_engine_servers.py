@@ -13,11 +13,14 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy import exc as sa_exc
 from sqlalchemy.engine import make_url
 
 from faststudio._sync_engine import wrap_engine
+from faststudio.api._db_errors import is_lock_conflict
 from tests._databases import MYSQL_URL, POSTGRES_URL, mysql_param, postgres_param, throwaway
+from tests._leaks import driver_objects_in
 
 #: The default isolation level of each server.
 DEFAULT_LEVEL = {"postgresql": "READ COMMITTED", "mysql": "REPEATABLE READ"}
@@ -92,3 +95,120 @@ async def test_autocommit_never_leaks_into_the_host_pool(host: Engine) -> None:
         assert not _autocommit(host_conn)
         assert host_conn.get_isolation_level() == DEFAULT_LEVEL[host.dialect.name]
     autocommit.sync_engine.dispose()
+
+
+# --------------------------------------------------------------------------- driver errors (M60)
+
+#: A table the error tests create and drop.
+PROBE = "fs_sync_error_probe"
+#: Fails on its third row: a server-side cursor fails in a fetch, not in execute.
+FAILS_ON_THIRD_ROW = "select 1 / (x - 2) from generate_series(0, 3) as x"
+
+
+@pytest.fixture
+def seen_by_listeners(host: Engine) -> Iterator[list[list[str]]]:
+    """Driver objects a host ``handle_error`` listener could reach, per error."""
+    seen: list[list[str]] = []
+
+    def record(context: Any) -> None:
+        seen.append(driver_objects_in(context.original_exception))
+
+    event.listen(host, "handle_error", record)
+    yield seen
+    event.remove(host, "handle_error", record)
+
+
+def _assert_no_driver_objects(error: sa_exc.DBAPIError) -> None:
+    assert driver_objects_in(error) == []
+    assert getattr(error.orig, "cursor", None) is None  # psycopg2's Error.cursor
+
+
+async def test_driver_errors_keep_their_class_and_codes_but_no_driver_objects(
+    host: Engine, seen_by_listeners: list[list[str]]
+) -> None:
+    engine = wrap_engine(host)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"drop table if exists {PROBE}"))
+        await conn.execute(text(f"create table {PROBE} (id integer primary key)"))
+        await conn.execute(text(f"insert into {PROBE} values (1)"))
+    try:
+        async with engine.connect() as conn:
+            with pytest.raises(sa_exc.IntegrityError) as caught:  # SQLAlchemy's mapping holds
+                await conn.execute(text(f"insert into {PROBE} values (1)"))
+        orig: Any = caught.value.orig
+        assert type(orig).__module__.split(".")[0] == host.dialect.driver  # the driver's class
+        if host.dialect.name == "postgresql":
+            assert (getattr(orig, "pgcode", None) or orig.sqlstate) == "23505"
+        else:
+            assert orig.args[0] == 1062
+        _assert_no_driver_objects(caught.value)
+        assert seen_by_listeners == [[]]
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"drop table {PROBE}"))
+
+
+async def test_lock_conflicts_keep_their_codes(host: Engine) -> None:
+    """FastStudio's driver-neutral codes (``_db_errors``) read sanitized errors as before."""
+    engine = wrap_engine(host)
+    holder = create_engine(host.url)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"drop table if exists {PROBE}"))
+        await conn.execute(text(f"create table {PROBE} (id integer primary key)"))
+        await conn.execute(text(f"insert into {PROBE} values (1)"))
+    try:
+        with holder.begin() as locking:
+            locking.execute(text(f"select id from {PROBE} where id = 1 for update"))
+            async with engine.connect() as conn:
+                if host.dialect.name == "postgresql":
+                    await conn.execute(text("set lock_timeout = '100ms'"))
+                else:
+                    await conn.execute(text("set innodb_lock_wait_timeout = 1"))
+                with pytest.raises(sa_exc.DBAPIError) as caught:
+                    await conn.execute(text(f"select id from {PROBE} where id = 1 for update"))
+                await conn.rollback()
+        orig: Any = caught.value.orig
+        if host.dialect.name == "postgresql":
+            assert is_lock_conflict(caught.value)  # 55P03 read from the sanitized error
+        else:
+            # The errno and SQLSTATE survive as the driver set them. (``is_lock_conflict``
+            # misses pymysql's 1205 on every engine, async ones too: pymysql >= 1.1 sets
+            # sqlstate "HY000", which it reads first. Reported; not a wrapper matter.)
+            assert (orig.args[0], orig.sqlstate) == (1205, "HY000")
+        _assert_no_driver_objects(caught.value)
+    finally:
+        holder.dispose()
+        async with engine.begin() as conn:
+            await conn.execute(text(f"drop table {PROBE}"))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_postgres_errors_from_execute_and_server_side_fetches_hold_no_cursor(
+    postgres_host: Engine, stream: bool
+) -> None:
+    """A ``psycopg2`` error's ``cursor`` is the raw cursor; it never reaches the caller."""
+    engine = wrap_engine(postgres_host)
+    seen: list[list[str]] = []
+
+    @event.listens_for(postgres_host, "handle_error")
+    def record(context: Any) -> None:
+        seen.append(driver_objects_in(context.original_exception))
+
+    async def run() -> None:
+        async with engine.connect() as conn:
+            if stream:  # a named cursor: the error comes from a fetch
+                result = await conn.stream(text(FAILS_ON_THIRD_ROW))
+                await result.all()
+            else:
+                await conn.execute(text(FAILS_ON_THIRD_ROW))
+
+    try:
+        with pytest.raises(sa_exc.DataError) as caught:
+            await run()
+        orig: Any = caught.value.orig
+        assert (getattr(orig, "pgcode", None) or orig.sqlstate) == "22012"  # division_by_zero
+        assert "division by zero" in str(orig)
+        _assert_no_driver_objects(caught.value)
+        assert seen == [[]]
+    finally:
+        event.remove(postgres_host, "handle_error", record)
