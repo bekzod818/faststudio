@@ -420,8 +420,9 @@ drivers log a one-time warning.
   `connect`, and in context variables, never thread-locals.** Pool events
   run on FastStudio's worker threads but in the request's context, so a
   `checkout` listener sees the request's context variables. Workers are
-  reused across requests, so `threading.local` state is not per request. A `connect` listener runs once per new connection, in whichever
-  request opened it, and the connection is then reused by other requests.
+  reused across requests, so `threading.local` state is not per request.
+  A `connect` listener runs once per new connection, in whichever request
+  opened it, and the connection is then reused by other requests.
   For example, a PostgreSQL row-level-security tenant:
 
   ```python

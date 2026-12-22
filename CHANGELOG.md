@@ -73,6 +73,21 @@ listed under **Changed** or **Removed** with migration notes.
   child, as SQLAlchemy documents. Keep per-request state in pool listeners
   in `contextvars`, not `threading.local`: workers serve many requests.
 
+### Fixed
+
+- **A MySQL lock-wait timeout answered 500 instead of 409.** pymysql (also
+  under aiomysql) reports error 1205 with the generic SQLSTATE `HY000`, and
+  the conflict check read the SQLSTATE first and stopped there. MySQL's
+  error number is now checked as well, so a lock-wait timeout or deadlock is
+  a `409 conflict` (and a deadlock is retried at startup sync) on every
+  MySQL driver. This affected async engines too.
+- **Synchronous engines: debug log records no longer carry the exception
+  object.** Three debug-level messages on `faststudio.sync_engine` (a failed
+  background call, a failed give-back, a failed error sanitizing) logged
+  with `exc_info`, so a log handler that keeps records kept the worker
+  traceback, whose frames hold driver objects. They now log the error's
+  type and code lines only, never the exception or its message.
+
 ### Changed
 
 - The release workflow refuses a tag whose version is not a final release
