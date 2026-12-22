@@ -311,6 +311,56 @@ def test_a_driver_that_cannot_be_loaded_is_skipped(monkeypatch: pytest.MonkeyPat
         _columns._probe_dialects.cache_clear()
 
 
+def _refusing_construction(monkeypatch: pytest.MonkeyPatch, refused: str) -> None:
+    """Make every dialect class whose ``backend.driver`` starts with `refused` raise on init."""
+    real_load = registry.load
+
+    def load(name: str) -> Any:
+        cls = real_load(name)
+        if not name.startswith(refused):
+            return cls
+
+        class Broken(cls):  # type: ignore[misc,valid-type]
+            def __init__(self, *args: Any, **kw: Any) -> None:
+                msg = "cannot create this dialect here"
+                raise RuntimeError(msg)
+
+        return Broken
+
+    monkeypatch.setattr(registry, "load", load)
+
+
+def test_a_driver_whose_dialect_cannot_be_created_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _columns._probe_dialects.cache_clear()
+    _refusing_construction(monkeypatch, "postgresql.asyncpg")
+    try:
+        dialects = _columns._probe_dialects()
+        assert dialects is not None
+        assert "asyncpg" not in {d.driver for d in dialects}
+        assert "psycopg2" in {d.driver for d in dialects}
+    finally:
+        monkeypatch.undo()
+        _columns._probe_dialects.cache_clear()
+
+
+def test_a_backend_whose_dialects_cannot_be_created_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``register()`` never crashes on it: the column is read-only instead."""
+    _columns._probe_dialects.cache_clear()
+    _refusing_construction(monkeypatch, "oracle")
+    try:
+        type_ = PortableString(40)
+        assert base_type(type_) is None
+        assert _spec(type_).type == "unsupported"
+    finally:
+        monkeypatch.undo()
+        _columns._probe_dialects.cache_clear()
+    assert _spec(PortableString(40)).type == "string"
+
+
 class UnhashableString(PortableString):
     """Defines ``__eq__`` without ``__hash__``: cannot be a cache key."""
 

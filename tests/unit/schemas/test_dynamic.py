@@ -206,3 +206,12 @@ def test_aware_values_are_converted_to_utc(all_types: RegisteredModel, value: st
     assert isinstance(parsed, datetime)
     assert parsed.tzinfo is UTC
     assert parsed.replace(tzinfo=None) == datetime(2026, 1, 2, 3, 4, 5)
+
+
+@pytest.mark.parametrize("value", ["0001-01-01T00:00:00+05:00", "9999-12-31T23:00:00-05:00"])
+def test_aware_values_outside_the_utc_range_are_refused(
+    all_types: RegisteredModel, value: str
+) -> None:
+    """Their UTC instant is not a `datetime`: a validation error (422), never a crash (500)."""
+    with pytest.raises(ValidationError, match="out of range"):
+        _parse(all_types.update_schema, {"dt_aware": value})

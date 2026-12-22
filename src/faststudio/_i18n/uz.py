@@ -69,6 +69,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
         "kattaroq sonlarni satr sifatida yuboring"
     ),
     "issue.naive_datetime": "bu maydon mahalliy vaqtni vaqt mintaqasisiz saqlaydi",
+    "issue.datetime_range": "sana va vaqt UTC boʻyicha ruxsat etilgan oraliqdan tashqarida",
     "issue.duplicate_keys": "takrorlangan kalitlar boʻlmasligi kerak",
     "pydantic.missing": "Majburiy maydon",
     "pydantic.extra_forbidden": "Qoʻshimcha maydonlarga ruxsat berilmaydi",

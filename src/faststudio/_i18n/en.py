@@ -72,6 +72,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
         "JSON integers must be within ±(2**53 - 1); send larger numbers as strings"
     ),
     "issue.naive_datetime": "this field stores local time without a timezone",
+    "issue.datetime_range": "the date and time is out of range in UTC",
     "issue.duplicate_keys": "must not contain duplicate keys",
     # --- Pydantic issues (`_i18n/issues.py`); English keeps Pydantic's own text
     "pydantic.missing": "Field required",

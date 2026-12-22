@@ -128,9 +128,16 @@ def _assume_utc(value: datetime) -> datetime:
     """Return `value` in UTC: naive input is UTC, aware input is converted.
 
     SQLite and MySQL ``DATETIME`` drop the offset, so only a UTC value keeps
-    the instant there (docs/configuration.md, "Date buckets").
+    the instant there (docs/configuration.md, "Date buckets"). An aware value
+    whose UTC instant is outside `datetime`'s range is a validation error.
     """
-    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        msg = Text("issue.datetime_range")
+        raise ValueError(msg) from None
 
 
 def _string(spec: FieldSpec) -> _Annotation:

@@ -145,6 +145,15 @@ def _dialect_class(name: str) -> type[Dialect] | None:
     return cls if issubclass(cls, DefaultDialect) else None
 
 
+def _constructible(cls: type[Dialect]) -> bool:
+    """Whether `cls()` works here; a dialect that cannot be created is skipped."""
+    try:
+        cls()
+    except Exception:  # any failure: skip it, never crash `register()`
+        return False
+    return True
+
+
 @functools.cache
 def _probe_dialects() -> tuple[Dialect, ...] | None:
     """Every driver's dialect of each built-in backend, plus a generic dialect.
@@ -158,7 +167,11 @@ def _probe_dialects() -> tuple[Dialect, ...] | None:
     """
     classes: list[type[Dialect]] = []
     for backend, drivers in _DRIVERS.items():
-        found = [c for c in (_dialect_class(f"{backend}.{d}") for d in drivers) if c is not None]
+        found = [
+            c
+            for c in (_dialect_class(f"{backend}.{d}") for d in drivers)
+            if c is not None and _constructible(c)
+        ]
         if not found:
             return None
         classes.extend(found)

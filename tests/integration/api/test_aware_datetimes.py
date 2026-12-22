@@ -132,3 +132,13 @@ async def test_naive_input_is_utc(api: httpx.AsyncClient, db: AsyncEngine) -> No
     response = await api.post(f"{API}/models/notes/items", json=body, headers=_headers(api))
     assert response.status_code == 201, response.text
     assert await _stored(db, response.json()["pk"]) == INSTANT
+
+
+@pytest.mark.parametrize("written", ["0001-01-01T00:00:00+05:00", "9999-12-31T23:00:00-05:00"])
+async def test_an_instant_outside_the_utc_range_is_a_validation_error(
+    api: httpx.AsyncClient, written: str
+) -> None:
+    body = {"title": "edge", "stamped": written}
+    response = await api.post(f"{API}/models/notes/items", json=body, headers=_headers(api))
+    assert response.status_code == 422, response.text
+    assert [issue["loc"][-1] for issue in response.json()["error"]["details"]] == ["stamped"]
