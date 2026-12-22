@@ -2,9 +2,30 @@
 
 from __future__ import annotations
 
+import functools
+import threading
+import weakref
 from typing import Any
 
-from sqlalchemy import Boolean, Column, Enum, String
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Enum,
+    Float,
+    Integer,
+    Interval,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    Time,
+    Uuid,
+)
+from sqlalchemy.engine import Dialect
+from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.orm import Mapper
 from sqlalchemy.types import TypeDecorator, TypeEngine
 
@@ -67,15 +88,126 @@ def _converts_values(type_: TypeEngine[Any]) -> bool:
     return any(getattr(cls, hook, None) is not getattr(base, hook, None) for hook in _VALUE_HOOKS)
 
 
+#: Kinds of type a dialect-dependent ``TypeDecorator`` must keep on every dialect,
+#: most specific first (``Enum`` and ``Text`` subclass ``String``, ``Float``
+#: subclasses ``Numeric``).
+_KINDS: tuple[type[TypeEngine[Any]], ...] = (
+    Enum,
+    Boolean,
+    Text,
+    String,
+    Integer,
+    Float,
+    Numeric,
+    DateTime,
+    Date,
+    Time,
+    Interval,
+    JSON,
+    Uuid,
+    LargeBinary,
+)
+
+
+def _kind(type_: TypeEngine[Any]) -> type[TypeEngine[Any]] | None:
+    return next((kind for kind in _KINDS if isinstance(type_, kind)), None)
+
+
+@functools.cache
+def _probe_dialects() -> tuple[Dialect, ...] | None:
+    """Every built-in dialect, plus a generic one standing for any other dialect.
+
+    The driver-independent base classes: creating them imports no DBAPI. They
+    are imported on first use only, because the SQL Server and Oracle
+    packages also import their async drivers' modules, which need SQLAlchemy's
+    greenlet support (`import faststudio` must not). None if any cannot be
+    imported: every `load_dialect_impl` override then stays unsupported.
+    """
+    try:
+        from sqlalchemy.dialects.mssql.base import MSDialect  # noqa: PLC0415
+        from sqlalchemy.dialects.mysql.base import MySQLDialect  # noqa: PLC0415
+        from sqlalchemy.dialects.mysql.mariadb import MariaDBDialect  # noqa: PLC0415
+        from sqlalchemy.dialects.oracle.base import OracleDialect  # noqa: PLC0415
+        from sqlalchemy.dialects.postgresql.base import PGDialect  # noqa: PLC0415
+        from sqlalchemy.dialects.sqlite.base import SQLiteDialect  # noqa: PLC0415
+    except ImportError:
+        return None
+    classes: tuple[type[Dialect], ...] = (
+        SQLiteDialect,
+        PGDialect,
+        MySQLDialect,
+        MariaDBDialect,
+        MSDialect,
+        OracleDialect,
+        DefaultDialect,
+    )
+    return tuple(cls() for cls in classes)
+
+
+#: `_same_kind_everywhere` verdicts per type instance (`base_type` also runs per request).
+_VERDICTS: weakref.WeakKeyDictionary[TypeDecorator[Any], bool] = weakref.WeakKeyDictionary()
+_VERDICTS_LOCK = threading.Lock()
+
+
+def _same_kind_everywhere(type_: TypeDecorator[Any]) -> bool:
+    """Return the cached `_probe` verdict for `type_` (uncached if it is unhashable)."""
+    try:
+        with _VERDICTS_LOCK:
+            verdict = _VERDICTS.get(type_)
+    except TypeError:  # a subclass defining __eq__ without __hash__
+        return _probe(type_)
+    if verdict is None:
+        verdict = _probe(type_)
+        with _VERDICTS_LOCK:
+            _VERDICTS[type_] = verdict
+    return verdict
+
+
+def _probe(type_: TypeDecorator[Any]) -> bool:
+    """Return True if `type_` loads the same kind of type as its ``impl`` on every dialect.
+
+    The loaded types must be plain (no ``TypeDecorator``, no value hooks), so
+    Python values have the same type everywhere; SQLModel's ``AutoString``
+    (``VARCHAR(255)`` on MySQL and MariaDB, the declared ``String`` elsewhere)
+    qualifies. A dialect the type does not name is covered by the generic
+    dialect, so a type that special-cases only a third-party dialect is not
+    detected (documented in docs/configuration.md).
+    """
+    declared = base_type(type_.impl_instance)
+    kind = None if declared is None else _kind(declared)
+    if kind is None:
+        return False
+    dialects = _probe_dialects()
+    if dialects is None:
+        return False
+    for dialect in dialects:
+        try:
+            loaded = type_.load_dialect_impl(dialect)
+        except Exception:  # any failure: cannot be classified
+            return False
+        if (
+            isinstance(loaded, TypeDecorator)
+            or getattr(loaded, "_variant_mapping", None)
+            or _converts_values(loaded)
+        ):
+            return False
+        if _kind(loaded) is not kind:
+            return False
+    return True
+
+
 def base_type(type_: TypeEngine[Any]) -> TypeEngine[Any] | None:
     """Unwrap ``TypeDecorator`` layers; ``None`` if the type cannot be classified.
 
     Returns ``None`` (fail closed) for types whose implementation depends on the
     database dialect (``with_variant``, a ``TypeDecorator`` overriding
-    ``load_dialect_impl``) and for types that convert values through any of
-    ``_VALUE_HOOKS`` (custom ``TypeDecorator``s or direct subclasses of built-in
-    types): their Python type may differ from the storage type, e.g. JSON
-    stored as VARCHAR or values encrypted in SQL.
+    ``load_dialect_impl`` that loads a different kind of type on some dialect)
+    and for types that convert values through any of ``_VALUE_HOOKS`` (custom
+    ``TypeDecorator``s or direct subclasses of built-in types): their Python
+    type may differ from the storage type, e.g. JSON stored as VARCHAR or
+    values encrypted in SQL. A ``load_dialect_impl`` override that keeps the
+    kind of its ``impl`` on every dialect (`_same_kind_everywhere`) is
+    classified by that ``impl``.
     """
     while True:
         # `_variant_mapping` is private SQLAlchemy API (checked against 2.0 and 2.1);
@@ -86,7 +218,8 @@ def base_type(type_: TypeEngine[Any]) -> TypeEngine[Any] | None:
             return None
         if not isinstance(type_, TypeDecorator):
             return type_
-        if type(type_).load_dialect_impl is not TypeDecorator.load_dialect_impl:
+        overridden = type(type_).load_dialect_impl is not TypeDecorator.load_dialect_impl
+        if overridden and not _same_kind_everywhere(type_):
             return None
         type_ = type_.impl_instance
 

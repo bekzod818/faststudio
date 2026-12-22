@@ -344,6 +344,9 @@ both.
 - Other databases with an async SQLAlchemy driver may work; FastStudio uses
   a savepoint per insert where it cannot rely on an "insert, skip
   duplicates" statement.
+- **SQLModel** table models are SQLAlchemy models and work as they are; see
+  the [SQLModel guide](sqlmodel.md) for sessions, `datetime` fields and
+  caveats.
 
 ### Synchronous engines
 
@@ -1430,5 +1433,11 @@ composite key is shown as a plain value, and many-to-many sides need
 single-column keys (ADR-0010).
 Joined-table inheritance models are supported. Attributes defined by SQL
 expressions or by columns of other tables are not fields. Columns whose type
-depends on the database dialect (`with_variant`, `TypeDecorator` overriding
-`load_dialect_impl`) cannot be used in `search_fields` or `list_filter`.
+depends on the database dialect (`with_variant`, or a `TypeDecorator`
+overriding `load_dialect_impl` that loads a different kind of type on some
+dialect) cannot be used in `search_fields` or `list_filter`. A
+`load_dialect_impl` override that loads the same kind of type as its `impl`
+on every built-in dialect (SQLite, PostgreSQL, MySQL, MariaDB, SQL Server,
+Oracle) and on a dialect it does not name, such as SQLModel's `AutoString`,
+is classified by its `impl`; the published `max_length` is the `impl`'s. A
+type that differs only on a third-party dialect it names is not detected.

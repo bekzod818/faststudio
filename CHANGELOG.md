@@ -72,9 +72,27 @@ listed under **Changed** or **Removed** with migration notes.
   slots by itself; call `engine.dispose(close=False)` on your engine in the
   child, as SQLAlchemy documents. Keep per-request state in pool listeners
   in `contextvars`, not `threading.local`: workers serve many requests.
+- **SQLModel support** (M61). SQLModel table models are registered like any
+  SQLAlchemy model; tests cover list, search, filter, sort, create, edit,
+  delete, relations and many-to-many link models on SQLite, PostgreSQL and
+  MySQL, on async and sync engines. FastStudio does not depend on SQLModel
+  and never imports it. An `async_sessionmaker` of SQLModel's `AsyncSession`
+  (whose `execute()` emits a `DeprecationWarning` on every FastStudio query)
+  is still used as it is, and FastStudio now logs one warning when the admin
+  is built, recommending `engine=`. See `docs/sqlmodel.md` and
+  `examples/sqlmodel`.
 
 ### Fixed
 
+- **SQLModel `str` fields were read-only.** SQLModel's `AutoString` (a
+  `VARCHAR(255)` on MySQL and MariaDB, the declared `String` elsewhere)
+  overrides `load_dialect_impl`, and FastStudio classified every such type
+  as `unsupported`. A `TypeDecorator` whose `load_dialect_impl` loads the
+  same kind of type as its `impl` on every built-in dialect is now
+  classified by that `impl`, so these fields are now strings: editable,
+  searchable, with `max_length` from the declared length. Types that load a
+  different kind of type on some dialect, fail to load, or load a converting
+  or dialect-dependent type stay `unsupported`.
 - **A MySQL lock-wait timeout answered 500 instead of 409.** pymysql (also
   under aiomysql) reports error 1205 with the generic SQLSTATE `HY000`, and
   the conflict check read the SQLSTATE first and stopped there. MySQL's
@@ -97,6 +115,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- `docs/sqlmodel.md`: SQLModel setup, what works, `datetime` fields (a
+  `FieldAdapter` for SQLModel's `UTCDateTime`), help text from column
+  comments, sessions and caveats; linked from the README and
+  `docs/configuration.md`.
 - `docs/api-contract.md` shows the full `SpaConfig` block as the server
   renders it, including `locale`, `locales`, `titles`, `max_list_offset` and
   the logo URLs, with a second example for three locales and a theme.
@@ -106,6 +128,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- A unit test proves no module under `src/faststudio` imports `sqlmodel`
+  (statically, inside functions or by name), and that importing every
+  module and building an `Admin` on each engine kind loads no `sqlmodel`.
+  `sqlmodel` is a dev dependency (`>=0.0.51,<0.1`).
 - `tests/compat/test_v0_6_0.py` runs a frozen copy of the v0.6.0 README and
   `examples/basic` (three locales, a theme, uploads and dashboard widgets)
   against the current code.

@@ -653,7 +653,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Uuid`, `postgresql.UUID` | `uuid` | string | UUID | text | monospace |
 | `String(n >= 133)`, `Text` listed in `ModelAdmin.uploads` (ADR-0023) | `file` or `image` | `{"name": str}` or `null`; written as an upload token | a token for this admin, model and field | file input | name, linked to the download |
 | `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
-| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, `TypeDecorator` overriding `load_dialect_impl`), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
+| `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, a `TypeDecorator` whose `load_dialect_impl` loads a different kind of type on some dialect), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
 
 Custom `TypeDecorator`s (and direct subclasses of built-in types) are
 classified by their base type **only if they do not convert values**: no

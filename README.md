@@ -161,7 +161,8 @@ app covering every field type:
 
 Full reference: [docs/configuration.md](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md).
 Guides: [languages](https://github.com/bekzod818/faststudio/blob/main/docs/i18n.md) (locales, the switcher, labels per
-language) and [theming](https://github.com/bekzod818/faststudio/blob/main/docs/theming.md) (colors, logo, favicon, font).
+language), [theming](https://github.com/bekzod818/faststudio/blob/main/docs/theming.md) (colors, logo, favicon, font) and
+[SQLModel](https://github.com/bekzod818/faststudio/blob/main/docs/sqlmodel.md) (table models, sessions, caveats).
 
 ## Users and permissions
 
