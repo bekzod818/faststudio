@@ -9,6 +9,7 @@ import asyncio
 import csv
 import io
 import tempfile
+import tracemalloc
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AsyncExitStack
@@ -1005,3 +1006,45 @@ async def test_a_response_that_cannot_be_built_closes_the_workbook(
     [file] = files
     assert file.closed
     assert (await _export(root, format="xlsx")).status_code == 200  # the slot was freed
+
+
+# --------------------------------------------------------------------------- memory (M60)
+
+#: ADR-0027 (M60): the peak memory traced while exporting `EXPORT_ROWS` rows.
+EXPORT_ROWS = 100_000
+EXPORT_PEAK_BYTES = 8 * 1024 * 1024
+
+
+@pytest.mark.load
+@pytest.mark.parametrize("options", [{"max_export_rows": EXPORT_ROWS}])
+async def test_a_large_export_streams_in_bounded_memory(
+    app: FastAPI, sign_in: SignIn, db: AsyncEngine
+) -> None:
+    """Rows stream through a lazily fetched cursor, `BATCH_SIZE` at a time, on every driver."""
+    async with AsyncSession(db) as session:
+        for start in range(0, EXPORT_ROWS - len(ITEMS), 10_000):
+            stop = min(start + 10_000, EXPORT_ROWS - len(ITEMS))
+            await session.execute(
+                insert(Item),
+                [
+                    {"id": 100 + i, "name": f"bulk{i:06d}", "shop_id": 1, "owner": "alice"}
+                    for i in range(start, stop)
+                ],
+            )
+        await session.commit()
+    root = await sign_in("root")
+    lines = [0]
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            lines[0] += message.get("body", b"").count(b"\n")
+
+    tracemalloc.start()
+    try:
+        await app(_raw_scope(root), _receive(), send)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert lines[0] == EXPORT_ROWS + 1  # the header and every row
+    print(f"\n[{db.dialect.name}+{db.dialect.driver}] export peak: {peak / 2**20:.1f} MiB")
+    assert peak < EXPORT_PEAK_BYTES

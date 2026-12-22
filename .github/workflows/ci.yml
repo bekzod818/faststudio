@@ -155,6 +155,86 @@ jobs:
         shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
         run: uv run pytest -m mysql -q | tee pytest.log && ! grep -q "skipped" pytest.log
 
+  test-sync-postgres:
+    # ADR-0027 §4 (M60): the PostgreSQL suite again, every asyncpg engine swapped
+    # for a sync psycopg2 or psycopg 3 Engine behind FastStudio's wrapper
+    # (tests/_sync_engines.py). FASTSTUDIO_TEST_SYNC_EXPECT makes the plugin fail
+    # the run if it wrapped fewer than MIN_WRAPPED engines of that driver.
+    name: Test (sync engines, PostgreSQL 17, ${{ matrix.driver }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [psycopg2, psycopg]
+    services:
+      postgres:
+        image: postgres:17@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+        env:
+          POSTGRES_USER: faststudio
+          POSTGRES_PASSWORD: faststudio-ci-only
+          POSTGRES_DB: faststudio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U faststudio -d faststudio_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      FASTSTUDIO_TEST_POSTGRES_URL: postgresql+asyncpg://faststudio:faststudio-ci-only@localhost:5432/faststudio_test
+      FASTSTUDIO_TEST_SYNC_POSTGRES_DRIVER: ${{ matrix.driver }}
+      FASTSTUDIO_TEST_SYNC_EXPECT: postgresql+${{ matrix.driver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - name: PostgreSQL tests on sync engines (must run, not skip)
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+        run: uv run python -m pytest -m postgres -q -p no:cacheprovider -p tests._sync_engines | tee pytest.log && ! grep -q "skipped" pytest.log
+
+  test-sync-mysql:
+    # ADR-0027 §4 (M60): the MySQL suite again on a sync pymysql Engine behind the wrapper.
+    name: Test (sync engines, MySQL 8.4, pymysql)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        env:
+          MYSQL_ROOT_PASSWORD: faststudio-ci-root-only
+          MYSQL_DATABASE: faststudio_test
+          MYSQL_USER: faststudio
+          MYSQL_PASSWORD: faststudio-ci-only
+        ports:
+          - 3306:3306
+        # TCP ping: the temporary server during initialisation listens on the socket only.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ufaststudio -pfaststudio-ci-only"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      FASTSTUDIO_TEST_MYSQL_URL: mysql+aiomysql://faststudio:faststudio-ci-only@127.0.0.1:3306/faststudio_test
+      FASTSTUDIO_TEST_SYNC_EXPECT: mysql+pymysql
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - name: Let the test user create triggers (throwaway CI server; binary logging is on)
+        run: docker exec "${{ job.services.mysql.id }}" mysql -uroot -pfaststudio-ci-root-only -e "SET GLOBAL log_bin_trust_function_creators = 1"
+      - name: MySQL tests on sync engines (must run, not skip)
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+        run: uv run python -m pytest -m mysql -q -p no:cacheprovider -p tests._sync_engines | tee pytest.log && ! grep -q "skipped" pytest.log
+
   test-redis:
     # faststudio.contrib.redis (ADR-0018) on Redis and on Valkey (API-compatible).
     name: Test (${{ matrix.server.name }})

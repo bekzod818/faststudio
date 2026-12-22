@@ -54,6 +54,7 @@ def host(tmp_path: Path) -> Iterator[Engine]:
     engine = create_engine(f"sqlite:///{tmp_path}/factories.sqlite")
     Base.metadata.create_all(engine)
     yield engine
+    wrap_engine(engine).sync_engine.dispose()  # stops the wrapper's idle workers
     engine.dispose()
 
 
@@ -62,6 +63,7 @@ def other_host(tmp_path: Path) -> Iterator[Engine]:
     engine = create_engine(f"sqlite:///{tmp_path}/other.sqlite")
     OtherBase.metadata.create_all(engine)
     yield engine
+    wrap_engine(engine).sync_engine.dispose()  # stops the wrapper's idle workers
     engine.dispose()
 
 

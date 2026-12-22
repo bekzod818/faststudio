@@ -14,6 +14,7 @@ import contextvars
 import gc
 import logging
 import math
+import os
 import sqlite3
 import subprocess
 import sys
@@ -36,7 +37,7 @@ from sqlalchemy.util import concurrency, greenlet_spawn
 from faststudio import ConfigurationError, _sync_engine
 from faststudio._sync_engine import wrap_engine
 from tests._gate import Gate
-from tests._leaks import sync_workers
+from tests._leaks import driver_objects_in, sync_workers
 
 T = TypeVar("T")
 
@@ -62,6 +63,11 @@ def gate() -> Iterator[Gate]:
     opened.open()  # never leave a worker blocked
 
 
+def _host_state(host: Engine) -> _sync_engine._PoolState | None:
+    """The cap state of `host`'s pool, if a wrapper over it (or a variant of it) exists."""
+    return _sync_engine._POOL_STATES.get(host.pool) or _sync_engine._ENGINE_STATES.get(host)
+
+
 @pytest.fixture
 def make_host(tmp_path: Path, gate: Gate) -> Iterator[HostFactory]:
     """Sync SQLite file engines with `gate()`; disposed after the test."""
@@ -79,6 +85,9 @@ def make_host(tmp_path: Path, gate: Gate) -> Iterator[HostFactory]:
 
     yield make
     for host in made:
+        state = _host_state(host)
+        if state is not None:
+            state.stop_idle()  # as disposing its wrapper does (it may be collected already)
         host.dispose()
 
 
@@ -101,7 +110,19 @@ async def _raw(engine: AsyncEngine, fn: Callable[[Any], T]) -> T:
 
 
 async def _settled(host: Engine) -> None:
-    """Wait until every worker has exited: each gives its connection back first."""
+    """Wait until every checkout is given back, stop the idle workers, and join them all.
+
+    A worker frees its slot as the last step of a give-back, then waits idle;
+    stopping idle workers is what disposing the wrapper does. A worker still
+    serving a checkout (a leaked connection or slot) never exits: that fails.
+    """
+    state = _host_state(host)
+    if state is not None:
+        deadline = time.monotonic() + 10
+        while state.in_use:
+            assert time.monotonic() < deadline, "a checkout was never given back"
+            await asyncio.sleep(0.001)
+        state.stop_idle()
     for thread in sync_workers():
         await asyncio.to_thread(thread.join, 10)
     assert not sync_workers()
@@ -400,6 +421,7 @@ async def test_the_wrapper_keeps_its_host_engine_alive(tmp_path: Path) -> None:
         assert await conn.scalar(text("select 1")) == 1
     creator: Any = engine.sync_engine.pool._creator
     host = creator.__closure__[0].cell_contents
+    await engine.dispose()
     host.dispose()
 
 
@@ -792,13 +814,16 @@ async def test_a_slot_granted_just_before_cancellation_is_released() -> None:
     assert state.in_use == 0  # it gave the slot back
 
 
-def test_a_retiring_worker_never_needs_the_lock_again() -> None:
+def test_a_retiring_worker_never_needs_the_lock_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`lease` joins retiring workers while holding the lock: they must never wait for it."""
+    monkeypatch.setattr(_sync_engine, "WORKER_IDLE_TIMEOUT", 0.01)
     state = _sync_engine._PoolState(cap=2, wait=1.0, shared_thread=False)
     state.in_use = 1
-    worker = _sync_engine._Worker()
     listed = threading.Event()
     late: list[str] = []
+    workers: list[threading.Thread] = []
 
     class Exiting(list[threading.Thread]):
         def append(self, thread: threading.Thread) -> None:
@@ -809,19 +834,26 @@ def test_a_retiring_worker_never_needs_the_lock_again() -> None:
         def __init__(self) -> None:
             self._lock = threading.Lock()
 
-        def __enter__(self) -> None:
-            if listed.is_set() and threading.current_thread() is worker:
+        def acquire(self, blocking: bool = True) -> bool:
+            if listed.is_set() and threading.current_thread() in workers:
                 late.append("acquired after listing itself as exiting")
-            self._lock.acquire()
+            return self._lock.acquire(blocking)
+
+        def release(self) -> None:
+            self._lock.release()
+
+        def __enter__(self) -> None:
+            self.acquire()
 
         def __exit__(self, *_: object) -> None:
-            self._lock.release()
+            self.release()
 
     state._exiting = Exiting()
     state._lock = WatchedLock()  # type: ignore[assignment]
-    worker.start()
-    worker.post(lambda: state.finish(worker))
-    worker.join(2)
+    worker = state.lease()
+    workers.append(worker)
+    worker.post(lambda: state.finish(worker))  # the give-back: idle, then the timeout
+    worker.join(10)
     assert listed.is_set()
     assert not worker.is_alive()
     assert late == []
@@ -1044,8 +1076,8 @@ async def test_driver_objects_never_escape(make_host: HostFactory) -> None:
             many = dbapi.executemany("insert into t values (?)", [(1,), (2,)])
             assert many.rowcount == 2
             assert dbapi.settings() == {"limits": [1, 2.5, None], "name": ("x", b"y")}
-            with pytest.raises(AttributeError, match="driver object"):
-                _ = cursor.connection  # the driver connection itself
+            # The wrapped connection, not the driver's.
+            assert cursor.connection is sync.connection.driver_connection
             for name in ("executescript", "iterdump", "backup", "blobopen"):
                 with pytest.raises(AttributeError, match="driver object"):
                     getattr(dbapi, name)  # refused before anything runs
@@ -1533,3 +1565,922 @@ async def test_raw_driver_attribute_writes_are_undone_at_give_back(
     await _settled(host)
     with host.connect() as conn:  # back to the value before the first write
         assert cast("Any", conn.connection.dbapi_connection).isolation_level == ""
+
+
+# --------------------------------------------------------------------------- worker reuse (M60)
+
+
+@pytest.fixture
+def idle_timeout(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Set the idle timeout of workers started from now on."""
+
+    def set_timeout(seconds: float) -> None:
+        monkeypatch.setattr(_sync_engine, "WORKER_IDLE_TIMEOUT", seconds)
+
+    return set_timeout
+
+
+async def test_idle_workers_are_reused(make_host: HostFactory) -> None:
+    host = make_host(pool_size=2, max_overflow=0)
+    engine = wrap_engine(host)
+    threads: list[threading.Thread] = []
+
+    @event.listens_for(host, "checkout")
+    def _where(*_: Any) -> None:
+        threads.append(threading.current_thread())
+
+    for _ in range(3):
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+    assert len(threads) == 3
+    assert len(set(threads)) == 1  # one thread served every checkout
+    assert sync_workers() == {threads[0]}  # idle, still alive
+    state = _sync_engine._state_for(host)
+    assert state.in_use == 0  # an idle worker holds no slot
+    await _settled(host)
+
+
+async def test_idle_workers_exit_after_the_idle_timeout(
+    make_host: HostFactory, idle_timeout: Callable[[float], None]
+) -> None:
+    idle_timeout(0.05)
+    host = make_host(pool_size=2, max_overflow=0)
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        (worker,) = sync_workers()  # captured while busy: no timing assumption
+    await asyncio.to_thread(worker.join, 10)
+    assert not worker.is_alive()
+    state = _sync_engine._state_for(host)
+    assert state._idle == []
+    async with engine.connect() as conn:  # a new worker; the exited one is joined
+        assert await conn.scalar(text("select 1")) == 1
+    assert worker not in sync_workers()
+    assert state._exiting == []
+    await _settled(host)
+
+
+async def test_a_busy_worker_never_exits_on_the_idle_timeout(
+    make_host: HostFactory, idle_timeout: Callable[[float], None]
+) -> None:
+    """The timeout only ends idle workers: a checkout keeps its thread however long it idles."""
+    idle_timeout(0.01)
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        (worker,) = sync_workers()
+        await asyncio.sleep(0.2)  # many timeouts, while the checkout is open
+        assert worker.is_alive()
+        assert await conn.scalar(text("select 2")) == 2
+    await _settled(engine.sync_engine)
+
+
+async def test_disposing_the_wrapper_stops_its_idle_workers(make_host: HostFactory) -> None:
+    host = make_host(pool_size=3, max_overflow=0)
+    engine = wrap_engine(host)
+    async with engine.connect() as a, engine.connect() as b:
+        await a.execute(text("select 1"))
+        await b.execute(text("select 1"))
+    workers = sync_workers()
+    assert len(workers) == 2
+    await engine.dispose()
+    for worker in workers:
+        await asyncio.to_thread(worker.join, 10)
+        assert not worker.is_alive()
+    async with engine.connect() as conn:  # still usable: a new worker
+        assert await conn.scalar(text("select 1")) == 1
+    await engine.dispose()
+    assert host.pool.checkedout() == 0  # type: ignore[attr-defined]
+
+
+async def test_live_threads_never_outnumber_the_cap_under_churn(
+    make_host: HostFactory, idle_timeout: Callable[[float], None]
+) -> None:
+    """Reuse, idle exits and new threads interleave; live threads stay within the cap."""
+    idle_timeout(0.005)  # workers exit between bursts, while others start
+    host = make_host(pool_size=2, max_overflow=1, pool_timeout=30)  # cap 3
+    engine = wrap_engine(host)
+    peak = [0]
+
+    @event.listens_for(host, "checkout")
+    def _count(*_: Any) -> None:
+        peak[0] = max(peak[0], len(sync_workers()))
+
+    async def request(i: int) -> int:
+        if i % 3 == 0:
+            await asyncio.sleep(0.01 * (i % 5))  # let some workers go idle and exit
+        async with engine.connect() as conn:
+            return cast("int", await conn.scalar(text("select 1")))
+
+    for _ in range(5):
+        assert sum(await asyncio.gather(*(request(i) for i in range(30)))) == 30
+        peak[0] = max(peak[0], len(sync_workers()))
+    assert 1 <= peak[0] <= 3
+    await _settled(host)
+
+
+def test_an_idle_worker_never_waits_for_the_lock(idle_timeout: Callable[[float], None]) -> None:
+    """`lease` joins exiting workers while holding the lock, so an idle worker only tries it."""
+    idle_timeout(0.01)
+    state = _sync_engine._PoolState(cap=1, wait=1.0, shared_thread=False)
+    state.in_use = 1
+    worker = state.lease()  # a fresh thread for this "checkout"
+    worker.post(lambda: state.finish(worker))  # the give-back: it goes idle
+    deadline = time.monotonic() + 10
+    while state.in_use and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert state._idle == [worker]
+    with state._lock:  # as `lease` does while joining: the worker must not block on it
+        time.sleep(0.1)  # several idle timeouts, each finding the lock taken
+        assert worker.is_alive()
+        assert state._idle == [worker]  # it kept waiting, idle and reusable
+    worker.join(10)  # the next timeout finds the lock free: it exits
+    assert not worker.is_alive()
+    assert state._idle == []
+    assert state._exiting == [worker]
+
+
+def test_a_stopped_idle_worker_never_takes_the_lock_again(
+    idle_timeout: Callable[[float], None],
+) -> None:
+    """Once `stop_idle` lists it as exiting, a worker exits without the lock (`lease` joins it)."""
+    idle_timeout(0.01)
+    state = _sync_engine._PoolState(cap=1, wait=1.0, shared_thread=False)
+    state.in_use = 1
+    worker = state.lease()
+    worker.post(lambda: state.finish(worker))
+    deadline = time.monotonic() + 10
+    while state.in_use and time.monotonic() < deadline:
+        time.sleep(0.001)
+    with state._lock:
+        state.stop_idle_locked()
+        worker.join(10)  # it exits while the lock is held: it never needed it
+        assert not worker.is_alive()
+    assert state._idle == []
+
+
+async def test_a_static_pool_keeps_one_shared_worker_across_checkouts(
+    make_host: HostFactory,
+) -> None:
+    host = make_host(poolclass=sa_pool.StaticPool, connect_args={"check_same_thread": False})
+    engine = wrap_engine(host)
+    threads: list[threading.Thread] = []
+
+    @event.listens_for(host, "checkout")
+    def _where(*_: Any) -> None:
+        threads.append(threading.current_thread())
+
+    for _ in range(2):
+        async with engine.connect() as a, engine.connect() as b:
+            await a.execute(text("select 1"))
+            await b.execute(text("select 1"))
+            assert len(sync_workers()) == 1
+    assert len(set(threads)) == 1  # shared, then idle, then shared again
+    await _settled(host)
+
+
+# --------------------------------------------------------------------------- connection.info (M60)
+
+
+class _Info:
+    """Shaped like psycopg's `ConnectionInfo`: plain data and driver objects."""
+
+    transaction_status: object = 0
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.pgconn = connection  # a driver object
+
+    def parameter_status(self, name: str) -> str:
+        return name
+
+
+class InfoConnection(sqlite3.Connection):
+    @property
+    def info(self) -> _Info:
+        return _Info(self)
+
+
+async def test_connection_info_is_a_read_only_data_proxy(make_host: HostFactory) -> None:
+    host = make_host(pool_size=1, max_overflow=0, connect_args={"factory": InfoConnection})
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+
+        def use(sync: Any) -> None:
+            info = sync.connection.dbapi_connection.info
+            assert info.transaction_status == 0  # what SQLAlchemy's psycopg dialect reads
+            for name in ("pgconn", "parameter_status", "_private"):
+                with pytest.raises(AttributeError, match="not exposed"):
+                    getattr(info, name)
+            with pytest.raises(AttributeError, match="read-only"):
+                info.transaction_status = 1
+
+        await conn.run_sync(use)
+
+
+async def test_connection_info_refuses_a_driver_object(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0, connect_args={"factory": InfoConnection})
+    engine = wrap_engine(host)
+    monkeypatch.setattr(_Info, "transaction_status", property(lambda self: self.pgconn))
+    async with engine.connect() as conn:
+
+        def use(sync: Any) -> None:
+            with pytest.raises(AttributeError, match="driver object"):
+                _ = sync.connection.dbapi_connection.info.transaction_status
+
+        await conn.run_sync(use)
+
+
+async def test_a_driver_without_connection_info_has_none(make_host: HostFactory) -> None:
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+
+        def use(sync: Any) -> None:
+            with pytest.raises(AttributeError, match="info"):
+                _ = sync.connection.dbapi_connection.info
+
+        await conn.run_sync(use)
+
+
+# --------------------------------------------------------------------------- SQLite cursors (M60)
+
+
+async def test_sqlite_streams_results_through_a_lazy_cursor(make_host: HostFactory) -> None:
+    """`yield_per` / `stream_results` fetch lazily on SQLite, as on server databases."""
+    host = make_host()
+    engine = wrap_engine(host)
+    await _setup(engine)
+    async with AsyncSession(engine) as session, session.begin():
+        session.add_all(Item(name=f"n{i}") for i in range(5))
+    fetches: list[int] = []
+    real_fetch = _sync_engine._Cursor._fetch
+
+    def fetch(self: Any, method: str, *args: object) -> object:
+        fetches.append(len(args))
+        return real_fetch(self, method, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_sync_engine._Cursor, "_fetch", fetch)
+        async with AsyncSession(engine) as session:
+            result = await session.stream_scalars(
+                select(Item.name).order_by(Item.id).execution_options(yield_per=2)
+            )
+            names = [name async for name in result]
+            buffered = (await session.scalars(select(Item.name).order_by(Item.id))).all()
+    assert names == buffered == [f"n{i}" for i in range(5)]
+    assert len(fetches) >= 3  # 2 + 2 + 1 rows, each fetched on demand
+    assert host.dialect.supports_server_side_cursors is False  # the host's own is unchanged
+    await _settled(host)
+
+
+def test_only_sqlite_without_server_side_cursors_streams_lazily() -> None:
+    """Server dialects (and aiosqlite) keep their own server-side cursors."""
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql  # noqa: PLC0415
+    from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2  # noqa: PLC0415
+    from sqlalchemy.dialects.sqlite.aiosqlite import SQLiteDialect_aiosqlite  # noqa: PLC0415
+    from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite  # noqa: PLC0415
+
+    for base in (PGDialect_psycopg2, MySQLDialect_pymysql, SQLiteDialect_aiosqlite):
+        assert _sync_engine._streaming(base) == {}
+    streaming = _sync_engine._streaming(SQLiteDialect_pysqlite)
+    assert streaming["supports_server_side_cursors"] is True
+    context = cast("type[Any]", streaming["execution_ctx_cls"])
+    assert issubclass(context, SQLiteDialect_pysqlite.execution_ctx_cls)
+
+
+# --------------------------------------------------------------------------- engine events (M60)
+
+
+async def test_host_connection_events_fire_once_per_admin_query(make_host: HostFactory) -> None:
+    host = make_host()
+    engine = wrap_engine(host)
+    seen: list[str] = []
+    for name in ("begin", "commit", "rollback", "after_cursor_execute", "before_cursor_execute"):
+        event.listen(host, name, lambda *_, n=name: seen.append(n))
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        await conn.commit()
+        await conn.execute(text("select 2"))
+        await conn.rollback()
+    assert seen == [
+        "begin",
+        "before_cursor_execute",
+        "after_cursor_execute",
+        "commit",
+        "begin",
+        "before_cursor_execute",
+        "after_cursor_execute",
+        "rollback",
+    ]
+
+
+async def test_a_listener_added_later_fires_until_removed(make_host: HostFactory) -> None:
+    host = make_host()
+    engine = wrap_engine(host)  # built before the listener exists
+    seen: list[str] = []
+
+    def listener(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        seen.append(statement)
+
+    event.listen(host, "before_cursor_execute", listener)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        event.remove(host, "before_cursor_execute", listener)
+        await conn.execute(text("select 2"))
+    assert seen == ["select 1"]
+
+
+async def test_retval_listeners_rewrite_statements_and_parameters(make_host: HostFactory) -> None:
+    host = make_host()
+    engine = wrap_engine(host)
+
+    @event.listens_for(host, "before_cursor_execute", retval=True)
+    def rewrite(
+        _conn: Any, _cursor: Any, statement: str, parameters: Any, *_: Any
+    ) -> tuple[str, Any]:
+        return statement.replace("/* tag */", "/* traced */"), (41,)
+
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select :x + 1 /* tag */"), {"x": 1}) == 42
+
+
+async def test_engine_class_listeners_fire_exactly_once(make_host: HostFactory) -> None:
+    engine = wrap_engine(make_host())
+    seen: list[str] = []
+
+    def listener(*_: Any) -> None:
+        seen.append("class")
+
+    event.listen(Engine, "before_cursor_execute", listener)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+    finally:
+        event.remove(Engine, "before_cursor_execute", listener)
+    assert seen == ["class"]
+
+
+async def test_variants_keep_their_options_and_the_hosts_listeners(
+    make_host: HostFactory,
+) -> None:
+    host = make_host()
+    variant = host.execution_options(tag="variant")
+    seen: list[str] = []
+    event.listen(host, "before_cursor_execute", lambda *_: seen.append("host"))
+    event.listen(variant, "before_cursor_execute", lambda *_: seen.append("variant"))
+    async with wrap_engine(variant).connect() as conn:
+        assert cast("Any", conn.sync_connection).get_execution_options()["tag"] == "variant"
+        await conn.execute(text("select 1"))
+    async with wrap_engine(host).connect() as conn:
+        assert "tag" not in cast("Any", conn.sync_connection).get_execution_options()
+        await conn.execute(text("select 1"))
+    assert sorted(seen) == ["host", "host", "variant"]  # each once per query, in SQLAlchemy's order
+
+
+async def test_listeners_see_the_request_context_and_only_wrapped_objects(
+    make_host: HostFactory,
+) -> None:
+    """Listeners run where SQLAlchemy runs (the request's greenlet), never with driver objects."""
+    host = make_host()
+    engine = wrap_engine(host)
+    tenant: contextvars.ContextVar[str] = contextvars.ContextVar("tenant")
+    seen: list[tuple[str, type, type]] = []
+
+    @event.listens_for(host, "before_cursor_execute")
+    def listener(conn: Any, cursor: Any, *_: Any) -> None:
+        dbapi = conn.connection.dbapi_connection
+        seen.append((tenant.get("<unset>"), type(cursor), type(dbapi)))
+
+    async def request(name: str) -> None:
+        tenant.set(name)
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+
+    await asyncio.gather(request("acme"), request("globex"))
+    assert sorted(seen) == [
+        ("acme", _sync_engine._Cursor, _sync_engine._Connection),
+        ("globex", _sync_engine._Cursor, _sync_engine._Connection),
+    ]
+
+
+async def test_a_failing_listener_never_leaks_the_slot_or_connection(
+    make_host: HostFactory,
+) -> None:
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=0.5)
+    engine = wrap_engine(host)
+    await _setup(engine)
+
+    @event.listens_for(host, "before_cursor_execute")
+    def refuse(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "boom" in statement:
+            msg = "listener refused"
+            raise RuntimeError(msg)
+
+    async def write() -> None:
+        async with AsyncSession(engine) as session, session.begin():
+            session.add(Item(name="written"))
+            await session.flush()
+            await session.execute(text("select 'boom'"))
+
+    with pytest.raises(RuntimeError, match="listener refused"):
+        await write()
+    state = _sync_engine._state_for(host)
+    assert state.in_use == 0
+    assert host.pool.checkedout() == 0  # type: ignore[attr-defined]
+    async with AsyncSession(engine) as session:  # rolled back; the one slot is free again
+        assert (await session.scalars(select(Item.name))).all() == []
+    await _settled(host)
+
+
+async def test_disposing_the_wrapper_never_tells_the_host_it_was_disposed(
+    make_host: HostFactory,
+) -> None:
+    host = make_host()
+    engine = wrap_engine(host)
+    disposed: list[object] = []
+    event.listen(host, "engine_disposed", disposed.append)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    await engine.dispose()
+    assert disposed == []
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+
+
+def test_without_option_engines_sync_engines_are_refused(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Events must never be dropped silently: no forwarding, no wrapper."""
+    monkeypatch.setattr(_sync_engine, "_OPTION_ENGINE", None)
+    with pytest.raises(ConfigurationError, match="OptionEngine"):
+        wrap_engine(make_host())
+
+
+def test_an_option_engine_that_stops_joining_events_is_refused(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.engine.base import OptionEngine  # noqa: PLC0415
+
+    class Unjoined(OptionEngine):
+        def __init__(self, proxied: Engine, execution_options: Any) -> None:
+            super().__init__(proxied, execution_options)
+            del self.dispatch  # a fresh dispatcher: the host's listeners are not joined
+
+    monkeypatch.setattr(_sync_engine, "_OPTION_ENGINE", Unjoined)
+    monkeypatch.setattr(_sync_engine, "_ENGINE_CLASSES", {})
+    with pytest.raises(ConfigurationError, match="events"):
+        wrap_engine(make_host())
+
+
+async def test_async_engines_fire_their_listeners_as_before(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/async.sqlite")
+    seen: list[str] = []
+    event.listen(engine.sync_engine, "before_cursor_execute", lambda *_: seen.append("x"))
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("select 1"))
+    finally:
+        await engine.dispose()
+    assert seen == ["x"]
+
+
+async def test_the_wrapper_engine_takes_later_options_and_dispose_without_close(
+    make_host: HostFactory,
+) -> None:
+    host = make_host()
+    engine = wrap_engine(host)
+    engine.sync_engine.update_execution_options(tag="later")
+    assert engine.sync_engine.get_execution_options()["tag"] == "later"
+    assert "tag" not in host.get_execution_options()  # the host is unchanged
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    await engine.dispose(close=False)  # a new wrapper pool; the old one is left alone
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+
+
+# --------------------------------------------------------------------------- driver errors (M60)
+
+
+class LeakyCursor(sqlite3.Cursor):
+    """Raises errors that hold driver objects, as ``psycopg2.Error.cursor`` does."""
+
+    def execute(self, sql: str, parameters: Any = (), /) -> LeakyCursor:
+        try:
+            return super().execute(sql, parameters)
+        except sqlite3.Error as exc:
+            error = sqlite3.OperationalError(*exc.args)
+            error.sqlite_errorcode = exc.sqlite_errorcode
+            error.cursor = self  # type: ignore[attr-defined]
+            error.handles = [self.connection]  # type: ignore[attr-defined]
+            raise error from exc
+
+
+class LeakyConnection(sqlite3.Connection):
+    def cursor(self, factory: Any = LeakyCursor) -> Any:
+        return super().cursor(factory)
+
+
+async def test_driver_errors_reach_the_caller_without_driver_objects(
+    make_host: HostFactory,
+) -> None:
+    host = make_host(connect_args={"factory": LeakyConnection})
+    engine = wrap_engine(host)
+    listener_saw: list[list[str]] = []
+
+    @event.listens_for(host, "handle_error")
+    def _seen(context: Any) -> None:
+        listener_saw.append(driver_objects_in(context.original_exception))
+
+    async with engine.connect() as conn:
+        with pytest.raises(sa_exc.OperationalError) as caught:
+            await conn.execute(text("select * from missing_table"))
+    orig = cast("Any", caught.value.orig)
+    assert type(orig) is sqlite3.OperationalError  # the driver's class...
+    assert "missing_table" in str(orig)  # ...message...
+    assert orig.sqlite_errorcode == 1  # ...and error code survive
+    assert getattr(orig, "cursor", "missing") is None  # the driver objects do not
+    assert getattr(orig, "handles", "missing") is None
+    assert driver_objects_in(caught.value) == []
+    assert listener_saw == [[]]
+
+
+#: Fails on its third row, so a lazily fetched cursor fails in a fetch, not in execute.
+FAILS_ON_THIRD_ROW = (
+    "select abs(x) from (select 1 as x union all select 2 union all select -9223372036854775808)"
+)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_tracebacks_of_driver_errors_hold_no_driver_objects(
+    make_host: HostFactory, stream: bool
+) -> None:
+    """The worker's frames (its cursor, its error) are cut off the traceback."""
+    engine = wrap_engine(make_host(connect_args={"factory": LeakyConnection}))
+
+    async def run() -> None:
+        async with engine.connect() as conn:
+            if stream:  # a lazily fetched cursor: the error comes from a fetch
+                result = await conn.stream(text(FAILS_ON_THIRD_ROW))
+                await result.all()
+            else:
+                await conn.execute(text("select * from missing_table"))
+
+    with pytest.raises(sa_exc.DBAPIError) as caught:
+        await run()
+    assert driver_objects_in(caught.value) == []
+
+
+async def test_a_refused_driver_object_never_reaches_the_event_loop(
+    make_host: HostFactory,
+) -> None:
+    """Driver objects are refused on the worker: not even the refusal's traceback holds one."""
+    host = make_host(pool_size=1, max_overflow=0, connect_args={"factory": HandleConnection})
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+
+        def use(sync: Any) -> BaseException:
+            with pytest.raises(TypeError, match="driver object") as returned:
+                sync.connection.dbapi_connection.handle()
+            return returned.value
+
+        error = await conn.run_sync(use)
+    assert driver_objects_in(error) == []
+
+
+def test_sanitizing_keeps_plain_errors_and_cuts_unsafe_ones() -> None:
+    class OpaqueError(Exception):
+        def __init__(self, handle: object) -> None:
+            super().__init__(handle)  # driver object in args
+
+        def __reduce__(self) -> Any:
+            msg = "cannot copy"
+            raise TypeError(msg)
+
+    plain = ValueError("plain")
+    assert _sync_engine._sanitized(plain) is plain  # nothing to strip
+    handle = sqlite3.connect(":memory:")
+    try:
+        opaque = _sync_engine._sanitized(OpaqueError(handle))
+        assert driver_objects_in(opaque) == []
+        assert isinstance(opaque, Exception)
+        assert "sqlite3.Connection" in str(opaque)  # the message survives, as text
+        chained = ValueError("outer")
+        chained.__cause__ = OpaqueError(handle)
+        chained.__context__ = chained  # a cycle: walked once
+        clean = _sync_engine._sanitized(chained)
+        assert driver_objects_in(clean) == []
+        assert clean.__context__ is clean
+    finally:
+        handle.close()
+
+
+class SlottedError(Exception):
+    """Holds a driver object in a slot that refuses writes."""
+
+    __slots__ = ("handle",)
+
+    def __init__(self, handle: object) -> None:
+        object.__setattr__(self, "handle", handle)
+        super().__init__(handle)  # a copy holds it again; clearing it is refused
+
+    def __setattr__(self, name: str, value: object) -> None:
+        msg = "read-only"
+        raise AttributeError(msg)
+
+
+class SlotStickyError(Exception):
+    """A slot that every copy fills with a driver object again, but that can be cleared."""
+
+    __slots__ = ("handle",)
+    default: object = None
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.handle = SlotStickyError.default
+
+
+class NeedsTwoError(BaseException):
+    def __init__(self, first: object, second: object) -> None:
+        super().__init__(first, second)
+
+    def __reduce__(self) -> Any:
+        msg = "cannot copy"
+        raise TypeError(msg)
+
+
+class StickyError(Exception):
+    """Picks up a driver object whatever it is built from."""
+
+    handle: object = None
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.handle = StickyError.handle
+
+    def __reduce__(self) -> Any:
+        msg = "cannot copy"
+        raise TypeError(msg)
+
+
+class BrokenStrError(Exception):
+    def __str__(self) -> str:
+        msg = "no message"
+        raise ValueError(msg)
+
+
+def test_sanitizing_falls_back_to_plain_errors() -> None:
+    handle = sqlite3.connect(":memory:")
+    try:
+        copyable = _sync_engine._sanitized(ValueError(handle))  # copied, args made text
+        assert type(copyable) is ValueError
+        assert copyable.args == (str(ValueError(handle)),)
+        read_only = _sync_engine._sanitized(SlottedError(handle))  # can't clear: rebuilt
+        assert type(read_only) is SlottedError
+        assert read_only.args == (str(SlottedError(handle)),)
+        assert isinstance(getattr(read_only, "handle", None), str)
+        SlotStickyError.default = handle
+        cleared = _sync_engine._sanitized(SlotStickyError("data"))  # copied, slot cleared
+        assert type(cleared) is SlotStickyError
+        assert (cleared.args, getattr(cleared, "handle", "missing")) == (("data",), None)
+        outer = ValueError("outer")
+        outer.inner = ValueError(handle)  # type: ignore[attr-defined]
+        nested = _sync_engine._sanitized(outer)  # an exception field is sanitized too
+        assert nested is outer
+        base = _sync_engine._sanitized(NeedsTwoError(handle, 2))  # no constructor fits
+        assert type(base) is BaseException
+        StickyError.handle = handle
+        sticky = _sync_engine._sanitized(StickyError(handle))  # every rebuild holds it
+        assert type(sticky) is Exception
+        broken = BrokenStrError(handle)
+        assert _sync_engine._message(broken) == "BrokenStrError"
+        for error in (
+            copyable,
+            read_only,
+            cleared,
+            nested,
+            base,
+            sticky,
+            _sync_engine._sanitized(broken),
+        ):
+            assert driver_objects_in(error) == []
+    finally:
+        StickyError.handle = SlotStickyError.default = None
+        handle.close()
+
+
+async def test_worker_tracebacks_are_logged_at_debug_level_without_values(
+    make_host: HostFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="faststudio.sync_engine")
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+        with pytest.raises(sa_exc.OperationalError):
+            await conn.execute(text("select * from missing_table where x = :x"), {"x": "s3cr3t"})
+    logged = [r.getMessage() for r in caplog.records if "failed on the worker" in r.getMessage()]
+    assert logged
+    assert "OperationalError" in logged[0]
+    assert "s3cr3t" not in "".join(logged)  # frames only: no parameters, no message
+
+
+async def test_driver_methods_stay_on_the_worker(make_host: HostFactory) -> None:
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+
+        def read(sync: Any) -> tuple[str, object]:
+            method = sync.connection.dbapi_connection.getlimit
+            return repr(method), method(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+
+        shown, returned = await conn.run_sync(read)
+    assert shown == "<driver method 'getlimit' (FastStudio sync engine wrapper)>"
+    assert isinstance(returned, int)
+
+
+# --------------------------------------------------------------------------- fork (M60)
+
+
+async def _scalar(engine: AsyncEngine) -> object:
+    async with engine.connect() as conn:
+        return await conn.scalar(text("select 1"))
+
+
+def _in_forked_child(work: Callable[[], object], timeout: float = 20.0) -> str:
+    """Run `work` in a forked child, on a new thread there; return what it gave, as text.
+
+    The child reports "HANG" if `work` doesn't finish within `timeout`.
+    """
+    read_end, write_end = os.pipe()
+    with warnings.catch_warnings():  # "This process is multi-threaded, use of fork() ..."
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child (coverage isn't saved there)
+        outcome = "HANG"
+        try:
+            os.close(read_end)
+            box: list[str] = []
+
+            def run() -> None:
+                try:
+                    box.append(repr(work()))
+                except BaseException as exc:
+                    box.append(f"error {type(exc).__name__}: {exc}")
+
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            thread.join(timeout)
+            outcome = box[0] if box else outcome
+        finally:
+            os.write(write_end, outcome.encode())
+            os._exit(0)
+    os.close(write_end)
+    deadline = time.monotonic() + timeout + 10
+    while os.waitpid(pid, os.WNOHANG) == (0, 0):
+        if time.monotonic() > deadline:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            pytest.fail("the forked child never exited")
+        time.sleep(0.01)
+    with os.fdopen(read_end, "rb") as reader:
+        return reader.read().decode()
+
+
+needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on this platform")
+
+
+@needs_fork
+@pytest.mark.parametrize("static", [False, True], ids=["queue-pool", "static-pool"])
+def test_a_forked_child_checks_out_on_its_own_threads(make_host: HostFactory, static: bool) -> None:
+    """The parent's idle (or StaticPool shared) workers don't exist in the child."""
+    kw: dict[str, Any] = {}
+    if static:
+        kw = {
+            "url": "sqlite://",
+            "poolclass": sa_pool.StaticPool,
+            "connect_args": {"check_same_thread": False},
+        }
+    host = make_host(**kw)
+    engine = wrap_engine(host)
+    assert asyncio.run(_scalar(engine)) == 1
+    state = _sync_engine._state_for(host)
+    assert len(state._idle) == 1  # the parent's worker waits idle
+
+    def child() -> object:
+        host.dispose(close=False)  # SQLAlchemy's fork recipe
+        reset = (state.in_use, list(state._idle), state._shared)
+        return reset, asyncio.run(_scalar(engine))
+
+    assert _in_forked_child(child) == repr(((0, [], None), 1))
+    assert asyncio.run(_scalar(engine)) == 1  # the parent is untouched
+    state.stop_idle()
+
+
+@needs_fork
+async def test_checkouts_in_flight_at_a_fork_free_their_slots_in_the_child(
+    make_host: HostFactory,
+) -> None:
+    """With a cap of 1 held by a checkout at the fork, the child still checks out."""
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=2)
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+        raw = await conn.get_raw_connection()
+        stale = cast("Any", raw.dbapi_connection)  # the wrapper's connection
+
+        def child() -> object:
+            host.dispose(close=False)  # the parent's driver connection stays the parent's
+            refused = not stale._worker._put(lambda: None)  # its worker is gone here
+            return refused, asyncio.run(_scalar(engine))
+
+        assert _in_forked_child(child) == repr((True, 1))
+        assert await conn.scalar(text("select 2")) == 2  # the parent's checkout goes on
+    await _settled(host)
+
+
+async def test_dead_idle_workers_are_never_reused(make_host: HostFactory) -> None:
+    host = make_host(pool_size=2, max_overflow=0)
+    engine = wrap_engine(host)
+    assert await _scalar(engine) == 1
+    state = _sync_engine._state_for(host)
+    (alive,) = state._idle
+    dead = _sync_engine._Worker()  # never started: as a parent's thread in a forked child
+    state._idle.append(dead)  # taken first (LIFO)
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+        assert state._idle == []  # the dead one dropped, the live one leased
+    assert state._idle == [alive]
+    await _settled(host)
+
+
+async def test_a_dead_shared_worker_is_replaced(make_host: HostFactory) -> None:
+    host = make_host(
+        url="sqlite://",
+        poolclass=sa_pool.StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    engine = wrap_engine(host)
+    state: Any = _sync_engine._state_for(host)
+    dead = _sync_engine._Worker()
+    state._shared, state._shared_users = dead, 1  # a checkout's worker that is gone
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("select 1")) == 1
+        assert state._shared is not None
+        assert state._shared is not dead
+        assert state._shared_users == 1
+    assert state._shared is None
+    await _settled(host)
+
+
+def test_the_fork_reset_forgets_the_parents_threads_and_checkouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What `os.register_at_fork` runs in the child, on states and workers of its own."""
+    state: Any = _sync_engine._PoolState(cap=2, wait=1.0, shared_thread=False)
+    worker = _sync_engine._Worker()
+    loop = asyncio.new_event_loop()
+    try:
+        state.in_use = 2
+        state._waiters.append((loop, loop.create_future()))
+        state._handoffs[loop.create_future()] = loop
+        state._idle.append(worker)
+        state._exiting.append(worker)
+        state._shared, state._shared_users = worker, 3
+        old_lock, old_state_lock = _sync_engine._LOCK, state._lock
+        pool_states: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+        holder = sa_pool.NullPool(lambda: cast("Any", None))
+        pool_states[holder] = state
+        monkeypatch.setattr(_sync_engine, "_POOL_STATES", pool_states)
+        monkeypatch.setattr(_sync_engine, "_ENGINE_STATES", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(_sync_engine, "_WORKERS", weakref.WeakSet([worker]))
+        monkeypatch.setattr(_sync_engine, "_LOCK", old_lock)
+        _sync_engine._after_fork_in_child()
+        assert _sync_engine._LOCK is not old_lock
+        assert state._lock is not old_state_lock
+        assert state.in_use == 0
+        assert not state._waiters
+        assert not state._handoffs
+        assert (state._idle, state._exiting) == ([], [])
+        assert (state._shared, state._shared_users) == (None, 0)
+        assert worker._put(lambda: None) is False  # every later call is refused
+    finally:
+        loop.close()
+
+
+async def test_an_error_that_cannot_be_sanitized_is_replaced(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker survives, and the caller gets a plain error, never the original."""
+
+    def broken(error: BaseException, seen: object = None) -> BaseException:
+        msg = "sanitizer bug"
+        raise ValueError(msg)
+
+    engine = wrap_engine(make_host())
+    async with engine.connect() as conn:
+        monkeypatch.setattr(_sync_engine, "_sanitized", broken)
+        with pytest.raises(RuntimeError, match="could not be passed on") as caught:
+            await conn.execute(text("select * from missing_table"))
+        monkeypatch.undo()
+        await conn.rollback()
+        assert await conn.scalar(text("select 1")) == 1  # the same worker goes on
+    assert driver_objects_in(caught.value) == []

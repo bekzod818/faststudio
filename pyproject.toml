@@ -82,6 +82,10 @@ dev = [
   "asyncpg>=0.30",
   "alembic>=1.20.1",
   "aiomysql[rsa]>=0.3.0",
+  # Sync drivers for the sync engine CI jobs (ADR-0027 §4, M60).
+  "psycopg2-binary>=2.9.9",
+  "psycopg[binary]>=3.2",
+  "pymysql>=1.1.1",
   # Tests of faststudio.contrib.redis (the `redis` extra).
   "redis>=5",
   # Tests of the Excel export (the `excel` extra).
@@ -178,6 +182,7 @@ markers = [
   "postgres: need a PostgreSQL server (FASTSTUDIO_TEST_POSTGRES_URL)",
   "mysql: need a MySQL server (FASTSTUDIO_TEST_MYSQL_URL)",
   "redis: need a Redis or Valkey server (FASTSTUDIO_TEST_REDIS_URL)",
+  "load: sync-engine load and export memory tests (ADR-0027, M60)",
 ]
 filterwarnings = ["error"]
 

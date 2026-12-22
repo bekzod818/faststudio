@@ -27,8 +27,9 @@ listed under **Changed** or **Removed** with migration notes.
   `connect_args`, `creator`, pool events), its dialect state and dialect
   events, its URL, `echo`, `echo_pool`, `logging_name`, `hide_parameters`,
   `query_cache_size` and engine-level `execution_options` (such as
-  `schema_translate_map`). Engine connection events (`before_cursor_execute`
-  and the like) do not fire for admin queries yet (planned for M60). A
+  `schema_translate_map`), and its engine connection events
+  (`before_cursor_execute`, `begin`, `commit` and the like, also listeners
+  added later; `retval=True` rewriting applies). A
   connection SQLAlchemy invalidates is invalidated in your pool too,
   a connection always goes back to your pool rolled back (also when a
   request is cancelled, and whatever your `pool_reset_on_return`), with
@@ -43,7 +44,34 @@ listed under **Changed** or **Removed** with migration notes.
   `contrib.sessions.DatabaseSessionStore` still takes only an
   `async_sessionmaker`. See "Synchronous engines" in
   `docs/configuration.md` and threat model T14. CI runs the whole suite on
-  sync SQLite engines, also with the lowest supported dependencies.
+  sync SQLite engines, also with the lowest supported dependencies, and the
+  PostgreSQL and MySQL suites on `psycopg2`, psycopg 3 and `pymysql`.
+- Sync engines on servers (ADR-0027, M60): your engine's connection
+  events fire for admin queries (the wrapper is built on SQLAlchemy's
+  `OptionEngine`, the maintainer's choice; without it sync engines are
+  refused rather than run without your listeners); worker threads are reused
+  between checkouts and exit after 30 s unused (idle workers stay within
+  the cap; disposing the admin's engine stops them); exports stream through
+  a lazily fetched cursor on SQLite too (a 100 000-row export peaks under
+  8 MiB of traced memory on every supported driver); psycopg's
+  `connection.info` is a read-only view of `transaction_status`, so
+  `get_isolation_level()` works on psycopg 3; a wrapped cursor's
+  `connection` is the wrapped connection (`psycopg2`'s dialect reads its
+  notices); a `psycopg2` named cursor's `description` is read after its
+  first fetch. A load test (marker `load`) checks the cap, bounded waits
+  and leaks under concurrency, and counts the give-back rollback: two
+  extra driver `rollback()` calls per admin checkout, no extra round trip
+  on `psycopg2`, psycopg 3 and `sqlite3`, two on `pymysql`.
+  `psycopg2-binary`, `psycopg[binary]` and `pymysql` are new dev
+  dependencies; there is no new runtime dependency.
+  Driver errors keep their class, message and codes but reach your code
+  (and your `handle_error` listeners) without traceback and without driver
+  objects (a `psycopg2` error's `cursor` is `None`, its `diag` empty); the
+  worker traceback is logged at debug level. A forked child (gunicorn
+  `--preload`, Celery prefork) resets FastStudio's worker threads and
+  slots by itself; call `engine.dispose(close=False)` on your engine in the
+  child, as SQLAlchemy documents. Keep per-request state in pool listeners
+  in `contextvars`, not `threading.local`: workers serve many requests.
 
 ### Changed
 
