@@ -39,6 +39,7 @@ import logging
 import math
 import os
 import queue
+import sys
 import threading
 import traceback
 import types
@@ -246,7 +247,7 @@ class _Worker(threading.Thread):
             try:
                 run_in.run(fn)
             except BaseException:  # the thread must outlive any posted call
-                logger.debug("A background database call failed", exc_info=True)
+                _log_failure("A background database call failed")
 
         self._put(item)
 
@@ -296,6 +297,19 @@ class _Boxed:
         self._value = value
 
 
+def _log_failure(what: str) -> None:
+    """Log the exception being handled at debug level, as its type and code lines only.
+
+    Never the exception object (``exc_info``): a handler that keeps records
+    would keep its worker traceback, whose frames hold driver objects, alive.
+    Never its message: a driver message can carry bound values.
+    """
+    if logger.isEnabledFor(logging.DEBUG):
+        error = sys.exc_info()[1]
+        frames = "".join(traceback.format_tb(error.__traceback__ if error else None))
+        logger.debug("%s (%s):\n%s", what, type(error).__name__, frames)
+
+
 def _handed_back(error: BaseException) -> BaseException:
     """Return `error`, raised on the worker, as the event loop may see it.
 
@@ -309,7 +323,7 @@ def _handed_back(error: BaseException) -> BaseException:
     try:
         return _sanitized(error)
     except Exception:  # never let the worker die, nor hand back the unsanitized error
-        logger.debug("Sanitizing a database error failed", exc_info=True)
+        _log_failure("Sanitizing a database error failed")
         msg = f"A database call failed ({type(error).__name__}); its error could not be passed on."
         return RuntimeError(msg)
 
@@ -703,7 +717,7 @@ def _give_back(
         try:
             _restore(proxied, changed, originals, dialect)
         except BaseException as exc:  # never hand the host a connection in an unknown state
-            logger.debug("Rolling back or restoring a connection failed", exc_info=True)
+            _log_failure("Rolling back or restoring a connection failed")
             proxied.invalidate(exc)
             return
         proxied.close()

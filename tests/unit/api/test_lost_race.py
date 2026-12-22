@@ -21,8 +21,10 @@ class _PostgresError(Exception):
 
 
 class _MysqlError(Exception):
-    def __init__(self, number: int) -> None:
+    def __init__(self, number: int, sqlstate: str | None = None) -> None:
         super().__init__(number, "x")
+        if sqlstate is not None:  # pymysql/aiomysql also set a SQLSTATE, often HY000
+            self.sqlstate = sqlstate
 
 
 def _wrapped(orig: Exception) -> OperationalError:
@@ -39,6 +41,10 @@ def _wrapped(orig: Exception) -> OperationalError:
         (_MysqlError(1213), True, True),  # ER_LOCK_DEADLOCK
         (_MysqlError(1205), False, True),  # ER_LOCK_WAIT_TIMEOUT
         (_MysqlError(1146), False, False),  # no such table
+        (_MysqlError(1213, "40001"), True, True),  # pymysql: deadlock
+        (_MysqlError(1213, "HY000"), True, True),
+        (_MysqlError(1205, "HY000"), False, True),  # pymysql: lock wait timeout
+        (_MysqlError(1146, "42S02"), False, False),
         (_SqliteError(5), False, True),  # SQLITE_BUSY after the busy timeout
         (Exception("no code"), False, False),
     ],

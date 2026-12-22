@@ -168,12 +168,10 @@ async def test_lock_conflicts_keep_their_codes(host: Engine) -> None:
                     await conn.execute(text(f"select id from {PROBE} where id = 1 for update"))
                 await conn.rollback()
         orig: Any = caught.value.orig
-        if host.dialect.name == "postgresql":
-            assert is_lock_conflict(caught.value)  # 55P03 read from the sanitized error
-        else:
-            # The errno and SQLSTATE survive as the driver set them. (``is_lock_conflict``
-            # misses pymysql's 1205 on every engine, async ones too: pymysql >= 1.1 sets
-            # sqlstate "HY000", which it reads first. Reported; not a wrapper matter.)
+        assert is_lock_conflict(caught.value)  # read from the sanitized error
+        if host.dialect.name == "mysql":
+            # The errno and SQLSTATE survive as the driver set them (pymysql reports a
+            # lock-wait timeout as 1205 with the generic SQLSTATE HY000).
             assert (orig.args[0], orig.sqlstate) == (1205, "HY000")
         _assert_no_driver_objects(caught.value)
     finally:

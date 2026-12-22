@@ -10,6 +10,14 @@ from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
 from faststudio.api._db_errors import is_lock_conflict
 
 
+class _PyMysqlError(Exception):
+    """pymysql/aiomysql: ``args[0]`` is the errno, and ``sqlstate`` may be the generic HY000."""
+
+    def __init__(self, number: int, sqlstate: str) -> None:
+        super().__init__(number, "driver message")
+        self.sqlstate = sqlstate
+
+
 class _PgError(Exception):
     def __init__(self, sqlstate: str, *, attribute: str = "sqlstate") -> None:
         super().__init__("driver message")
@@ -41,6 +49,10 @@ def _sqlite(code: int, message: str = "database is locked") -> sqlite3.Operation
         (Exception(1213, "Deadlock found"), True),  # MySQL ER_LOCK_DEADLOCK
         (Exception(1205, "Lock wait timeout"), True),  # MySQL ER_LOCK_WAIT_TIMEOUT
         (Exception(1062, "Duplicate entry"), False),
+        (_PyMysqlError(1205, "HY000"), True),  # pymysql: lock wait timeout, generic SQLSTATE
+        (_PyMysqlError(1213, "40001"), True),  # pymysql: deadlock
+        (_PyMysqlError(1062, "23000"), False),
+        (_PyMysqlError(1146, "42S02"), False),
         (Exception(True), False),  # a bool is not an error number
         (Exception("database is locked"), False),  # messages are never inspected
         (Exception("disk I/O error"), False),

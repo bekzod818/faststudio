@@ -15,6 +15,23 @@ _SQLSTATE_LOCK_CODES = frozenset({"40001", "40P01", "55P03"})
 _MYSQL_LOCK_CODES = frozenset({1205, 1213})
 
 
+def _sqlstate(orig: BaseException | None) -> str | None:
+    """Return the SQLSTATE a driver set (``sqlstate``: psycopg 3, pymysql; ``pgcode``: psycopg2)."""
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return sqlstate if isinstance(sqlstate, str) else None
+
+
+def _mysql_errno(orig: BaseException | None) -> int | None:
+    """Return MySQL's error number, ``args[0]`` (pymysql, aiomysql, mysqlclient).
+
+    It is read whether or not a SQLSTATE is set too: pymysql reports some lock
+    errors with the generic SQLSTATE ``HY000`` (lock wait timeout, 1205).
+    """
+    args: tuple[object, ...] = getattr(orig, "args", ())
+    number = args[0] if args else None
+    return number if type(number) is int else None
+
+
 def is_lock_conflict(exc: StatementError) -> bool:
     """Return True if the write lost a race for a lock or a consistent snapshot.
 
@@ -27,12 +44,7 @@ def is_lock_conflict(exc: StatementError) -> bool:
     sqlite_code = getattr(orig, "sqlite_errorcode", None)
     if isinstance(sqlite_code, int):
         return sqlite_code & 0xFF in _SQLITE_LOCK_CODES
-    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if isinstance(sqlstate, str):
-        return sqlstate in _SQLSTATE_LOCK_CODES
-    args: tuple[object, ...] = getattr(orig, "args", ())
-    number = args[0] if args else None
-    return type(number) is int and number in _MYSQL_LOCK_CODES
+    return _sqlstate(orig) in _SQLSTATE_LOCK_CODES or _mysql_errno(orig) in _MYSQL_LOCK_CODES
 
 
 # Lost races that end at once (no lock wait): deadlock victims and serialization
@@ -47,12 +59,7 @@ def is_lost_race(exc: StatementError) -> bool:
     orig = exc.orig
     if isinstance(getattr(orig, "sqlite_errorcode", None), int):
         return False  # SQLite waits for locks (busy timeout) instead of deadlocking
-    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if isinstance(sqlstate, str):
-        return sqlstate in _SQLSTATE_RACES
-    args: tuple[object, ...] = getattr(orig, "args", ())
-    number = args[0] if args else None
-    return type(number) is int and number in _MYSQL_RACES
+    return _sqlstate(orig) in _SQLSTATE_RACES or _mysql_errno(orig) in _MYSQL_RACES
 
 
 def backoff_delay(attempt: int) -> float:

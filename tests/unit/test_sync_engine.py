@@ -871,6 +871,24 @@ async def test_waiters_of_a_closed_event_loop_are_skipped() -> None:
     assert not state._waiters
 
 
+def _assert_logged_without_the_error(
+    caplog: pytest.LogCaptureFixture, type_name: str, message: str
+) -> None:
+    """A failure is logged by type and code lines only: no exception object, no message.
+
+    A host handler that keeps records would otherwise keep the worker traceback
+    (whose frames hold driver objects) alive, and a driver message can carry
+    bound values that ``hide_parameters`` is meant to hide.
+    """
+    records = [r for r in caplog.records if r.name == "faststudio.sync_engine"]
+    logged = [r for r in records if type_name in r.getMessage()]
+    assert logged, [r.getMessage() for r in records]
+    for record in records:
+        assert record.exc_info is None
+        assert record.exc_text is None
+        assert message not in record.getMessage()
+
+
 def test_worker_errors_in_posted_calls_are_logged_not_raised(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -879,14 +897,14 @@ def test_worker_errors_in_posted_calls_are_logged_not_raised(
     done = threading.Event()
 
     def boom() -> None:
-        msg = "boom"
+        msg = "secret 4711"
         raise ValueError(msg)
 
     with caplog.at_level(logging.DEBUG, logger="faststudio.sync_engine"):
         worker.post(boom)
         worker.post(done.set)
         assert done.wait(2)
-    assert any("boom" in (r.exc_text or "") or r.exc_info for r in caplog.records)
+    _assert_logged_without_the_error(caplog, "ValueError", "4711")
     worker.stop()
     worker.join()
     worker.post(done.set)  # dropped: the worker has stopped
@@ -1495,7 +1513,7 @@ class _Interrupt(BaseException):
 
 @pytest.mark.parametrize("error", [sqlite3.OperationalError("rollback failed"), _Interrupt()])
 async def test_a_failed_give_back_rollback_invalidates(
-    make_host: HostFactory, gate: Gate, error: BaseException
+    make_host: HostFactory, gate: Gate, error: BaseException, caplog: pytest.LogCaptureFixture
 ) -> None:
     failing: list[BaseException] = []
 
@@ -1518,13 +1536,15 @@ async def test_a_failed_give_back_rollback_invalidates(
     task = asyncio.create_task(request())
     await gate.entered()
     failing.append(error)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    gate.open()
-    await _settled(host)
+    with caplog.at_level(logging.DEBUG, logger="faststudio.sync_engine"):
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gate.open()
+        await _settled(host)
     failing.clear()
     assert invalidated == [error]  # discarded with its transaction, never returned
+    _assert_logged_without_the_error(caplog, type(error).__name__, "rollback failed")
     assert _host_commits_on_the_returned_connection(host) == (False, ["host"])
 
 
@@ -2467,7 +2487,7 @@ def test_the_fork_reset_forgets_the_parents_threads_and_checkouts(
 
 
 async def test_an_error_that_cannot_be_sanitized_is_replaced(
-    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The worker survives, and the caller gets a plain error, never the original."""
 
@@ -2478,9 +2498,13 @@ async def test_an_error_that_cannot_be_sanitized_is_replaced(
     engine = wrap_engine(make_host())
     async with engine.connect() as conn:
         monkeypatch.setattr(_sync_engine, "_sanitized", broken)
-        with pytest.raises(RuntimeError, match="could not be passed on") as caught:
+        with (
+            caplog.at_level(logging.DEBUG, logger="faststudio.sync_engine"),
+            pytest.raises(RuntimeError, match="could not be passed on") as caught,
+        ):
             await conn.execute(text("select * from missing_table"))
         monkeypatch.undo()
+        _assert_logged_without_the_error(caplog, "ValueError", "sanitizer bug")
         await conn.rollback()
         assert await conn.scalar(text("select 1")) == 1  # the same worker goes on
     assert driver_objects_in(caught.value) == []
