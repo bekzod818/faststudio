@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes.
 
-## [Unreleased]
+## [0.7.1] - 2026-12-23
 
 ### Fixed
 
@@ -22,8 +22,7 @@ listed under **Changed** or **Removed** with migration notes.
   connections could exceed `pool_size + max_overflow`). In a forked
   child the listener does nothing until FastStudio's fork reset has run,
   so an at-fork `dispose(close=False)` hook of yours never hangs the
-  child. No public API change (ADR-0027
-  amendment).
+  child. No public API change (ADR-0027 amendment).
 - **The type probe also covers SQLAlchemy 2.1's `mssql.mssqlpython`
   driver.** A `TypeDecorator` whose `load_dialect_impl` differs on that
   driver is no longer classified from the other drivers only; a test now
@@ -1068,7 +1067,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.1
 [0.7.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.5.0

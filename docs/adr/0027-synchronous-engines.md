@@ -46,7 +46,9 @@
   0.7.0): disposing the host engine, or any `execution_options()` variant
   of it, stops the idle workers too, through an `engine_disposed` listener
   on the root engine; in a forked child it does nothing until the fork
-  reset has run (security review). No public API change (§2, §4).
+  reset has run (security review). A variant first wrapped after a
+  dispose shares the root's cap state, and a variant without
+  `OptionEngine._proxied` is refused. No public API change (§2, §4).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -342,8 +344,8 @@ Admin(
   Variants share their root's pool, so they share its cap state too, also
   when a variant is first wrapped after a dispose (0.7.1). A worker still
   serving a checkout finishes it and exits after the idle timeout. A new
-  thread starts only when no worker is idle, so live threads (busy, idle or exiting)
-  never outnumber the cap. A reused worker is reused only if its thread is
+  thread starts only when no worker is idle, so live threads (busy, idle
+  or exiting) never outnumber the cap. A reused worker is reused only if its thread is
   alive.
 - **Fork (M60 reviews).** A forked child (gunicorn `--preload`, Celery
   prefork, `multiprocessing` with fork) has none of its parent's threads.

@@ -388,9 +388,10 @@ drivers log a one-time warning.
   live threads never exceed the cap. Disposing your engine (your lifespan;
   since 0.7.1, also through an `execution_options()` variant) stops the
   idle ones, as the CLI's disposal of the admin's own engine does.
-  Because a thread serves many requests, keep per-request state in pool listeners in `contextvars`, never in
-  `threading.local` or a thread-scoped `scoped_session`: those would be
-  seen by the next request on that thread.
+  Because a thread serves many requests, keep per-request state in pool
+  listeners in `contextvars`, never in `threading.local` or a
+  thread-scoped `scoped_session`: those would be seen by the next request
+  on that thread.
 - **Forking** (gunicorn `--preload`, Celery prefork, `multiprocessing` with
   fork): FastStudio resets its worker threads and slots in the child by
   itself. As SQLAlchemy documents for any engine, call
