@@ -69,7 +69,9 @@ Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
 - Theming API: primary colors, logo, favicon and font under the
   unchanged CSP *(ADR-0026)*
 
-## v0.7 — Ecosystem (planned: [docs/plans/v0.7.md](docs/plans/v0.7.md))
+## v0.7 — Ecosystem (released)
+
+Plan: [docs/plans/v0.7.md](docs/plans/v0.7.md).
 
 - Synchronous SQLAlchemy engines: `Admin(engine=Engine)` with your sync
   driver, the core staying async *(ADR-0027)*
@@ -78,6 +80,10 @@ Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
   recommendation: SQLAlchemy only through v1.0, Beanie never in core,
   Tortoise only as a possible post-1.0 separate package
 - Documentation website (MkDocs Material on GitHub Pages)
+
+Follow-up after 0.7.0: stop the sync engine wrapper's worker threads when
+the host disposes its engine (today they exit 30 s after their last use);
+no public API change, with an ADR-0027 note.
 
 ## v1.0
 

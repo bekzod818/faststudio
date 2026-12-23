@@ -39,10 +39,12 @@ def test_public_api_is_explicit() -> None:
     ]
 
 
-#: The public surface frozen at 0.2.0, 0.3.0, 0.4.0 and 0.5.0 (ADR-0011
-#: "Public API at 0.2.0" through "Public API at 0.5.0"). In a
-#: public module the public names are exactly its ``__all__``; changing this
-#: table is a public API change (CONTRIBUTING.md).
+#: The public surface frozen at 0.2.0 through 0.6.0 (ADR-0011 "Public API
+#: at 0.2.0" through "Public API at 0.5.0", ADR-0025 §5, ADR-0026 §1); 0.7.0
+#: adds no names (ADR-0027).
+#:
+#: In a public module the public names are exactly its ``__all__``;
+#: changing this table is a public API change (CONTRIBUTING.md).
 FROZEN_MODULES = {
     "faststudio.admin": ["Admin"],
     "faststudio.model_admin": ["ModelAdmin"],
@@ -88,7 +90,7 @@ FROZEN_MODULES = {
     "faststudio.dashboard": ["Chart", "Metric", "RecentRecords"],
     "faststudio.audit": ["AuditEvent", "AuditSink", "visible_events"],
     "faststudio.fields": ["FieldAdapter", "TIME"],
-    # v0.6 (ADR-0025 §5, ADR-0026 §1); frozen when 0.6.0 is released.
+    # v0.6 (ADR-0025 §5, ADR-0026 §1); frozen at 0.6.0.
     "faststudio.i18n": ["LocalizedText", "request_locale"],
     "faststudio.theme": ["Theme"],
     "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],

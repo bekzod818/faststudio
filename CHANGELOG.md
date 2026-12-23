@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-23
+
+Ecosystem: synchronous SQLAlchemy engines behind the async core, SQLModel
+support and the documentation website. Upgrading from 0.6 needs no
+changes; see [docs/upgrading.md](docs/upgrading.md#06x--07).
 
 ### Added
 
@@ -143,19 +147,13 @@ listed under **Changed** or **Removed** with migration notes.
   `hide_parameters`, deploying (forking, several workers) and what is
   refused at startup. **`examples/sync`** is a runnable app on a sync
   engine shared with its own `def` routes, with integration and E2E tests.
-- **Per-request database state on sync engines: the documented `checkout`
-  listener could bring back another request's tenant.** It set a
-  session-level PostgreSQL setting inside a transaction that `psycopg2` and
-  psycopg 3 open for the listener's statement; when a request's first
-  transaction rolled back, PostgreSQL undid the setting, and the request's
-  next transaction on that connection ran with the previous request's
-  tenant. `docs/configuration.md` (and the new guide) now recommend a
-  transaction-local `set_config(..., true)` in a `begin` listener, and
-  show the `checkout` listener committing its setting; both are tested on
-  PostgreSQL with `psycopg2` and psycopg 3, including a rolled-back first
-  transaction. The integer parameter in the old example (which PostgreSQL's
-  `set_config(text, text, bool)` refuses on `psycopg2`) is now a string.
-  Sync engines are not released yet, so no release carried this text.
+  Per-request database state is set in a `begin` listener with a
+  transaction-local `set_config(..., true)` (or a `checkout` listener that
+  clears it when there is no tenant and commits it), tested on PostgreSQL
+  with `psycopg2` and psycopg 3, a rolled-back first transaction included.
+  Your engine's listeners receive the admin's bound parameters (password
+  hashes included): `hide_parameters` covers only SQLAlchemy's own logs and
+  errors.
 - `docs/upgrading.md` covers 0.6 → 0.7; `docs/configuration.md` lists the
   sync drivers next to the async ones and gains "Other ORMs" (SQLAlchemy and
   SQLModel only; Tortoise ORM and Beanie are not supported, ADR-0028). It
@@ -1043,7 +1041,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.5.0
 [0.4.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.4.0
