@@ -194,7 +194,7 @@ def keys_in_scope_statement(
 
 def label_statement(
     target: RegisteredModel, values: Iterable[object], criterion: ColumnElement[bool]
-) -> Select[Any]:
+) -> Select[Any, Any]:
     """`(pk, label)` rows of `target` for the given primary keys, within `criterion`."""
     pk = attribute(target, target.pk_field)
     label = attribute(target, label_field(target))
@@ -203,7 +203,7 @@ def label_statement(
 
 def choices_statements(
     target: RegisteredModel, q: str | None, page: int, criterion: ColumnElement[bool]
-) -> tuple[Select[Any], Select[Any]]:
+) -> tuple[Select[Any, Any], Select[Any]]:
     """Return `(page query, count query)` of `(pk, label)` options for a relation."""
     pk = attribute(target, target.pk_field)
     label_name = label_field(target)
