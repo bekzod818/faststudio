@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import Engine
 
+from examples.sync import app as example_app
 from examples.sync.app import create_app
 from faststudio._sync_engine import wrap_engine
 
@@ -216,8 +217,23 @@ async def test_createadmin_works_on_the_sync_app(
         error=out.append,
     )
     argv = ["createadmin", "--app", "examples.sync.app:create_app", "--username", "cli-admin"]
+    # The CLI disposes FastStudio's wrapper, never the app's engine (whose
+    # lifespan it does not run): record the engines it builds, to close them.
+    built: list[Engine] = []
+    build = example_app.build_engine
+
+    def recording_build(url: str) -> Engine:
+        built.append(build(url))
+        return built[-1]
+
+    monkeypatch.setattr(example_app, "build_engine", recording_build)
     # main() runs its own event loop: keep it off this test's loop.
-    code = await asyncio.to_thread(main, argv, io=io)
+    try:
+        code = await asyncio.to_thread(main, argv, io=io)
+    finally:
+        for engine in built:
+            engine.dispose()
+    assert built
     assert code == 0, out
     assert out[-1].startswith("Created admin 'cli-admin'")
 
