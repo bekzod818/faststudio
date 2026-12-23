@@ -64,8 +64,9 @@ class Upload:
     accept: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if self.kind not in ("file", "image"):
-            msg = f"Upload: kind must be 'file' or 'image', got {self.kind!r}."
+        kind: object = self.kind  # checked at runtime: the Literal is not enforced
+        if kind not in ("file", "image"):
+            msg = f"Upload: kind must be 'file' or 'image', got {kind!r}."
             raise ConfigurationError(msg)
         max_bytes: object = self.max_bytes
         if (
