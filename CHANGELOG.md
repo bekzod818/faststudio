@@ -149,8 +149,11 @@ changes; see [docs/upgrading.md](docs/upgrading.md#06x--07).
   engine shared with its own `def` routes, with integration and E2E tests.
   Per-request database state is set in a `begin` listener with a
   transaction-local `set_config(..., true)` (or a `checkout` listener that
-  commits its setting), tested on PostgreSQL with `psycopg2` and psycopg 3,
-  a rolled-back first transaction included.
+  clears it when there is no tenant and commits it), tested on PostgreSQL
+  with `psycopg2` and psycopg 3, a rolled-back first transaction included.
+  Your engine's listeners receive the admin's bound parameters (password
+  hashes included): `hide_parameters` covers only SQLAlchemy's own logs and
+  errors.
 - `docs/upgrading.md` covers 0.6 → 0.7; `docs/configuration.md` lists the
   sync drivers next to the async ones and gains "Other ORMs" (SQLAlchemy and
   SQLModel only; Tortoise ORM and Beanie are not supported, ADR-0028). It
