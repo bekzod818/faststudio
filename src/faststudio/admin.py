@@ -154,8 +154,11 @@ class Admin:
                 state (and so its dialect events), URL, ``echo``,
                 ``hide_parameters``, query cache size and engine-level
                 ``execution_options`` apply; checkouts are capped by the pool's
-                size. Engine connection events (``before_cursor_execute``, ...)
-                do not fire for FastStudio's queries yet.
+                size. Engine connection events (``begin``,
+                ``before_cursor_execute``, ...) fire for FastStudio's queries
+                too, and listeners receive their bound parameters (password
+                hashes included): ``hide_parameters`` covers only SQLAlchemy's
+                own logs and errors (see docs/sync-engines.md).
             session_maker: Alternatively, your own ``async_sessionmaker`` (used as
                 it is) or sync ``sessionmaker`` (FastStudio's sessions then use
                 its Session class, listeners and options over the same wrapper,

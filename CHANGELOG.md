@@ -51,7 +51,8 @@ listed under **Changed** or **Removed** with migration notes.
   `OptionEngine`, the maintainer's choice; without it sync engines are
   refused rather than run without your listeners); worker threads are reused
   between checkouts and exit after 30 s unused (idle workers stay within
-  the cap; disposing the admin's engine stops them); exports stream through
+  the cap; there is no public way to stop them sooner yet, see
+  docs/sync-engines.md, "Deploying"); exports stream through
   a lazily fetched cursor on SQLite too (a 100 000-row export peaks under
   8 MiB of traced memory on every supported driver); psycopg's
   `connection.info` is a read-only view of `transaction_status`, so
