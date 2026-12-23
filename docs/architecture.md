@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: v0.7.0 released (sync SQLAlchemy engines, SQLModel, the
-> documentation website).
+> Status: v0.7.1 released (v0.7: sync SQLAlchemy engines, SQLModel, the
+> documentation website; 0.7.1: sync worker shutdown fixes).
 > v0.1 milestones are listed below; later ones are in
 > the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),

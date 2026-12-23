@@ -342,8 +342,8 @@ Admin(
   Variants share their root's pool, so they share its cap state too, also
   when a variant is first wrapped after a dispose (0.7.1). A worker still
   serving a checkout finishes it and exits after the idle timeout. A new
-  thread starts only when no worker is idle, so live threads (busy, idle or exiting)
-  never outnumber the cap. A reused worker is reused only if its thread is
+  thread starts only when no worker is idle, so live threads (busy, idle
+  or exiting) never outnumber the cap. A reused worker is reused only if its thread is
   alive.
 - **Fork (M60 reviews).** A forked child (gunicorn `--preload`, Celery
   prefork, `multiprocessing` with fork) has none of its parent's threads.
