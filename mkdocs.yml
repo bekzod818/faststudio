@@ -83,6 +83,7 @@ nav:
       - Configuration: configuration.md
       - Authentication: auth.md
       - SQLModel: sqlmodel.md
+      - Synchronous engines: sync-engines.md
       - Internationalization: i18n.md
       - Theming: theming.md
       - Upgrading: upgrading.md

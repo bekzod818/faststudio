@@ -1,5 +1,75 @@
 # Upgrading
 
+## 0.6.x → 0.7
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required** for an app on an async engine. It starts and
+behaves as before: the same routes, responses (apart from the fixes below),
+session cookie, database schema and settings, and no new runtime
+dependency. `tests/compat/` now also runs a frozen copy of the v0.6.0
+README and `examples/basic` (three locales, a theme, uploads and dashboard
+widgets) against the current code on every change.
+
+### Visible in every app
+
+These are bug fixes; they change what some requests return or store.
+
+- **Aware datetimes are stored in UTC on SQLite and MySQL.** A
+  `DateTime(timezone=True)` value written through the admin with a
+  non-UTC offset (`2026-01-02T03:04:05+05:00`) was stored as its wall time
+  (`03:04:05`), which reads back as UTC, so it was off by the offset. It is
+  now converted to UTC first, as documented. **Rows written earlier this
+  way keep their shifted time**: FastStudio does not rewrite them. If your
+  admins entered such values on SQLite or MySQL, check those columns.
+  PostgreSQL was not affected.
+- **A date and time that cannot be expressed in UTC** (such as
+  `0001-01-01T00:00:00+05:00`) is refused with `422` and a validation
+  issue on that field, instead of failing with `500`.
+- **A MySQL lock-wait timeout or deadlock answers `409 conflict`**, as on
+  PostgreSQL, instead of `500`. This applies to every MySQL driver, async
+  ones included.
+
+### Check these if they apply to you
+
+- **SQLModel `str` fields are now editable strings.** They were read-only
+  (`unsupported`) before. On a registered SQLModel model with secret
+  columns, such as `password_hash`, `exclude` them in its `ModelAdmin`, as
+  for any SQLAlchemy model. See [sqlmodel.md](sqlmodel.md).
+- **A `session_maker` of SQLModel's `AsyncSession`** now logs one warning
+  when the admin is built: that session's `execute()` emits a
+  `DeprecationWarning` on every admin query. Pass `engine=` instead; see
+  [sqlmodel.md](sqlmodel.md#sessions).
+- **Type annotations.** `Admin(engine=...)` is now typed
+  `AsyncEngine | Engine` and `session_maker=` is
+  `async_sessionmaker[Any] | sessionmaker[Any]`. Code that passes the old
+  types needs no change.
+- **Imports from private modules** stay private. 0.7 adds no public module
+  and changes no public name.
+
+### New in 0.7, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| Sync SQLAlchemy engines (`psycopg2`, psycopg 3, `pymysql`, `sqlite3`), sharing your app's pool | `Admin(engine=create_engine(...))` or `Admin(session_maker=sessionmaker(...))` | [sync-engines.md](sync-engines.md) |
+| SQLModel table models | register them like any model | [sqlmodel.md](sqlmodel.md) |
+| The documentation website | – | https://bekzod818.github.io/faststudio/ |
+
+### Before you turn things on
+
+- **Sync engines:** a file SQLite database works as it is; an in-memory
+  one needs `StaticPool` and `check_same_thread=False`, and startup says
+  so if not. The admin shares
+  your pool, so size it for both, and keep per-request database state in
+  `checkout` or `begin` events with context variables
+  ([guide](sync-engines.md#per-request-database-state)). With several
+  workers and server-side sessions, use `RedisSessionStore`:
+  `DatabaseSessionStore` still needs an async engine.
+- **Other ORMs** (Tortoise ORM, Beanie) are not supported
+  ([configuration.md](configuration.md#other-orms), ADR-0028).
+
 ## 0.5.x → 0.6
 
 ```bash
