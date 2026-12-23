@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes.
 
+## [Unreleased]
+
 ## [0.7.0] - 2026-12-23
 
 Ecosystem: synchronous SQLAlchemy engines behind the async core, SQLModel
