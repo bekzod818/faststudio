@@ -17,9 +17,12 @@ listed under **Changed** or **Removed** with migration notes.
   test suites). An `engine_disposed` listener on your root engine, holding
   no FastStudio object, stops them, whether you dispose the engine or an
   `execution_options()` variant of it; a worker still serving a request
-  finishes it first. In a forked child the listener does nothing until
-  FastStudio's fork reset has run, so an at-fork `dispose(close=False)`
-  hook of yours never hangs the child. No public API change (ADR-0027
+  finishes it first. A variant first wrapped after a dispose now shares
+  the engine's connection cap (before, it got a cap of its own, so
+  connections could exceed `pool_size + max_overflow`). In a forked
+  child the listener does nothing until FastStudio's fork reset has run,
+  so an at-fork `dispose(close=False)` hook of yours never hangs the
+  child. No public API change (ADR-0027
   amendment).
 - **The type probe also covers SQLAlchemy 2.1's `mssql.mssqlpython`
   driver.** A `TypeDecorator` whose `load_dialect_impl` differs on that

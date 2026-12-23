@@ -148,15 +148,22 @@ def _state_for(host: Engine) -> _PoolState:
 
     ``host.dispose()`` swaps in a new pool while checkouts from the old one may
     still be out; the new pool inherits the engine's state, so they still count
-    (its limits are those the state was created with).
+    (its limits are those the state was created with). ``execution_options()``
+    variants share their root engine's pool, so they inherit the root's state
+    too, and the root always maps to the state of its current pool: the one
+    `_stop_idle_workers` stops.
     """
     with _LOCK:
         pool = host.pool
+        root = _root_engine(host)
         state = _POOL_STATES.get(pool)
         if state is None:
-            state = _ENGINE_STATES.get(host) or _PoolState(*_limits(pool))
+            state = (
+                _ENGINE_STATES.get(host) or _ENGINE_STATES.get(root) or _PoolState(*_limits(pool))
+            )
             _POOL_STATES[pool] = state
         _ENGINE_STATES[host] = state
+        _ENGINE_STATES[root] = state
         return state
 
 
@@ -1489,7 +1496,15 @@ def _root_engine(engine: Engine) -> Engine:
     listeners (``OptionEngine._proxied``, §4 of ADR-0027).
     """
     while _OPTION_ENGINE is not None and isinstance(engine, _OPTION_ENGINE):
-        engine = cast("Engine", cast("Any", engine)._proxied)
+        parent = getattr(engine, "_proxied", None)
+        if not isinstance(parent, Engine):
+            msg = (
+                "this SQLAlchemy's OptionEngine has no _proxied parent engine, which "
+                "FastStudio needs to stop its idle workers when the engine is disposed. "
+                "FastStudio supports SQLAlchemy >= 2.0.30."
+            )
+            raise ConfigurationError(msg)
+        engine = parent
     return engine
 
 
@@ -1516,15 +1531,15 @@ def _stop_idle_workers(engine: Engine) -> None:
 def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngine:
     """Return FastStudio's ``AsyncEngine`` over the host's sync engine (one per engine)."""
     host = _check_engine(host, role)
+    root = _root_engine(host)  # before anything is cached: it may refuse the engine
     with _LOCK:
         ref = _WRAPPERS.get(host)
         wrapper = ref() if ref is not None else None
         if wrapper is None:
             wrapper = _build(host)
             _WRAPPERS[host] = weakref.ref(wrapper)
+            _state_for(host)  # the root maps to the cap state of the pool they share
             # On the root: its listeners also run when any variant is disposed.
-            root = _root_engine(host)
-            _ENGINE_STATES.setdefault(root, _state_for(host))  # one pool, one state
             sa_event.listen(root, "engine_disposed", _stop_idle_workers)  # once per root
         return wrapper
 

@@ -1143,6 +1143,31 @@ async def test_the_cap_survives_host_dispose(make_host: HostFactory) -> None:
     old_pool.dispose()
 
 
+async def test_the_cap_survives_host_dispose_for_a_variant_wrapped_after_it(
+    make_host: HostFactory,
+) -> None:
+    """A variant wrapped after ``host.dispose()`` shares the host's cap, held checkouts included."""
+    host = make_host(pool_size=1, max_overflow=0, pool_timeout=0.2)  # cap 1
+    engine = wrap_engine(host)
+    state = _sync_engine._state_for(host)
+    held = await engine.connect()
+    await held.execute(text("select 1"))
+    old_pool = host.pool
+    host.dispose()  # a new host pool, first reached through a new variant
+    variant = host.execution_options(foo=1)
+    late = wrap_engine(variant)
+    assert _sync_engine._state_for(variant) is state
+    with pytest.raises(sa_exc.TimeoutError):
+        async with late.connect() as second:
+            await second.execute(text("select 1"))
+    await held.close()
+    async with late.connect() as second:
+        assert await second.scalar(text("select 1")) == 1
+    await _settled(host)
+    assert state.in_use == 0
+    old_pool.dispose()  # as above: `held` went back to the replaced pool
+
+
 # --------------------------------------------------------------------------- posted calls (S3)
 
 
@@ -2126,6 +2151,54 @@ async def test_disposing_any_variant_of_the_host_stops_the_idle_workers(
         )
         == 0
     )
+
+
+@pytest.mark.parametrize("first_is_root", [True, False])
+async def test_a_variant_wrapped_after_a_dispose_shares_the_roots_state(
+    make_host: HostFactory, *, first_is_root: bool
+) -> None:
+    """Wrap the root (or a variant), dispose the root, wrap a new variant: one cap state.
+
+    Its idle workers, the first wrapper's included, stop at the next dispose.
+    """
+    host = make_host()
+    first = host if first_is_root else host.execution_options(foo=1)
+    await _settle_one(wrap_engine(first), first)
+    first_state = _sync_engine._ENGINE_STATES[first]
+    host.dispose()  # a new pool, not yet used by `first`
+    second = host.execution_options(bar=2)
+    await _settle_one(wrap_engine(second), second)
+    assert _sync_engine._ENGINE_STATES[second] is first_state
+    assert _sync_engine._ENGINE_STATES[host] is first_state
+    assert len(first_state._idle) == 1
+    host.dispose()
+    assert first_state._idle == []
+    await _settled(host)
+
+
+async def _settle_one(engine: AsyncEngine, host: Engine) -> None:
+    """Check out once through `engine` (over `host`) and wait until its worker is idle."""
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    deadline = time.monotonic() + 10
+    while True:
+        state = _host_state(host)
+        if state is not None and not state.in_use and state._idle:
+            return
+        assert time.monotonic() < deadline, "the worker never went idle"
+        await asyncio.sleep(0.001)
+
+
+def test_a_variant_without_its_parent_link_is_refused(make_host: HostFactory) -> None:
+    """``OptionEngine._proxied`` is checked, like the other internals (§4).
+
+    (SQLAlchemy's own ``OptionEngine.pool`` reads it too, so `wrap_engine`
+    could not get this far; `_root_engine` runs before anything is cached.)
+    """
+    variant = make_host().execution_options(foo=1)
+    del variant.__dict__["_proxied"]
+    with pytest.raises(ConfigurationError, match="_proxied"):
+        _sync_engine._root_engine(variant)
 
 
 async def test_disposing_the_host_during_checkouts_keeps_the_cap(

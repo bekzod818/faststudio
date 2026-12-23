@@ -338,9 +338,11 @@ Admin(
   wrapper over the pool, or the host engine or any `execution_options()`
   variant of it (an `engine_disposed` listener on the root engine, which
   variants' events include; it holds no wrapper, and in a forked child does
-  nothing before the fork reset; 0.7.1), stops the idle ones at once. A worker still serving a checkout finishes it and exits
-  after the idle timeout. A new thread starts
-  only when no worker is idle, so live threads (busy, idle or exiting)
+  nothing before the fork reset; 0.7.1), stops the idle ones at once.
+  Variants share their root's pool, so they share its cap state too, also
+  when a variant is first wrapped after a dispose (0.7.1). A worker still
+  serving a checkout finishes it and exits after the idle timeout. A new
+  thread starts only when no worker is idle, so live threads (busy, idle or exiting)
   never outnumber the cap. A reused worker is reused only if its thread is
   alive.
 - **Fork (M60 reviews).** A forked child (gunicorn `--preload`, Celery
@@ -547,7 +549,9 @@ is the complete list (M59 reviews):
   `ConfigurationError` is raised if either is missing;
 - `OptionEngine._proxied` (0.7.1): an `execution_options()` variant's
   parent, followed to the root engine to put the `engine_disposed`
-  listener there. Read through `cast`; it exists on 2.0.30 and 2.1, and the
+  listener there and to share the root's cap state. Read with `getattr`;
+  a variant without it raises `ConfigurationError` (SQLAlchemy's own
+  `OptionEngine.pool` reads it too). It exists on 2.0.30 and 2.1, and the
   variant tests fail if it goes;
 - an `AsyncEngine` built around that engine.
 
