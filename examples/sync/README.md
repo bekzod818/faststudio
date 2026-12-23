@@ -47,6 +47,8 @@ refuses.
   `session_maker=` a sync `sessionmaker` bound to it works too.
 - `GET /api/books` is the app's own sync `def` route, with a plain
   `Session` from the same engine. Books you add in the admin show up there.
+  It is public in this example; FastStudio's sign-in does not cover your
+  app's own routes, so protect real ones with your own authentication.
 - The `connect` listener that sets `PRAGMA foreign_keys=ON` is registered on
   the engine itself, so admin connections get it too. Books have no `loans`
   relationship, so only the database refuses to delete a book that is still

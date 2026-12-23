@@ -283,13 +283,18 @@ async def test_the_documented_tenant_listeners_never_show_another_requests_tenan
     # A rolled-back first transaction must not bring back request 2's tenant.
     assert await _request(engine, 3, rollback_first=True) == ["3", "3"]
     assert await _request(engine, None, rollback_first=True) == ["", ""]
-    # Through an admin-style session too.
+    # Through an admin-style session too: savepoints, run_sync, a rollback.
     token = tenant.set(4)
     try:
         async with AsyncSession(engine) as session:
             assert await session.scalar(_TENANT_SETTING) == "4"
+            savepoint = await session.begin_nested()
+            await savepoint.rollback()
+            assert await session.scalar(_TENANT_SETTING) == "4"
+            assert await session.run_sync(lambda sync: sync.scalar(_TENANT_SETTING)) == "4"
             await session.rollback()
             assert await session.scalar(_TENANT_SETTING) == "4"
+            assert await session.run_sync(lambda sync: sync.scalar(_TENANT_SETTING)) == "4"
     finally:
         tenant.reset(token)
 

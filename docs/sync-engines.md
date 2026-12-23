@@ -157,17 +157,21 @@ The admin and your app share your pool, so size it for both.
 ## Per-request database state
 
 Some apps set connection state per request: a PostgreSQL row-level
-security tenant, a `search_path`, an audit user. Two rules apply, because
-admin queries run on reused worker threads:
+security tenant, a `search_path`, an audit user. Three rules apply:
 
 1. Keep per-request values in **context variables** (`contextvars`), never
-   in `threading.local` or a thread-scoped `scoped_session`. Pool and
-   connection events run on FastStudio's worker threads but in the
-   request's context, so they see the request's context variables; a
-   thread-local would belong to whichever request used the thread last.
+   in `threading.local` or a thread-scoped `scoped_session`. Pool events
+   (`connect`, `checkout`) run on FastStudio's reused worker threads, and
+   connection events (`begin`, `before_cursor_execute`, ...) on the event
+   loop's thread, shared by all concurrent requests; both run in the
+   request's context, so they see its context variables. A thread-local
+   would belong to another request.
 2. Apply the value in a **`begin` event** (recommended) or a **`checkout`
    event**, never in `connect`. A `connect` listener runs once per new
    connection, and the connection is then reused by other requests.
+3. Use a pool that gives each checkout its own connection (the default
+   `QueuePool`, or `NullPool`). With `StaticPool`, every checkout shares
+   one connection, so per-request state cannot be kept apart.
 
 The examples below set a tenant from a context variable that a middleware
 of your app fills in:
@@ -209,7 +213,10 @@ def _tenant(conn):
 ```
 
 It costs one statement per transaction, and it also runs for your app's
-own transactions on that engine.
+own transactions on that engine. It needs a real transaction: under
+`AUTOCOMMIT` (engine-wide or through `execution_options`) the setting ends
+with its own statement, so later queries see no tenant (with the policy
+below they match no rows). Use the `checkout` listener there.
 
 ### Per checkout (`checkout`)
 
@@ -245,9 +252,11 @@ Your engine's connection events (`before_cursor_execute`,
 `after_cursor_execute`, `begin`, `commit`, `rollback`, ...) fire for admin
 queries too, also listeners added after the `Admin` is built. So tracing
 and query logging cover the admin, and **your listeners see the admin's
-statements and parameters**: set `hide_parameters=True` on your engine to
-keep values (such as password hashes being written) out of logs and error
-messages.
+statements and parameters**, including values such as password hashes
+being written. `hide_parameters=True` on your engine keeps them out of
+SQLAlchemy's own logging and error messages only: it does not filter what
+your listeners receive. Listeners and tracing tools must not record
+parameters, or must redact them.
 
 ## Deploying
 

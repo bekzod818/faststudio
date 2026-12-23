@@ -232,7 +232,9 @@ def create_app(
         return RedirectResponse("/admin/")
 
     # The application's own endpoint: a `def` route, which FastAPI runs in its
-    # thread pool, on the same engine and pool as the admin.
+    # thread pool, on the same engine and pool as the admin. It is public in
+    # this example (titles only). FastStudio's sign-in does not cover your
+    # app's routes: protect them with your own authentication.
     @app.get("/api/books")
     def list_books(session: SessionDep) -> list[BookOut]:
         on_loan = (
