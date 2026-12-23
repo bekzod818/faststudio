@@ -74,9 +74,17 @@ Plan: [docs/plans/v0.6.md](docs/plans/v0.6.md).
 - Synchronous SQLAlchemy engines: `Admin(engine=Engine)` with your sync
   driver, the core staying async *(ADR-0027)*
 - SQLModel support: tests, fixes, example and guide
-- Evaluate Tortoise ORM / Beanie support *(ADR-0028, no code)*
+- Evaluate Tortoise ORM / Beanie support *(ADR-0028, no code)*: done;
+  recommendation: SQLAlchemy only through v1.0, Beanie never in core,
+  Tortoise only as a possible post-1.0 separate package
 - Documentation website (MkDocs Material on GitHub Pages)
 
 ## v1.0
 
 Stable public API, deprecation policy, long-term support for the latest minor.
+
+## Post-1.0 (not planned)
+
+- Tortoise ORM as a separate package (`faststudio-tortoise`), only after
+  user demand, a spike and an ADR for a public backend protocol
+  *(ADR-0028)*. Beanie / MongoDB is out of scope.

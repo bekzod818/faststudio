@@ -219,8 +219,8 @@ Admin(
   reviews, third round). SQLAlchemy skips its own rollback when it
   terminates a connection (cancellation, garbage collection), and a host
   pool with `pool_reset_on_return=None` would not roll back either; a
-  cancelled admin write, flushed but not committed (the ADR-0016 §4
-  post-write visibility check and the ADR-0014 audit both flush, then roll
+  cancelled admin write, flushed but not committed (the ADR-0014 §5
+  post-write visibility check and the ADR-0016 §4 audit both flush, then roll
   back on failure), would then be committed by the host's next `commit()`
   on that connection, and its locks held meanwhile. If the rollback, or
   any restore below, fails in any way (even a `BaseException`), the
