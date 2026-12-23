@@ -93,7 +93,9 @@ listed under **Changed** or **Removed** with migration notes.
   every database stores the same instant. PostgreSQL was not affected.
   **Upgrade impact:** rows written earlier through the admin with a non-UTC
   offset on SQLite or MySQL keep their shifted wall time; FastStudio does
-  not rewrite them.
+  not rewrite them. A date and time that cannot be expressed in UTC (such
+  as `0001-01-01T00:00:00+05:00`) is now a `422` validation issue on that
+  field instead of a `500`.
 - **SQLModel `str` fields were read-only.** SQLModel's `AutoString` (a
   `VARCHAR(255)` on MySQL and MariaDB, the declared `String` elsewhere)
   overrides `load_dialect_impl`, and FastStudio classified every such type
@@ -134,6 +136,31 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- **`docs/sync-engines.md`**, a guide to synchronous engines: setup per
+  driver, how the wrapper works, `run_sync` in actions, sizing the shared
+  pool, per-request database state, event listeners and
+  `hide_parameters`, deploying (forking, several workers) and what is
+  refused at startup. **`examples/sync`** is a runnable app on a sync
+  engine shared with its own `def` routes, with integration and E2E tests.
+- **Per-request database state on sync engines: the documented `checkout`
+  listener could bring back another request's tenant.** It set a
+  session-level PostgreSQL setting inside a transaction that `psycopg2` and
+  psycopg 3 open for the listener's statement; when a request's first
+  transaction rolled back, PostgreSQL undid the setting, and the request's
+  next transaction on that connection ran with the previous request's
+  tenant. `docs/configuration.md` (and the new guide) now recommend a
+  transaction-local `set_config(..., true)` in a `begin` listener, and
+  show the `checkout` listener committing its setting; both are tested on
+  PostgreSQL with `psycopg2` and psycopg 3, including a rolled-back first
+  transaction. The integer parameter in the old example (which PostgreSQL's
+  `set_config(text, text, bool)` refuses on `psycopg2`) is now a string.
+  Sync engines are not released yet, so no release carried this text.
+- `docs/upgrading.md` covers 0.6 → 0.7; `docs/configuration.md` lists the
+  sync drivers next to the async ones and gains "Other ORMs" (SQLAlchemy and
+  SQLModel only; Tortoise ORM and Beanie are not supported, ADR-0028). It
+  no longer calls the default session store "in-memory": the default is
+  the stateless session cookie. Architecture, the threat model (T14), the
+  README and the docs site link the guide.
 - **Documentation website** at https://bekzod818.github.io/faststudio/,
   built with MkDocs Material from the Markdown in `docs/` (guides,
   reference, ADRs and plans). A new `docs.yml` workflow builds it with

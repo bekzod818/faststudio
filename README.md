@@ -16,7 +16,8 @@
 **Documentation:** https://bekzod818.github.io/faststudio/
 
 FastStudio adds a polished, Django-Admin-style admin panel to any FastAPI
-application backed by SQLAlchemy 2.0 (async). Register your models with a few
+application backed by SQLAlchemy 2.0, on an async or a sync engine (SQLModel
+table models included). Register your models with a few
 lines of declarative Python and get a fast React UI for browsing, searching,
 filtering and editing your data. No Node.js required: the UI ships pre-built
 inside the Python wheel.
@@ -65,7 +66,8 @@ pip install faststudio aiosqlite uvicorn   # aiosqlite: or asyncpg / "aiomysql[r
 ```
 
 Tested in CI with SQLite (Python 3.11–3.13, `aiosqlite`), PostgreSQL 17
-(`asyncpg`) and MySQL 8.4 LTS (`aiomysql[rsa]`); see
+(`asyncpg`) and MySQL 8.4 LTS (`aiomysql[rsa]`), and with the sync drivers
+`sqlite3`, `psycopg2`, psycopg 3 and `pymysql`; see
 [Databases](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md#databases).
 
 Save as `main.py`:
@@ -163,8 +165,10 @@ app covering every field type:
 
 Full reference: [docs/configuration.md](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md).
 Guides: [languages](https://github.com/bekzod818/faststudio/blob/main/docs/i18n.md) (locales, the switcher, labels per
-language), [theming](https://github.com/bekzod818/faststudio/blob/main/docs/theming.md) (colors, logo, favicon, font) and
-[SQLModel](https://github.com/bekzod818/faststudio/blob/main/docs/sqlmodel.md) (table models, sessions, caveats).
+language), [theming](https://github.com/bekzod818/faststudio/blob/main/docs/theming.md) (colors, logo, favicon, font),
+[SQLModel](https://github.com/bekzod818/faststudio/blob/main/docs/sqlmodel.md) (table models, sessions, caveats) and
+[synchronous engines](https://github.com/bekzod818/faststudio/blob/main/docs/sync-engines.md) (your app's sync `Engine`, pool
+sizing, per-request state).
 
 ## Users and permissions
 
@@ -205,13 +209,13 @@ FastStudio stands on the shoulders of excellent existing projects:
 
 FastStudio takes a different approach: a **single-page React application**
 driven by a versioned JSON metadata contract, with a typed REST API between
-them. It is narrower in scope (SQLAlchemy 2.0 async only) and younger. If you
+them. It is narrower in scope (SQLAlchemy 2.0 only) and younger. If you
 need a proven tool today, both projects above are great choices.
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: v0.7 with synchronous
-SQLAlchemy sessions, SQLModel support and the
+See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). v0.7 adds synchronous
+SQLAlchemy engines, SQLModel support and the
 [documentation website](https://bekzod818.github.io/faststudio/).
 
 ## Contributing

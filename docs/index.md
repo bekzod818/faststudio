@@ -5,7 +5,7 @@
 > **Status: alpha.** The public API may change in any `0.x` release until `1.0`.
 
 FastStudio adds a Django-Admin-style panel to any FastAPI application backed
-by SQLAlchemy 2.0. You register your models with declarative `ModelAdmin`
+by SQLAlchemy 2.0, on an async or a sync engine. You register your models with declarative `ModelAdmin`
 classes and get a React UI for browsing, searching, filtering and editing
 your data. The UI ships pre-built inside the Python wheel, so no Node.js is
 needed.
@@ -24,6 +24,7 @@ pip install faststudio
   `ModelAdmin` option.
 - [Authentication](auth.md): sessions, CSRF, permissions and your own user
   model.
+- [Synchronous engines](sync-engines.md): use your app's sync `Engine`.
 - [SQLModel](sqlmodel.md), [internationalization](i18n.md) and
   [theming](theming.md).
 - [Upgrading](upgrading.md) between releases.

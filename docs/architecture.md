@@ -1,11 +1,13 @@
 # Architecture
 
-> Status: v0.6.0 released (languages and theming: English, Uzbek and
-> Russian, and brand colors, logo, favicon and font). v0.1 milestones are listed below; later ones are in
+> Status: v0.7 in progress (sync SQLAlchemy engines, SQLModel, the
+> documentation website); v0.6.0 released (languages and theming).
+> v0.1 milestones are listed below; later ones are in
 > the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),
 > [v0.7](plans/v0.7.md)).
-> Guides: [languages](i18n.md), [theming](theming.md).
+> Guides: [languages](i18n.md), [theming](theming.md),
+> [synchronous engines](sync-engines.md), [SQLModel](sqlmodel.md).
 
 ## Overview
 
@@ -73,6 +75,7 @@ FastStudio is two halves joined by a versioned JSON contract:
 | `dashboard.py`, `_dashboard.py` | v0.5: the widgets `Metric`, `RecentRecords`, `Chart` (ADR-0024); their per-model checks and resolution at `register()` (private) |
 | `i18n.py`, `_i18n/` | v0.6: `LocalizedText` and `request_locale` (ADR-0025); the private catalogs (`en.py`, `uz.py`, `ru.py`), `Accept-Language` negotiation (`negotiate.py`), CLDR plural rules (`plural.py`), the `Text` str subclass and lookup (`text.py`), `LocalizedText` checks and resolution (`labels.py`) and the Pydantic issue table (`issues.py`) |
 | `theme.py`, `_branding.py` | v0.6: `Theme` with its validation and file reading (ADR-0026); the content-hashed file map and `theme.css` built from it (private) |
+| `_sync_engine.py` | v0.7: a sync `Engine` or `sessionmaker` behind a private `AsyncEngine` (ADR-0027): connections from the host's pool, driver calls on reused worker threads, a per-pool checkout cap, the give-back rollback and restore, driver objects wrapped and errors sanitized, the host's connection events forwarded. Imported only when an `Admin` gets a sync engine (private) |
 | `registry.py` | validates `ModelAdmin` classes into frozen `RegisteredModel`s; identity → model (private) |
 | `introspection/` | SQLAlchemy column → `FieldSpec` (`_types.py` type mapping, `_fields.py` flags; see `api-contract.md`) |
 | `schemas/` | Pydantic API contract `contract.py` (exported to JSON Schema / TypeScript) and `_meta.py` (registered model → `ModelMeta`) |
@@ -153,6 +156,11 @@ Public (frozen at 0.2.0, 0.3.0, 0.4.0 and 0.5.0):
   request time (ADR-0025), and `Admin(theme=Theme(...))` (ADR-0026). Hosts
   supply no catalogs, CSS or JavaScript: the theme sets only fixed design
   tokens.
+- v0.7 adds no public name: `Admin(engine=, session_maker=)` also take
+  sync SQLAlchemy objects (ADR-0027), and the host's own pool and
+  connection events are its hooks. SQLAlchemy stays the only ORM
+  (ADR-0028); new public API avoids SQLAlchemy types where an ORM-neutral
+  one would do.
 
 Not public:
 

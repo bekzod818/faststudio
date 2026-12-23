@@ -9,13 +9,15 @@ drivers in CI (tests/_sync_engines.py).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from faststudio._sync_engine import wrap_engine
 from faststudio.api._db_errors import is_lock_conflict
@@ -210,3 +212,96 @@ async def test_postgres_errors_from_execute_and_server_side_fetches_hold_no_curs
         assert seen == [[]]
     finally:
         event.remove(postgres_host, "handle_error", record)
+
+
+# --------------------------------------------- per-request database state (docs/sync-engines.md)
+
+#: The request's tenant, as a host middleware would set it.
+tenant: ContextVar[int | None] = ContextVar("tenant", default=None)
+_TENANT_SETTING = text("select current_setting('app.tenant_id', true)")
+
+
+# The two listeners exactly as docs/sync-engines.md shows them.
+def _begin_listener(conn: Any) -> None:
+    tenant_id = tenant.get(None)
+    # true: transaction-local, so the setting ends with the transaction.
+    conn.exec_driver_sql(
+        "SELECT set_config('app.tenant_id', %s, true)",
+        ("" if tenant_id is None else str(tenant_id),),
+    )
+
+
+def _checkout_listener(dbapi_connection: Any, _record: Any, _proxy: Any) -> None:
+    tenant_id = tenant.get(None)
+    dbapi_connection.rollback()  # start clean: never commit anything left open
+    with dbapi_connection.cursor() as cursor:
+        if tenant_id is None:  # outside a request (CLI, startup): clear, never inherit
+            cursor.execute("RESET app.tenant_id")
+        else:
+            cursor.execute("SELECT set_config('app.tenant_id', %s, false)", (str(tenant_id),))
+    dbapi_connection.commit()  # keep the setting even if the request rolls back
+
+
+_LISTENERS: dict[str, Callable[..., None]] = {
+    "begin": _begin_listener,
+    "checkout": _checkout_listener,
+}
+
+
+async def _request(engine: AsyncEngine, value: int | None, *, rollback_first: bool) -> list[str]:
+    """One request for tenant ``value``: what each of its transactions sees.
+
+    With ``rollback_first``, its first transaction rolls back and a second
+    one runs on the same connection.
+    """
+    token = tenant.set(value)
+    try:
+        async with engine.connect() as conn:
+            seen = [await conn.scalar(_TENANT_SETTING)]
+            if rollback_first:
+                await conn.rollback()
+                seen.append(await conn.scalar(_TENANT_SETTING))
+            await conn.commit()
+    finally:
+        tenant.reset(token)
+    return ["" if setting is None else setting for setting in seen]
+
+
+@pytest.mark.parametrize("event_name", ["begin", "checkout"])
+async def test_the_documented_tenant_listeners_never_show_another_requests_tenant(
+    postgres_host: Engine, event_name: str
+) -> None:
+    """docs/sync-engines.md and docs/configuration.md ("Per-request database state").
+
+    The host pool holds one connection, so every request reuses it.
+    """
+    event.listen(postgres_host, event_name, _LISTENERS[event_name])
+    engine = wrap_engine(postgres_host)
+    assert await _request(engine, 1, rollback_first=False) == ["1"]
+    assert await _request(engine, None, rollback_first=False) == [""]
+    assert await _request(engine, 2, rollback_first=False) == ["2"]
+    # A rolled-back first transaction must not bring back request 2's tenant.
+    assert await _request(engine, 3, rollback_first=True) == ["3", "3"]
+    assert await _request(engine, None, rollback_first=True) == ["", ""]
+    # Through an admin-style session too: savepoints, run_sync, a rollback.
+    token = tenant.set(4)
+    try:
+        async with AsyncSession(engine) as session:
+            assert await session.scalar(_TENANT_SETTING) == "4"
+            savepoint = await session.begin_nested()
+            await savepoint.rollback()
+            assert await session.scalar(_TENANT_SETTING) == "4"
+            assert await session.run_sync(lambda sync: sync.scalar(_TENANT_SETTING)) == "4"
+            await session.rollback()
+            assert await session.scalar(_TENANT_SETTING) == "4"
+            assert await session.run_sync(lambda sync: sync.scalar(_TENANT_SETTING)) == "4"
+    finally:
+        tenant.reset(token)
+
+
+async def test_the_begin_listener_leaves_nothing_on_the_connection(postgres_host: Engine) -> None:
+    event.listen(postgres_host, "begin", _begin_listener)
+    assert await _request(wrap_engine(postgres_host), 2, rollback_first=False) == ["2"]
+    event.remove(postgres_host, "begin", _begin_listener)
+    with postgres_host.connect() as conn:  # the one pooled connection, given back
+        assert conn.scalar(_TENANT_SETTING) in {None, ""}  # nothing left from tenant 2

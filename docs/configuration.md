@@ -307,13 +307,14 @@ shown as plain text.
 
 ## Databases
 
-FastStudio uses SQLAlchemy's async engines and is tested in CI on:
+FastStudio works with SQLAlchemy 2.0 engines, async or
+[sync](#synchronous-engines), and is tested in CI on:
 
-| Database | Version | Driver (URL prefix) |
-|---|---|---|
-| SQLite | the one bundled with Python 3.11–3.13 | `aiosqlite` (`sqlite+aiosqlite://`) |
-| PostgreSQL | 17 | `asyncpg` (`postgresql+asyncpg://`) |
-| MySQL | 8.4 LTS | `aiomysql[rsa]` (`mysql+aiomysql://`) |
+| Database | Version | Async driver (URL prefix) | Sync drivers (URL prefix) |
+|---|---|---|---|
+| SQLite | the one bundled with Python 3.11–3.13 | `aiosqlite` (`sqlite+aiosqlite://`) | `pysqlite` (`sqlite://`) |
+| PostgreSQL | 17 | `asyncpg` (`postgresql+asyncpg://`) | `psycopg2` (`postgresql+psycopg2://`), psycopg 3 (`postgresql+psycopg://`) |
+| MySQL | 8.4 LTS | `aiomysql[rsa]` (`mysql+aiomysql://`) | `pymysql` (`mysql+pymysql://`) |
 
 The servers' default isolation level (READ COMMITTED on PostgreSQL,
 REPEATABLE READ on MySQL) is tested throughout. The concurrency tests also
@@ -347,6 +348,7 @@ both.
 - **SQLModel** table models are SQLAlchemy models and work as they are; see
   the [SQLModel guide](sqlmodel.md) for sessions, `datetime` fields and
   caveats.
+- **Other ORMs**: see [below](#other-orms).
 
 ### Synchronous engines
 
@@ -361,11 +363,15 @@ engine = create_engine("postgresql+psycopg2://app@db/app")  # your app's engine
 admin = Admin(app, engine=engine, auth_backend=backend)
 ```
 
+The [synchronous engines guide](sync-engines.md) walks through setup,
+sizing, per-request state and deployment; this section is the full
+reference.
+
 FastStudio stays async inside: it puts the engine behind an `AsyncEngine` of
 its own, whose connections are checked out of **your engine's pool** (its
 size, `connect_args`, pool events, pre-ping and recycle all apply), each on a
-worker thread, so the event loop never blocks. Hooks still receive an
-`AsyncSession`; call `await session.run_sync(fn)` for sync helpers. The
+worker thread, so the event loop never blocks. Actions (and the
+`AuthBackend` capability methods) still receive an `AsyncSession`; call `await session.run_sync(fn)` for sync helpers. The
 supported drivers are `pysqlite`, `psycopg2`, psycopg 3 and `pymysql`; CI
 runs the whole suite on each (SQLite, PostgreSQL 17 and MySQL 8.4). Other
 drivers log a one-time warning.
@@ -419,35 +425,39 @@ drivers log a one-time warning.
   not changed. It must have a `bind` or `binds=`; a `Session` class that
   overrides `get_bind()`, a `Connection` bind and binds mixing sync and
   async engines are refused. An `async_sessionmaker` is used as it is.
-- **Per-request database state goes in a `checkout` event, never
-  `connect`, and in context variables, never thread-locals.** Pool events
-  run on FastStudio's worker threads but in the request's context, so a
-  `checkout` listener sees the request's context variables. Workers are
-  reused across requests, so `threading.local` state is not per request.
-  A `connect` listener runs once per new connection, in whichever request
-  opened it, and the connection is then reused by other requests.
-  For example, a PostgreSQL row-level-security tenant:
+- **Per-request database state goes in a `begin` (or `checkout`) event,
+  never `connect`, and in context variables, never thread-locals.** Pool
+  events run on FastStudio's reused worker threads and connection events
+  on the event loop's thread, both in the request's context, so they see
+  the request's context variables; `threading.local` state is not per
+  request. Use a pool that gives each checkout its own connection (not
+  `StaticPool`). A `connect` listener runs once per new connection, in whichever
+  request opened it, and the connection is then reused by other requests.
+  For example, a PostgreSQL row-level-security tenant, set for each
+  transaction:
 
   ```python
-  @event.listens_for(engine, "checkout")
-  def _tenant(dbapi_connection, _record, _proxy):
+  @event.listens_for(engine, "begin")
+  def _tenant(conn):
       tenant_id = tenant.get(None)
-      with dbapi_connection.cursor() as cursor:
-          if tenant_id is None:  # outside a request (CLI, startup): clear, never inherit
-              cursor.execute("RESET app.tenant_id")
-          else:
-              cursor.execute("SELECT set_config('app.tenant_id', %s, false)", (tenant_id,))
+      # true: transaction-local, so the setting ends with the transaction.
+      conn.exec_driver_sql(
+          "SELECT set_config('app.tenant_id', %s, true)",
+          ("" if tenant_id is None else str(tenant_id),),
+      )
   ```
 
-  The setting outlives the checkout (`false`: not transaction-local), so a
-  checkout without a tenant must clear it rather than skip it, or it would
-  keep the previous request's tenant. After `RESET`,
-  `current_setting('app.tenant_id', true)` returns `''`, not `NULL`: write
-  policies so that `''` means no tenant, for example
+  With no tenant the setting is `''`: write policies so that `''` means no
+  tenant, for example
   `USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::int)`,
-  which matches no rows. A transaction-scoped alternative, set again in
-  every transaction, is `set_config(..., true)` in a `begin` event on
-  your engine.
+  which matches no rows. A setting kept for the whole checkout
+  (`set_config(..., false)` in a `checkout` event) must be cleared when
+  there is no tenant and committed by the listener, or a rolled-back
+  transaction would bring back the previous request's tenant; the
+  [guide](sync-engines.md#per-request-database-state) shows both. The
+  `begin` listener needs a real transaction: under `AUTOCOMMIT` use the
+  `checkout` one. Both examples are tested on PostgreSQL with `psycopg2`
+  and psycopg 3.
 
 - **What carries over from your engine**, exactly:
   - its pool, with its size, `connect_args`, `creator`, pre-ping, recycle
@@ -480,8 +490,11 @@ drivers log a one-time warning.
   `retval=True` listeners can rewrite statements and parameters. They run
   in the request's context on the event loop, as on an async engine, and
   receive FastStudio's wrapped connection and cursor. So your listeners see
-  the admin's statements and parameters: set `hide_parameters=True` on your
-  engine to keep values out of logs and errors. A listener's exception
+  the admin's statements and parameters (password hashes being written
+  included): `hide_parameters=True` on your engine keeps values out of
+  SQLAlchemy's own logs and errors, but does not filter what listeners
+  receive, so your listeners and tracing tools must not record parameters,
+  or must redact them. A listener's exception
   reaches the caller unchanged. Options you set on your engine after the
   `Admin` is built reach it as they reach any `execution_options()`
   variant: connection characteristics such as `isolation_level` do, other
@@ -491,10 +504,27 @@ drivers log a one-time warning.
   as SQLite's `PRAGMA foreign_keys` on your engine itself (not on
   `.sync_engine`).
 - `contrib.sessions.DatabaseSessionStore` still takes an
-  `async_sessionmaker` only. With a sync engine, keep the default in-memory
-  session store, or use `RedisSessionStore` for several workers
-  (ADR-0027 §1).
+  `async_sessionmaker` only. With a sync engine, keep the default stateless
+  sessions, or for server-side sessions use `InMemorySessionStore` (one
+  process) or `RedisSessionStore` (several workers) (ADR-0027 §1).
 - The CLI disposes FastStudio's wrapper, never your engine.
+
+### Other ORMs
+
+FastStudio supports SQLAlchemy 2.0 only: its model introspection, list
+queries, writes, row-level visibility, audit log and account rules are
+built on SQLAlchemy mappers and sessions. **SQLModel** table models are
+SQLAlchemy models and work ([guide](sqlmodel.md)).
+
+**Tortoise ORM, Beanie and other ORMs are not supported**, and no adapter
+layer is planned before v1.0 (ADR-0028). Beanie and other MongoDB ODMs will
+not be supported in the core: FastStudio's security guarantees rely on
+foreign keys, row locks and transactions. If your app uses Tortoise ORM on a
+relational database, you can still use FastStudio by mapping the same
+tables with SQLAlchemy declarative models for the admin, next to your
+Tortoise models, and passing an engine for that database. Keep migrations
+in one tool, and declare in the SQLAlchemy models only the columns and
+constraints that exist.
 
 ## Writes and database constraints
 
