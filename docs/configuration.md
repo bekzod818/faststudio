@@ -385,8 +385,9 @@ drivers log a one-time warning.
   endpoints.
 - **Worker threads are reused.** A worker whose checkout ended waits for
   the next one, and exits after 30 s unused; idle workers hold no slot, and
-  live threads never exceed the cap. Disposing the admin's engine (the CLI
-  does) stops them. Because a thread serves many requests, keep
+  live threads never exceed the cap. Disposing your engine (your lifespan;
+  since 0.7.1, also through an `execution_options()` variant) stops the
+  idle ones, as the CLI's disposal of the admin's own engine does. Because a thread serves many requests, keep
   per-request state in pool listeners in `contextvars`, never in
   `threading.local` or a thread-scoped `scoped_session`: those would be
   seen by the next request on that thread.

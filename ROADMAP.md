@@ -83,7 +83,7 @@ Plan: [docs/plans/v0.7.md](docs/plans/v0.7.md).
 
 Follow-up after 0.7.0, *done in 0.7.1*: disposing the host engine stops the
 sync engine wrapper's idle worker threads (no public API change; ADR-0027
-note).
+amendment).
 
 ## v1.0
 

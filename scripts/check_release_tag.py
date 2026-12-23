@@ -6,7 +6,7 @@ Usage: python scripts/check_release_tag.py v0.6.0
 Used by .github/workflows/release.yml before anything is built or published.
 The tag must be ``v`` + ``__version__``, and the version must be a final
 release (``X.Y.Z``) or an ``a``/``b``/``rc`` pre-release (``X.Y.ZrcN``): a
-development, post or local version (such as main's ``0.7.0.dev0``) is
+development, post or local version (such as main's ``0.8.0.dev0``) is
 refused even when the tag matches it. ``--current`` checks ``__version__``
 alone, for a manual TestPyPI run, which has no tag. Prints the version on
 success.

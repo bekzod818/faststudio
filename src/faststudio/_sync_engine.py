@@ -124,6 +124,8 @@ _ENGINE_STATES: weakref.WeakKeyDictionary[Engine, _PoolState] = weakref.WeakKeyD
 _WRAPPERS: weakref.WeakKeyDictionary[Engine, weakref.ref[AsyncEngine]] = weakref.WeakKeyDictionary()
 #: Every worker created in this process (for the fork reset, `_after_fork_in_child`).
 _WORKERS: weakref.WeakSet[_Worker] = weakref.WeakSet()
+#: The process whose cap states and workers these are: set again by the fork reset.
+_PID = os.getpid()
 _DIALECT_CLASSES: dict[type[Dialect], type[Dialect]] = {}
 _ENGINE_CLASSES: dict[type[Engine], type[Engine]] = {}
 
@@ -640,13 +642,14 @@ def _after_fork_in_child() -> None:
     (gunicorn ``--preload``, Celery prefork, ``multiprocessing`` with fork.)
     The child has none of the parent's threads.
     """
-    global _LOCK  # noqa: PLW0603 - another thread may have held it at the fork
+    global _LOCK, _PID  # noqa: PLW0603 - another thread may have held it at the fork
     _LOCK = threading.RLock()
     for worker in list(_WORKERS):
         worker.forget_after_fork()
     states = {id(state): state for state in [*_POOL_STATES.values(), *_ENGINE_STATES.values()]}
     for state in states.values():
         state.reset_after_fork()
+    _PID = os.getpid()  # last: the states and workers are this process's now
 
 
 # Where there is no fork (Windows), nothing to register.
@@ -1479,14 +1482,33 @@ def _build(host: Engine) -> AsyncEngine:
     return AsyncEngine(engine)
 
 
-def _stop_idle_workers(engine: Engine) -> None:
-    """``engine_disposed`` listener on each wrapped host: stop the idle workers.
+def _root_engine(engine: Engine) -> Engine:
+    """Return the engine an ``execution_options()`` variant (of a variant ...) came from.
 
-    So disposing your engine (your lifespan's shutdown) stops FastStudio's
-    idle threads too. Workers serving a checkout finish it and then exit
-    after `WORKER_IDLE_TIMEOUT`. Module-level, so it holds no wrapper.
+    Variants share their root's pool, and their events include the root's
+    listeners (``OptionEngine._proxied``, §4 of ADR-0027).
     """
-    state = _ENGINE_STATES.get(engine)
+    while _OPTION_ENGINE is not None and isinstance(engine, _OPTION_ENGINE):
+        engine = cast("Engine", cast("Any", engine)._proxied)
+    return engine
+
+
+def _stop_idle_workers(engine: Engine) -> None:
+    """``engine_disposed`` listener on each wrapped host's root: stop the idle workers.
+
+    So disposing your engine, or any ``execution_options()`` variant of it
+    (they share one pool), stops FastStudio's idle threads too. Workers
+    serving a checkout finish it and then exit after `WORKER_IDLE_TIMEOUT`.
+    Module-level, so it holds no wrapper.
+
+    In a forked child whose fork reset has not run yet (a host's own at-fork
+    hook registered before FastStudio's, calling ``dispose(close=False)``),
+    the states and locks are still the parent's, possibly held by a parent
+    thread: nothing is touched; the reset clears them right after.
+    """
+    if os.getpid() != _PID:
+        return
+    state = _ENGINE_STATES.get(_root_engine(engine))
     if state is not None:
         state.stop_idle()
 
@@ -1500,8 +1522,10 @@ def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngi
         if wrapper is None:
             wrapper = _build(host)
             _WRAPPERS[host] = weakref.ref(wrapper)
-            if not sa_event.contains(host, "engine_disposed", _stop_idle_workers):
-                sa_event.listen(host, "engine_disposed", _stop_idle_workers)
+            # On the root: its listeners also run when any variant is disposed.
+            root = _root_engine(host)
+            _ENGINE_STATES.setdefault(root, _state_for(host))  # one pool, one state
+            sa_event.listen(root, "engine_disposed", _stop_idle_workers)  # once per root
         return wrapper
 
 

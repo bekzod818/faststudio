@@ -2070,8 +2070,110 @@ async def test_the_host_dispose_listener_is_added_once_and_holds_no_wrapper(
 def test_disposing_an_engine_with_no_wrapper_state_is_a_no_op(make_host: HostFactory) -> None:
     host = make_host()
     _sync_engine._stop_idle_workers(host)  # never wrapped: nothing to stop
-    host.execution_options(isolation_level="AUTOCOMMIT").dispose()  # a variant of a host
     assert _host_state(host) is None
+
+
+async def test_a_dispose_before_the_fork_reset_touches_nothing(
+    make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seen from another process (a child before the reset), the parent's state is left alone."""
+    host = make_host()
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    state = _sync_engine._state_for(host)
+    deadline = time.monotonic() + 10
+    while state.in_use or not state._idle:
+        assert time.monotonic() < deadline, "the worker never went idle"
+        await asyncio.sleep(0.001)
+    monkeypatch.setattr(_sync_engine, "_PID", -1)  # as in a child before the reset
+    host.dispose()  # (the subprocess test below holds the lock at a real fork)
+    assert len(state._idle) == 1  # not stopped: its lock was not even taken
+    monkeypatch.undo()
+    await _settled(host)
+
+
+async def _idle_after_dispose(
+    make_host: HostFactory, *, wrap_variant: bool, dispose_variant: bool
+) -> int:
+    host = make_host()
+    variant = host.execution_options(isolation_level="SERIALIZABLE").execution_options(foo=1)
+    wrapped = variant if wrap_variant else host
+    engine = wrap_engine(wrapped)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    state = _sync_engine._state_for(wrapped)
+    deadline = time.monotonic() + 10
+    while state.in_use or not state._idle:
+        assert time.monotonic() < deadline, "the worker never went idle"
+        await asyncio.sleep(0.001)
+    (variant if dispose_variant else host).dispose()
+    idle = len(state._idle)
+    await _settled(host)
+    return idle
+
+
+@pytest.mark.parametrize(
+    ("wrap_variant", "dispose_variant"), [(False, True), (True, False), (True, True)]
+)
+async def test_disposing_any_variant_of_the_host_stops_the_idle_workers(
+    make_host: HostFactory, *, wrap_variant: bool, dispose_variant: bool
+) -> None:
+    """An ``execution_options()`` variant shares the host's pool: either one's dispose counts."""
+    assert (
+        await _idle_after_dispose(
+            make_host, wrap_variant=wrap_variant, dispose_variant=dispose_variant
+        )
+        == 0
+    )
+
+
+async def test_disposing_the_host_during_checkouts_keeps_the_cap(
+    make_host: HostFactory,
+    idle_timeout: Callable[[float], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Host disposals from other threads while checkouts run: the cap holds, nothing leaks.
+
+    A `NullPool` host, so only FastStudio's cap makes requests wait: a
+    `QueuePool` swapped out under a thread waiting on it can hold that
+    thread for its whole ``pool_timeout`` (SQLAlchemy's pool, with or
+    without FastStudio), which would make this test slow at random.
+    """
+    idle_timeout(0.02)
+    monkeypatch.setattr(_sync_engine, "DEFAULT_CAP", 3)
+    monkeypatch.setattr(_sync_engine, "DEFAULT_WAIT", 30.0)
+    host = make_host(poolclass=sa_pool.NullPool)  # cap 3 (DEFAULT_CAP)
+    engine = wrap_engine(host)
+    peak = [0]
+    stop = threading.Event()
+
+    @event.listens_for(host, "checkout")
+    def _count(*_: Any) -> None:
+        peak[0] = max(peak[0], len(sync_workers()))
+
+    def dispose_repeatedly() -> None:
+        while not stop.is_set():
+            host.dispose()
+            time.sleep(0.001)
+
+    disposers = [threading.Thread(target=dispose_repeatedly) for _ in range(2)]
+    for thread in disposers:
+        thread.start()
+    try:
+
+        async def request() -> int:
+            async with engine.connect() as conn:
+                return cast("int", await conn.scalar(text("select 1")))
+
+        for _ in range(20):
+            assert sum(await asyncio.gather(*(request() for _ in range(9)))) == 9
+    finally:
+        stop.set()
+        for thread in disposers:
+            thread.join(10)
+    assert 1 <= peak[0] <= 3
+    await _settled(host)
 
 
 def test_without_option_engines_sync_engines_are_refused(
@@ -2412,6 +2514,56 @@ def _in_forked_child(work: Callable[[], object], timeout: float = 20.0) -> str:
 
 
 needs_fork = pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork on this platform")
+
+
+@needs_fork
+def test_a_host_dispose_hook_running_before_the_fork_reset_never_hangs(tmp_path: Path) -> None:
+    """A host's own at-fork hook, registered before FastStudio's, runs first in the child.
+
+    Its ``host.dispose(close=False)`` fires FastStudio's listener before the
+    fork reset: a cap-state lock held by a parent thread at the fork must not
+    be waited on there.
+    """
+    code = f"""
+import asyncio, os, sys, threading, time
+from sqlalchemy import create_engine, text
+host = create_engine("sqlite:///{tmp_path}/fork.db")
+os.register_at_fork(after_in_child=lambda: host.dispose(close=False))  # before FastStudio's
+from faststudio import _sync_engine as se
+engine = se.wrap_engine(host)
+async def one():
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+asyncio.run(one())
+state = se._state_for(host)
+held, release = threading.Event(), threading.Event()
+def holder():
+    with state._lock:
+        held.set()
+        release.wait()
+threading.Thread(target=holder, daemon=True).start()
+held.wait()
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+release.set()
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        print("child exited", os.waitstatus_to_exitcode(status))
+        sys.exit(0)
+    time.sleep(0.01)
+os.kill(pid, 9)
+os.waitpid(pid, 0)
+print("child hung")
+"""
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=root, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "child exited 0" in result.stdout, result.stdout
 
 
 @needs_fork

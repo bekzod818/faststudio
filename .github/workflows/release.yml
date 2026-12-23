@@ -89,7 +89,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           # Tag == v + __version__, and only X.Y.Z or X.Y.Z{a,b,rc}N: a dev,
-          # post or local version (e.g. main's 0.7.0.dev0) never reaches PyPI.
+          # post or local version (e.g. main's 0.8.0.dev0) never reaches PyPI.
           uv run --no-project python scripts/check_release_tag.py "${GITHUB_REF_NAME}"
       - name: Check __version__ is releasable (manual TestPyPI run, no tag)
         if: github.event_name == 'workflow_dispatch'
