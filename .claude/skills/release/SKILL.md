@@ -22,7 +22,8 @@ Check the `Test (SQLAlchemy main, allowed to fail)` job of the last finished CI
 run on `main` first. It cannot fail CI (the run stays green), so look at the job
 itself:
 ```bash
-run=$(gh run list --workflow ci.yml --branch main --status completed --limit 1 --json databaseId --jq '.[0].databaseId')
+# Push or manual runs only: a fork's pull request from its own `main` also matches --branch main.
+run=$(gh run list --workflow ci.yml --branch main --status completed --limit 20 --json databaseId,event --jq '[.[] | select(.event != "pull_request")][0].databaseId')
 gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test (SQLAlchemy main")) | .conclusion'
 ```
 Only `success` passes. Anything else (`failure`, `cancelled`, `skipped` or no
