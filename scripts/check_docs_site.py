@@ -95,7 +95,8 @@ _CSS_STRING = re.compile(r"""(["'])(.*?)\1""")
 _SCRIPT_HOST = re.compile(
     r"(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE
 )
-_REFRESH_URL = re.compile(r"""url\s*=\s*['"]?([^'"\s]+)""", re.IGNORECASE)
+# "0; url=https://..." or, also followed by browsers, "0; https://...".
+_REFRESH_URL = re.compile(r"""[;,]\s*(?:url\s*=\s*)?['"]?([^'"\s]+)""", re.IGNORECASE)
 
 
 def _split(url: str) -> tuple[str, str | None]:

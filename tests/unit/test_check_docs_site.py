@@ -97,6 +97,7 @@ def test_local_resources_and_allowlisted_links_pass(guard: ModuleType, html: str
         (_page('<a href="https://tracker.example.com/click">x</a>'), "tracker.example.com"),
         (_page('<form action="https://forms.example.com/submit"></form>'), "forms.example.com"),
         (_page('<a href="//evil.example/x">x</a>'), "evil.example"),
+        (_page('<meta http-equiv="refresh" content="0; https://evil.example/">'), "evil.example"),
         (
             _page('<meta http-equiv="Refresh" content="0;URL=\'https://evil.example/\'">'),
             "evil.example",
@@ -194,11 +195,10 @@ def test_the_site_directory_is_walked(guard: ModuleType, tmp_path: Path) -> None
     (sub / "page.html").write_text(
         _page('<script src="https://cdn.example.com/x.js"></script>'), encoding="utf-8"
     )
-    problems = guard.check_site(tmp_path)
-    assert len(problems) == 2
-    assert all("cdn.example.com" in p for p in problems)
-    assert any(p.startswith("assets/main.css") for p in problems)
-    assert any(p.startswith("assets/page.html") for p in problems)
+    assert guard.check_site(tmp_path) == [
+        "assets/main.css: loads from cdn.example.com: https://cdn.example.com/x.css",
+        "assets/page.html: loads from cdn.example.com: https://cdn.example.com/x.js",
+    ]
 
 
 def test_an_empty_site_is_refused(guard: ModuleType, tmp_path: Path) -> None:
@@ -212,7 +212,10 @@ def test_main_reports_and_fails(
         _page('<img src="https://img.shields.io/x" alt="">'), encoding="utf-8"
     )
     assert guard.main([str(tmp_path)]) == 1
-    assert "img.shields.io" in capsys.readouterr().err
+    assert (
+        capsys.readouterr().err
+        == "index.html: loads from img.shields.io: https://img.shields.io/x\n"
+    )
     (tmp_path / "index.html").write_text(_page("ok"), encoding="utf-8")
     assert guard.main([str(tmp_path)]) == 0
 
