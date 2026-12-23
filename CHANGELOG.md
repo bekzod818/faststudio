@@ -22,8 +22,7 @@ listed under **Changed** or **Removed** with migration notes.
   connections could exceed `pool_size + max_overflow`). In a forked
   child the listener does nothing until FastStudio's fork reset has run,
   so an at-fork `dispose(close=False)` hook of yours never hangs the
-  child. No public API change (ADR-0027
-  amendment).
+  child. No public API change (ADR-0027 amendment).
 - **The type probe also covers SQLAlchemy 2.1's `mssql.mssqlpython`
   driver.** A `TypeDecorator` whose `load_dialect_impl` differs on that
   driver is no longer classified from the other drivers only; a test now

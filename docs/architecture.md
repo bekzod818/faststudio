@@ -128,7 +128,7 @@ change.
 
 ## Extension points
 
-Public (frozen at 0.2.0 through 0.6.0; 0.7.0 adds no names):
+Public (frozen at 0.2.0 through 0.6.0; 0.7.0 and 0.7.1 add no names):
 
 - `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
 - `BackendCapabilities` returned from `faststudio_capabilities`: permissions

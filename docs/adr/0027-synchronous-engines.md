@@ -46,7 +46,9 @@
   0.7.0): disposing the host engine, or any `execution_options()` variant
   of it, stops the idle workers too, through an `engine_disposed` listener
   on the root engine; in a forked child it does nothing until the fork
-  reset has run (security review). No public API change (§2, §4).
+  reset has run (security review). A variant first wrapped after a
+  dispose shares the root's cap state, and a variant without
+  `OptionEngine._proxied` is refused. No public API change (§2, §4).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
