@@ -124,6 +124,8 @@ _ENGINE_STATES: weakref.WeakKeyDictionary[Engine, _PoolState] = weakref.WeakKeyD
 _WRAPPERS: weakref.WeakKeyDictionary[Engine, weakref.ref[AsyncEngine]] = weakref.WeakKeyDictionary()
 #: Every worker created in this process (for the fork reset, `_after_fork_in_child`).
 _WORKERS: weakref.WeakSet[_Worker] = weakref.WeakSet()
+#: The process whose cap states and workers these are: set again by the fork reset.
+_PID = os.getpid()
 _DIALECT_CLASSES: dict[type[Dialect], type[Dialect]] = {}
 _ENGINE_CLASSES: dict[type[Engine], type[Engine]] = {}
 
@@ -146,15 +148,22 @@ def _state_for(host: Engine) -> _PoolState:
 
     ``host.dispose()`` swaps in a new pool while checkouts from the old one may
     still be out; the new pool inherits the engine's state, so they still count
-    (its limits are those the state was created with).
+    (its limits are those the state was created with). ``execution_options()``
+    variants share their root engine's pool, so they inherit the root's state
+    too, and the root always maps to the state of its current pool: the one
+    `_stop_idle_workers` stops.
     """
     with _LOCK:
         pool = host.pool
+        root = _root_engine(host)
         state = _POOL_STATES.get(pool)
         if state is None:
-            state = _ENGINE_STATES.get(host) or _PoolState(*_limits(pool))
+            state = (
+                _ENGINE_STATES.get(host) or _ENGINE_STATES.get(root) or _PoolState(*_limits(pool))
+            )
             _POOL_STATES[pool] = state
         _ENGINE_STATES[host] = state
+        _ENGINE_STATES[root] = state
         return state
 
 
@@ -640,13 +649,14 @@ def _after_fork_in_child() -> None:
     (gunicorn ``--preload``, Celery prefork, ``multiprocessing`` with fork.)
     The child has none of the parent's threads.
     """
-    global _LOCK  # noqa: PLW0603 - another thread may have held it at the fork
+    global _LOCK, _PID  # noqa: PLW0603 - another thread may have held it at the fork
     _LOCK = threading.RLock()
     for worker in list(_WORKERS):
         worker.forget_after_fork()
     states = {id(state): state for state in [*_POOL_STATES.values(), *_ENGINE_STATES.values()]}
     for state in states.values():
         state.reset_after_fork()
+    _PID = os.getpid()  # last: the states and workers are this process's now
 
 
 # Where there is no fork (Windows), nothing to register.
@@ -1479,15 +1489,58 @@ def _build(host: Engine) -> AsyncEngine:
     return AsyncEngine(engine)
 
 
+def _root_engine(engine: Engine) -> Engine:
+    """Return the engine an ``execution_options()`` variant (of a variant ...) came from.
+
+    Variants share their root's pool, and their events include the root's
+    listeners (``OptionEngine._proxied``, §4 of ADR-0027).
+    """
+    while _OPTION_ENGINE is not None and isinstance(engine, _OPTION_ENGINE):
+        parent = getattr(engine, "_proxied", None)
+        if not isinstance(parent, Engine):
+            msg = (
+                "this SQLAlchemy's OptionEngine has no _proxied parent engine, which "
+                "FastStudio needs to stop its idle workers when the engine is disposed. "
+                "FastStudio supports SQLAlchemy >= 2.0.30."
+            )
+            raise ConfigurationError(msg)
+        engine = parent
+    return engine
+
+
+def _stop_idle_workers(engine: Engine) -> None:
+    """``engine_disposed`` listener on each wrapped host's root: stop the idle workers.
+
+    So disposing your engine, or any ``execution_options()`` variant of it
+    (they share one pool), stops FastStudio's idle threads too. Workers
+    serving a checkout finish it and then exit after `WORKER_IDLE_TIMEOUT`.
+    Module-level, so it holds no wrapper.
+
+    In a forked child whose fork reset has not run yet (a host's own at-fork
+    hook registered before FastStudio's, calling ``dispose(close=False)``),
+    the states and locks are still the parent's, possibly held by a parent
+    thread: nothing is touched; the reset clears them right after.
+    """
+    if os.getpid() != _PID:
+        return
+    state = _ENGINE_STATES.get(_root_engine(engine))
+    if state is not None:
+        state.stop_idle()
+
+
 def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngine:
     """Return FastStudio's ``AsyncEngine`` over the host's sync engine (one per engine)."""
     host = _check_engine(host, role)
+    root = _root_engine(host)  # before anything is cached: it may refuse the engine
     with _LOCK:
         ref = _WRAPPERS.get(host)
         wrapper = ref() if ref is not None else None
         if wrapper is None:
             wrapper = _build(host)
             _WRAPPERS[host] = weakref.ref(wrapper)
+            _state_for(host)  # the root maps to the cap state of the pool they share
+            # On the root: its listeners also run when any variant is disposed.
+            sa_event.listen(root, "engine_disposed", _stop_idle_workers)  # once per root
         return wrapper
 
 

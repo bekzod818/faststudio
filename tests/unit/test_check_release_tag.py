@@ -94,3 +94,37 @@ def test_main_accepts_a_release(
 
 def test_main_needs_one_argument(guard: ModuleType) -> None:
     assert guard.main([]) == 2
+
+
+@pytest.mark.parametrize("case", [("0.7.1", 0), ("0.7.1rc1", 0), ("0.8.0.dev0", 1)])
+def test_current_checks_the_package_version_itself(
+    guard: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: tuple[str, int],
+) -> None:
+    """Manual TestPyPI runs have no tag: ``--current`` checks __version__ alone."""
+    version, code = case
+    init = tmp_path / "__init__.py"
+    init.write_text(_init(version), encoding="utf-8")
+    monkeypatch.setattr(guard, "INIT", init)
+    assert guard.main(["--current"]) == code
+    captured = capsys.readouterr()
+    if code == 0:
+        assert captured.out == f"{version}\n"
+    else:
+        assert "is not a releasable version" in captured.err
+
+
+def test_current_without_a_version_is_refused(
+    guard: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    init = tmp_path / "__init__.py"
+    init.write_text('"""FastStudio."""\n', encoding="utf-8")
+    monkeypatch.setattr(guard, "INIT", init)
+    assert guard.main(["--current"]) == 1
+    assert "__version__ not found" in capsys.readouterr().err

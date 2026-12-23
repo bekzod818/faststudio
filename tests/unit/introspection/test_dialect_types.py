@@ -14,7 +14,9 @@ fail-closed: ``unsupported`` and read-only.
 from __future__ import annotations
 
 import enum
+import importlib
 import logging
+import pkgutil
 from collections.abc import Callable
 from typing import Any
 
@@ -311,6 +313,62 @@ def test_a_driver_that_cannot_be_loaded_is_skipped(monkeypatch: pytest.MonkeyPat
         _columns._probe_dialects.cache_clear()
 
 
+def _shipped_drivers(backend: str) -> set[str]:
+    """Registry names of the drivers this SQLAlchemy ships for `backend`.
+
+    A module of ``sqlalchemy.dialects.<backend>`` with a ``dialect`` is the
+    driver of that name; one with a ``dialect_async`` also ships
+    ``<name>_async`` (psycopg, oracledb). ``base.dialect`` is the backend's
+    default driver, set by the package, so ``base`` is not a driver.
+    """
+    package = importlib.import_module(f"sqlalchemy.dialects.{backend}")
+    names: set[str] = set()
+    for info in pkgutil.iter_modules(package.__path__):
+        if info.name == "base":
+            continue
+        module = importlib.import_module(f"{package.__name__}.{info.name}")
+        for attribute, name in (("dialect", info.name), ("dialect_async", f"{info.name}_async")):
+            value = getattr(module, attribute, None)
+            if isinstance(value, type) and issubclass(value, Dialect):
+                names.add(name)
+    return names
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql", "mysql", "mssql", "oracle"])
+def test_every_driver_sqlalchemy_ships_is_probed(backend: str) -> None:
+    """A new driver (2.1's ``mssql.mssqlpython``) must not be missed by the probe."""
+    shipped = _shipped_drivers(backend)
+    listed = set(_columns._DRIVERS[backend])
+    assert shipped <= listed, f"add {sorted(shipped - listed)} to _columns._DRIVERS"
+    for name in listed - shipped:  # listed for another SQLAlchemy version: not loadable here
+        assert _columns._dialect_class(f"{backend}.{name}") is None, name
+
+
+def test_mariadb_uses_the_mysql_drivers() -> None:
+    assert _columns._DRIVERS["mariadb"] == _columns._DRIVERS["mysql"]
+
+
+def test_a_skipped_driver_is_logged_without_the_exception(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real_load = registry.load
+
+    def no_asyncpg(name: str) -> Any:
+        if name == "postgresql.asyncpg":
+            msg = "secret detail"
+            raise ImportError(msg)
+        return real_load(name)
+
+    monkeypatch.setattr(registry, "load", no_asyncpg)
+    with caplog.at_level(logging.DEBUG, logger="faststudio"):
+        assert _columns._dialect_class("postgresql.asyncpg") is None
+    [record] = [r for r in caplog.records if "postgresql.asyncpg" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+    assert "ImportError" in record.getMessage()
+    assert "secret detail" not in record.getMessage()
+    assert record.exc_info is None
+
+
 def _refusing_construction(monkeypatch: pytest.MonkeyPatch, refused: str) -> None:
     """Make every dialect class whose ``backend.driver`` starts with `refused` raise on init."""
     real_load = registry.load
@@ -343,6 +401,21 @@ def test_a_driver_whose_dialect_cannot_be_created_is_skipped(
     finally:
         monkeypatch.undo()
         _columns._probe_dialects.cache_clear()
+
+
+def test_a_dialect_that_cannot_be_created_is_logged_without_the_exception(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _refusing_construction(monkeypatch, "postgresql.asyncpg")
+    cls = _columns._dialect_class("postgresql.asyncpg")
+    assert cls is not None
+    with caplog.at_level(logging.DEBUG, logger="faststudio"):
+        assert not _columns._constructible(cls)
+    [record] = [r for r in caplog.records if "cannot be created" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+    assert "RuntimeError" in record.getMessage()
+    assert "cannot create this dialect here" not in record.getMessage()
+    assert record.exc_info is None
 
 
 def test_a_backend_whose_dialects_cannot_be_created_fails_closed(

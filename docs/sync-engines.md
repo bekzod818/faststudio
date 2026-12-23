@@ -152,7 +152,8 @@ The admin and your app share your pool, so size it for both.
   raise `max_overflow`, or give the admin its own engine on the same
   database.
 - **Worker threads are reused** between requests, at most one per
-  checkout, and exit after 30 s unused.
+  checkout, and exit after 30 s unused, or at once when you dispose your
+  engine (since 0.7.1).
 
 ## Per-request database state
 
@@ -283,9 +284,9 @@ parameters, or must redact them.
   disposes FastStudio's wrapper, never your engine.
 - **Shutting down**: dispose your engine in your app's lifespan as usual.
   FastStudio's worker threads are daemon threads, so they never hold the
-  process up; idle ones exit 30 s after their last use. Disposing your
-  engine does not stop them sooner, which matters only to code that builds
-  and drops many apps in one process (some test suites).
+  process up. Disposing your engine, or any `execution_options()` variant
+  of it, stops the idle ones at once (since 0.7.1); one still serving a
+  request finishes it and exits 30 s after its last use.
 
 ## Refused at startup
 

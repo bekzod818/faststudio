@@ -42,6 +42,11 @@
   listener (§2); a forked child resets the cap states and workers it
   inherited (§2, Limits); per-request state in pool events belongs in
   context variables, not thread-locals (§2, Limits).
+- Amended: 2026-12-23 (0.7.1, maintainer's choice to follow up after
+  0.7.0): disposing the host engine, or any `execution_options()` variant
+  of it, stops the idle workers too, through an `engine_disposed` listener
+  on the root engine; in a forked child it does nothing until the fork
+  reset has run (security review). No public API change (§2, §4).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -330,8 +335,14 @@ Admin(
   step of the give-back, then waits idle, holding no slot, for the next
   checkout of that host pool, which takes the most recently used idle
   worker. After 30 s unused (`WORKER_IDLE_TIMEOUT`) it exits; disposing a
-  wrapper over the pool stops the idle ones at once. A new thread starts
-  only when no worker is idle, so live threads (busy, idle or exiting)
+  wrapper over the pool, or the host engine or any `execution_options()`
+  variant of it (an `engine_disposed` listener on the root engine, which
+  variants' events include; it holds no wrapper, and in a forked child does
+  nothing before the fork reset; 0.7.1), stops the idle ones at once.
+  Variants share their root's pool, so they share its cap state too, also
+  when a variant is first wrapped after a dispose (0.7.1). A worker still
+  serving a checkout finishes it and exits after the idle timeout. A new
+  thread starts only when no worker is idle, so live threads (busy, idle or exiting)
   never outnumber the cap. A reused worker is reused only if its thread is
   alive.
 - **Fork (M60 reviews).** A forked child (gunicorn `--preload`, Celery
@@ -457,7 +468,10 @@ Effects:
 **Ownership and disposal.**
 - The wrapper belongs to FastStudio. The host `Engine` stays the host's.
 - Mounted sub-apps get no lifespan events, so there is no shutdown hook.
-  Disposing the wrapper engine stops its idle workers.
+  Disposing the wrapper engine stops its idle workers. Disposing the host
+  engine, or a variant of it, stops them too (an `engine_disposed` listener
+  on the root engine, 0.7.1); disposing the wrapper never fires the host's
+  `engine_disposed`.
 - The CLI's existing dispose loop disposes the wrapper and never the host
   `Engine`.
 
@@ -533,6 +547,12 @@ is the complete list (M59 reviews):
   its `dialect`. Resolved with `getattr`; at wrap time the joined dispatch
   (`dispatch.parent`) and the `_has_events` property are checked, and a
   `ConfigurationError` is raised if either is missing;
+- `OptionEngine._proxied` (0.7.1): an `execution_options()` variant's
+  parent, followed to the root engine to put the `engine_disposed`
+  listener there and to share the root's cap state. Read with `getattr`;
+  a variant without it raises `ConfigurationError` (SQLAlchemy's own
+  `OptionEngine.pool` reads it too). It exists on 2.0.30 and 2.1, and the
+  variant tests fail if it goes;
 - an `AsyncEngine` built around that engine.
 
 How the coupling is contained:

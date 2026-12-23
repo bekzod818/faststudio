@@ -9,6 +9,31 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sync engines: disposing your engine stops FastStudio's idle worker
+  threads.** Before, they exited only 30 s after their last use, which
+  mattered to code that builds and drops many apps in one process (some
+  test suites). An `engine_disposed` listener on your root engine, holding
+  no FastStudio object, stops them, whether you dispose the engine or an
+  `execution_options()` variant of it; a worker still serving a request
+  finishes it first. A variant first wrapped after a dispose now shares
+  the engine's connection cap (before, it got a cap of its own, so
+  connections could exceed `pool_size + max_overflow`). In a forked
+  child the listener does nothing until FastStudio's fork reset has run,
+  so an at-fork `dispose(close=False)` hook of yours never hangs the
+  child. No public API change (ADR-0027
+  amendment).
+- **The type probe also covers SQLAlchemy 2.1's `mssql.mssqlpython`
+  driver.** A `TypeDecorator` whose `load_dialect_impl` differs on that
+  driver is no longer classified from the other drivers only; a test now
+  compares the probed drivers with those SQLAlchemy ships, so a new one is
+  not missed again. A driver whose dialect cannot be loaded or created is
+  logged at debug level (its name and the exception's class only).
+- **Release workflow:** a manual TestPyPI run checks that `__version__` is
+  releasable too (`scripts/check_release_tag.py --current`), so a
+  development version such as `0.8.0.dev0` is never published there.
+
 ## [0.7.0] - 2026-12-23
 
 Ecosystem: synchronous SQLAlchemy engines behind the async core, SQLModel

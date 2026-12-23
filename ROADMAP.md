@@ -81,9 +81,9 @@ Plan: [docs/plans/v0.7.md](docs/plans/v0.7.md).
   Tortoise only as a possible post-1.0 separate package
 - Documentation website (MkDocs Material on GitHub Pages)
 
-Follow-up after 0.7.0: stop the sync engine wrapper's worker threads when
-the host disposes its engine (today they exit 30 s after their last use);
-no public API change, with an ADR-0027 note.
+Follow-up after 0.7.0, *done in 0.7.1*: disposing the host engine stops the
+sync engine wrapper's idle worker threads (no public API change; ADR-0027
+amendment).
 
 ## v1.0
 
