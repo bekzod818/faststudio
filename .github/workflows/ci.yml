@@ -335,9 +335,16 @@ jobs:
         env:
           DISABLE_SQLALCHEMY_CEXT: "1"
         run: |
-          # Only SQLAlchemy is replaced; everything else stays as uv.lock pins it.
+          # SQLAlchemy is replaced; other packages stay as uv.lock pins them unless
+          # SQLAlchemy main needs newer ones.
           uv pip install --reinstall-package sqlalchemy "sqlalchemy[asyncio] @ git+https://github.com/sqlalchemy/sqlalchemy@main"
-          uv run --no-sync python -c "import sqlalchemy; print('SQLAlchemy', sqlalchemy.__version__)"
+      - name: Fail unless the venv's SQLAlchemy came from git
+        # Otherwise the job would pass while testing the locked release.
+        run: >-
+          uv run --no-sync python -c "import importlib.metadata as m, sqlalchemy;
+          d = m.distribution('sqlalchemy').read_text('direct_url.json') or '';
+          assert 'github.com/sqlalchemy/sqlalchemy' in d, d;
+          print('SQLAlchemy', sqlalchemy.__version__, 'from git')"
       - run: uv run --no-sync python -m pytest -q -p no:cacheprovider -m "not e2e"
       - name: The same on sync engines (ADR-0027)
         run: uv run --no-sync python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
