@@ -13,6 +13,8 @@
 
 > **Status: alpha.** The public API may change in any `0.x` release until `1.0`.
 
+**Documentation:** https://bekzod818.github.io/faststudio/
+
 FastStudio adds a polished, Django-Admin-style admin panel to any FastAPI
 application backed by SQLAlchemy 2.0 (async). Register your models with a few
 lines of declarative Python and get a fast React UI for browsing, searching,
@@ -209,7 +211,8 @@ need a proven tool today, both projects above are great choices.
 ## Roadmap
 
 See [ROADMAP.md](https://github.com/bekzod818/faststudio/blob/main/ROADMAP.md). Next: v0.7 with synchronous
-SQLAlchemy sessions, SQLModel support and a documentation website.
+SQLAlchemy sessions, SQLModel support and the
+[documentation website](https://bekzod818.github.io/faststudio/).
 
 ## Contributing
 

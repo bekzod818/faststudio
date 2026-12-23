@@ -8,7 +8,7 @@ SQLModel generates.
 
 Tested with SQLModel 0.0.51, on SQLite, PostgreSQL and MySQL, with async
 engines and with sync engines ([Synchronous engines](configuration.md#synchronous-engines)).
-[`examples/sqlmodel`](../examples/sqlmodel/README.md) is a runnable app.
+[`examples/sqlmodel`](https://github.com/bekzod818/faststudio/blob/main/examples/sqlmodel/README.md) is a runnable app.
 
 ## Setup
 

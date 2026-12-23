@@ -198,7 +198,7 @@ never run, and a direct visit gets the sandboxing CSP.
 
 ## A complete example
 
-[`examples/basic`](../examples/basic/README.md) has a theme:
+[`examples/basic`](https://github.com/bekzod818/faststudio/blob/main/examples/basic/README.md) has a theme:
 
 ```python
 from pathlib import Path

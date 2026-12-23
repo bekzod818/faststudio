@@ -31,6 +31,8 @@ pnpm -C frontend build                  # build the SPA into src/faststudio/stat
 | E2E | `pnpm -C frontend build && pnpm -C frontend test:e2e` (starts `examples/basic --ephemeral`) |
 | Example app | `uv run python -m examples.basic` (see `examples/basic/README.md`) |
 | Build wheel | `pnpm -C frontend build && uv build && uv run python scripts/verify_wheel.py dist/*.whl` |
+| Docs website preview (http://127.0.0.1:8000) | `uv run --only-group docs mkdocs serve` |
+| Docs website check (as CI) | `uv run --only-group docs mkdocs build --strict && uv run --only-group docs python scripts/check_docs_site.py site` |
 
 ## Test databases
 

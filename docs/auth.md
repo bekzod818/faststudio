@@ -44,7 +44,7 @@ admin = Admin(app, engine=engine, auth_backend=DatabaseAuthBackend(auth))
    `sync_permissions_on_startup=True`.
 4. Sign in as the superuser and build groups for everyone else.
 
-[`examples/rbac`](../examples/rbac/README.md) is a runnable app that does all
+[`examples/rbac`](https://github.com/bekzod818/faststudio/blob/main/examples/rbac/README.md) is a runnable app that does all
 of this, including a custom permission.
 
 ## How permissions work
