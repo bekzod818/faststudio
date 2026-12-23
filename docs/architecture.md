@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: v0.7 in progress (sync SQLAlchemy engines, SQLModel, the
-> documentation website); v0.6.0 released (languages and theming).
+> Status: v0.7.0 released (sync SQLAlchemy engines, SQLModel, the
+> documentation website).
 > v0.1 milestones are listed below; later ones are in
 > the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),
@@ -128,7 +128,7 @@ change.
 
 ## Extension points
 
-Public (frozen at 0.2.0, 0.3.0, 0.4.0 and 0.5.0):
+Public (frozen at 0.2.0 through 0.6.0; 0.7.0 adds no names):
 
 - `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
 - `BackendCapabilities` returned from `faststudio_capabilities`: permissions
