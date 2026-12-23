@@ -1,6 +1,6 @@
 # ADR-0028: Tortoise ORM and Beanie evaluation
 
-- Status: Proposed (M62; the maintainer accepts or rejects it in the PR)
+- Status: Accepted (2026-12-23, maintainer approval of PR #104)
 - Date: 2026-12-23
 - Builds on: ADR-0003 (schema-driven UI), ADR-0004 (auth), ADR-0014
   (row-level visibility), ADR-0016 (audit log), ADR-0019 (field adapters),
@@ -185,7 +185,7 @@ because the core is SQLAlchemy-native, not just SQL-native. Tortoise
 `Q` objects would replace `ColumnElement` in `visible_rows`, and its field
 classes would replace `TypeEngine` in `FieldAdapter`.
 
-## Decision (Proposed)
+## Decision
 
 1. **(C) for v0.x and v1.0.** FastStudio supports SQLAlchemy 2.0 (async
    engines, sync engines per ADR-0027, and SQLModel per M61) only. The docs
