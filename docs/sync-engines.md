@@ -283,9 +283,9 @@ parameters, or must redact them.
   disposes FastStudio's wrapper, never your engine.
 - **Shutting down**: dispose your engine in your app's lifespan as usual.
   FastStudio's worker threads are daemon threads, so they never hold the
-  process up; idle ones exit 30 s after their last use. Disposing your
-  engine does not stop them sooner, which matters only to code that builds
-  and drops many apps in one process (some test suites).
+  process up. Disposing your engine stops the idle ones at once (since
+  0.7.1); one still serving a request finishes it and exits 30 s after its
+  last use.
 
 ## Refused at startup
 

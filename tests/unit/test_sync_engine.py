@@ -2028,6 +2028,52 @@ async def test_disposing_the_wrapper_never_tells_the_host_it_was_disposed(
         assert await conn.scalar(text("select 1")) == 1
 
 
+async def test_disposing_the_host_stops_the_idle_workers(make_host: HostFactory) -> None:
+    """``host.dispose()`` (your lifespan's shutdown) stops FastStudio's idle workers too."""
+    host = make_host()
+    engine = wrap_engine(host)
+    async with engine.connect() as conn:
+        await conn.execute(text("select 1"))
+    state = _sync_engine._state_for(host)
+    deadline = time.monotonic() + 10
+    while state.in_use or not state._idle:
+        assert time.monotonic() < deadline, "the worker never went idle"
+        await asyncio.sleep(0.001)
+    idle = list(state._idle)
+    host.dispose()
+    assert state._idle == []
+    for worker in idle:
+        await asyncio.to_thread(worker.join, 10)
+        assert not worker.is_alive()
+    async with engine.connect() as conn:  # the wrapper still works: a new worker starts
+        assert await conn.scalar(text("select 1")) == 1
+    await _settled(host)
+
+
+async def test_the_host_dispose_listener_is_added_once_and_holds_no_wrapper(
+    make_host: HostFactory,
+) -> None:
+    host = make_host()
+    engine = wrap_engine(host)
+    wrapper = weakref.ref(engine)
+    assert event.contains(host, "engine_disposed", _sync_engine._stop_idle_workers)
+    assert wrap_engine(host) is engine
+    del engine
+    gc.collect()
+    assert wrapper() is None  # the listener keeps no wrapper alive
+    wrap_engine(host)  # a new wrapper over the same host
+    listeners = host.dispatch.engine_disposed
+    assert list(listeners).count(_sync_engine._stop_idle_workers) == 1
+    await _settled(host)
+
+
+def test_disposing_an_engine_with_no_wrapper_state_is_a_no_op(make_host: HostFactory) -> None:
+    host = make_host()
+    _sync_engine._stop_idle_workers(host)  # never wrapped: nothing to stop
+    host.execution_options(isolation_level="AUTOCOMMIT").dispose()  # a variant of a host
+    assert _host_state(host) is None
+
+
 def test_without_option_engines_sync_engines_are_refused(
     make_host: HostFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

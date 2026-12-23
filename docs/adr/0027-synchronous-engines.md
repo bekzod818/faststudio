@@ -42,6 +42,9 @@
   listener (§2); a forked child resets the cap states and workers it
   inherited (§2, Limits); per-request state in pool events belongs in
   context variables, not thread-locals (§2, Limits).
+- Amended: 2026-12-23 (0.7.1, maintainer's choice to follow up after
+  0.7.0): disposing the host engine stops the idle workers too, through an
+  `engine_disposed` listener on the host; no public API change (§2).
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -330,7 +333,10 @@ Admin(
   step of the give-back, then waits idle, holding no slot, for the next
   checkout of that host pool, which takes the most recently used idle
   worker. After 30 s unused (`WORKER_IDLE_TIMEOUT`) it exits; disposing a
-  wrapper over the pool stops the idle ones at once. A new thread starts
+  wrapper over the pool, or the host engine itself (an `engine_disposed`
+  listener added once per host, holding no wrapper; 0.7.1), stops the idle
+  ones at once. A worker still serving a checkout finishes it and exits
+  after the idle timeout. A new thread starts
   only when no worker is idle, so live threads (busy, idle or exiting)
   never outnumber the cap. A reused worker is reused only if its thread is
   alive.

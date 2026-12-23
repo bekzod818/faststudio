@@ -1,12 +1,15 @@
 """Check that a release tag names the package version and that it is releasable.
 
 Usage: python scripts/check_release_tag.py v0.6.0
+       python scripts/check_release_tag.py --current
 
 Used by .github/workflows/release.yml before anything is built or published.
 The tag must be ``v`` + ``__version__``, and the version must be a final
 release (``X.Y.Z``) or an ``a``/``b``/``rc`` pre-release (``X.Y.ZrcN``): a
 development, post or local version (such as main's ``0.7.0.dev0``) is
-refused even when the tag matches it. Prints the version on success.
+refused even when the tag matches it. ``--current`` checks ``__version__``
+alone, for a manual TestPyPI run, which has no tag. Prints the version on
+success.
 """
 
 from __future__ import annotations
@@ -42,8 +45,14 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__)
         return 2
+    text = INIT.read_text(encoding="utf-8")
     try:
-        version = check(INIT.read_text(encoding="utf-8"), argv[0])
+        if argv[0] == "--current":
+            match = _VERSION_LINE.search(text)
+            tag = f"v{match.group(1)}" if match is not None else ""
+        else:
+            tag = argv[0]
+        version = check(text, tag)
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

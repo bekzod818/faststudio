@@ -1479,6 +1479,18 @@ def _build(host: Engine) -> AsyncEngine:
     return AsyncEngine(engine)
 
 
+def _stop_idle_workers(engine: Engine) -> None:
+    """``engine_disposed`` listener on each wrapped host: stop the idle workers.
+
+    So disposing your engine (your lifespan's shutdown) stops FastStudio's
+    idle threads too. Workers serving a checkout finish it and then exit
+    after `WORKER_IDLE_TIMEOUT`. Module-level, so it holds no wrapper.
+    """
+    state = _ENGINE_STATES.get(engine)
+    if state is not None:
+        state.stop_idle()
+
+
 def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngine:
     """Return FastStudio's ``AsyncEngine`` over the host's sync engine (one per engine)."""
     host = _check_engine(host, role)
@@ -1488,6 +1500,8 @@ def wrap_engine(host: Engine | Connection, *, role: str = "engine") -> AsyncEngi
         if wrapper is None:
             wrapper = _build(host)
             _WRAPPERS[host] = weakref.ref(wrapper)
+            if not sa_event.contains(host, "engine_disposed", _stop_idle_workers):
+                sa_event.listen(host, "engine_disposed", _stop_idle_workers)
         return wrapper
 
 

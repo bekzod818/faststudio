@@ -7,7 +7,7 @@ import logging
 import threading
 import weakref
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import (
     JSON,
@@ -123,7 +123,7 @@ _DRIVERS: Mapping[str, tuple[str, ...]] = {
     "postgresql": ("psycopg2", "psycopg", "psycopg_async", "asyncpg", "pg8000", "psycopg2cffi"),
     "mysql": _MYSQL_DRIVERS,
     "mariadb": _MYSQL_DRIVERS,
-    "mssql": ("pyodbc", "pymssql", "aioodbc"),
+    "mssql": ("pyodbc", "pymssql", "aioodbc", "mssqlpython"),
     "oracle": ("cx_oracle", "oracledb", "oracledb_async"),
 }
 #: Server versions each dialect is probed at: unknown, the oldest and the newest.
@@ -139,7 +139,9 @@ def _dialect_class(name: str) -> type[Dialect] | None:
     """Return the registered dialect class ``backend.driver``, or None if it cannot load."""
     try:
         loaded: object = registry.load(name)
-    except Exception:  # missing module or its imports (e.g. without greenlet)
+    except Exception as exc:  # missing module or its imports (e.g. without greenlet)
+        # The driver and the exception's class only, never its message.
+        logger.debug("dialect %s cannot be loaded (%s); not probed", name, type(exc).__name__)
         return None
     cls = loaded if isinstance(loaded, type) else type(loaded)
     return cls if issubclass(cls, DefaultDialect) else None
@@ -149,7 +151,13 @@ def _constructible(cls: type[Dialect]) -> bool:
     """Whether `cls()` works here; a dialect that cannot be created is skipped."""
     try:
         cls()
-    except Exception:  # any failure: skip it, never crash `register()`
+    except Exception as exc:  # any failure: skip it, never crash `register()`
+        logger.debug(
+            "dialect %s.%s cannot be created (%s); not probed",
+            getattr(cls, "name", "?"),
+            getattr(cls, "driver", "?"),
+            type(exc).__name__,
+        )
         return False
     return True
 
@@ -206,7 +214,7 @@ def _effective_impl(type_: TypeDecorator[Any]) -> TypeEngine[Any] | None:
         verdict = _probe(type_)
         with _VERDICTS_LOCK:
             _VERDICTS[type_] = verdict
-    return verdict  # type: ignore[return-value]  # _ABSENT replaced above
+    return cast("TypeEngine[Any] | None", verdict)  # _ABSENT replaced above
 
 
 def _probe(type_: TypeDecorator[Any]) -> TypeEngine[Any] | None:
