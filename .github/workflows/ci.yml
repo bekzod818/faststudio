@@ -306,6 +306,49 @@ jobs:
       - name: The same on sync engines (ADR-0027 shims on SQLAlchemy 2.0.30)
         run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
 
+  test-sqlalchemy-main:
+    # Early warning, allowed to fail (plan v0.7 §10, M65): the sync engine
+    # wrapper relies on SQLAlchemy internals (OptionEngine, ADR-0027 §4), so
+    # run both suites on SQLAlchemy's development branch. PyPI has no newer
+    # pre-release than the latest final, so the branch is the only early
+    # signal. It runs on pushes to main and by hand, never on pull requests,
+    # so a failure here never blocks a merge; a red run on main means "look
+    # before the next SQLAlchemy release". Unpinned by design; the job has
+    # read-only permissions and no secrets, and it neither restores nor saves
+    # the uv cache, which other jobs and pull requests share: it builds and
+    # runs unpinned code.
+    name: Test (SQLAlchemy main, allowed to fail)
+    if: github.event_name != 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - run: uv sync
+      - name: Install SQLAlchemy from its main branch (pure Python build)
+        env:
+          DISABLE_SQLALCHEMY_CEXT: "1"
+        run: |
+          # SQLAlchemy is replaced; other packages stay as uv.lock pins them unless
+          # SQLAlchemy main needs newer ones.
+          uv pip install --reinstall-package sqlalchemy "sqlalchemy[asyncio] @ git+https://github.com/sqlalchemy/sqlalchemy@main"
+      - name: Fail unless the venv's SQLAlchemy came from git
+        # Otherwise the job would pass while testing the locked release.
+        run: >-
+          uv run --no-sync python -c "import importlib.metadata as m, sqlalchemy;
+          d = m.distribution('sqlalchemy').read_text('direct_url.json') or '';
+          assert 'github.com/sqlalchemy/sqlalchemy' in d, d;
+          print('SQLAlchemy', sqlalchemy.__version__, 'from git')"
+      - run: uv run --no-sync python -m pytest -q -p no:cacheprovider -m "not e2e"
+      - name: The same on sync engines (ADR-0027)
+        run: uv run --no-sync python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
+
   security:
     name: Security scans
     runs-on: ubuntu-latest
