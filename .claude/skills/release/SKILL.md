@@ -18,9 +18,12 @@ without the maintainer explicitly confirming that exact step.**
 4. Commit: `chore(release): prepare vX.Y.Z`. Open PR, wait for green CI, merge.
 
 ## 2. Verify locally (show all output)
-Check the last `Test (SQLAlchemy main, allowed to fail)` run on `main` first
-(`gh run list --workflow ci.yml --branch main --limit 1`): it cannot fail CI,
-so a coming SQLAlchemy break shows only there.
+Check the `Test (SQLAlchemy main, allowed to fail)` job of the last CI run on
+`main` first. It cannot fail CI (the run stays green), so look at the job itself:
+```bash
+run=$(gh run list --workflow ci.yml --branch main --event push --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test (SQLAlchemy main")) | .conclusion'
+```
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest --cov
