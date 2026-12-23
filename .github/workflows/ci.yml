@@ -314,7 +314,9 @@ jobs:
     # signal. It runs on pushes to main and by hand, never on pull requests,
     # so a failure here never blocks a merge; a red run on main means "look
     # before the next SQLAlchemy release". Unpinned by design; the job has
-    # read-only permissions and no secrets.
+    # read-only permissions and no secrets, and it neither restores nor saves
+    # the uv cache, which other jobs and pull requests share: it builds and
+    # runs unpinned code.
     name: Test (SQLAlchemy main, allowed to fail)
     if: github.event_name != 'pull_request'
     continue-on-error: true
@@ -327,12 +329,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
+          enable-cache: false
       - run: uv sync
       - name: Install SQLAlchemy from its main branch (pure Python build)
         env:
           DISABLE_SQLALCHEMY_CEXT: "1"
         run: |
-          uv pip install --reinstall "sqlalchemy[asyncio] @ git+https://github.com/sqlalchemy/sqlalchemy@main"
+          # Only SQLAlchemy is replaced; everything else stays as uv.lock pins it.
+          uv pip install --reinstall-package sqlalchemy "sqlalchemy[asyncio] @ git+https://github.com/sqlalchemy/sqlalchemy@main"
           uv run --no-sync python -c "import sqlalchemy; print('SQLAlchemy', sqlalchemy.__version__)"
       - run: uv run --no-sync python -m pytest -q -p no:cacheprovider -m "not e2e"
       - name: The same on sync engines (ADR-0027)
