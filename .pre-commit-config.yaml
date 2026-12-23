@@ -10,6 +10,14 @@ repos:
       - id: check-toml
       - id: check-yaml
         args: [--allow-multiple-documents] # pnpm-lock.yaml is multi-document
+        exclude: ^mkdocs\.yml$
+      # mkdocs.yml names a Python function with a !!python tag (the heading
+      # slugs), which the safe loader cannot construct: check its syntax only.
+      # `mkdocs build --strict` in docs.yml loads it in full.
+      - id: check-yaml
+        name: check yaml (mkdocs.yml, syntax only)
+        args: [--unsafe]
+        files: ^mkdocs\.yml$
       - id: check-json
         exclude: ^frontend/tsconfig.*\.json$ # tsconfig allows comments
       - id: end-of-file-fixer

@@ -2,8 +2,9 @@
 
 > Status: v0.6.0 released (languages and theming: English, Uzbek and
 > Russian, and brand colors, logo, favicon and font). v0.1 milestones are listed below; later ones are in
-> [plans/](plans/) ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
-> [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md)).
+> the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
+> [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),
+> [v0.7](plans/v0.7.md)).
 > Guides: [languages](i18n.md), [theming](theming.md).
 
 ## Overview

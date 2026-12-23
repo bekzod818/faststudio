@@ -1,0 +1,128 @@
+# The FastStudio docs website (plan v0.7 §3, M63).
+# Kept plugin-free on purpose: only MkDocs' built-in search is used, so the
+# Markdown in docs/ stays the source and another generator stays cheap.
+# No analytics, no external fonts, no third-party scripts:
+# scripts/check_docs_site.py fails the build if the HTML loads anything
+# from another host.
+site_name: FastStudio
+site_description: A modern, beautiful admin studio for FastAPI.
+site_url: https://bekzod818.github.io/faststudio/
+copyright: Copyright &copy; 2026 Bekzod. MIT License.
+docs_dir: docs
+site_dir: site
+strict: true
+
+# No repo_url: Material would fetch the repository's stars and forks from
+# api.github.com in every visitor's browser. (Without repo_url there are no
+# edit links either, so edit_uri is not set.)
+
+theme:
+  name: material
+  language: en
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+
+plugins:
+  - search
+
+extra:
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/bekzod818/faststudio
+      name: FastStudio on GitHub
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/faststudio/
+      name: FastStudio on PyPI
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  # GitHub-style anchors, so links written for GitHub (`#05x--06`) also
+  # work on the site.
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+# Every finding is a warning, and `strict: true` turns warnings into errors.
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Guides:
+      - Getting started: getting-started.md
+      - Configuration: configuration.md
+      - Authentication: auth.md
+      - SQLModel: sqlmodel.md
+      - Internationalization: i18n.md
+      - Theming: theming.md
+      - Upgrading: upgrading.md
+  - Reference:
+      - Architecture: architecture.md
+      - API contract: api-contract.md
+      - Threat model: threat-model.md
+  - Decisions (ADRs):
+      - "ADR-0001: Record architecture decisions": adr/0001-record-architecture-decisions.md
+      - "ADR-0002: Ship the pre-built SPA inside the Python wheel": adr/0002-spa-bundled-in-wheel.md
+      - "ADR-0003: Schema-driven generic UI": adr/0003-schema-driven-ui.md
+      - "ADR-0004: Authentication, sessions and CSRF": adr/0004-auth-session-csrf.md
+      - "ADR-0005: Runtime base_url injection": adr/0005-runtime-base-url-injection.md
+      - "ADR-0006: Mount the admin as an isolated sub-application": adr/0006-isolated-sub-application.md
+      - "ADR-0007: Generate frontend types from the Pydantic contract": adr/0007-contract-codegen.md
+      - "ADR-0008: Host integration boundaries and the same-origin API guard": adr/0008-host-integration-and-same-origin-guard.md
+      - "ADR-0009: Account-safety guard as an optional auth-backend capability": adr/0009-account-safety-guard.md
+      - "ADR-0010: Many-to-many fields": adr/0010-many-to-many-fields.md
+      - "ADR-0011: Backend capabilities, authorization and contrib.auth": adr/0011-backend-capabilities-and-permissions.md
+      - "ADR-0012: The `faststudio` command-line interface": adr/0012-cli.md
+      - "ADR-0013: Idle timeout and \"sign out everywhere\" (still stateless)": adr/0013-session-improvements.md
+      - "ADR-0014: Row-level visibility (`visible_rows`)": adr/0014-row-level-visibility.md
+      - "ADR-0015: Bulk and row actions": adr/0015-actions.md
+      - "ADR-0016: Audit log": adr/0016-audit-log.md
+      - "ADR-0017: Optional server-side session store": adr/0017-server-side-session-store.md
+      - "ADR-0018: Shared rate limiting and the `redis` extra": adr/0018-shared-rate-limiting.md
+      - "ADR-0019: Field type adapters and widget hints": adr/0019-field-adapters-and-widgets.md
+      - "ADR-0020: Composite primary keys": adr/0020-composite-primary-keys.md
+      - "ADR-0021: Related panels (one-to-many and association objects)": adr/0021-related-panels.md
+      - "ADR-0022: Export to CSV and Excel": adr/0022-export.md
+      - "ADR-0023: File and image uploads with pluggable storage": adr/0023-file-uploads-and-storage.md
+      - "ADR-0024: Dashboard widgets": adr/0024-dashboard-widgets.md
+      - "ADR-0025: Internationalization (English, Uzbek, Russian)": adr/0025-internationalization.md
+      - "ADR-0026: Theming (colors, logo, favicon, font)": adr/0026-theming.md
+      - "ADR-0027: Synchronous SQLAlchemy engines": adr/0027-synchronous-engines.md
+      - "ADR-0028: Tortoise ORM and Beanie evaluation": adr/0028-tortoise-and-beanie-evaluation.md
+  - Plans:
+      - "v0.2": plans/v0.2.md
+      - "v0.3": plans/v0.3.md
+      - "v0.4": plans/v0.4.md
+      - "v0.5": plans/v0.5.md
+      - "v0.6": plans/v0.6.md
+      - "v0.7": plans/v0.7.md

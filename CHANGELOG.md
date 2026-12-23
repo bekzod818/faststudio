@@ -134,6 +134,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- **Documentation website** at https://bekzod818.github.io/faststudio/,
+  built with MkDocs Material from the Markdown in `docs/` (guides,
+  reference, ADRs and plans). A new `docs.yml` workflow builds it with
+  `mkdocs build --strict` on every pull request and deploys it to GitHub
+  Pages only from `main`. The site uses no analytics, external fonts or
+  third-party scripts; `scripts/check_docs_site.py` fails the build if a
+  page loads anything from another host. Links from `docs/` to files
+  outside it now point to GitHub, and the README links the site.
 - `docs/sqlmodel.md`: SQLModel setup, what works, `datetime` fields (a
   `FieldAdapter` for SQLModel's `UTCDateTime`), help text from column
   comments, sessions and caveats; linked from the README and

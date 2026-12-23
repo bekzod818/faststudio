@@ -312,7 +312,7 @@ was also checked by hand before the release.
 ### Check these if they apply to you
 
 Most apps are not affected. The full list is under "Changed" in
-[CHANGELOG.md](../CHANGELOG.md).
+[CHANGELOG.md](https://github.com/bekzod818/faststudio/blob/main/CHANGELOG.md).
 
 - **A custom auth backend that overrode `ModelUserBackend`'s private guard
   methods** (`guards`, `before_write`, `check_model`, `protected_fields`):
