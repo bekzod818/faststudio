@@ -182,6 +182,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- CI runs both test suites (async and sync engines) on SQLAlchemy's
+  development branch, allowed to fail, on pushes to `main`: the sync
+  engine wrapper relies on SQLAlchemy internals (ADR-0027 §4), so this
+  shows a coming break before a SQLAlchemy release.
 - A unit test proves no module under `src/faststudio` imports `sqlmodel`
   (statically, inside functions or by name), and that importing every
   module and building an `Admin` on each engine kind loads no `sqlmodel`.
