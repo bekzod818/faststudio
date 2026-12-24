@@ -134,7 +134,7 @@ line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
 # tests/compat/v0_*: frozen release snapshots, kept byte-identical (SNAPSHOT.md).
-extend-exclude = ["frontend", "tests/compat/v0_1_0", "tests/compat/v0_2_1", "tests/compat/v0_3_1", "tests/compat/v0_4_0", "tests/compat/v0_5_0", "tests/compat/v0_6_0"]
+extend-exclude = ["frontend", "tests/compat/v0_1_0", "tests/compat/v0_2_1", "tests/compat/v0_3_1", "tests/compat/v0_4_0", "tests/compat/v0_5_0", "tests/compat/v0_6_0", "tests/compat/v0_7_1"]
 
 [tool.ruff.lint]
 select = [
@@ -171,7 +171,7 @@ files = ["src", "tests", "scripts", "examples"]
 # Frozen release snapshots (tests/compat/v0_*/SNAPSHOT.md): excluded from discovery, but still
 # type-checked through tests/compat/test_v0_*.py's imports, which surfaces typing breaks that
 # would hit users of those releases (fix FastStudio, never the snapshot).
-exclude = ["^tests/compat/v0_1_0/", "^tests/compat/v0_2_1/", "^tests/compat/v0_3_1/", "^tests/compat/v0_4_0/", "^tests/compat/v0_5_0/", "^tests/compat/v0_6_0/"]
+exclude = ["^tests/compat/v0_1_0/", "^tests/compat/v0_2_1/", "^tests/compat/v0_3_1/", "^tests/compat/v0_4_0/", "^tests/compat/v0_5_0/", "^tests/compat/v0_6_0/", "^tests/compat/v0_7_1/"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]

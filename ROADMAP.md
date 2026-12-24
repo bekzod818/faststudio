@@ -85,9 +85,17 @@ Follow-up after 0.7.0, *done in 0.7.1*: disposing the host engine stops the
 sync engine wrapper's idle worker threads (no public API change; ADR-0027
 amendment).
 
-## v1.0
+## v1.0 — Stable public API (planned: [docs/plans/v1.0.md](docs/plans/v1.0.md))
 
-Stable public API, deprecation policy, long-term support for the latest minor.
+- Public API audit: every public name, `Admin` argument, `ModelAdmin`
+  option, HTTP route, CLI command and wire name gets a verdict *(ADR-0030)*
+- Stability promise and deprecation policy: warnings for at least one
+  minor, removal only in a major in 1.x *(ADR-0029)*
+- Support window: the latest 1.x minor gets all fixes, the previous one
+  security fixes for 6 months *(ADR-0029)*
+- Compat snapshots for every minor (v0.7.1 first) and CI pins for the
+  promise
+- Path: 0.8.0 ships the audit's deprecations, then 1.0.0rc1 and 1.0.0
 
 ## Post-1.0 (not planned)
 

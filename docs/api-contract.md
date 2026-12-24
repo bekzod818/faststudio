@@ -60,7 +60,9 @@ and `logo_dark_url` are absolute app paths or `null`; `logo_dark_url` is
 
 The block is the contract model `SpaConfig`; `<`, `>`, `&` and all non-ASCII
 characters are `\u`-escaped so no value can close the element. It is public
-(served before login), so it carries no version number. If the SPA is not
+(served before login), so it carries no version number. It is not part of
+the stability promise (ADR-0029 §1.2): the server and the SPA that reads it
+ship in the same wheel, so its keys may change in any release. If the SPA is not
 built, a `503` placeholder page is served.
 
 ## Authentication and CSRF
@@ -595,8 +597,12 @@ know and treat an unknown `FieldType` as `unsupported` (read-only text).
 They skip dashboard widgets whose `kind` they do not know, and ignore
 unknown `chart_kind`, `bucket` and `aggregate` values, unknown
 `ValidationIssue.type` values and unknown `UploadMeta.accept` entries:
-new values of these may appear under `"1"`.
-Removing or renaming a key, or changing its meaning, requires `"2"`.
+new values of these may appear under `"1"`. A new error `code` may appear
+for a new failure mode: clients handle a `code` they do not know by the
+response's HTTP status.
+Removing or renaming a key, or changing its meaning, requires `"2"`; from
+1.0 such a change ships only in a major release, under a new `/api/v2`
+path (ADR-0029 §1.2).
 
 ## Errors
 
