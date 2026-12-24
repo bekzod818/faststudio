@@ -24,7 +24,8 @@ listed under **Changed** or **Removed** with migration notes.
   a subclass of `DeprecationWarning`, not of `FastStudioError`. A deprecated
   name, argument, `ModelAdmin` option or CLI flag keeps working and emits it
   (ADR-0029 §2); the message names the replacement and the removal version,
-  and the warning points at your line. Nothing is deprecated yet. Python
+  and the warning points at your line. 0.8 deprecates nothing (the 1.0 API
+  review renamed and removed nothing). Python
   shows a `DeprecationWarning` only under `__main__` and in test runners, so
   run your tests with `-W default::DeprecationWarning` (or turn it into an
   error) to see uses before an upgrade. A deprecated CLI flag also prints
@@ -63,8 +64,6 @@ listed under **Changed** or **Removed** with migration notes.
 - Column comments used as help text are cleaned instead of published as
   they are: control, format and lone-surrogate characters are dropped,
   line breaks become spaces, and the text is cut to 500 characters.
-- The 1.x CHANGELOG policy check refuses headings other than Keep a
-  Changelog's six and Documentation, Tests and CI.
 
 ### Fixed
 
@@ -73,7 +72,9 @@ listed under **Changed** or **Removed** with migration notes.
   logged as successful.
 - The message of a `WriteRefused` is sent as plain text: control, format
   and lone-surrogate characters are removed and it is capped at 500
-  characters.
+  characters. FastStudio's own built-in text keeps its translation only as
+  a frozen copy, clean in every built-in locale; anything else, a `Text`
+  subclass included, is sent as cleaned English.
 - An `ActionRefused` whose message is not a `str` now logs a warning (the
   client still gets the generic text).
 - `faststudio changepassword` prints `Password not changed: <reason>` and
@@ -89,6 +90,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- `SECURITY.md`: support for `0.x` ends when 1.0.0 ships. The README's
+  alpha note links to the stability and support page.
 - The 0.7 → 0.8 upgrade guide. `docs/api-contract.md`, `docs/auth.md` and
   `docs/configuration.md` apply the "document" verdicts of the API audit
   (ADR-0030): both meanings of a `204` from the password change, the
@@ -164,6 +167,11 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### CI
 
+- A manual TestPyPI run of the release workflow builds and publishes only
+  from `main` or a `release/1.N` branch (ADR-0029 §3); before, any branch
+  could take a version number on TestPyPI.
+- The 1.x CHANGELOG policy check refuses headings other than Keep a
+  Changelog's six and Documentation, Tests and CI.
 - The `lowest dependencies` job installs both extras at their floors
   (openpyxl 3.1.3, redis-py 5.0.0) and runs against a Redis server, so the
   `redis` extra is tested together with the core floors (ADR-0029 §4). The

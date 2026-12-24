@@ -128,3 +128,41 @@ def test_current_without_a_version_is_refused(
     monkeypatch.setattr(guard, "INIT", init)
     assert guard.main(["--current"]) == 1
     assert "__version__ not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "ref", ["refs/heads/main", "refs/heads/release/1.0", "refs/heads/release/1.12"]
+)
+def test_a_manual_run_from_main_or_a_maintenance_branch_is_allowed(
+    guard: ModuleType, capsys: pytest.CaptureFixture[str], ref: str
+) -> None:
+    """ADR-0029 §3: release.yml builds only `main` or a `release/1.N` branch."""
+    assert guard.main(["--ref", ref]) == 0
+    assert capsys.readouterr().out == f"{ref}\n"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/release/0.8.0rc1",
+        "refs/heads/release/1",
+        "refs/heads/release/1.01",
+        "refs/heads/release/2.0",
+        "refs/heads/release/1.0/x",
+        "refs/heads/feat/main",
+        "refs/heads/mainline",
+        "refs/tags/v0.8.0rc1",
+        "refs/pull/122/merge",
+        "main",
+        "",
+    ],
+)
+def test_a_manual_run_from_any_other_ref_is_refused(
+    guard: ModuleType, capsys: pytest.CaptureFixture[str], ref: str
+) -> None:
+    assert guard.main(["--ref", ref]) == 1
+    assert "may not be released" in capsys.readouterr().err
+
+
+def test_ref_needs_a_value(guard: ModuleType) -> None:
+    assert guard.main(["--ref"]) == 2
