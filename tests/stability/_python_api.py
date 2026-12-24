@@ -76,7 +76,7 @@ Four tables, all built from the public names: every module in
     found. ``aliases`` names the Literal aliases the annotation's source text
     refers to; ``exported`` says whether an alias key is a public name.
 
-Stability across Python 3.11-3.13 and the lowest/current dependencies:
+Stability across Python 3.11-3.14 and the lowest/current dependencies:
 
 - **Defaults and values** are normalised (``normalise``): ``None``, bools,
   ints, finite floats and strings stay as they are; tuples become lists;
