@@ -57,6 +57,7 @@ export const ru = {
     poweredBy: "Работает на FastStudio",
     language: "Язык",
     sessionEnded: "Ваш сеанс завершён. Войдите снова.",
+    passwordChangedSignIn: "Ваш пароль изменён. Войдите с новым паролем.",
     sessionLoadFailed: "Не удалось загрузить сеанс. Повторите попытку позже.",
     notFound: "Страница не найдена",
     loadFailed: "Не удалось загрузить страницу",

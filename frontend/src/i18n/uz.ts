@@ -53,6 +53,7 @@ export const uz = {
     poweredBy: "FastStudio asosida",
     language: "Til",
     sessionEnded: "Seansingiz tugadi. Qaytadan kiring.",
+    passwordChangedSignIn: "Parolingiz oʻzgartirildi. Yangi parol bilan qaytadan kiring.",
     sessionLoadFailed: "Seansni yuklab boʻlmadi. Keyinroq qayta urining.",
     notFound: "Sahifa topilmadi",
     loadFailed: "Bu sahifani yuklab boʻlmadi",

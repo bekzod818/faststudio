@@ -23,6 +23,31 @@ export function loginPath(pathname: string, search = ""): string {
   return `/login?next=${encodeURIComponent(`${pathname}${search}`)}`;
 }
 
+/**
+ * A password change answering 204 either renewed the session or ended it
+ * (the session store failed after the password was committed; ADR-0030 §2,
+ * H3). Set after the 204 until the next request settles: if that request is
+ * refused (401), the sign-in notice says the password was changed. Kept in
+ * memory only and used at most once, so it never colours a later 401.
+ */
+let passwordJustChanged = false;
+
+/** A password change just answered 204 (see {@link createUnauthorizedHandler}). */
+export function notePasswordChanged(): void {
+  passwordJustChanged = true;
+}
+
+/** The request after the change settled: a later 401 is a plain session end. */
+export function clearPasswordChanged(): void {
+  passwordJustChanged = false;
+}
+
+function takePasswordChanged(): boolean {
+  const changed = passwordJustChanged;
+  passwordJustChanged = false;
+  return changed;
+}
+
 interface RouterLike {
   state: { location: { pathname: string; search: string } };
   navigate: (to: string, options: { replace: boolean; state: unknown }) => Promise<void>;
@@ -31,7 +56,8 @@ interface RouterLike {
 /**
  * Called when an API request comes back `401 not_authenticated`. Only a
  * session that ended mid-use is announced; anonymous visitors are sent to the
- * login page by <RequireAuth> without a toast.
+ * login page by <RequireAuth> without a toast. Right after a password change
+ * the notice asks to sign in with the new password.
  */
 export function createUnauthorizedHandler(options: {
   queryClient: QueryClient;
@@ -41,6 +67,7 @@ export function createUnauthorizedHandler(options: {
   reauthenticating?: () => boolean;
 }): () => void {
   return () => {
+    const passwordChanged = takePasswordChanged();
     const { queryClient } = options;
     if (queryClient.getQueryData(queryKeys.me) === undefined) return;
     if (options.reauthenticating?.() === true) return;
@@ -49,7 +76,8 @@ export function createUnauthorizedHandler(options: {
     const { pathname, search } = router.state.location;
     const path = appPath(pathname, options.basename);
     if (path === "/login") return;
-    toast.info(translate().t("app.sessionEnded"));
+    const { t } = translate();
+    toast.info(passwordChanged ? t("app.passwordChangedSignIn") : t("app.sessionEnded"));
     // Never blocked by an unsaved form: the session is gone, saving cannot work.
     void router.navigate(loginPath(path, search), { replace: true, state: SKIP_GUARD });
   };

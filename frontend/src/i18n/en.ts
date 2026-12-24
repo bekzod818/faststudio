@@ -52,6 +52,7 @@ export const en = {
     poweredBy: "Powered by FastStudio",
     language: "Language",
     sessionEnded: "Your session has ended. Please sign in again.",
+    passwordChangedSignIn: "Your password was changed. Please sign in with your new password.",
     sessionLoadFailed: "Could not load your session. Try again later.",
     notFound: "Page not found",
     loadFailed: "This page could not be loaded",
