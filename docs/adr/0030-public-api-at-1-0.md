@@ -1,7 +1,8 @@
 # ADR-0030: Public API at 1.0
 
 - **Status:** Accepted (2026-12-24, maintainer approval of PR #119 at
-  `77dfd47`). Proposed in M68.
+  `77dfd47`). Proposed in M68. Amended in M70 (PR #121); see "Amendments
+  and errata".
 - **Date:** 2026-12-24
 - **Plan:** docs/plans/v1.0.md §2.1 (milestone M68).
 - **Related:** ADR-0029 (stability promise, deprecation policy, support
@@ -253,7 +254,7 @@ anyway: accepting more is not breaking (ADR-0029 §1.1).
 - **Where `WriteRefused` is honoured (H5):** only from host code that runs
   inside a write: the account guard and its post-write check, actions,
   `AccountManager.set_password` and `rotate_session_token`. There it
-  answers `409` with the host's code and text.
+  answers `409` with the host's code and its cleaned text (see above).
   - An audit sink cannot refuse a write: `record_change`
     (`api/_audit.py:337-345`) catches every sink exception, so a
     `WriteRefused` from a sink is a `500 internal_error`, and the change
@@ -350,8 +351,8 @@ Implemented in PR #119 (commit 6eb325b).
   removed (a line break or tab becomes a space), is stripped, and is cut to
   500 characters; an empty result is `null`. A comment never fails
   `register()`, because the schema may be shared with other tools. A
-  comment that was plain text of at most 500 characters is published
-  unchanged. configuration.md says so and warns against secrets in
+  comment that was plain text without surrounding whitespace, of at most
+  500 characters, is published unchanged. configuration.md says so and warns against secrets in
   comments.
 - **Localization:** values are `LocalizedText`, resolved per request locale
   like `column_labels` (ADR-0025). The fallback is the request locale, then
@@ -464,7 +465,7 @@ The hook-exception mapping is frozen as pinned in
 | H5 | `WriteRefused` mapped by context; code unchecked | document where it is honoured (an audit sink is never one of them); fix: `ValueError` at construction and a check at both mapping sites (§2). M70 tests the CLI path (`changepassword`) |
 | H6 | Non-string `ActionRefused` message is silent | fix: log a warning (§2) |
 | H7 | Not pinned: `SessionStore.touch`, the account-bucket limiter hit | no item to judge; M69 extends the hook pin with a configuration that has an idle timeout and with the account bucket. The behaviour is expected to be the same: `503` before anything is committed |
-| – | `MAX_CODENAME_LENGTH` against `faststudio_permission.codename` (`String(100)`) | already enforced: `register()` refuses a longer codename (`registry.py:691-695`). M70 cites or adds the test |
+| – | `MAX_CODENAME_LENGTH` against `faststudio_permission.codename` (`String(100)`) | already enforced: the `MAX_CODENAME_LENGTH` check in `register()` refuses a longer codename; test: `tests/unit/test_permission_options.py::test_codenames_have_a_length_limit` |
 
 ### 8. Compat snapshots at 1.0
 
@@ -583,8 +584,8 @@ assertion comes back to this ADR.
 - **The 0.x snapshots stay through 1.x** (§8).
 - **The `help_texts` cap:** 500 characters, as implemented (§5).
 - **The permission codename width is already enforced** by `register()`
-  (`registry.py:691-695`, `MAX_CODENAME_LENGTH = 100`). M70 only cites or
-  adds the test.
+  (the `MAX_CODENAME_LENGTH = 100` check; test:
+  `tests/unit/test_permission_options.py::test_codenames_have_a_length_limit`).
 - **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so a
   positional `case Theme(...)` pattern raises `TypeError`. The CHANGELOG
   says so (§2).
