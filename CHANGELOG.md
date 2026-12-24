@@ -19,7 +19,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   and the README and the documentation home no longer say alpha.
 - From 1.0.0, 0.x (0.8 included) is no longer supported; the latest 1.x
   minor gets all fixes and each earlier 1.x minor gets security fixes for
-  6 months after its successor ships (ADR-0029 §3).
+  6 months after its successor ships (ADR-0029 §3). There are no 0.8.x
+  patch releases: a fix found before 1.0.0 ships in the next 1.0.0
+  pre-release or in 1.0.0 (ADR-0029 §3, amended).
 
 ### Documentation
 
@@ -36,8 +38,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 ### Tests
 
 - A v0.8.0 compat snapshot (`tests/compat/v0_8_0/`) runs the v0.8.0 README
-  quickstart and the 0.8 additions (`help_texts`, `faststudio.exceptions`)
-  against 1.0, with no warning.
+  quickstart, with no warning, and the 0.8 additions (`help_texts`,
+  `faststudio.exceptions`, `except FastStudioError` for every FastStudio
+  exception, the `WriteRefused` codes, the keyword-only `Theme`) against
+  1.0.
 - The public-module pins are final "at 1.0.0", and the package
   classifier and status notes are checked against the version.
 

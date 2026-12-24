@@ -12,8 +12,8 @@
 </p>
 
 > **Status: stable from 1.0.** The public API follows Semantic Versioning: a
-> 1.x release removes or breaks nothing without a deprecation warning first.
-> What is covered, how deprecations work and how long each release gets fixes
+> 1.x release never removes or breaks covered API; a deprecated name keeps
+> working, with a warning, until 2.0 (security fixes aside). What is covered, how deprecations work and how long each release gets fixes
 > is in [Stability and support](https://bekzod818.github.io/faststudio/stability/).
 
 **Documentation:** https://bekzod818.github.io/faststudio/

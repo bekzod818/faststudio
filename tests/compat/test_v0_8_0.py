@@ -8,6 +8,8 @@ app runs unchanged on 1.0). They also use what 0.8 added to the public API,
 written the way the v0.8.0 docs show it: `ModelAdmin.help_texts`, the public
 `faststudio.exceptions` module with `FastStudioDeprecationWarning`, every
 FastStudio exception under `FastStudioError`, and the keyword-only `Theme`.
+That code is not hash-pinned, but its assertions are public assertions
+(ADR-0029 §5, ADR-0030 §8): they change only through an ADR.
 """
 
 from __future__ import annotations
@@ -15,12 +17,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 import sys
 import types
 import warnings
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -156,7 +159,7 @@ def _describe(caught: list[warnings.WarningMessage]) -> list[str]:
 
 
 def test_v0_8_0_readme_quickstart_runs_unchanged_and_warning_free(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """main.py, create_tables(), `faststudio createadmin --app main:admin`, sign in.
 
@@ -176,6 +179,8 @@ def test_v0_8_0_readme_quickstart_runs_unchanged_and_warning_free(
 
     main = types.ModuleType("main")
     monkeypatch.setitem(sys.modules, "main", main)
+    # 0.8's startup warnings (e.g. public ModelAdmin helpers) go to the logger.
+    caplog.set_level(logging.WARNING, logger="faststudio")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         exec(compile(main_code, "v0.8.0 README:main.py", "exec"), main.__dict__)
@@ -195,6 +200,9 @@ def test_v0_8_0_readme_quickstart_runs_unchanged_and_warning_free(
         finally:
             asyncio.run(engine.dispose())
 
+    logged = [r for r in caplog.records if r.name.split(".")[0] == "faststudio"]
+    assert logged == [], [r.getMessage() for r in logged]
+    # The two narrower checks only give a clearer failure message than the last one.
     deprecations = [
         w for w in caught if issubclass(w.category, faststudio.FastStudioDeprecationWarning)
     ]
@@ -374,7 +382,7 @@ def _raise_store_unavailable() -> None:
     ],
 )
 def test_v0_8_0_except_faststudio_error_catches_every_faststudio_exception(
-    raise_it: types.FunctionType, name: str
+    raise_it: Callable[[], None], name: str
 ) -> None:
     """upgrading.md (0.8): `except FastStudioError` now also catches these four."""
     caught: faststudio.FastStudioError | None = None

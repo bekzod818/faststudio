@@ -685,3 +685,7 @@ ADR-0029:
 - **Erratum (M70, PR #121):** the `match` effect of `kw_only=True` was
   described as "stops matching"; Python raises `TypeError`. No decision
   changes.
+- **Record (M72, PR #125):** the frozen list ("Public API at 1.0") was
+  re-confirmed against the 1.0.0rc1 head (`FROZEN_MODULES`, the top-level
+  `__all__`, docs/architecture.md "Public API"); it is re-confirmed again
+  on the M73 1.0.0 head before the tag.

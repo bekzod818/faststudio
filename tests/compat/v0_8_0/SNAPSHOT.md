@@ -18,6 +18,8 @@ module and `FastStudioDeprecationWarning`, `except FastStudioError` catching
 `ActionRefused` and `WriteRefused`, the keyword-only `Theme`) are not in the
 README or an example: the test writes that code itself, the way the v0.8.0
 docs (`configuration.md`, `upgrading.md`, `stability.md`, `theming.md`) show it.
+That code is not hash-pinned, but its assertions are public assertions
+(ADR-0029 §5, ADR-0030 §8) and change only through an ADR.
 
 The directory is excluded from ruff and from mypy's file discovery, and
 `.gitattributes` keeps it byte-identical on every platform (`-text`, no

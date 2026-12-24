@@ -52,16 +52,17 @@ The preparation branch itself is **never** named `release/*`: use
 
 ## 2. Verify locally (show all output)
 Check the `Test (SQLAlchemy main, allowed to fail)` job of the last finished CI
-run on `main` first. It cannot fail CI (the run stays green), so look at the job
+run on `REF` first. It cannot fail CI (the run stays green), so look at the job
 itself:
 ```bash
-# Push or manual runs only: a fork's pull request from its own `main` also matches --branch main.
-run=$(gh run list --workflow ci.yml --branch main --status completed --limit 20 --json databaseId,event --jq '[.[] | select(.event != "pull_request")][0].databaseId')
+# Push or manual runs only: a fork's pull request from its own branch of that name also matches.
+run=$(gh run list --workflow ci.yml --branch "$REF" --status completed --limit 20 --json databaseId,event --jq '[.[] | select(.event != "pull_request")][0].databaseId')
 gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test (SQLAlchemy main")) | .conclusion'
 ```
 Only `success` passes. Anything else (`failure`, `cancelled`, `skipped` or no
 output) means: read the job log, or rerun it with
-`gh workflow run ci.yml --ref main`, before releasing.
+`gh workflow run ci.yml --ref "$REF"`, before releasing. CI does not run on
+pushes to `release/*`: after merging into one, start it with that command.
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run pytest --cov
@@ -82,19 +83,23 @@ gh run watch
 Then install in a clean venv. Take **only** the FastStudio wheel from
 TestPyPI and every dependency from PyPI: never `--extra-index-url`, which
 lets anything uploaded to TestPyPI under a dependency's name win the
-resolution (dependency confusion).
+resolution (dependency confusion). `--isolated` ignores any pip.conf or
+`PIP_*` variable that would add an extra index; `--only-binary :all:` never
+builds (runs) a TestPyPI sdist.
 ```bash
-python -m venv /tmp/fs-rc && cd "$(mktemp -d)"
-/tmp/fs-rc/bin/pip download --no-deps -d wheel -i https://test.pypi.org/simple/ faststudio==X.Y.Z
-shasum -a 256 wheel/*.whl      # compare with the wheel in the run's dist artifact
-/tmp/fs-rc/bin/pip install -i https://pypi.org/simple/ wheel/*.whl aiosqlite uvicorn
+cd "$(mktemp -d)" && python3 -m venv --clear venv
+venv/bin/pip download --isolated --no-deps --only-binary :all: -d wheel \
+  -i https://test.pypi.org/simple/ faststudio==X.Y.Z
+gh run download <run-id> -n dist -D dist          # the wheel the workflow built
+shasum -a 256 wheel/*.whl dist/*.whl              # equal hashes (Linux: sha256sum)
+venv/bin/pip install --isolated -i https://pypi.org/simple/ wheel/*.whl aiosqlite uvicorn
 ```
 Then run the README quickstart (`createadmin` needs a terminal).
 
 ## 4. PyPI (after confirmation)
 ```bash
 git switch "$REF" && git pull --ff-only
-git tag -a vX.Y.Z -m "FastStudio vX.Y.Z"   # annotated, on the merged commit
+git tag -a vX.Y.Z <merge-sha> -m "FastStudio vX.Y.Z"   # annotated, on the release PR's merge commit
 git push origin vX.Y.Z
 ```
 The tag triggers `release.yml`: build → publish to PyPI (environment `pypi`,
@@ -111,8 +116,9 @@ needs reviewer approval) → GitHub release with changelog notes.
 ## 6. Patch from `release/1.N`
 For a fix to an earlier 1.x minor, or to the current one when `main`
 already holds unreleased work:
-1. If `release/1.N` does not exist, the maintainer creates it at the
-   `v1.N.0` tag (`git switch -c release/1.N v1.N.0`, push needs their OK).
+1. If `release/1.N` does not exist, the maintainer creates it at the latest
+   `v1.N.x` tag, so patches already released from `main` are kept
+   (`git switch -c release/1.N v1.N.x`, push needs their OK).
 2. Cherry-pick the fix (`git cherry-pick -x <sha>`) onto a branch off
    `release/1.N`, open the PR against `release/1.N`, full gate and reviews.
 3. Then §1 to §5 with `REF=release/1.N`: CHANGELOG entry under the patch
@@ -124,5 +130,11 @@ already holds unreleased work:
    public PR (ADR-0029 §3).
 2. Make one fix per supported line: `main` and each `release/1.N` still
    inside its window (docs/stability.md, SECURITY.md table).
-3. With the maintainer, publish all lines at the same time: TestPyPI, then
-   tags and PyPI for every line, then the advisory.
+3. CI does not run in the private fork: run the full local gate (§2) on each
+   line's fix there, and get the security review, before anything merges.
+4. `release.yml` builds only refs of the public repository, so the fixes
+   must be merged before any build. With the maintainer's OK, in one
+   sitting: merge the advisory's fixes into each `REF`; skip TestPyPI (it
+   would publish the patched wheel during the embargo); tag each line and
+   publish to PyPI (§4); then publish the advisory. The fix is public from
+   the merge on, so keep that window as short as possible.

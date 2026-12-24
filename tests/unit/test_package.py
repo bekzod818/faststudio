@@ -231,5 +231,4 @@ def test_status_note_matches_the_version(path: str) -> None:
     text = (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
     major = int(faststudio.__version__.split(".")[0])
     assert ("**Status: alpha.**" in text) is (major < 1)
-    if major >= 1:
-        assert "stability" in text.lower()
+    assert ("**Status: stable from 1.0.**" in text) is (major >= 1)

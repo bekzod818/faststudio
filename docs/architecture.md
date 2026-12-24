@@ -100,7 +100,8 @@ name, and every module not listed here, is private and may change without
 notice. `tests/unit/test_package.py` pins each `__all__` (ADR-0011 "Public
 API at 0.2.0", "at 0.3.0", "at 0.4.0" and "at 0.5.0"; the v0.6 modules,
 `faststudio.i18n` and `faststudio.theme`, are pinned there too and frozen
-at 0.6.0).
+at 0.6.0). The whole list is frozen at 1.0.0 (ADR-0030 "Public API at
+1.0").
 
 | Module | Public names |
 |---|---|
