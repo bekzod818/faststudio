@@ -102,7 +102,7 @@ Maintainers should configure (Settings → Rules → Rulesets):
 - Require a pull request before merging, with at least 1 approval and
   dismissal of stale approvals on new commits.
 - Require status checks to pass: `Lint (Python)`, `Typecheck (mypy --strict)`,
-  `Test (Python 3.11/3.12/3.13)`, `Security scans`, `Frontend (lint, test, build)`,
+  `Test (Python 3.11/3.12/3.13/3.14)`, `Security scans`, `Frontend (lint, test, build)`,
   `Build wheel + sdist`, `Wheel smoke (...)`, `E2E (Playwright)`, `Analyze (...)`.
 - Require branches to be up to date before merging.
 - Require conversation resolution and linear history (squash or rebase merges).

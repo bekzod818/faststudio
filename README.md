@@ -65,7 +65,7 @@ inside the Python wheel.
 pip install faststudio aiosqlite uvicorn   # aiosqlite: or asyncpg / "aiomysql[rsa]>=0.3"
 ```
 
-Tested in CI with SQLite (Python 3.11–3.13, `aiosqlite`), PostgreSQL 17
+Tested in CI with SQLite (Python 3.11–3.14, `aiosqlite`), PostgreSQL 17
 (`asyncpg`) and MySQL 8.4 LTS (`aiomysql[rsa]`), and with the sync drivers
 `sqlite3`, `psycopg2`, psycopg 3 and `pymysql`; see
 [Databases](https://github.com/bekzod818/faststudio/blob/main/docs/configuration.md#databases).

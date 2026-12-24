@@ -312,7 +312,7 @@ FastStudio works with SQLAlchemy 2.0 engines, async or
 
 | Database | Version | Async driver (URL prefix) | Sync drivers (URL prefix) |
 |---|---|---|---|
-| SQLite | the one bundled with Python 3.11–3.13 | `aiosqlite` (`sqlite+aiosqlite://`) | `pysqlite` (`sqlite://`) |
+| SQLite | the one bundled with Python 3.11–3.14 | `aiosqlite` (`sqlite+aiosqlite://`) | `pysqlite` (`sqlite://`) |
 | PostgreSQL | 17 | `asyncpg` (`postgresql+asyncpg://`) | `psycopg2` (`postgresql+psycopg2://`), psycopg 3 (`postgresql+psycopg://`) |
 | MySQL | 8.4 LTS | `aiomysql[rsa]` (`mysql+aiomysql://`) | `pymysql` (`mysql+pymysql://`) |
 

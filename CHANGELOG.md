@@ -9,6 +9,11 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.14 is supported: CI runs the test suite and the wheel smoke test
+  on it, and the package declares it. Python 3.11 stays supported in 1.0.
+
 ### Documentation
 
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
