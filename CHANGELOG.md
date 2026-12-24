@@ -16,7 +16,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   and `GET /meta` again with the ended session, answered `401`. The
   navigation to the login page renders in a transition, so it could finish
   before the signed-in layout unmounted; the cached data is now dropped
-  only once the layout is gone.
+  only once the layout is gone. While the login page loads, the admin
+  shows a loading state, and a navigation that interrupts the sign-out
+  (a back button) leads to the login page again.
 
 ## [1.0.0] - 2026-12-25
 
