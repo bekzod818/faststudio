@@ -24,7 +24,8 @@ listed under **Changed** or **Removed** with migration notes.
   a subclass of `DeprecationWarning`, not of `FastStudioError`. A deprecated
   name, argument, `ModelAdmin` option or CLI flag keeps working and emits it
   (ADR-0029 §2); the message names the replacement and the removal version,
-  and the warning points at your line. Nothing is deprecated yet. Python
+  and the warning points at your line. 0.8 deprecates nothing (the 1.0 API
+  review renamed and removed nothing). Python
   shows a `DeprecationWarning` only under `__main__` and in test runners, so
   run your tests with `-W default::DeprecationWarning` (or turn it into an
   error) to see uses before an upgrade. A deprecated CLI flag also prints
@@ -63,8 +64,6 @@ listed under **Changed** or **Removed** with migration notes.
 - Column comments used as help text are cleaned instead of published as
   they are: control, format and lone-surrogate characters are dropped,
   line breaks become spaces, and the text is cut to 500 characters.
-- The 1.x CHANGELOG policy check refuses headings other than Keep a
-  Changelog's six and Documentation, Tests and CI.
 
 ### Fixed
 
@@ -166,6 +165,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### CI
 
+- The 1.x CHANGELOG policy check refuses headings other than Keep a
+  Changelog's six and Documentation, Tests and CI.
 - The `lowest dependencies` job installs both extras at their floors
   (openpyxl 3.1.3, redis-py 5.0.0) and runs against a Redis server, so the
   `redis` extra is tested together with the core floors (ADR-0029 §4). The

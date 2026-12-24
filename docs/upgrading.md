@@ -10,7 +10,8 @@ pip install -U faststudio
 warn about**, and 0.8 itself deprecates nothing (the 1.0 API review renamed
 and removed nothing; see [Stability and support](stability.md)). An app
 that runs on 0.7 starts on 0.8 with the same routes, session cookie,
-database schema and settings, and no new runtime dependency.
+database schema and settings, and no new runtime dependency, unless one of
+its texts contains a lone surrogate (see below).
 
 ### Visible in every app
 
@@ -41,6 +42,12 @@ database schema and settings, and no new runtime dependency.
 
 ### Check these if they apply to you
 
+- **A host text with a lone surrogate now fails at startup.** `ModelAdmin`
+  labels, names and `help_texts`, `Admin(title=...)`, action labels and
+  confirmations, and dashboard titles are checked at startup, which now
+  refuses lone surrogates (`\ud800`–`\udfff` on their own) with a
+  `ConfigurationError`. Such a text cannot be encoded as UTF-8, so on 0.7
+  `/meta` or the page already answered `500`; fix the text.
 - **`except FastStudioError`** now also catches `ActionRefused`,
   `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable`, so that
   every exception FastStudio defines subclasses `FastStudioError`. A broad
@@ -80,6 +87,7 @@ database schema and settings, and no new runtime dependency.
 |---|---|---|
 | Help text per field, up to 500 characters, which beats the column comment (FastStudio never copies SQLModel's `Field(description=...)` by itself) | `ModelAdmin.help_texts = {"field": "text"}` | [configuration.md](configuration.md#modeladmin-options) |
 | The stability promise for 1.0 and the deprecation list | – | [stability.md](stability.md), [deprecations.md](deprecations.md) |
+| Python 3.14 support (3.11 stays supported in 1.0) | – | [stability.md](stability.md) |
 
 ## 0.6.x → 0.7
 
