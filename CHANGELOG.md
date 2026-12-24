@@ -9,6 +9,17 @@ listed under **Changed** or **Removed** with migration notes.
 
 ## [Unreleased]
 
+### Documentation
+
+- The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
+  promise, the deprecation policy and the support window, proposed); the
+  ROADMAP's v1.0 section links them.
+
+### Tests
+
+- `tests/compat/test_v0_7_1.py` runs a frozen copy of the v0.7.1 README,
+  `examples/sync` and `examples/sqlmodel` against the current code.
+
 ## [0.7.1] - 2026-12-23
 
 ### Fixed
