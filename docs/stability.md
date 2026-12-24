@@ -9,9 +9,8 @@ the [API audit](api-audit-1.0.md).
 
 1.0 removes only what 0.8 warned about, and the 1.0 API review renamed and
 removed nothing, so 0.8 has no deprecation warnings and an app that runs on
-0.8 without warnings runs unchanged on 1.0. There are no 0.8.x patch
-releases: a fix found before 1.0.0 ships in the next 1.0.0 pre-release or in
-1.0.0 (ADR-0029 §3).
+0.8 without warnings runs unchanged on 1.0. 0.8 is unsupported from 1.0.0
+and gets no patch releases (ADR-0029 §3): upgrade to 1.0.
 
 ## What is covered
 
