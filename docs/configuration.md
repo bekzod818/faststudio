@@ -838,7 +838,8 @@ read-only fields show the name with a download link.
 (replaced or cleared) is deleted, and deleting a record through the admin
 (the delete button or `delete_selected`) deletes its files, unless another
 row still stores the key in that column. Failures to delete are logged, not
-raised. Custom actions, your own code, Core statements and database
+raised: the record is already committed, so a storage outage while a file is
+replaced or cleared leaves the old file for `pruneuploads`. Custom actions, your own code, Core statements and database
 cascades leave files behind, as do uploads that were never saved. Remove
 them with `faststudio pruneuploads --app main:admin --older-than 7` (see
 [Command line](#command-line-faststudio)), for example from a daily cron
@@ -1388,7 +1389,9 @@ async def ship(request, session, objects): ...
 page show a language switcher, each language named in itself. The first
 visit uses the language the server chose from the browser's
 `Accept-Language`; a choice made in the switcher is kept in the browser
-(`localStorage["faststudio:locale"]`, nothing is stored on the server) and
+(`localStorage["faststudio:locale"]`, nothing is stored on the server; the
+light or dark theme choice is kept the same way in
+`localStorage["faststudio:theme"]`) and
 wins on later visits while it is still one of `locales`. The SPA sends the
 chosen locale as `Accept-Language` on every API call, so `/meta`, lists,
 messages and validation errors follow it; file links are navigations and
@@ -1431,7 +1434,7 @@ read-only (see `docs/api-contract.md`).
 
 | Option | Default | Notes |
 |---|---|---|
-| `identity` | table name | URL slug: 1–64 of `a-z 0-9 _ -`, starting with a letter or digit; unique |
+| `identity` | table name | URL slug: 1–64 of `a-z 0-9 _ -`, starting with a letter or digit; unique. The default is the mapped table's name without its schema (`billing.invoice` gives `invoice`), and a single-table subclass gets its parent's table name, so register one of them with an explicit `identity`. A table name with uppercase letters, a leading `_` or more than 64 characters needs an explicit `identity`. The identity is part of every permission codename (`<identity>.view`): changing it later moves the grants, so set it explicitly for schema-qualified tables |
 | `name` / `name_plural` | humanized model class name / simple English plural | display labels, ≤ 100 chars, no control or invisible formatting characters; each a str or a mapping per locale ([Localized text](#localized-text)); `name_plural` is required when `name` has texts for locales other than `"en"` |
 | `icon` | `None` | sidebar icon, one of: `box`, `building-2`, `calendar-days`, `credit-card`, `database`, `file`, `file-text`, `folder`, `globe`, `image`, `key`, `mail`, `map-pin`, `message-square`, `package`, `settings`, `shopping-cart`, `tag`, `user`, `users`. Other names show the default `database` icon |
 | `list_display` | PK + next 4 visible columns | columns shown in the list |

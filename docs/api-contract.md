@@ -113,8 +113,9 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | Method | Path | Session | CSRF | Success |
 |---|---|---|---|---|
 | POST | `/auth/login` | – | yes (anonymous token) | 200 `{user}` + cookies |
-| POST | `/auth/logout` | yes | yes | 204 |
-| POST | `/auth/password` | yes | yes | 204 + new session and CSRF cookies |
+| POST | `/auth/logout` | yes, unless a `session_store` is set (then a logout without a session cookie is also 204) | yes | 204 |
+| POST | `/auth/password` | yes | yes | 204 + new session and CSRF cookies, or 204 with the session ended (see [Passwords](#passwords)) |
+| POST | `/auth/sign-out-everywhere` | yes | yes | 204 (see [Sessions](#sessions)) |
 | GET | `/auth/me` | yes | – | 200 `{user}` |
 | GET | `/meta` | yes | – | 200 `MetaResponse` |
 | GET | `/models/{identity}/items` | yes | – | 200 `ListResponse` |
@@ -129,6 +130,7 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | GET | `/models/{identity}/items/{pk}/files/{field}` | yes | – | 200 file (see [Uploads](#uploads)) |
 | GET | `/dashboard/{id}` | yes | – | 200 `WidgetData` (see [Dashboard](#dashboard)) |
 | POST | `/models/{identity}/items/{pk}/password` | yes | yes | 204 |
+| POST | `/models/{identity}/actions/{name}` | yes | yes | 200 `ActionResponse` (see [Authorization](#authorization-adr-0011)) |
 
 ### List query parameters
 
@@ -202,7 +204,7 @@ body is read:
 | `POST items` | create |
 | `PATCH items/{pk}` | edit (also on the record); `edit` implies `view`; a record hidden from retrieve is `404` |
 | `DELETE items/{pk}` | delete (also on the record; `404` if it does not exist or is hidden from retrieve) |
-| `POST actions/{name}` | run an action (ADR-0015) on `{"pks": [...]}` (1 to `max_action_keys` distinct keys): model view and the action's permission (`403`), every key must be a visible record (`404`, like a missing one), every record must pass the view hook (`404`) and, for `edit`/`delete` actions, the matching object hook (`403`); all or nothing. Answers `ActionResponse {message, count}`; `message` is plain text |
+| `POST actions/{name}` | run an action (ADR-0015) on `{"pks": [...]}` (1 to `max_action_keys` distinct keys): model view and the action's permission (`403`), every key must be a visible record (`404`, like a missing one), every record must pass the view hook (`404`) and, for `edit`/`delete` actions, the matching object hook (`403`); all or nothing. More keys than `max_action_keys` is `422` at `["pks"]` (`type: "too_long"`); a key that does not parse is `422` at `["pks", index]` and the same record listed twice is `422` at `["pks"]` (both `type: "value_error"`). Answers `ActionResponse {message, count}`; `message` is plain text |
 
 - **Related models the admin may not view** (A1): their labels fall back to
   the key (`labels`, `many_labels`), `/meta` gives the field no target
@@ -242,11 +244,23 @@ echo a password.
 - `POST /auth/password` `{current_password, new_password}` changes the
   signed-in admin's password. Each attempt counts against the login rate
   limiters (`429` with `Retry-After` when exhausted). A wrong current
-  password is `422` at `["current_password"]`; a refused new password is
-  `422` at `["new_password"]` with one issue per reason (`type: "password"`),
-  including reusing the current password. On success (`204`) every other
-  session of the account is signed out, and the response sets a new session
-  cookie and a CSRF cookie bound to it.
+  password is `422` at `["current_password"]` (`type: "invalid"`); a
+  refused new password is `422` at `["new_password"]` with one issue per
+  reason (`type: "password"`), including reusing the current password. On
+  success (`204`) every other session of the account is signed out. A
+  `204` has one of two meanings:
+  - **the session was renewed:** the response sets a new session cookie and
+    a CSRF cookie bound to it;
+  - **the session ended** (from 0.8): the password was changed, but the
+    session store failed while issuing the new session. The response
+    clears the session cookie and sets an anonymous CSRF cookie, as on
+    logout. The next request answers `401`; sign in with the new password.
+
+  Steps after the change is committed are best-effort (ADR-0030 §2): a
+  shared rate limiter that cannot reset the attempt counter, or a session
+  store that cannot revoke the other sessions, is logged and does not
+  change the answer. The other sessions still end at their next request,
+  because the change moved the account's `auth_version`.
 - `POST /models/{identity}/items/{pk}/password` `{new_password}` sets
   another account's password (`204`; that account is signed out
   everywhere). Only for the model holding the admin accounts (`404`
@@ -367,7 +381,7 @@ record's file:
   key and a file missing from storage are `404 not_found`; an unreachable
   storage is `503`;
 - `inline` must be absent or `1` (`422`, one issue at `["query",
-  "inline"]`, type `inline`);
+  "inline"]`, type `inline`); other query parameters are ignored;
 - the answer is `Content-Disposition: attachment; filename*=UTF-8''<safe
   name>` with the media type from FastStudio's type table by extension
   (`application/octet-stream` for other extensions). With `inline=1`, an
@@ -615,7 +629,10 @@ know and treat an unknown `FieldType` as `unsupported` (read-only text).
 They skip dashboard widgets whose `kind` they do not know, and ignore
 unknown `chart_kind`, `bucket` and `aggregate` values, unknown
 `ValidationIssue.type` values and unknown `UploadMeta.accept` entries:
-new values of these may appear under `"1"`. A new error `code` may appear
+new values of these may appear under `"1"`. The same holds for these open
+sets (ADR-0030 §2): clients ignore an `export_formats` entry they do not
+know, skip a list filter whose `FilterMeta.kind` they do not know, and skip
+an action whose `ActionMeta.placement` they do not know. A new error `code` may appear
 for a new failure mode: clients handle a `code` they do not know by the
 response's HTTP status.
 Removing or renaming a key, or changing its meaning, requires `"2"`; from
@@ -637,7 +654,7 @@ characters, and at most 50 issues are returned.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid_query` | bad list parameter / non-allowlisted field |
+| 400 | `invalid_query` | bad list parameter / non-allowlisted field; also the code of any other 4xx status that has no code of its own |
 | 401 | `not_authenticated` | missing, tampered, expired or revoked session |
 | 401 | `invalid_credentials` | login failed (always "Invalid username or password.") |
 | 403 | `csrf_failed` | missing/invalid CSRF token or cross-origin request |
@@ -647,14 +664,27 @@ characters, and at most 50 issues are returned.
 | 405 | `method_not_allowed` | wrong method on an API route, or a non-GET request to a UI path |
 | 409 | `conflict` | database integrity error or lost lock race with a concurrent write (no SQL in the message) |
 | 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
-| 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account |
-| 409 | `last_admin` | the write would leave no active admin |
+| 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account; or host code inside a write raised `WriteRefused("self_lockout", ...)` |
+| 409 | `last_admin` | the write would leave no active admin; or host code inside a write raised `WriteRefused("last_admin", ...)` |
 | 413 | `payload_too_large` | request body over 1 MiB, or an upload over its field's `max_bytes` |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
 | 422 | `export_too_large` | an export would hold more than `max_export_rows` rows; the message states the cap |
 | 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set), or an export or upload of the same admin is still running |
 | 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes), or the upload storage (`StorageUnavailable`, ADR-0023: the upload and download routes) cannot be reached; logout still clears the session cookie |
-| 500 | `internal_error` | unexpected error (details logged server-side only) |
+| 500 | `internal_error` | unexpected error (details logged server-side only), including a `WriteRefused` raised outside a write or by an audit sink, or one whose code is not `last_admin` or `self_lockout` |
+
+`WriteRefused` is honoured, as a `409` with the host's code and plain-text
+message, only from host code that runs inside a write: the account guard
+and its post-write check, actions, `AccountManager.set_password` and
+`rotate_session_token`. The write is rolled back. An audit sink cannot
+refuse a write: its exceptions are caught, and the change is rolled back
+because the audit fails closed (ADR-0016). The host's message is plain
+text, capped in length, with control and format characters removed.
+
+No `503` carries `Retry-After`: the length of an outage is unknown.
+Before a response starts, an unreachable upload storage is a `503`; once a
+download or an export has started streaming, a failure aborts the response
+instead, so clients treat an incomplete body as a failure.
 
 ## Type mapping
 

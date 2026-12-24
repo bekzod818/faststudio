@@ -342,6 +342,10 @@ class PatientAdmin(ModelAdmin, model=Patient):
     `utf8mb4` key columns on scoped models.
   - Register one audit model per admin: two models whose `visible_rows`
     both use `visible_events` refer to each other and fail (`500`).
+  - In your own audit model's `visible_rows`, call
+    `visible_events(request, model_column=..., key_column=...)` with the
+    model's mapped `model` and `key` attributes (or column expressions of
+    them); `contrib.audit`'s `audit_admin()` does this for you.
 - **Not attributed:** changes an action makes to records it was not run
   on, and changes made with Core statements (`update()`, `delete()`). Call
   the sink yourself for those.
@@ -351,9 +355,27 @@ class PatientAdmin(ModelAdmin, model=Patient):
   must not use deferred constraints, which would fail at commit as a `409`.
   Optional members FastStudio looks for: `record_unknown_usernames = True`
   and `async prune(session, older_than) -> int` (for `pruneaudit`). Accept
-  `action` values and event fields you do not know: later versions may add
-  them. Sign-in
-  events wait at most 5 seconds for the sink.
+  `action` values, `source` values and event fields you do not know: later
+  versions may add them. `source` is an open set of at most 8 characters,
+  the width of `faststudio_audit_event.source`. Sign-in events wait at most
+  5 seconds for the sink. A sink cannot refuse a write: any exception it
+  raises, `WriteRefused` included, fails the change with `500`.
+- **What each event records** (frozen from 1.0, ADR-0030 §6):
+
+  | `action` | `effect` | `changes` |
+  |---|---|---|
+  | `create`, `update`, `delete` | `created`, `updated`, `deleted` | the create, update or delete form above |
+  | `action:<name>` | `updated`, `deleted` or none | the update or delete form, for each record the action ran on |
+  | `cli:createadmin` | `created` | `{}` |
+  | `cli:changepassword` | none | `{}` |
+  | `cli:syncpermissions` | none | `deleted`: list of the codenames removed |
+  | `cli:checkusers` | none | `repaired`: list of account ids |
+  | `cli:pruneaudit` | none | `older_than`: ISO 8601 cutoff; `deleted`: count |
+  | `cli:pruneuploads` | none | `older_than`; `deleted`: count |
+  | `cli:clearsessions` | none | `deleted`: count |
+
+  `deleted` is a list in one event and a count in the others: read
+  `changes` keys per `action`.
 - **Retention:** values are personal data. Delete old events with
   `faststudio pruneaudit --older-than DAYS`; it asks first (`--yes` skips
   the question) and records its own event.
@@ -451,12 +473,18 @@ admin = Admin(
 - **Outages:** while the store cannot be reached, signed-in requests and
   sign-ins answer `503`. Logout still clears the browser's cookies, and
   answers `503` because the session could not be ended on the server.
-  "Sign out everywhere" and an admin setting another account's password
-  still succeed when the store fails after the change was saved: the
-  account's sessions then end at their next request (its `auth_version`
-  changed) instead of at once. Your own password change may answer `503`
-  although the new password was saved (the new session could not be
-  stored): sign in with the new password.
+  Steps after a change is saved are best-effort and logged (ADR-0030 §2):
+  - "Sign out everywhere", a password change and an admin setting another
+    account's password still succeed when the store fails after the
+    change was saved. The account's sessions then end at their next
+    request (its `auth_version` changed) instead of at once.
+  - Your own password change answers `204` even when the new session
+    could not be stored (from 0.8): the response ends this browser's
+    session, and the admin page asks you to sign in with the new password.
+  - A shared rate limiter that cannot reset the attempt counter after a
+    successful sign-in or password change is logged without keys or
+    usernames; the request still succeeds, and the counter expires on its
+    own.
 - **Settings:** a lower `session_max_age` or `session_idle_timeout` (or an
   idle timeout turned on) also applies to sessions that already exist.
 - `DatabaseSessionStore` needs account ids and `auth_version` values of at
@@ -465,7 +493,22 @@ admin = Admin(
   stateless cookies valid again until they expire: rotate
   `FASTSTUDIO_SECRET_KEY` when you do.
 - Your own store implements `faststudio.sessions.SessionStore` and raises
-  `StoreUnavailable` when its backend is unreachable.
+  `StoreUnavailable` when its backend is unreachable. Its optional member
+  `async clear_expired() -> int` (for `clearsessions`) is used when it is a
+  coroutine function.
+
+### `auth_version` in your own backend
+
+The session cookie carries the account's `auth_version`, and a session
+whose version no longer matches is refused. A custom `AuthBackend` must
+change `auth_version` when the password changes and when
+`rotate_session_token` runs. That is what ends an account's other sessions
+when the session store fails after a password change, a set password or
+"sign out everywhere", and it is the only thing that ends them without a
+store. `ModelUserBackend` and `contrib.auth` do this. From 0.8, those three
+endpoints compare `auth_version` before and after the change and log an
+error on the `faststudio` logger when it did not change. Offering
+`session_revocation` does not by itself change `auth_version`.
 
 ## Command line
 
