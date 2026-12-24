@@ -67,6 +67,8 @@ _IDENTITY = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _ICON = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _MAX_ICON_LENGTH = 64
 _MAX_NAME_LENGTH = 100
+#: `ModelAdmin.help_texts`: a few sentences under a form field, published in `/meta`.
+_MAX_HELP_TEXT_LENGTH = 500
 _PERMISSION_KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
 #: Longest permission codename, ``"<identity>.<key>"`` (ADR-0011 §2).
 MAX_CODENAME_LENGTH = 100
@@ -375,6 +377,7 @@ class _Validator:
         readonly_fields = frozenset(f for f in readonly_entries if f not in links)
         self._check_readonly_aliases(readonly_fields, visible)
         column_labels = self._column_labels()
+        help_texts = self._help_texts()
         many_to_many = {
             name: ManyToManyField(
                 name=name,
@@ -382,12 +385,19 @@ class _Validator:
                 readonly=name in readonly_entries or link.viewonly,
                 max_items=limits.get(name, DEFAULT_MAX_RELATED_ITEMS),
                 link=link,
+                help_text=help_texts.get(name),
             )
             for name, link in links.items()
         }
         field_specs = {
             key: self._field_spec(key, column, column_labels.get(key), key in readonly_fields)
             for key, column in visible.items()
+        }
+        field_specs = {  # an entry replaces the column comment
+            key: spec
+            if (text := help_texts.get(key)) is None
+            else dataclasses.replace(spec, help_text=text)
+            for key, spec in field_specs.items()
         }
         field_specs = self._with_widgets(field_specs)
         can_create = self._flag("can_create")
@@ -1071,10 +1081,14 @@ class _Validator:
         return value
 
     def _text(self, option: str, value: object) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > _MAX_NAME_LENGTH:
-            raise self.fail(
-                f"{option} must be a non-empty str of at most {_MAX_NAME_LENGTH} chars."
-            )
+        return self._checked_text(option, value, _MAX_NAME_LENGTH)
+
+    def _long_text(self, option: str, value: object) -> str:
+        return self._checked_text(option, value, _MAX_HELP_TEXT_LENGTH)
+
+    def _checked_text(self, option: str, value: object, max_length: int) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > max_length:
+            raise self.fail(f"{option} must be a non-empty str of at most {max_length} chars.")
         if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
             raise self.fail(
                 f"{option} must not contain control or invisible formatting characters."
@@ -1124,6 +1138,22 @@ class _Validator:
             if field in self.excluded:
                 raise self.fail(f"column_labels: {field!r} is excluded and cannot be used here.")
             result[field] = self._localized(f"column_labels[{field!r}]", label)
+        return MappingProxyType(result)
+
+    def _help_texts(self) -> Mapping[str, str]:
+        """Resolve `help_texts`: fields as for `column_labels`, texts up to 500 chars."""
+        texts: object = self.cls.help_texts
+        if not isinstance(texts, Mapping):
+            raise self.fail("help_texts must be a mapping of field name to help text.")
+        result: dict[str, str] = {}
+        for key, text in texts.items():
+            field = self._field_name("help_texts", key, allow_m2m=True)
+            if field in self.excluded:
+                raise self.fail(f"help_texts: {field!r} is excluded and cannot be used here.")
+            option = f"help_texts[{field!r}]"
+            result[field] = self._resolved(
+                option, check_localized(text, option, self._long_text, self.fail)
+            )
         return MappingProxyType(result)
 
     def _page_size(self) -> int:

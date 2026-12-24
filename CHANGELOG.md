@@ -11,6 +11,13 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Added
 
+- `ModelAdmin.help_texts`: form help text per field, a str or a mapping per
+  locale (at most 500 characters), shown under the field and published in
+  `/meta`. An entry replaces the column comment, which stays the default, so
+  `/meta` is unchanged without the option. Opted-in many-to-many fields can
+  have help text too. SQLModel users can publish `Field(description=...)`
+  with `help_texts = {n: f.description for n, f in Hero.model_fields.items()
+  if f.description}`; FastStudio never reads descriptions on its own.
 - Python 3.14 is supported: CI runs the test suite and the wheel smoke test
   on it, and the package declares it. Python 3.11 stays supported in 1.0.
 

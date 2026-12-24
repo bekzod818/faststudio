@@ -17,6 +17,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -167,7 +168,19 @@ def admin_options() -> dict[str, Any]:
 
 
 @pytest.fixture
-def admin(app: FastAPI, db: AsyncEngine, secret_key: str, admin_options: dict[str, Any]) -> Admin:
+def hero_admin() -> type[ModelAdmin]:
+    """The `SmHero` admin; tests override it with `parametrize`."""
+    return HeroAdmin
+
+
+@pytest.fixture
+def admin(
+    app: FastAPI,
+    db: AsyncEngine,
+    secret_key: str,
+    admin_options: dict[str, Any],
+    hero_admin: type[ModelAdmin],
+) -> Admin:
     instance = Admin(
         app,
         engine=db,
@@ -175,7 +188,7 @@ def admin(app: FastAPI, db: AsyncEngine, secret_key: str, admin_options: dict[st
         secret_key=secret_key,
         **admin_options,
     )
-    for model_admin in (HeroAdmin, TeamAdmin, PowerAdmin):
+    for model_admin in (hero_admin, TeamAdmin, PowerAdmin):
         instance.register(model_admin)
     return instance
 
@@ -278,6 +291,22 @@ async def test_help_text_comes_from_the_column_comment(api: httpx.AsyncClient) -
     assert fields["motto"]["help_text"] == "Shown on the hero card"  # sa_column_kwargs
     # Field(description=...) is Pydantic metadata SQLModel never puts on the column.
     assert "The hero's motto" not in (await api.get(f"{API}/meta")).text
+
+
+class DescribedHeroAdmin(HeroAdmin, model=SmHero):
+    """The docs/sqlmodel.md recipe: help text from ``Field(description=...)``, opted in."""
+
+    help_texts = MappingProxyType(
+        {n: f.description for n, f in SmHero.model_fields.items() if f.description}
+    )
+
+
+@pytest.mark.parametrize("hero_admin", [DescribedHeroAdmin])
+async def test_help_texts_can_publish_field_descriptions(api: httpx.AsyncClient) -> None:
+    fields = await _fields(api, "heroes")
+    assert fields["motto"]["help_text"] == "The hero's motto"  # beats the column comment
+    assert fields["notes"]["help_text"] == "Free-form notes"  # no description: the comment
+    assert fields["name"]["help_text"] is None
 
 
 async def test_a_string_without_max_length_gets_the_smallest_stored_length(

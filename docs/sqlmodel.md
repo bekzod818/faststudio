@@ -122,14 +122,27 @@ Pick one of these:
 
 ### Help text
 
-FastStudio shows a column's comment under its form field. SQLModel's
-`Field(description=...)` is Pydantic metadata and never reaches the column,
-so set the comment on the column:
+FastStudio shows `ModelAdmin.help_texts` under a form field, else the
+column's comment. SQLModel's `Field(description=...)` is Pydantic metadata
+and never reaches the column, and FastStudio does not read it: help text is
+sent to the browser, so publishing it is your choice. Either set the comment
+on the column:
 
 ```python
 motto: str = Field(default="", sa_column_kwargs={"comment": "Shown on the hero card."})
 bio: str | None = Field(default=None, sa_column=Column(Text, comment="Public profile."))
 ```
+
+or opt in to the descriptions with `help_texts` (an entry wins over the
+comment):
+
+```python
+class HeroAdmin(ModelAdmin, model=Hero):
+    help_texts = {n: f.description for n, f in Hero.model_fields.items() if f.description}
+```
+
+Registration refuses an entry for an excluded field: filter excluded names
+out of the comprehension.
 
 ## Sessions
 

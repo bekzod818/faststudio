@@ -180,3 +180,5 @@ class ManyToManyField:
     #: Most related keys read or written at once (`many_to_many_limits`).
     max_items: int
     link: ManyToManyLink
+    #: `ModelAdmin.help_texts` entry, if any (a relationship has no column comment).
+    help_text: str | None = None

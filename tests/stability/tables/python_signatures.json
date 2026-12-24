@@ -3548,6 +3548,13 @@
         },
         "has_default": true
       },
+      "help_texts": {
+        "annotation": "ClassVar[Mapping[str, LocalizedText]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
       "icon": {
         "annotation": "ClassVar[str | None]",
         "default": null,

@@ -63,6 +63,10 @@ class ModelAdmin:
     exclude: ClassVar[Sequence[str]] = ()
     #: Display labels per field; each a str or a mapping of locale to text.
     column_labels: ClassVar[Mapping[str, LocalizedText]] = MappingProxyType({})
+    #: Form help text per field, shown under the input; each a str or a mapping
+    #: of locale to text, at most 500 characters. Replaces the column comment,
+    #: which is used otherwise. Published to every user who can see the model.
+    help_texts: ClassVar[Mapping[str, LocalizedText]] = MappingProxyType({})
     #: Many-to-many relationships shown as editable fields, e.g. ``("tags",)``.
     #: Each must be a ``relationship()`` over a plain association table (two
     #: foreign keys to the single-column primary keys, no custom join
@@ -186,6 +190,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "readonly_fields",
         "exclude",
         "column_labels",
+        "help_texts",
         "many_to_many",
         "many_to_many_limits",
         "related",

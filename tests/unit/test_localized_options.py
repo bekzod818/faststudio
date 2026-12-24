@@ -50,6 +50,19 @@ def test_names_and_labels_resolve_per_locale() -> None:
     )
 
 
+def test_help_texts_resolve_per_locale() -> None:
+    class TeamAdmin(ModelAdmin, model=Team):
+        help_texts = MappingProxyType({"name": {"en": "Shown in lists", "ru": "V spiskakh"}})
+
+    help_text = _resolve(TeamAdmin).field_specs["name"].help_text
+    assert isinstance(help_text, Label)
+    assert [translate(help_text, locale) for locale in THREE] == [
+        "Shown in lists",
+        "Shown in lists",  # no uz text: the default locale, then en
+        "V spiskakh",
+    ]
+
+
 def test_the_default_locale_text_is_the_str_value() -> None:
     class TeamAdmin(ModelAdmin, model=Team):
         name = MappingProxyType({"en": "Team", "ru": "Komanda"})
