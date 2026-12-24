@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -23,9 +23,11 @@ from sqlalchemy.ext.asyncio import create_async_engine as create_engine
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend
+from faststudio._i18n import CATALOGS
 from faststudio._i18n.text import Text
 from faststudio.actions import action
 from faststudio.api.errors import MAX_MESSAGE_LENGTH, plain_message
+from faststudio.api.write import _checked_text
 from faststudio.auth.guard import WriteRefused
 from tests._guards import guard_of
 from tests.factories.models import AdminUser, Base, Team
@@ -307,29 +309,38 @@ async def test_a_text_with_a_dirty_parameter_is_cleaned_in_every_locale(
 
 
 class _Flip(Text):
-    """A host `Text` that renders clean while it is checked, then dirty."""
+    """A host `Text`: clean the first time it renders a locale, dirty after."""
 
-    calls = 0
+    seen: ClassVar[set[str]] = set()
 
     def render(self, locale: str) -> str:
-        type(self).calls += 1
-        return "clean" if type(self).calls <= 3 else "\x1b[2J\u202eEVIL"
+        if locale in _Flip.seen:
+            return "\x1b[2J\u202eEVIL"
+        _Flip.seen.add(locale)
+        return "clean"
 
 
 class _SlyParams(dict[str, Any]):
-    """A mapping assigned to `Text.params` that turns dirty after a few reads."""
+    """A mapping assigned to `Text.params`: clean for the check, dirty after.
 
-    reads = 0
+    The check renders uz and ru once each (en is the `Text`'s own value), so
+    it reads `items()` twice; `test_the_check_reads_each_locale_once` pins it.
+    """
 
-    def items(self) -> Any:
+    reads: ClassVar[int] = 0
+
+    def items(self) -> Any:  # dict's own `dict_items` type cannot be built by hand
         type(self).reads += 1
-        if type(self).reads <= 4:  # as many reads as the check makes
+        if type(self).reads <= _CHECK_READS:
             return super().items()
         return {"error": "\x1b[2J\u202eEVIL"}.items()
 
 
+_CHECK_READS = 2
+
+
 def _flipping_parameter() -> Text:
-    _Flip.calls = 0
+    _Flip.seen = set()
     return Text.english("Clean english", "issue.value_error", error=_Flip("error.last_admin"))
 
 
@@ -361,6 +372,11 @@ async def test_what_is_sent_is_what_was_checked(
     assert "\x1b" not in message
     assert "\u202e" not in message
     assert "EVIL" not in message
+    # The translation that was checked, not the cleaned-English fallback.
+    checked = "clean" if make is _flipping_parameter else "fine"
+    entry = CATALOGS[locale]["issue.value_error"]
+    assert isinstance(entry, str)
+    assert message == entry.replace("{error}", checked)
 
 
 @pytest.mark.usefixtures("backend")
@@ -405,3 +421,10 @@ async def test_a_text_that_fails_to_render_is_sent_as_cleaned_english(
     response = await send(alice)
     assert response.status_code == 409
     assert response.json()["error"]["message"] == "Clean english"
+
+
+def test_the_check_reads_each_locale_once() -> None:
+    """Pins the read count `_SlyParams` relies on, so its threshold stays meaningful."""
+    text = _reassigned_params()
+    assert _checked_text(text) is not None
+    assert _SlyParams.reads == _CHECK_READS

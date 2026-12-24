@@ -559,7 +559,7 @@ def _checked_text(raw: Text) -> Label | None:
     """
     try:
         texts = {locale: raw.render(locale) for locale in BUILTIN_LOCALES}
-    except Exception:
+    except Exception:  # a host render that raises or recurses (a cycle): cleaned English
         return None
     if any(plain_message(text) != text for text in texts.values()):
         return None
@@ -572,8 +572,9 @@ def refusal_error(exc: WriteRefused) -> ApiError:
     The code is checked again here: a subclass may skip `WriteRefused.__init__`,
     and an off-contract code would let host text pass for one of FastStudio's
     own codes. That is a logged `500`; the caller rolls the write back either
-    way. A host message is cleaned like an action's (`plain_message`); a
-    FastStudio `Text` is kept, to be translated for the request.
+    way. A host message is cleaned like an action's (`plain_message`).
+    FastStudio's own `Text` is sent as a frozen copy of its texts, checked
+    clean in every built-in locale; otherwise as cleaned English.
     """
     code = _refusal_code(getattr(exc, "code", None))
     if code is None:
