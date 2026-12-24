@@ -98,7 +98,7 @@ def plain_message(message: str | None, locale: str = "en") -> str | None:
     if message is None:
         return None
     text = translate(message, locale)
-    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf"})
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf", "Cs"})
     cleaned = cleaned.strip()[:MAX_MESSAGE_LENGTH]
     return cleaned or None
 

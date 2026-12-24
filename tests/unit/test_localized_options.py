@@ -147,7 +147,7 @@ def test_action_texts_are_checked_at_declaration() -> None:
         action(label="Ship", permission="edit", confirm={"en": ""})
 
 
-@pytest.mark.parametrize("bad", ["\u202e", "\x00", "\u200b"])
+@pytest.mark.parametrize("bad", ["\u202e", "\x00", "\u200b", "\ud800"])
 def test_action_mapping_texts_refuse_hidden_characters(bad: str) -> None:
     with pytest.raises(ConfigurationError, match=r"action label\['en'\] must not contain control"):
         action(label={"en": f"Sh{bad}ip"}, permission="edit")

@@ -78,7 +78,7 @@ def _text(name: str, value: object, limit: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         msg = f"action {name} must be a non-empty string of at most {limit} characters."
         raise ConfigurationError(msg)
-    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
+    if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in value):
         msg = f"action {name} must not contain control or invisible formatting characters."
         raise ConfigurationError(msg)
     return value

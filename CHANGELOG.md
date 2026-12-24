@@ -21,6 +21,16 @@ listed under **Changed** or **Removed** with migration notes.
 - Python 3.14 is supported: CI runs the test suite and the wheel smoke test
   on it, and the package declares it. Python 3.11 stays supported in 1.0.
 
+### Fixed
+
+- Host texts checked at startup (`ModelAdmin` labels, names and
+  `help_texts`, `Admin(title=...)`, action labels and confirmations, and
+  dashboard titles) now refuse lone surrogates. Such a text cannot be
+  encoded as UTF-8, so `/meta` or the page answered 500. Action messages
+  drop them at runtime, as they already drop control characters.
+- `column_descriptions` and `help_text` on a `ModelAdmin` now fail with
+  "did you mean 'help_texts'?".
+
 ### Documentation
 
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the

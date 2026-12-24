@@ -141,8 +141,13 @@ class HeroAdmin(ModelAdmin, model=Hero):
     help_texts = {n: f.description for n, f in Hero.model_fields.items() if f.description}
 ```
 
-Registration refuses an entry for an excluded field: filter excluded names
-out of the comprehension.
+Registration checks each text as it checks labels, so filter the
+comprehension when needed:
+- an entry for an excluded field is refused;
+- a text longer than 500 characters is refused;
+- a line break, tab or other control character is refused, so a multi-line
+  description must be joined into one line first, for example with
+  `" ".join(f.description.split())`.
 
 ## Sessions
 

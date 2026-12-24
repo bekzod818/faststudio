@@ -434,6 +434,11 @@ def test_any_unknown_public_attribute_rejected(admin: Admin, attr: str) -> None:
     _assert_rejected(admin, f"unknown option '{attr}'.*start with '_'", **{attr: ["email"]})
 
 
+@pytest.mark.parametrize("alias", ["column_descriptions", "help_text"])
+def test_help_text_aliases_point_to_help_texts(admin: Admin, alias: str) -> None:
+    _assert_rejected(admin, f"'{alias}'; did you mean 'help_texts'", **{alias: {"email": "X"}})
+
+
 @pytest.mark.parametrize(
     "alias",
     [
@@ -558,7 +563,7 @@ def test_dialect_dependent_types_not_filterable(admin: Admin, field: str) -> Non
     _assert_rejected(admin, "list_filter", Gadget, list_filter=[field])
 
 
-@pytest.mark.parametrize("bad", ["Us\x00er", "User\u202e", "Us\u200ber", "a\nb"])
+@pytest.mark.parametrize("bad", ["Us\x00er", "User\u202e", "Us\u200ber", "a\nb", "Us\ud800er"])
 @pytest.mark.parametrize("option", ["name", "name_plural"])
 def test_display_text_rejects_control_and_format_chars(admin: Admin, option: str, bad: str) -> None:
     _assert_rejected(admin, "control or invisible", **{option: bad})
@@ -699,6 +704,7 @@ def test_help_text_accepts_the_longest_allowed_text(admin: Admin) -> None:
         ({"email": "a\x00b"}, "control or invisible"),
         ({"email": "Mail\u202e"}, "control or invisible"),
         ({"email": "Ma\u200bil"}, "control or invisible"),
+        ({"email": "Ma\udc00il"}, "control or invisible"),
         ({"email": {"de": "E-Mail"}}, r"help_texts\['email'\]: unknown locale 'de'"),
         ({"email": {}}, r"help_texts\['email'\] must not be an empty mapping"),
         ({"email": {"en": "x" * 501}}, r"help_texts\['email'\]\['en'\] must be a non-empty str"),

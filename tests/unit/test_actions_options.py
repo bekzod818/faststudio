@@ -178,6 +178,7 @@ RLO, LRI, ZWSP = chr(0x202E), chr(0x2066), chr(0x200B)  # bidi override, isolate
         ("Done.", "Done."),
         ("  a" + RLO + "b" + LRI + "c\nd\x00  ", "abcd"),
         (ZWSP + RLO, None),
+        ("a\udc00b", "ab"),  # a lone surrogate cannot be encoded as UTF-8
         ("x" * 600, "x" * 500),
     ],
 )
@@ -196,7 +197,7 @@ def test_messages_are_translated_before_they_are_cleaned(monkeypatch: pytest.Mon
     assert plain_message(label, "en") == "ab"  # not configured: the default text
 
 
-@pytest.mark.parametrize("bad", [RLO, "\x00", ZWSP])
+@pytest.mark.parametrize("bad", [RLO, "\x00", ZWSP, "\ud800"])
 @pytest.mark.parametrize(
     ("options", "option"),
     [

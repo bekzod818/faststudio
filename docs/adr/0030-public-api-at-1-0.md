@@ -5,32 +5,70 @@
 - **Plan:** docs/plans/v1.0.md §2.1 (milestone M68).
 - **Related:** ADR-0029 (stability promise, deprecation policy, support
   window); ADR-0011 (the freeze reviews "Public API at 0.2.0" to "at
-  0.5.0"); ADR-0013, ADR-0016, ADR-0017, ADR-0023, ADR-0028.
-- **Amends:** ADR-0029 §1.1 (which modules are public) and §1.3 (the
-  covered wire names), see Decision §4.
+  0.5.0"); ADR-0013, ADR-0016, ADR-0017, ADR-0023, ADR-0025, ADR-0028.
+- **Amends:** ADR-0029:
+  - §1.1, which modules are public;
+  - §1.3, the covered wire names;
+  - §5, the retirement of compat snapshots.
+
+  See Decision §4 and §8.
+- **Maintainer decisions (2026-12-24):** `help_texts` as an opt-in
+  option; the shape of 0.8; the post-commit rule; the startup warning for
+  public attributes on `ModelAdmin` subclasses. See "Maintainer decisions".
 - **Audit:** docs/api-audit-1.0.md, checked by
-  `tests/stability/test_audit.py`.
+  `tests/stability/test_audit.py` against
+  `tests/stability/audit_items.txt`.
 
 ## Context
 
 ADR-0029 makes 1.0 a promise: covered API breaks only in 2.0, and what the
-audit retires is deprecated in 0.8.0 and removed in 1.0.0. M67 pinned the
-public surface in committed tables (`tests/stability/tables/*.json`) and a
-frozen contract baseline. M68 added one more pin,
-`http_hook_exceptions.json`. It records 33 scenarios of exceptions raised
-by host code (status, `code`, and whether the host's message reaches the
-client). Together they yield 1033 item ids, `ModelAdmin.help_texts`
-included.
+audit retires is deprecated in 0.8.0 and removed in 1.0.0.
+- M67 pinned the public surface in committed tables
+  (`tests/stability/tables/*.json`) and a frozen contract baseline.
+- M68 added `http_hook_exceptions.json`. It records 33 scenarios of
+  exceptions raised by host code: the status, the `code`, and whether the
+  host's message reaches the client.
+- Together the pins yield 1198 item ids, frozen in `audit_items.txt`.
+  These include re-export paths, Literal values, the `HTTPException`
+  status mapping, header scenarios, SPA constants and
+  `ModelAdmin.help_texts`.
 
 M68 gives each id a verdict (keep, rename, make private, document, fix) in
-docs/api-audit-1.0.md, applying the checks of plan §2.1. The M67 pin agents
-and reviewers left 42 numbered findings and a few unnumbered ones. The hook
-pin's test engineer reported seven more (H1 to H7). Each is disposed of in
-§7.
+docs/api-audit-1.0.md, applying the checks of plan §2.1. The document
+lists what each check found. The M67 pin agents and reviewers left 42
+numbered findings and a few unnumbered ones. The hook pin's test engineer
+reported seven more (H1 to H7). Each is disposed of in §7.
 
 This is the last cheap point to rename or retire anything (ADR-0029,
 Consequences). It is also where every rename costs users a migration, and
 plan §5 says 1.0 promises stability, not perfect naming.
+
+## Maintainer decisions (2026-12-24)
+
+1. **`help_texts` is an opt-in `ModelAdmin` option** (§5). FastStudio
+   never reads SQLModel's `Field(description=...)` by itself.
+2. **Shape of 0.8: no renames, nothing made private** (§1). 0.8's code
+   changes to the public API are:
+   - the `FastStudioError` base on `ActionRefused`, `WriteRefused`,
+     `StoreUnavailable` and `RateLimiterUnavailable`;
+   - the `WriteRefused` code check.
+3. **The post-commit rule** (§2, H3). Steps after a commit, or after a
+   sign-in's credentials are verified, are best-effort and logged. A failed
+   limiter reset no longer fails the request. A lost session after a
+   committed password change answers `204` with the cookies ended, so the
+   admin signs in again.
+4. **A startup warning for host attributes on `ModelAdmin` subclasses.**
+   It is a `faststudio` log record, not `warnings.warn`, emitted once per
+   `register()` from 0.8.
+   - **What warns:** each public name defined on the subclass or on a
+     class between it and `ModelAdmin` in the MRO, of these kinds:
+     callables, classmethods, staticmethods, properties and nested classes.
+   - **Exempt:** FastStudio's hooks, its options (`OPTION_NAMES`),
+     `PERMISSION_HOOKS`, and dunder names.
+   - **Scope:** this goes beyond "methods", which is how the question was
+     put. Any public attribute of these kinds could collide with a hook
+     added in 1.x (ADR-0029 §1.1), so all of them warn.
+   - **Message:** it names the attribute and asks for a `_` prefix.
 
 ## Decision
 
@@ -44,69 +82,138 @@ and 1.0 removes nothing. The candidates considered and rejected are under
 Consequences for M69 to M72:
 - M69 still ships the deprecation machinery (ADR-0029 §2); the 1.x line
   needs it.
-- M70 applies the `fix` and `document` verdicts below. It adds no
-  deprecated alias and no `FastStudioDeprecationWarning` call site.
+- M70 applies the `fix` and `document` verdicts and the M70 tasks below.
+  It adds no deprecated alias and no `FastStudioDeprecationWarning` call
+  site.
 - M72 has nothing to remove.
 
-### 2. Changes by kind
+### 2. Changes by kind, with their M70 tasks
 
 Each change is additive, a bug fix allowed before 1.0, or a documentation
-change. None needs a deprecation cycle.
+change. None needs a deprecation cycle; the one exception to warn-first is
+argued below.
 
 **fix: exception bases (findings 1, 33).** `ActionRefused`,
 `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable` gain
 `FastStudioError` as a base, as `StorageUnavailable` already has.
-- All four get it, the host-raised ones too, so that the rule is one
+- All four get it, the host-raised ones too, so the rule fits in one
   sentence: every exception FastStudio defines subclasses
   `FastStudioError`.
-- 0.8: the base is added. Adding a base is additive: `except Exception`
-  and `except <the class>` still catch them, and `src/` has no
-  `except FastStudioError` that would start catching them.
-- 1.0: no action. The pinned MRO in `python_exceptions.json` changes in
-  M70 with this ADR as its review.
-- Upgrade note: a host's broad `except FastStudioError` now also catches
-  these when they are raised inside it.
+- Adding a base is additive: `except Exception` and `except <the class>`
+  still catch them, and `src/` has no `except FastStudioError` that would
+  start catching them.
+- **M70 tasks:**
+  - update the pinned MRO in `python_exceptions.json`, with this ADR as
+    its review;
+  - add `FastStudioError` to the names that the hook-site finder of the
+    hook pin detects. `HANDLER_SCENARIOS` is curated by hand, so without
+    this an `except FastStudioError` added later could swallow these
+    exceptions unnoticed.
+- **Upgrade note:** a host's broad `except FastStudioError` now also
+  catches these when they are raised inside it.
 
-**fix: `WriteRefused(code)` is checked (H5).** Today the code is copied
-into the response `code` unchecked, so a host can put a value outside the
-contract's closed `ErrorCode` set on the wire.
-- From 0.8, `WriteRefused.__init__` raises `ValueError` unless the code is
-  in `RefusalCode` (`last_admin`, `self_lockout`).
-- This is a bug fix: the signature has always said `RefusalCode`, and an
-  unknown code breaks every typed client.
-- A host that raised an unchecked code now gets `ValueError`, which ends
-  as a logged `500`. The write is still refused and rolled back, so
-  nothing becomes less safe.
+**fix: `WriteRefused(code)` is checked (H5).**
+- **Why.** Today the code is copied into the response `code` unchecked. A
+  host can squat on FastStudio's own codes (`forbidden`, `conflict`, ...)
+  with a `409`, or send a value outside the closed `ErrorCode` set. Either
+  way, clients would read a FastStudio meaning into host text.
+- **From 0.8:**
+  - `WriteRefused.__init__` raises `ValueError` unless the code is in
+    `RefusalCode` (`last_admin`, `self_lockout`);
+  - the sites that map the exception (`writing` and `_run_host_action`)
+    also check `exc.code` against `RefusalCode`, so a subclass that
+    overrides `__init__` cannot bypass the check. An off-contract code
+    there becomes a logged `500 internal_error`.
 
-**fix: failures after a commit no longer answer `503` (H3).** The rule:
-a step that can fail runs before the commit when its failure must stop the
-change. A step after the commit is best-effort: it is logged, and the
-answer reports what was committed.
-- `RateLimiter.reset` after a correct sign-in or a password change: on
-  `RateLimiterUnavailable` it is logged, and the request succeeds. The
-  security check is `hit`, which still runs first and still fails closed
-  with `503`. A missed reset only leaves a counter that expires.
-- `SessionStore.create` after a committed password change: the answer is
-  `204` with the session cookie cleared, instead of `503`. The admin signs
-  in again with the new password. Before, a `503` suggested that nothing
-  had changed, while the password had changed and the old session was
-  stale.
-- `SessionStore.create` on login stays `503`: nothing was committed but
-  `last_login` and the audit event, and no session exists.
+  The write is refused and rolled back in every case, so nothing becomes
+  less safe.
+- **Why there is no warn-first step** (ADR-0029 §2). A warning-only
+  release would keep sending off-contract codes to clients for a whole
+  minor. The signature has always said `RefusalCode`, so this is a bug
+  fix, not a narrowing of a documented range.
+- **M70 tests:**
+  - both check sites;
+  - a subclass that overrides `__init__`;
+  - the CLI path where `AccountManager.set_password` runs
+    (`changepassword`), so a refusal there still ends with the documented
+    exit code.
+
+**fix: failures after a commit no longer answer `503` (H3; maintainer
+decision 3).**
+- **The rule:** a step that can fail runs before the commit when its
+  failure must stop the change. A step after the commit, or after a
+  sign-in's credentials are verified, is best-effort: it is logged, and the
+  answer reports what actually happened.
+- **`RateLimiter.reset`:**
+  - It runs after a committed password change, or after verified sign-in
+    credentials.
+  - On a `RateLimiterUnavailable` it is logged, without the limiter keys
+    or the username, and the request succeeds. Only
+    `RateLimiterUnavailable` is caught; any other exception keeps today's
+    `500`.
+  - The security check is `hit`, which still runs first and still fails
+    closed with `503`. A missed reset only leaves a counter that expires.
+- **The post-commit `issue_session` step of a password change.** This
+  covers both failure points in it: `SessionStore.create` and the
+  `store.revoke(presented)` inside `start_store_session`.
+  - On `StoreUnavailable` the answer is `204` with
+    `ended_session_cookies(request)`: the session cookie is cleared and the
+    CSRF cookie is replaced by an anonymous one.
+  - Before, a `503` suggested that nothing had changed, while the password
+    had changed and the old session was stale.
+- **A `204` on `POST /auth/password` now has two meanings:** the session
+  was renewed, or the session ended.
+  - api-contract.md says so (M70).
+  - The SPA handles the next `401` by sending the admin to sign-in with a
+    notice that the password was changed.
+  - The updated hook pin records the cookies of both outcomes.
+- **Login.** `SessionStore.create` failing on login stays `503`: no
+  session exists. Today login records its `login` audit event
+  (`api/auth.py:281-286`) before `issue_session`, so a create failure
+  answers `503` while the audit log says the sign-in succeeded. M70 moves
+  the event after `issue_session`.
+- **M70 security tests:**
+  - each failure point of `issue_session` on a password change: a `204`,
+    ended cookies, and both the old and the presented session refused
+    afterwards;
+  - an own-password change whose `revoke_account` fails (H1): the other
+    sessions are refused at their next request;
+  - a limiter reset failure: the success, and a log record without keys or
+    username.
+
+**document: `StoreUnavailable` after a commit relies on `auth_version`
+(H1, security condition).**
+- After a committed password change, a set password or "sign out
+  everywhere", a failed `revoke_account` is logged, and the answer stays
+  `204`. The other sessions end at their next request because the commit
+  changed the account's `auth_version`.
+- This holds for `ModelUserBackend` and `contrib.auth`. For a custom
+  backend it holds only if its `auth_version` changes when the password
+  changes and when `rotate_session_token` runs.
+- Offering `SessionRevocation` does not by itself guarantee that rotation
+  changes `auth_version`.
+- **M70:**
+  - auth.md states the contract;
+  - `change_password`, `set_password` and `sign_out_everywhere` compare
+    the account's `auth_version` before and after the commit. If it did
+    not change, they log at error level and name the contract violation.
+  - a security test with a stub backend that breaks the contract.
 
 **fix: `ActionRefused` with a non-string message (H6).** It keeps the
-generic text for the client and now logs a warning, as an action that
-returns a non-string already does.
+generic text for the client, and now logs a warning, as an action that
+returns a non-string already does. Settled in this ADR.
 
 **fix: `Theme` (finding 7).** The decorator gets `kw_only=True`, so
 `dataclasses.fields()` reports what `__init__` already enforces. ADR-0029
-§1.1 then treats `Theme` as a keyword-only dataclass. 0.8: code only; 1.0:
-nothing.
+§1.1 then treats `Theme` as a keyword-only dataclass.
+- Construction does not change.
+- `Theme.__match_args__` becomes empty, so a positional pattern such as
+  `case Theme(primary)` stops matching; keyword patterns still work.
+- Settled in this ADR; the CHANGELOG states the `match` effect.
 
 **fix: logout in the endpoint table (findings 13, 29).** api-contract.md
 says logout needs a session only without a session store; with one, a
-logout without a session cookie answers `204` (ADR-0017 §10). 0.8: docs
-only.
+logout without a session cookie answers `204` (ADR-0017 §10). Docs only.
 
 **document: `faststudio.exceptions` (findings 2, 34).** It becomes a listed
 public module (§3).
@@ -129,32 +236,25 @@ handle. The host-input Literals (`Placement`, the dashboard aliases,
 `Upload.kind`, `AdaptedType`, `Operation`) may gain values in a 1.x minor
 anyway: accepting more is not breaking (ADR-0029 §1.1).
 
-**document: hook exceptions (H1, H2, H4, H5).** These are deliberate
-behaviours that the docs did not state:
-- **`StoreUnavailable` (H1).** Before a commit, it is `503
-  service_unavailable` with no cookie change, except on logout, where the
-  `503` also clears the session cookie (ADR-0017 §10). After a committed
-  password change, a set password or "sign out everywhere", a failed
-  `revoke_account` is logged and the answer stays `204`. The commit already
-  changed the account's `auth_version`, so the other sessions end at their
-  next request. auth.md states the condition this rests on: a custom
-  `AuthBackend` must change `auth_version` when the password changes and
-  when `rotate_session_token` runs. ("Sign out everywhere" is offered only
-  with `SessionRevocation`, so it always rotates.)
-- **`StorageUnavailable` (H2).**
-  - Before the response starts (save, open, first chunk) it is `503`.
-  - Mid-stream, the status is already sent, so the response is aborted, as
-    an export is. Clients treat an incomplete body as a failure.
-  - Deleting a replaced or cleared file is best-effort and logged
+**document: other hook behaviours (H2, H4, H5).**
+- **`StorageUnavailable` (H2):**
+  - before the response starts (save, open, first chunk), it is a `503`;
+  - mid-stream, the status is already sent, so the response is aborted, as
+    an export is; clients treat an incomplete body as a failure;
+  - deleting a replaced or cleared file is best-effort and logged
     (`_lifecycle.release` catches every exception by design, since the
-    record is committed). `pruneuploads` removes the orphan.
-- **`Retry-After` (H4).** No `503` carries it, because the length of an
+    record is committed), and `pruneuploads` removes the orphan.
+- **`Retry-After` (H4):** no `503` carries it, because the length of an
   outage is unknown. Adding it later is additive.
-- **Where `WriteRefused` is honoured (H5).** Only from host code that runs
+- **Where `WriteRefused` is honoured (H5):** only from host code that runs
   inside a write: the account guard and its post-write check, actions,
-  `AccountManager.set_password`, `rotate_session_token` and the audit
-  sink. It answers `409` with the host's code and text. Raised anywhere
-  else, it is an unexpected error (`500 internal_error`).
+  `AccountManager.set_password` and `rotate_session_token`. There it
+  answers `409` with the host's code and text.
+  - An audit sink cannot refuse a write: `record_change`
+    (`api/_audit.py:337-345`) catches every sink exception, so a
+    `WriteRefused` from a sink is a `500 internal_error`, and the change
+    is rolled back because the audit fails closed (ADR-0016).
+  - Raised anywhere else, `WriteRefused` is also a `500`.
 
 **document: other missing docs.** 0.8 docs only, no code change:
 - issue types `invalid` (wrong `current_password`) and `too_long` /
@@ -189,8 +289,9 @@ The other modules that define top-level names stay unlisted:
 `faststudio.security.rate_limit`, `faststudio.cli._io`,
 `faststudio.contrib.redis._limiter` and `._sessions` (finding 3). The
 covered path of each name is its re-export (`faststudio`, `faststudio.cli`,
-`faststudio.contrib.redis`). Making these modules public would freeze
-their layout for no user gain.
+`faststudio.contrib.redis`). Each re-export path is an audit item of its
+own. Making these modules public would freeze their layout for no user
+gain.
 
 ### 4. Amendments to ADR-0029
 
@@ -199,21 +300,31 @@ their layout for no user gain.
   - the request header `X-FastStudio-Filename`, which ADR-0011's 0.5
     review froze and §1.2 already lists (findings 23, 36);
   - the name of the root `faststudio` logger. The warnings of §1.7 and
-    §1.8 are delivered through it (finding 32). Child logger names, such
-    as `faststudio.audit`, are not covered: a handler on `faststudio` sees
-    their records. Record wording is not covered either (§1.6). A one-line
-    pin lands in M69.
+    §1.8, and the warning of maintainer decision 4, are delivered through
+    it (finding 32). Child logger names, such as `faststudio.audit`, are
+    not covered: a handler on `faststudio` sees their records. Record
+    wording is not covered either (§1.6). A one-line pin lands in M69.
 - **§1.3, environment variables:** these are the variables the installed
   package reads at runtime. `FASTSTUDIO_ALLOW_MISSING_FRONTEND` is a
   build-time switch for contributors (ADR-0002) and is not covered
   (finding 25).
+- **§5:** retiring a 0.x compat snapshot in 1.x needs an ADR amendment
+  (§8).
 
-### 5. New option: `ModelAdmin.help_texts` (maintainer decision 2026-12-24)
+### 5. New option: `ModelAdmin.help_texts` (maintainer decision 1)
 
-Implemented in commit 6eb325b.
+Implemented in PR #119 (commit 6eb325b).
 
 - **Shape:** `help_texts: ClassVar[Mapping[str, LocalizedText]]`, default
   an empty mapping, listed in `OPTION_NAMES`.
+- **Name:**
+  - `help_texts` is approved by the architect, after Django's per-field
+    `help_text`.
+  - `column_descriptions` (Flask-Admin, sqladmin) was rejected: FastStudio
+    already pairs `column_labels` with "help text" in its UI and contract
+    (`FieldMeta.help_text`).
+  - `help_text` and `column_descriptions` set on a subclass fail at
+    `register()` with "did you mean 'help_texts'?" (done in this PR).
 - **Which fields it accepts:** each key is a field the admin exposes,
   including the many-to-many fields listed in `many_to_many`, as for
   `column_labels`. `register()` refuses these with `ConfigurationError`:
@@ -229,8 +340,10 @@ Implemented in commit 6eb325b.
   in `help_texts`.
 - **Precedence:** a `help_texts` entry, then the column `comment`, then
   `null`. A many-to-many field has no comment, so its help text comes only
-  from `help_texts`. A plain column comment is published byte for byte as
-  before.
+  from `help_texts`.
+- **Column comments are unchanged:** a plain comment is published byte for
+  byte as before, still without length or character checks.
+  configuration.md says so and warns against secrets in comments.
 - **Localization:** values are `LocalizedText`, resolved per request locale
   like `column_labels` (ADR-0025). The fallback is the request locale, then
   `default_locale`, then `en`. A locale mapping must contain text for
@@ -240,10 +353,16 @@ Implemented in commit 6eb325b.
   - blank or empty text is refused, so an empty string cannot hide the
     column comment;
   - control and format characters (Unicode Cc and Cf, `\n` and `\t`
-    included) are refused.
-- **Length cap:** at most 500 characters per text. Exceeding it is a
-  `ConfigurationError` at `register()`; nothing is truncated. Labels keep
-  their own cap of 100.
+    included) are refused;
+  - lone surrogates (Unicode Cs) are refused. They are now refused in every
+    startup text check, and dropped from action messages at runtime (fixed
+    in this PR).
+- **Length cap:** at most 500 characters per text, counted before
+  stripping.
+  - Exceeding it is a `ConfigurationError` at `register()`; nothing is
+    truncated.
+  - Labels keep their own cap of 100, also counted before stripping.
+  - Neither cap is pinned yet: M69 adds both to a limits pin.
 - **Rendering:** the SPA shows help text as plain text, never as HTML, as
   it does for column comments.
 - **Contract:** unchanged. `FieldMeta.help_text` keeps its meaning (the
@@ -285,11 +404,11 @@ The hook-exception mapping is frozen as pinned in
 |---|---|---|
 | 1 | Exception bases inconsistent | fix (§2) |
 | 2 | `faststudio.exceptions` has no `__all__`, not frozen | document (§3) |
-| 3 | Public names defined in non-public modules | keep; covered paths are the re-exports (§3) |
-| 4 | Literal aliases not exported, mixed naming | keep; values covered, alias names private; exporting later is additive |
+| 3 | Public names defined in non-public modules | keep; covered paths are the re-exports, each an audit item (§3) |
+| 4 | Literal aliases not exported, mixed naming | keep; values covered (each an item), alias names private; exporting later is additive |
 | 5 | `SessionStore.clear_expired` not in the docstring | document |
 | 6 | Optional-member detection differs | document; `keys` is an async generator, so "callable" is the right test |
-| 7 | `Theme` reports positional fields | fix (§2) |
+| 7 | `Theme` reports positional fields | fix (§2); `__match_args__` becomes empty |
 | 8 | Defaults point at private functions | keep; the default behaviour is covered, the function identity is not |
 | 9 | `Any` in public signatures | `visible_events`: document. `redis: Any` (optional extra), `type[Any]` for mapped classes and `async_sessionmaker[Any]`: keep (accepted SQLAlchemy surface, ADR-0028) |
 | 10 | No positional bool defaults or mutable defaults | confirmed; nothing to do |
@@ -329,13 +448,14 @@ The hook-exception mapping is frozen as pinned in
 | – | Final M67 review minors 17 to 21 (`_python_api` callables and slots, list-form `items`, `anyOf` defaults, `AuditEvent` alias guard, `getattr` probing) | not audit items; M69 test hygiene and CONTRIBUTING |
 | – | "Deferral 9" (hook-exception mapping pin) | done, same as 39 |
 | – | #118 review nits (plan wording, CHANGELOG line, ADR-0029 header amendment line) | not audit items; plan, CHANGELOG and ADR-0029 header edits in the M68 PR |
-| H1 | `StoreUnavailable` behaves three ways | document (§2); each behaviour is deliberate (ADR-0017 §8 to §10) |
+| H1 | `StoreUnavailable` behaves three ways | document (§2); each behaviour is deliberate (ADR-0017 §8 to §10). M70: `auth_version` check, error log on a contract violation, stub-backend and own-password outage tests |
 | H2 | `StorageUnavailable` behaves three ways | document (§2); 503 before the response, abort mid-stream, best-effort delete |
-| H3 | `503` after a committed change | fix (§2): post-commit steps are best-effort; a lost session after a password change answers `204` and clears the cookie |
+| H3 | `503` after a committed change | fix (§2; maintainer decision 3). M70: the whole post-commit `issue_session` step, ended session and CSRF cookies, api-contract.md's two meanings of `204`, the SPA notice, the pin's cookies, the login audit event moved after `issue_session`, the reset log without keys or username, security tests for both failure points |
 | H4 | No `Retry-After` on `503` | document; adding it later is additive |
-| H5 | `WriteRefused` mapped by context; code unchecked | document where it is honoured; fix: `ValueError` for a code outside `RefusalCode` (§2) |
+| H5 | `WriteRefused` mapped by context; code unchecked | document where it is honoured (an audit sink is never one of them); fix: `ValueError` at construction and a check at both mapping sites (§2). M70 tests the CLI path (`changepassword`) |
 | H6 | Non-string `ActionRefused` message is silent | fix: log a warning (§2) |
 | H7 | Not pinned: `SessionStore.touch`, the account-bucket limiter hit | no item to judge; M69 extends the hook pin with a configuration that has an idle timeout and with the account bucket. The behaviour is expected to be the same: `503` before anything is committed |
+| – | `MAX_CODENAME_LENGTH` against `faststudio_permission.codename` (`String(100)`) | already enforced: `register()` refuses a longer codename (`registry.py:691-695`). M70 cites or adds the test |
 
 ### 8. Compat snapshots at 1.0
 
@@ -349,7 +469,8 @@ rewrites. 1.0 removes nothing (§1), so:
 - **Kept in 1.x:** they stay in the suite as regression tests although 0.x
   is unsupported after 1.0 (ADR-0029 §3). They are cheap, and each guards
   real user code. Retiring one in 1.x needs an ADR amendment, because it
-  removes protection.
+  removes protection. This amends ADR-0029 §5, which only required the
+  major's ADR to name them.
 - **Added:** `tests/compat/v0_8_0/` and `test_v0_8_0.py` in M72.
 
 If M70 finds a fix that a snapshot observes (for example an exception's
@@ -359,27 +480,30 @@ assertion comes back to this ADR.
 
 ### 9. The 0.8 upgrade guide (docs/upgrading.md, M70)
 
-- **Host helper methods on `ModelAdmin` subclasses must start with `_`**
-  (ADR-0029 §1.1). From 1.x, FastStudio may add public hooks in a minor
-  release, and `register()` treats any public callable as a possible hook.
-  Rename `def make_slug(...)` to `def _make_slug(...)`.
-  From 0.8, `register()` logs a warning naming each such method.
+- **Host helper attributes on `ModelAdmin` subclasses must start with
+  `_`** (ADR-0029 §1.1). From 1.x, FastStudio may add public hooks in a
+  minor release. 0.8 logs a warning at `register()` for each public
+  callable, classmethod, staticmethod, property or nested class that is
+  not a FastStudio hook or option (maintainer decision 4). Rename
+  `def make_slug(...)` to `def _make_slug(...)`.
 - `except FastStudioError` now also catches `ActionRefused`,
   `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable`.
 - `WriteRefused` accepts only `"last_admin"` and `"self_lockout"`.
+- `Theme` is declared keyword-only: a positional `case Theme(...)` pattern
+  no longer matches.
 - `faststudio.exceptions` is a documented module. Import from it or from
   `faststudio`.
 - A custom `AuthBackend` must change `auth_version` when the password
-  changes and when the session token rotates (this was already required
-  for stateless sessions; it now also backs the store-outage rule).
+  changes and when the session token rotates. This was already required
+  for stateless sessions, and 0.8 logs an error when it does not happen.
 - `ModelAdmin.help_texts` is new: opt-in help text per field, up to 500
   characters, which beats the column comment. FastStudio never copies
   SQLModel `Field(description=...)` by itself.
 - Custom API clients must tolerate unknown `export_formats`,
   `FilterMeta.kind` and `ActionMeta.placement` values. Custom `AuditSink`s
   must accept unknown `source` values.
-- During an outage of the session store after a password change, the
-  answer is `204` and the session ends; sign in with the new password.
+- A `204` from `POST /auth/password` may end the session when the session
+  store fails after the change; sign in with the new password.
 - Run your tests with `-W default::DeprecationWarning` (or under pytest)
   to see FastStudio deprecations (ADR-0029 §2). 0.8 itself deprecates
   nothing.
@@ -393,6 +517,8 @@ assertion comes back to this ADR.
   - `Admin(rate_limiter)` to `login_rate_limiter`.
   - `Admin(audit_log)` to `audit_sink`.
   - `changes.deleted` (a list for `syncpermissions`, a count elsewhere).
+- **`column_descriptions` instead of `help_texts`** (Flask-Admin,
+  sqladmin). Rejected (§5); it now fails at `register()` with a hint.
 - **Make duplicate paths private** (finding 11). This would break imports
   that the docs show, for no safety gain.
 - **Narrow `Any` annotations** (`visible_events`, `redis`). This is a
@@ -409,74 +535,71 @@ assertion comes back to this ADR.
   recommended.
 - **Answer `503` for every post-commit failure, documented as "may have
   changed".** It is honest but useless: the client cannot act on it, and
-  retrying a password change with the old password fails. Rejected for the
-  rule in §2.
+  retrying a password change with the old password fails.
 - **Map an unknown `WriteRefused` code to `409 conflict`.** This would hide
-  a host bug behind a plausible answer. Refusing the code at construction
-  surfaces it in the host's own tests.
+  a host bug behind a plausible answer, and `conflict` already has a
+  FastStudio meaning.
+- **Warn first about off-contract `WriteRefused` codes.** Rejected: the
+  codes would keep reaching clients for a whole minor (§2).
 - **Send `Retry-After` on every `503`.** Any fixed value would be a guess.
   It can be added later without a break.
 
 ## Consequences
 
 - 0.8 is mostly documentation plus small additive fixes and pre-1.0 bug
-  fixes. Users migrate only host helper names on `ModelAdmin` subclasses
-  and, rarely, a `WriteRefused` code outside `RefusalCode`.
+  fixes. Users migrate only:
+  - host helper names on `ModelAdmin` subclasses;
+  - rarely, a `WriteRefused` code outside `RefusalCode`;
+  - rarely, a positional `match` on `Theme`.
 - 1.0.0 equals 0.8 minus nothing. M72's removal step is empty.
 - Three response enums and the audit `source` become open. This is the
   cheapest time to declare them: from 1.0 a closed enum could only grow
   under `/api/v2`.
-- The promise grows by one module (`faststudio.exceptions`), one header
-  name, the `faststudio` logger name, the CLI audit `changes` keys and the
-  hook-exception mapping.
+- The promise grows by:
+  - one module (`faststudio.exceptions`);
+  - one header name and the `faststudio` logger name;
+  - the CLI audit `changes` keys;
+  - the hook-exception mapping.
 - A sign-in or password change no longer fails because a limiter reset or
   a post-commit session write failed. Admins see the true outcome.
-- The pins and the audit stay in sync through `test_audit.py`. A new
-  pinned item without a verdict fails CI, so every later API addition gets
-  an explicit verdict row.
+- The pins and the audit stay in sync through `test_audit.py`.
+  - A new pinned item without a verdict fails CI.
+  - An item that is not on the frozen list must have a row of its own,
+    without `*`. So every later API addition gets an explicit, reviewed
+    verdict, and a broad `keep` never accepts it silently.
 
-## Maintainer decisions (2026-12-24)
+## Settled in this ADR and not put to the maintainer
 
-The architect's three open questions were put to the maintainer, who
-accepted each recommendation:
-
-1. **Shape of 0.8: accepted.** 0.8 deprecates nothing (§1). Its code
-   changes are the `FastStudioError` base on the four hook exceptions and
-   the `WriteRefused` code check. The rename candidates stay rejected, as
-   listed under "Alternatives".
-2. **Post-commit failures (H3): accepted.** A step after the commit is
-   best-effort and logged, and the answer reports what was committed (§2).
-   A limiter reset that fails after a successful sign-in or password
-   change is logged and the request succeeds. A lost session after a
-   committed password change answers `204` with the session cookie
-   cleared. The limiter check before the attempt still fails closed.
-3. **Public callables on `ModelAdmin` subclasses: yes.** From 0.8,
-   `register()` logs one warning per public callable on a subclass that is
-   not a FastStudio hook or option, through the `faststudio` logger and not
-   `warnings.warn` (ADR-0029 §1.7 keeps `warnings.warn` for deprecations).
-   M70 implements it and tests both the warned and the silent paths.
-
-Settled in this ADR and not put to the maintainer:
-- root-logger-only coverage (§4);
-- keeping the 0.x snapshots (§8);
-- the `help_texts` cap (500, from the implementation, §5);
-- the permission codename width: `faststudio_permission.codename` is
-  `String(100)`. M70 checks that `register()` refuses a longer codename; if
-  it does not, that is a bug fix in M70.
+- **Root logger coverage only** (§4).
+- **The 0.x snapshots stay through 1.x** (§8).
+- **The `help_texts` cap:** 500 characters, as implemented (§5).
+- **The permission codename width is already enforced** by `register()`
+  (`registry.py:691-695`, `MAX_CODENAME_LENGTH = 100`). M70 only cites or
+  adds the test.
+- **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so positional
+  `case Theme(...)` patterns stop matching. The CHANGELOG says so (§2).
+- **The H6 warning** for a non-string `ActionRefused` message (§2).
 
 No locked decision is affected.
 
 ## Public API at 1.0 (freeze review)
 
 The architect's audit (M68, docs/api-audit-1.0.md) found no renames and
-nothing to make private. Frozen at 1.0.0, in addition to everything public
-in 0.7.1 and subject to ADR-0029:
+nothing to make private.
+- **Reviewed:** on PR #119, head `3076c57`. M72 re-confirms the list
+  against the release head before the tag.
+- **Dependencies:** no new required runtime dependency and no new extra.
+
+Frozen at 1.0.0, in addition to everything public in 0.7.1 and subject to
+ADR-0029:
 
 - **Modules and names** (pinned in `FROZEN_MODULES`; final pin "at 1.0.0"
   in M72): every module in docs/architecture.md "Public API", plus
   `faststudio.exceptions` (`FastStudioError`, `ConfigurationError`,
   `FastStudioDeprecationWarning`). The top-level `faststudio.__all__` gains
   `FastStudioDeprecationWarning` (M69) and nothing else.
+- **Signatures:** as pinned in `python_signatures.json` at the tag,
+  including the class keyword of `class X(ModelAdmin, model=...)`.
 - **Exceptions:**
   - `FastStudioError` is the base of `ConfigurationError`,
     `StorageUnavailable`, `StoreUnavailable`, `RateLimiterUnavailable`,
@@ -539,4 +662,4 @@ in 0.7.1 and subject to ADR-0029:
   - new optional Protocol members that FastStudio probes for;
   - new values in the open sets;
   - `Retry-After` on `503`;
-  - new `ModelAdmin` hooks (hence the `_` rule for host helpers).
+  - new `ModelAdmin` hooks (hence the `_` rule and the 0.8 warning).

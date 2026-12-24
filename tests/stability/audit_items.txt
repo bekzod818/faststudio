@@ -1,0 +1,1198 @@
+cli:changepassword
+cli:changepassword --app
+cli:changepassword username
+cli:checkusers
+cli:checkusers --app
+cli:checkusers --fix
+cli:checkusers --yes
+cli:clearsessions
+cli:clearsessions --app
+cli:command_required
+cli:createadmin
+cli:createadmin --app
+cli:createadmin --set
+cli:createadmin --username
+cli:exit 0
+cli:exit 1
+cli:exit 130
+cli:exit 2
+cli:prog
+cli:pruneaudit
+cli:pruneaudit --app
+cli:pruneaudit --older-than
+cli:pruneaudit --yes
+cli:pruneuploads
+cli:pruneuploads --app
+cli:pruneuploads --dry-run
+cli:pruneuploads --older-than
+cli:pruneuploads --yes
+cli:syncpermissions
+cli:syncpermissions --app
+cli:syncpermissions --dry-run
+cli:syncpermissions --prune
+cli:syncpermissions --yes
+contract:AccountMeta
+contract:AccountMeta.admin_flag
+contract:AccountMeta.protected_fields
+contract:AccountMeta.set_password
+contract:ActionMeta
+contract:ActionMeta.confirm
+contract:ActionMeta.destructive
+contract:ActionMeta.label
+contract:ActionMeta.name
+contract:ActionMeta.placement
+contract:ActionRequest
+contract:ActionRequest.pks
+contract:ActionResponse
+contract:ActionResponse.count
+contract:ActionResponse.message
+contract:CapabilitiesMeta
+contract:CapabilitiesMeta.change_password
+contract:CapabilitiesMeta.sign_out_everywhere
+contract:ChangePasswordRequest
+contract:ChangePasswordRequest.current_password
+contract:ChangePasswordRequest.new_password
+contract:ChartData
+contract:ChartData.kind
+contract:ChartData.points
+contract:ChartData.truncated
+contract:ChartPoint
+contract:ChartPoint.key
+contract:ChartPoint.label
+contract:ChartPoint.other
+contract:ChartPoint.value
+contract:ChoiceMeta
+contract:ChoiceMeta.label
+contract:ChoiceMeta.value
+contract:ChoicesResponse
+contract:ChoicesResponse.items
+contract:ChoicesResponse.total
+contract:ErrorBody
+contract:ErrorBody.code
+contract:ErrorBody.details
+contract:ErrorBody.message
+contract:ErrorCode
+contract:ErrorCode=action_refused
+contract:ErrorCode=conflict
+contract:ErrorCode=csrf_failed
+contract:ErrorCode=export_too_large
+contract:ErrorCode=forbidden
+contract:ErrorCode=internal_error
+contract:ErrorCode=invalid_credentials
+contract:ErrorCode=invalid_query
+contract:ErrorCode=last_admin
+contract:ErrorCode=method_not_allowed
+contract:ErrorCode=not_authenticated
+contract:ErrorCode=not_found
+contract:ErrorCode=out_of_scope
+contract:ErrorCode=payload_too_large
+contract:ErrorCode=rate_limited
+contract:ErrorCode=self_lockout
+contract:ErrorCode=service_unavailable
+contract:ErrorCode=validation_error
+contract:ErrorResponse
+contract:ErrorResponse.error
+contract:FieldMeta
+contract:FieldMeta.choices
+contract:FieldMeta.create_only
+contract:FieldMeta.default
+contract:FieldMeta.has_default
+contract:FieldMeta.help_text
+contract:FieldMeta.label
+contract:FieldMeta.max_items
+contract:FieldMeta.max_length
+contract:FieldMeta.max_value
+contract:FieldMeta.min_value
+contract:FieldMeta.name
+contract:FieldMeta.nullable
+contract:FieldMeta.precision
+contract:FieldMeta.primary_key
+contract:FieldMeta.readonly
+contract:FieldMeta.relation
+contract:FieldMeta.required
+contract:FieldMeta.scale
+contract:FieldMeta.timezone
+contract:FieldMeta.type
+contract:FieldMeta.upload
+contract:FieldMeta.widget
+contract:FieldType
+contract:FieldType=boolean
+contract:FieldType=date
+contract:FieldType=datetime
+contract:FieldType=decimal
+contract:FieldType=enum
+contract:FieldType=file
+contract:FieldType=float
+contract:FieldType=foreign_key
+contract:FieldType=image
+contract:FieldType=integer
+contract:FieldType=json
+contract:FieldType=many_to_many
+contract:FieldType=string
+contract:FieldType=text
+contract:FieldType=time
+contract:FieldType=unsupported
+contract:FieldType=uuid
+contract:FilterMeta
+contract:FilterMeta.choices
+contract:FilterMeta.field
+contract:FilterMeta.kind
+contract:JsonValue
+contract:LinkCount
+contract:LinkCount.count
+contract:LinkCount.field
+contract:LinkCount.identity
+contract:LinkCount.label
+contract:LinkCountsResponse
+contract:LinkCountsResponse.items
+contract:ListResponse
+contract:ListResponse.items
+contract:ListResponse.page
+contract:ListResponse.page_size
+contract:ListResponse.total
+contract:LoginRequest
+contract:LoginRequest.password
+contract:LoginRequest.username
+contract:MetaResponse
+contract:MetaResponse.capabilities
+contract:MetaResponse.dashboard
+contract:MetaResponse.max_action_keys
+contract:MetaResponse.max_export_rows
+contract:MetaResponse.models
+contract:MetaResponse.schema_version
+contract:MetaResponse.show_powered_by
+contract:MetaResponse.title
+contract:MetaResponse.user
+contract:MetaResponse.version
+contract:MetricData
+contract:MetricData.kind
+contract:MetricData.value
+contract:ModelMeta
+contract:ModelMeta.account
+contract:ModelMeta.actions
+contract:ModelMeta.export_formats
+contract:ModelMeta.fields
+contract:ModelMeta.icon
+contract:ModelMeta.identity
+contract:ModelMeta.list_display
+contract:ModelMeta.list_filter
+contract:ModelMeta.name
+contract:ModelMeta.name_plural
+contract:ModelMeta.ordering
+contract:ModelMeta.page_size
+contract:ModelMeta.permissions
+contract:ModelMeta.pk_field
+contract:ModelMeta.pk_fields
+contract:ModelMeta.related
+contract:ModelMeta.search_fields
+contract:ModelMeta.sortable_fields
+contract:PermissionsMeta
+contract:PermissionsMeta.create
+contract:PermissionsMeta.delete
+contract:PermissionsMeta.edit
+contract:PermissionsMeta.view
+contract:RecordsData
+contract:RecordsData.kind
+contract:RecordsData.rows
+contract:RelatedMeta
+contract:RelatedMeta.fk_field
+contract:RelatedMeta.label
+contract:RelatedMeta.name
+contract:RelatedMeta.target_identity
+contract:RelationMeta
+contract:RelationMeta.target_field
+contract:RelationMeta.target_identity
+contract:RelationMeta.value_type
+contract:Row
+contract:Row.data
+contract:Row.labels
+contract:Row.many_labels
+contract:Row.pk
+contract:Row.truncated
+contract:SetPasswordRequest
+contract:SetPasswordRequest.new_password
+contract:SpaConfig
+contract:SpaConfig.api_url
+contract:SpaConfig.base_url
+contract:SpaConfig.locale
+contract:SpaConfig.locales
+contract:SpaConfig.logo_dark_url
+contract:SpaConfig.logo_url
+contract:SpaConfig.max_list_offset
+contract:SpaConfig.schema_version
+contract:SpaConfig.title
+contract:SpaConfig.titles
+contract:UploadMeta
+contract:UploadMeta.accept
+contract:UploadMeta.max_bytes
+contract:UploadResponse
+contract:UploadResponse.name
+contract:UploadResponse.token
+contract:UserMeta
+contract:UserMeta.id
+contract:UserMeta.username
+contract:UserResponse
+contract:UserResponse.user
+contract:ValidationIssue
+contract:ValidationIssue.loc
+contract:ValidationIssue.msg
+contract:ValidationIssue.type
+contract:WidgetData
+contract:WidgetMeta
+contract:WidgetMeta.aggregate
+contract:WidgetMeta.bucket
+contract:WidgetMeta.chart_kind
+contract:WidgetMeta.fields
+contract:WidgetMeta.group_label
+contract:WidgetMeta.id
+contract:WidgetMeta.identity
+contract:WidgetMeta.kind
+contract:WidgetMeta.title
+contract:WidgetMeta.value_label
+contrib:contrib.audit.event
+contrib:contrib.audit.event.action
+contrib:contrib.audit.event.actor_id
+contrib:contrib.audit.event.actor_label
+contrib:contrib.audit.event.changes
+contrib:contrib.audit.event.client
+contrib:contrib.audit.event.effect
+contrib:contrib.audit.event.id
+contrib:contrib.audit.event.key
+contrib:contrib.audit.event.model
+contrib:contrib.audit.event.occurred_at
+contrib:contrib.audit.event.source
+contrib:contrib.audit.event.subject_id
+contrib:contrib.audit.event.subject_label
+contrib:contrib.audit.event.submitted_username
+contrib:contrib.auth.group
+contrib:contrib.auth.group.id
+contrib:contrib.auth.group.name
+contrib:contrib.auth.group_permissions
+contrib:contrib.auth.permission
+contrib:contrib.auth.permission.codename
+contrib:contrib.auth.permission.id
+contrib:contrib.auth.permission.name
+contrib:contrib.auth.user
+contrib:contrib.auth.user.date_joined
+contrib:contrib.auth.user.email
+contrib:contrib.auth.user.id
+contrib:contrib.auth.user.is_active
+contrib:contrib.auth.user.is_superuser
+contrib:contrib.auth.user.last_login
+contrib:contrib.auth.user.password_hash
+contrib:contrib.auth.user.session_token
+contrib:contrib.auth.user.username
+contrib:contrib.auth.user.username_normalized
+contrib:contrib.auth.user_groups
+contrib:contrib.auth.user_permissions
+contrib:contrib.sessions.session
+contrib:contrib.sessions.session.account_id
+contrib:contrib.sessions.session.auth_version
+contrib:contrib.sessions.session.created_at
+contrib:contrib.sessions.session.expires_at
+contrib:contrib.sessions.session.idle_timeout
+contrib:contrib.sessions.session.seen
+contrib:contrib.sessions.session.session_id
+contrib:contrib.sessions.session.token_hash
+contrib:faststudio_audit_event
+contrib:faststudio_audit_event.action
+contrib:faststudio_audit_event.actor_id
+contrib:faststudio_audit_event.actor_label
+contrib:faststudio_audit_event.changes
+contrib:faststudio_audit_event.client
+contrib:faststudio_audit_event.effect
+contrib:faststudio_audit_event.id
+contrib:faststudio_audit_event.model
+contrib:faststudio_audit_event.occurred_at
+contrib:faststudio_audit_event.record_key
+contrib:faststudio_audit_event.source
+contrib:faststudio_audit_event.subject_id
+contrib:faststudio_audit_event.subject_label
+contrib:faststudio_audit_event.submitted_username
+contrib:faststudio_group
+contrib:faststudio_group.id
+contrib:faststudio_group.name
+contrib:faststudio_group_permissions
+contrib:faststudio_group_permissions.group_id
+contrib:faststudio_group_permissions.permission_id
+contrib:faststudio_permission
+contrib:faststudio_permission.codename
+contrib:faststudio_permission.id
+contrib:faststudio_permission.name
+contrib:faststudio_session
+contrib:faststudio_session.account_id
+contrib:faststudio_session.auth_version
+contrib:faststudio_session.created_at
+contrib:faststudio_session.expires_at
+contrib:faststudio_session.idle_timeout
+contrib:faststudio_session.seen
+contrib:faststudio_session.session_id
+contrib:faststudio_session.token_hash
+contrib:faststudio_user
+contrib:faststudio_user.date_joined
+contrib:faststudio_user.email
+contrib:faststudio_user.id
+contrib:faststudio_user.is_active
+contrib:faststudio_user.is_superuser
+contrib:faststudio_user.last_login
+contrib:faststudio_user.password_hash
+contrib:faststudio_user.session_token
+contrib:faststudio_user.username
+contrib:faststudio_user.username_normalized
+contrib:faststudio_user_groups
+contrib:faststudio_user_groups.group_id
+contrib:faststudio_user_groups.user_id
+contrib:faststudio_user_permissions
+contrib:faststudio_user_permissions.permission_id
+contrib:faststudio_user_permissions.user_id
+error:action_refused
+error:conflict
+error:csrf_failed
+error:export_too_large
+error:forbidden
+error:http 400
+error:http 401
+error:http 403
+error:http 404
+error:http 405
+error:http 409
+error:http 413
+error:http 422
+error:http 429
+error:http other
+error:http other, status >= 500
+error:internal_error
+error:invalid_credentials
+error:invalid_query
+error:last_admin
+error:method_not_allowed
+error:not_authenticated
+error:not_found
+error:out_of_scope
+error:payload_too_large
+error:rate_limited
+error:self_lockout
+error:service_unavailable
+error:validation_error
+header:cross-origin-opener-policy
+header:cross-origin-resource-policy
+header:download_csp
+header:locales
+header:permissions-policy
+header:referrer-policy
+header:request x-faststudio-csrf
+header:request x-faststudio-filename
+header:scenario API JSON, Accept-Language fr
+header:scenario API JSON, Accept-Language ru
+header:scenario API unknown path
+header:scenario API without a session, Accept-Language ru
+header:scenario API wrong method
+header:scenario SPA asset
+header:scenario SPA shell over plain HTTP
+header:scenario SPA shell, Accept-Language uz
+header:scenario SPA top-level file
+header:scenario UI path with another method
+header:scenario base_url redirect
+header:scenario branding file
+header:scenario branding file, If-None-Match
+header:scenario download
+header:scenario download inline
+header:scenario download, bad inline
+header:scenario export csv
+header:scenario export, unknown format
+header:scenario list past the offset cap
+header:scenario login over the rate limit
+header:scenario login, Accept-Language uz
+header:scenario logout
+header:scenario unknown branding name
+header:scenario unsafe request from another origin
+header:scenario unsafe request without X-FastStudio-CSRF
+header:scenario upload with X-FastStudio-Filename
+header:scenario upload without X-FastStudio-Filename
+header:scenario write that is not JSON
+header:scenario write with an upload token
+header:x-content-type-options
+header:x-frame-options
+hook:ActionRefused from an action
+hook:ActionRefused from an action, message not a str
+hook:RateLimiterUnavailable from RateLimiter.hit, change password
+hook:RateLimiterUnavailable from RateLimiter.hit, login
+hook:RateLimiterUnavailable from RateLimiter.reset, change password
+hook:RateLimiterUnavailable from RateLimiter.reset, login
+hook:StorageUnavailable from Storage.delete, replacing a file
+hook:StorageUnavailable from Storage.open, download
+hook:StorageUnavailable from Storage.save, upload
+hook:StorageUnavailable from the first chunk, inline download
+hook:StorageUnavailable while streaming a download
+hook:StoreUnavailable from SessionStore.create, change password
+hook:StoreUnavailable from SessionStore.create, login
+hook:StoreUnavailable from SessionStore.get, logout
+hook:StoreUnavailable from SessionStore.get, safe request
+hook:StoreUnavailable from SessionStore.get, unsafe request
+hook:StoreUnavailable from SessionStore.revoke, login with a session
+hook:StoreUnavailable from SessionStore.revoke, logout
+hook:StoreUnavailable from SessionStore.revoke, stale session
+hook:StoreUnavailable from SessionStore.revoke_account, change password
+hook:StoreUnavailable from SessionStore.revoke_account, set password
+hook:StoreUnavailable from SessionStore.revoke_account, sign out everywhere
+hook:WriteRefused from AccountGuard.before_write, create
+hook:WriteRefused from AccountGuard.before_write, delete
+hook:WriteRefused from AccountGuard.before_write, delete_selected
+hook:WriteRefused from AccountGuard.before_write, update
+hook:WriteRefused from AccountManager.set_password, change password
+hook:WriteRefused from AccountManager.set_password, set password
+hook:WriteRefused from FlagAccountGuard, deleting one's own account
+hook:WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere
+hook:WriteRefused from a PostWriteCheck, delete
+hook:WriteRefused from a PostWriteCheck, update
+hook:WriteRefused from an action
+issue:content_type
+issue:database
+issue:extra_forbidden
+issue:extra_required
+issue:file_type
+issue:filename
+issue:foreign_key
+issue:inline
+issue:invalid
+issue:password
+issue:too_long
+issue:truncated
+issue:upload_in_use
+issue:upload_invalid
+issue:value_error
+limit:actions.max_action_keys_admin_default
+limit:actions.max_action_keys_default
+limit:auth.client_attempts
+limit:auth.client_window_seconds
+limit:auth.login_attempts
+limit:auth.login_window_seconds
+limit:auth.password_max_length
+limit:auth.session_idle_timeout_default
+limit:auth.session_max_age_default_seconds
+limit:auth.session_max_age_min_seconds
+limit:auth.username_max_length
+limit:errors.loc_part_max_length
+limit:errors.max_issues
+limit:export.formats
+limit:export.max_export_rows_default
+limit:export.max_export_rows_range
+limit:export.xlsx_cell_max_length
+limit:list.choices_page_size
+limit:list.label_max_length
+limit:list.last_page_with_defaults
+limit:list.max_list_offset_default
+limit:list.max_list_offset_range
+limit:list.max_page_size_ceiling
+limit:list.max_page_size_default
+limit:list.ordering_max_fields
+limit:list.page_default
+limit:list.page_size_default
+limit:list.q_max_length
+limit:list.unsupported_value_max_length
+limit:uploads.filename_header_max_length
+limit:uploads.max_bytes_ceiling
+limit:uploads.max_bytes_default
+limit:uploads.token_max_age_seconds
+limit:uploads.token_max_length
+limit:writes.body_max_bytes
+limit:writes.many_to_many_max_items_ceiling
+limit:writes.many_to_many_max_items_default
+limit:writes.safe_integer
+limit:writes.string_max_length
+literal:faststudio.actions.Placement
+literal:faststudio.actions.Placement=both
+literal:faststudio.actions.Placement=bulk
+literal:faststudio.actions.Placement=row
+literal:faststudio.actions.action(placement)
+literal:faststudio.actions.action(placement)=both
+literal:faststudio.actions.action(placement)=bulk
+literal:faststudio.actions.action(placement)=row
+literal:faststudio.audit.AuditEvent.effect
+literal:faststudio.audit.AuditEvent.effect=created
+literal:faststudio.audit.AuditEvent.effect=deleted
+literal:faststudio.audit.AuditEvent.effect=updated
+literal:faststudio.audit.AuditEvent.source
+literal:faststudio.audit.AuditEvent.source=cli
+literal:faststudio.audit.AuditEvent.source=http
+literal:faststudio.audit.Effect
+literal:faststudio.audit.Effect=created
+literal:faststudio.audit.Effect=deleted
+literal:faststudio.audit.Effect=updated
+literal:faststudio.audit.Source
+literal:faststudio.audit.Source=cli
+literal:faststudio.audit.Source=http
+literal:faststudio.auth.guard.RefusalCode
+literal:faststudio.auth.guard.RefusalCode=last_admin
+literal:faststudio.auth.guard.RefusalCode=self_lockout
+literal:faststudio.auth.guard.WriteAction
+literal:faststudio.auth.guard.WriteAction=create
+literal:faststudio.auth.guard.WriteAction=delete
+literal:faststudio.auth.guard.WriteAction=update
+literal:faststudio.auth.guard.WriteIntent.action
+literal:faststudio.auth.guard.WriteIntent.action=create
+literal:faststudio.auth.guard.WriteIntent.action=delete
+literal:faststudio.auth.guard.WriteIntent.action=update
+literal:faststudio.auth.guard.WriteRefused.__init__(code)
+literal:faststudio.auth.guard.WriteRefused.__init__(code)=last_admin
+literal:faststudio.auth.guard.WriteRefused.__init__(code)=self_lockout
+literal:faststudio.dashboard.Chart.aggregate
+literal:faststudio.dashboard.Chart.aggregate=avg
+literal:faststudio.dashboard.Chart.aggregate=count
+literal:faststudio.dashboard.Chart.aggregate=max
+literal:faststudio.dashboard.Chart.aggregate=min
+literal:faststudio.dashboard.Chart.aggregate=sum
+literal:faststudio.dashboard.Chart.bucket
+literal:faststudio.dashboard.Chart.bucket=day
+literal:faststudio.dashboard.Chart.bucket=month
+literal:faststudio.dashboard.Chart.bucket=week
+literal:faststudio.dashboard.Chart.kind
+literal:faststudio.dashboard.Chart.kind=bar
+literal:faststudio.dashboard.Chart.kind=line
+literal:faststudio.dashboard.Metric.aggregate
+literal:faststudio.dashboard.Metric.aggregate=avg
+literal:faststudio.dashboard.Metric.aggregate=count
+literal:faststudio.dashboard.Metric.aggregate=max
+literal:faststudio.dashboard.Metric.aggregate=min
+literal:faststudio.dashboard.Metric.aggregate=sum
+literal:faststudio.dashboard._Aggregate
+literal:faststudio.dashboard._Aggregate=avg
+literal:faststudio.dashboard._Aggregate=count
+literal:faststudio.dashboard._Aggregate=max
+literal:faststudio.dashboard._Aggregate=min
+literal:faststudio.dashboard._Aggregate=sum
+literal:faststudio.dashboard._Bucket
+literal:faststudio.dashboard._Bucket=day
+literal:faststudio.dashboard._Bucket=month
+literal:faststudio.dashboard._Bucket=week
+literal:faststudio.dashboard._ChartKind
+literal:faststudio.dashboard._ChartKind=bar
+literal:faststudio.dashboard._ChartKind=line
+literal:faststudio.fields.AdaptedType
+literal:faststudio.fields.AdaptedType=boolean
+literal:faststudio.fields.AdaptedType=date
+literal:faststudio.fields.AdaptedType=datetime
+literal:faststudio.fields.AdaptedType=decimal
+literal:faststudio.fields.AdaptedType=enum
+literal:faststudio.fields.AdaptedType=float
+literal:faststudio.fields.AdaptedType=integer
+literal:faststudio.fields.AdaptedType=json
+literal:faststudio.fields.AdaptedType=string
+literal:faststudio.fields.AdaptedType=text
+literal:faststudio.fields.AdaptedType=time
+literal:faststudio.fields.AdaptedType=uuid
+literal:faststudio.fields.FieldAdapter.field_type
+literal:faststudio.fields.FieldAdapter.field_type=boolean
+literal:faststudio.fields.FieldAdapter.field_type=date
+literal:faststudio.fields.FieldAdapter.field_type=datetime
+literal:faststudio.fields.FieldAdapter.field_type=decimal
+literal:faststudio.fields.FieldAdapter.field_type=enum
+literal:faststudio.fields.FieldAdapter.field_type=float
+literal:faststudio.fields.FieldAdapter.field_type=integer
+literal:faststudio.fields.FieldAdapter.field_type=json
+literal:faststudio.fields.FieldAdapter.field_type=string
+literal:faststudio.fields.FieldAdapter.field_type=text
+literal:faststudio.fields.FieldAdapter.field_type=time
+literal:faststudio.fields.FieldAdapter.field_type=uuid
+literal:faststudio.fields.FieldAdapter.supports
+literal:faststudio.fields.FieldAdapter.supports=filter
+literal:faststudio.fields.FieldAdapter.supports=order
+literal:faststudio.fields.FieldAdapter.supports=search
+literal:faststudio.fields.Operation
+literal:faststudio.fields.Operation=filter
+literal:faststudio.fields.Operation=order
+literal:faststudio.fields.Operation=search
+literal:faststudio.storage.Upload.kind
+literal:faststudio.storage.Upload.kind=file
+literal:faststudio.storage.Upload.kind=image
+literal:faststudio.storage._UploadKind
+literal:faststudio.storage._UploadKind=file
+literal:faststudio.storage._UploadKind=image
+mount:/assets
+py:faststudio.ALL
+py:faststudio.Admin
+py:faststudio.AuthBackend
+py:faststudio.AuthenticatedUser
+py:faststudio.BackendCapabilities
+py:faststudio.ConfigurationError
+py:faststudio.FastStudioError
+py:faststudio.FlagAccountGuard
+py:faststudio.InMemoryRateLimiter
+py:faststudio.ModelAdmin
+py:faststudio.ModelUserBackend
+py:faststudio.RateLimitDecision
+py:faststudio.RateLimiter
+py:faststudio.RateLimiterUnavailable
+py:faststudio.__version__
+py:faststudio.actions.ActionRefused
+py:faststudio.actions.ActionRefused(message)
+py:faststudio.actions.action
+py:faststudio.actions.action(confirm)
+py:faststudio.actions.action(destructive)
+py:faststudio.actions.action(label)
+py:faststudio.actions.action(permission)
+py:faststudio.actions.action(placement)
+py:faststudio.admin.Admin
+py:faststudio.admin.Admin(app)
+py:faststudio.admin.Admin(audit_log)
+py:faststudio.admin.Admin(auth_backend)
+py:faststudio.admin.Admin(base_url)
+py:faststudio.admin.Admin(client_rate_limiter)
+py:faststudio.admin.Admin(dashboard)
+py:faststudio.admin.Admin(default_locale)
+py:faststudio.admin.Admin(engine)
+py:faststudio.admin.Admin(field_adapters)
+py:faststudio.admin.Admin(locales)
+py:faststudio.admin.Admin(max_action_keys)
+py:faststudio.admin.Admin(max_export_rows)
+py:faststudio.admin.Admin(max_list_offset)
+py:faststudio.admin.Admin(max_page_size)
+py:faststudio.admin.Admin(rate_limiter)
+py:faststudio.admin.Admin(secret_key)
+py:faststudio.admin.Admin(secure_cookies)
+py:faststudio.admin.Admin(session_idle_timeout)
+py:faststudio.admin.Admin(session_maker)
+py:faststudio.admin.Admin(session_max_age)
+py:faststudio.admin.Admin(session_store)
+py:faststudio.admin.Admin(show_powered_by)
+py:faststudio.admin.Admin(storage)
+py:faststudio.admin.Admin(sync_permissions_on_startup)
+py:faststudio.admin.Admin(theme)
+py:faststudio.admin.Admin(title)
+py:faststudio.admin.Admin.base_url
+py:faststudio.admin.Admin.register
+py:faststudio.admin.Admin.title
+py:faststudio.audit.AuditEvent
+py:faststudio.audit.AuditEvent.action
+py:faststudio.audit.AuditEvent.actor_id
+py:faststudio.audit.AuditEvent.actor_label
+py:faststudio.audit.AuditEvent.changes
+py:faststudio.audit.AuditEvent.client
+py:faststudio.audit.AuditEvent.effect
+py:faststudio.audit.AuditEvent.key
+py:faststudio.audit.AuditEvent.model
+py:faststudio.audit.AuditEvent.occurred_at
+py:faststudio.audit.AuditEvent.source
+py:faststudio.audit.AuditEvent.subject_id
+py:faststudio.audit.AuditEvent.subject_label
+py:faststudio.audit.AuditEvent.submitted_username
+py:faststudio.audit.AuditSink
+py:faststudio.audit.AuditSink.prune
+py:faststudio.audit.AuditSink.record
+py:faststudio.audit.AuditSink.record_unknown_usernames
+py:faststudio.audit.visible_events
+py:faststudio.audit.visible_events(key_column)
+py:faststudio.audit.visible_events(model_column)
+py:faststudio.audit.visible_events(request)
+py:faststudio.auth.backend.AuthBackend
+py:faststudio.auth.backend.AuthBackend.authenticate
+py:faststudio.auth.backend.AuthBackend.faststudio_capabilities
+py:faststudio.auth.backend.AuthBackend.get_user
+py:faststudio.auth.backend.AuthenticatedUser
+py:faststudio.auth.backend.AuthenticatedUser.auth_version
+py:faststudio.auth.backend.AuthenticatedUser.id
+py:faststudio.auth.backend.AuthenticatedUser.username
+py:faststudio.auth.capabilities.ALL
+py:faststudio.auth.capabilities.AccountManager
+py:faststudio.auth.capabilities.AccountManager.check_password
+py:faststudio.auth.capabilities.AccountManager.create_admin
+py:faststudio.auth.capabilities.AccountManager.find_account
+py:faststudio.auth.capabilities.AccountManager.password_validators
+py:faststudio.auth.capabilities.AccountManager.required_fields
+py:faststudio.auth.capabilities.AccountManager.set_password
+py:faststudio.auth.capabilities.AccountManager.user_inputs
+py:faststudio.auth.capabilities.AllPermissions
+py:faststudio.auth.capabilities.AuditedAccount
+py:faststudio.auth.capabilities.AuditedAccount.account_id
+py:faststudio.auth.capabilities.AuditedAccount.expected
+py:faststudio.auth.capabilities.AuditedAccount.stored
+py:faststudio.auth.capabilities.AuditedAccount.username
+py:faststudio.auth.capabilities.BackendCapabilities
+py:faststudio.auth.capabilities.BackendCapabilities.account_guard
+py:faststudio.auth.capabilities.BackendCapabilities.accounts
+py:faststudio.auth.capabilities.BackendCapabilities.password_endpoints
+py:faststudio.auth.capabilities.BackendCapabilities.permission_schema
+py:faststudio.auth.capabilities.BackendCapabilities.permissions
+py:faststudio.auth.capabilities.BackendCapabilities.register_admins
+py:faststudio.auth.capabilities.BackendCapabilities.session_revocation
+py:faststudio.auth.capabilities.BackendCapabilities.username_audit
+py:faststudio.auth.capabilities.PermissionBackend
+py:faststudio.auth.capabilities.PermissionBackend.resolve
+py:faststudio.auth.capabilities.PermissionBackend.resolve_accounts
+py:faststudio.auth.capabilities.PermissionSchema
+py:faststudio.auth.capabilities.PermissionSchema.codename_field
+py:faststudio.auth.capabilities.PermissionSchema.group_model
+py:faststudio.auth.capabilities.PermissionSchema.group_permissions
+py:faststudio.auth.capabilities.PermissionSchema.group_users
+py:faststudio.auth.capabilities.PermissionSchema.name_field
+py:faststudio.auth.capabilities.PermissionSchema.permission_groups
+py:faststudio.auth.capabilities.PermissionSchema.permission_model
+py:faststudio.auth.capabilities.PermissionSchema.permission_users
+py:faststudio.auth.capabilities.PermissionSchema.user_groups
+py:faststudio.auth.capabilities.PermissionSchema.user_model
+py:faststudio.auth.capabilities.PermissionSchema.user_permissions
+py:faststudio.auth.capabilities.Permissions
+py:faststudio.auth.capabilities.SessionRevocation
+py:faststudio.auth.capabilities.SessionRevocation.rotate_session_token
+py:faststudio.auth.capabilities.UsernameAudit
+py:faststudio.auth.capabilities.UsernameAudit.audit
+py:faststudio.auth.capabilities.UsernameAudit.fix
+py:faststudio.auth.guard.AccountGuard
+py:faststudio.auth.guard.AccountGuard.admin_flag
+py:faststudio.auth.guard.AccountGuard.before_write
+py:faststudio.auth.guard.AccountGuard.check_model
+py:faststudio.auth.guard.AccountGuard.guards
+py:faststudio.auth.guard.AccountGuard.protected_fields
+py:faststudio.auth.guard.AccountGuard.secret_fields
+py:faststudio.auth.guard.FlagAccountGuard
+py:faststudio.auth.guard.FlagAccountGuard(admin_flag)
+py:faststudio.auth.guard.FlagAccountGuard(flags)
+py:faststudio.auth.guard.FlagAccountGuard(model)
+py:faststudio.auth.guard.FlagAccountGuard(pk_field)
+py:faststudio.auth.guard.FlagAccountGuard(secret_fields)
+py:faststudio.auth.guard.FlagAccountGuard.admin_flag
+py:faststudio.auth.guard.FlagAccountGuard.before_write
+py:faststudio.auth.guard.FlagAccountGuard.check_model
+py:faststudio.auth.guard.FlagAccountGuard.guards
+py:faststudio.auth.guard.FlagAccountGuard.protected_fields
+py:faststudio.auth.guard.FlagAccountGuard.secret_fields
+py:faststudio.auth.guard.PostWriteCheck
+py:faststudio.auth.guard.RefusalCode
+py:faststudio.auth.guard.WriteAction
+py:faststudio.auth.guard.WriteIntent
+py:faststudio.auth.guard.WriteIntent.action
+py:faststudio.auth.guard.WriteIntent.changes
+py:faststudio.auth.guard.WriteIntent.model
+py:faststudio.auth.guard.WriteIntent.obj
+py:faststudio.auth.guard.WriteRefused
+py:faststudio.auth.guard.WriteRefused(code)
+py:faststudio.auth.guard.WriteRefused(message)
+py:faststudio.auth.model_backend.ModelUserBackend
+py:faststudio.auth.model_backend.ModelUserBackend(is_active_field)
+py:faststudio.auth.model_backend.ModelUserBackend(is_admin_field)
+py:faststudio.auth.model_backend.ModelUserBackend(model)
+py:faststudio.auth.model_backend.ModelUserBackend(password_endpoints)
+py:faststudio.auth.model_backend.ModelUserBackend(password_field)
+py:faststudio.auth.model_backend.ModelUserBackend(password_validators)
+py:faststudio.auth.model_backend.ModelUserBackend(session_token_field)
+py:faststudio.auth.model_backend.ModelUserBackend(username_field)
+py:faststudio.auth.model_backend.ModelUserBackend.authenticate
+py:faststudio.auth.model_backend.ModelUserBackend.faststudio_capabilities
+py:faststudio.auth.model_backend.ModelUserBackend.get_user
+py:faststudio.auth.passwords.dummy_verify_async
+py:faststudio.auth.passwords.dummy_verify_async(password)
+py:faststudio.auth.passwords.hash_password
+py:faststudio.auth.passwords.hash_password(password)
+py:faststudio.auth.passwords.hash_password_async
+py:faststudio.auth.passwords.hash_password_async(password)
+py:faststudio.auth.passwords.is_password_hash
+py:faststudio.auth.passwords.is_password_hash(value)
+py:faststudio.auth.passwords.prepare_dummy_hash
+py:faststudio.auth.passwords.verify_password_async
+py:faststudio.auth.passwords.verify_password_async(password)
+py:faststudio.auth.passwords.verify_password_async(stored_hash)
+py:faststudio.auth.permissions.current_admin
+py:faststudio.auth.permissions.current_admin(request)
+py:faststudio.auth.permissions.has_perm
+py:faststudio.auth.permissions.has_perm(codename)
+py:faststudio.auth.permissions.has_perm(request)
+py:faststudio.auth.session.new_session_token
+py:faststudio.auth.validators.CommonPasswordValidator
+py:faststudio.auth.validators.CommonPasswordValidator(path)
+py:faststudio.auth.validators.CommonPasswordValidator.passwords
+py:faststudio.auth.validators.CommonPasswordValidator.validate
+py:faststudio.auth.validators.DEFAULT_VALIDATORS
+py:faststudio.auth.validators.MinimumLengthValidator
+py:faststudio.auth.validators.MinimumLengthValidator(min_length)
+py:faststudio.auth.validators.MinimumLengthValidator.validate
+py:faststudio.auth.validators.NumericPasswordValidator
+py:faststudio.auth.validators.NumericPasswordValidator.validate
+py:faststudio.auth.validators.PasswordValidator
+py:faststudio.auth.validators.PasswordValidator.validate
+py:faststudio.auth.validators.UserAttributeSimilarityValidator
+py:faststudio.auth.validators.UserAttributeSimilarityValidator(max_similarity)
+py:faststudio.auth.validators.UserAttributeSimilarityValidator.validate
+py:faststudio.auth.validators.validate_password
+py:faststudio.auth.validators.validate_password(password)
+py:faststudio.auth.validators.validate_password(user_inputs)
+py:faststudio.auth.validators.validate_password(validators)
+py:faststudio.cli.CliIO
+py:faststudio.cli._io.CliIO
+py:faststudio.cli._io.CliIO.confirm
+py:faststudio.cli._io.CliIO.error
+py:faststudio.cli._io.CliIO.is_tty
+py:faststudio.cli._io.CliIO.need_terminal
+py:faststudio.cli._io.CliIO.read_line
+py:faststudio.cli._io.CliIO.read_password
+py:faststudio.cli._io.CliIO.write
+py:faststudio.cli.main
+py:faststudio.cli.main(argv)
+py:faststudio.cli.main(io)
+py:faststudio.contrib.audit.AuditModels
+py:faststudio.contrib.audit.DatabaseAuditSink
+py:faststudio.contrib.audit.admins.audit_admin
+py:faststudio.contrib.audit.admins.audit_admin(models)
+py:faststudio.contrib.audit.audit_admin
+py:faststudio.contrib.audit.models.AuditEventMixin
+py:faststudio.contrib.audit.models.AuditEventMixin.action
+py:faststudio.contrib.audit.models.AuditEventMixin.actor_id
+py:faststudio.contrib.audit.models.AuditEventMixin.actor_label
+py:faststudio.contrib.audit.models.AuditEventMixin.changes
+py:faststudio.contrib.audit.models.AuditEventMixin.client
+py:faststudio.contrib.audit.models.AuditEventMixin.effect
+py:faststudio.contrib.audit.models.AuditEventMixin.id
+py:faststudio.contrib.audit.models.AuditEventMixin.key
+py:faststudio.contrib.audit.models.AuditEventMixin.model
+py:faststudio.contrib.audit.models.AuditEventMixin.occurred_at
+py:faststudio.contrib.audit.models.AuditEventMixin.source
+py:faststudio.contrib.audit.models.AuditEventMixin.subject_id
+py:faststudio.contrib.audit.models.AuditEventMixin.subject_label
+py:faststudio.contrib.audit.models.AuditEventMixin.submitted_username
+py:faststudio.contrib.audit.models.AuditModels
+py:faststudio.contrib.audit.models.AuditModels(base)
+py:faststudio.contrib.audit.models.AuditModels(table_name)
+py:faststudio.contrib.audit.sink.DatabaseAuditSink
+py:faststudio.contrib.audit.sink.DatabaseAuditSink(models)
+py:faststudio.contrib.audit.sink.DatabaseAuditSink(record_unknown_usernames)
+py:faststudio.contrib.audit.sink.DatabaseAuditSink.prune
+py:faststudio.contrib.audit.sink.DatabaseAuditSink.record
+py:faststudio.contrib.auth.AuthModels
+py:faststudio.contrib.auth.CommonPasswordValidator
+py:faststudio.contrib.auth.DEFAULT_VALIDATORS
+py:faststudio.contrib.auth.DatabaseAuthBackend
+py:faststudio.contrib.auth.MinimumLengthValidator
+py:faststudio.contrib.auth.NumericPasswordValidator
+py:faststudio.contrib.auth.PasswordValidator
+py:faststudio.contrib.auth.UserAttributeSimilarityValidator
+py:faststudio.contrib.auth.admins.group_admin
+py:faststudio.contrib.auth.admins.group_admin(models)
+py:faststudio.contrib.auth.admins.permission_admin
+py:faststudio.contrib.auth.admins.permission_admin(models)
+py:faststudio.contrib.auth.admins.user_admin
+py:faststudio.contrib.auth.admins.user_admin(models)
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend(models)
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend(password_validators)
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend(register_admins)
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.audit
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.authenticate
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.check_password
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.create_admin
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.faststudio_capabilities
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.find_account
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.fix
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.get_user
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.required_fields
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.resolve
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.resolve_accounts
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.rotate_session_token
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.set_password
+py:faststudio.contrib.auth.backend.DatabaseAuthBackend.user_inputs
+py:faststudio.contrib.auth.group_admin
+py:faststudio.contrib.auth.models.AuthModels
+py:faststudio.contrib.auth.models.AuthModels(base)
+py:faststudio.contrib.auth.models.AuthModels(table_prefix)
+py:faststudio.contrib.auth.models.GroupMixin
+py:faststudio.contrib.auth.models.GroupMixin.id
+py:faststudio.contrib.auth.models.GroupMixin.name
+py:faststudio.contrib.auth.models.MAX_USERNAME_LENGTH
+py:faststudio.contrib.auth.models.PermissionMixin
+py:faststudio.contrib.auth.models.PermissionMixin.codename
+py:faststudio.contrib.auth.models.PermissionMixin.id
+py:faststudio.contrib.auth.models.PermissionMixin.name
+py:faststudio.contrib.auth.models.UserMixin
+py:faststudio.contrib.auth.models.UserMixin.date_joined
+py:faststudio.contrib.auth.models.UserMixin.email
+py:faststudio.contrib.auth.models.UserMixin.id
+py:faststudio.contrib.auth.models.UserMixin.is_active
+py:faststudio.contrib.auth.models.UserMixin.is_superuser
+py:faststudio.contrib.auth.models.UserMixin.last_login
+py:faststudio.contrib.auth.models.UserMixin.password_hash
+py:faststudio.contrib.auth.models.UserMixin.session_token
+py:faststudio.contrib.auth.models.UserMixin.username
+py:faststudio.contrib.auth.models.UserMixin.username_normalized
+py:faststudio.contrib.auth.models.normalize_username
+py:faststudio.contrib.auth.models.normalize_username(username)
+py:faststudio.contrib.auth.normalize_username
+py:faststudio.contrib.auth.permission_admin
+py:faststudio.contrib.auth.user_admin
+py:faststudio.contrib.redis.RedisRateLimiter
+py:faststudio.contrib.redis.RedisSessionStore
+py:faststudio.contrib.redis._limiter.RedisRateLimiter
+py:faststudio.contrib.redis._limiter.RedisRateLimiter(key_secret)
+py:faststudio.contrib.redis._limiter.RedisRateLimiter(max_attempts)
+py:faststudio.contrib.redis._limiter.RedisRateLimiter(prefix)
+py:faststudio.contrib.redis._limiter.RedisRateLimiter(redis)
+py:faststudio.contrib.redis._limiter.RedisRateLimiter(window_seconds)
+py:faststudio.contrib.redis._limiter.RedisRateLimiter.hit
+py:faststudio.contrib.redis._limiter.RedisRateLimiter.reset
+py:faststudio.contrib.redis._sessions.RedisSessionStore
+py:faststudio.contrib.redis._sessions.RedisSessionStore(prefix)
+py:faststudio.contrib.redis._sessions.RedisSessionStore(redis)
+py:faststudio.contrib.redis._sessions.RedisSessionStore.create
+py:faststudio.contrib.redis._sessions.RedisSessionStore.get
+py:faststudio.contrib.redis._sessions.RedisSessionStore.revoke
+py:faststudio.contrib.redis._sessions.RedisSessionStore.revoke_account
+py:faststudio.contrib.redis._sessions.RedisSessionStore.touch
+py:faststudio.contrib.sessions.DatabaseSessionStore
+py:faststudio.contrib.sessions.SessionModels
+py:faststudio.contrib.sessions.models.SessionMixin
+py:faststudio.contrib.sessions.models.SessionMixin.account_id
+py:faststudio.contrib.sessions.models.SessionMixin.auth_version
+py:faststudio.contrib.sessions.models.SessionMixin.created_at
+py:faststudio.contrib.sessions.models.SessionMixin.expires_at
+py:faststudio.contrib.sessions.models.SessionMixin.idle_timeout
+py:faststudio.contrib.sessions.models.SessionMixin.seen
+py:faststudio.contrib.sessions.models.SessionMixin.session_id
+py:faststudio.contrib.sessions.models.SessionMixin.token_hash
+py:faststudio.contrib.sessions.models.SessionModels
+py:faststudio.contrib.sessions.models.SessionModels(base)
+py:faststudio.contrib.sessions.models.SessionModels(table_name)
+py:faststudio.contrib.sessions.store.DatabaseSessionStore
+py:faststudio.contrib.sessions.store.DatabaseSessionStore(clock)
+py:faststudio.contrib.sessions.store.DatabaseSessionStore(models)
+py:faststudio.contrib.sessions.store.DatabaseSessionStore(session_maker)
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.clear_expired
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.create
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.get
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.revoke
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.revoke_account
+py:faststudio.contrib.sessions.store.DatabaseSessionStore.touch
+py:faststudio.dashboard.Chart
+py:faststudio.dashboard.Chart.aggregate
+py:faststudio.dashboard.Chart.bucket
+py:faststudio.dashboard.Chart.field
+py:faststudio.dashboard.Chart.group_by
+py:faststudio.dashboard.Chart.kind
+py:faststudio.dashboard.Chart.limit
+py:faststudio.dashboard.Chart.model
+py:faststudio.dashboard.Chart.title
+py:faststudio.dashboard.Chart.where
+py:faststudio.dashboard.Metric
+py:faststudio.dashboard.Metric.aggregate
+py:faststudio.dashboard.Metric.field
+py:faststudio.dashboard.Metric.model
+py:faststudio.dashboard.Metric.title
+py:faststudio.dashboard.Metric.where
+py:faststudio.dashboard.RecentRecords
+py:faststudio.dashboard.RecentRecords.fields
+py:faststudio.dashboard.RecentRecords.limit
+py:faststudio.dashboard.RecentRecords.model
+py:faststudio.dashboard.RecentRecords.ordering
+py:faststudio.dashboard.RecentRecords.title
+py:faststudio.exceptions.ConfigurationError
+py:faststudio.exceptions.FastStudioError
+py:faststudio.fields.FieldAdapter
+py:faststudio.fields.FieldAdapter.accepts
+py:faststudio.fields.FieldAdapter.choices
+py:faststudio.fields.FieldAdapter.field_type
+py:faststudio.fields.FieldAdapter.match
+py:faststudio.fields.FieldAdapter.max_length
+py:faststudio.fields.FieldAdapter.max_value
+py:faststudio.fields.FieldAdapter.min_value
+py:faststudio.fields.FieldAdapter.supports
+py:faststudio.fields.FieldAdapter.to_python
+py:faststudio.fields.FieldAdapter.to_wire
+py:faststudio.fields.TIME
+py:faststudio.has_perm
+py:faststudio.hash_password
+py:faststudio.i18n.LocalizedText
+py:faststudio.i18n.request_locale
+py:faststudio.i18n.request_locale(request)
+py:faststudio.model_admin.ModelAdmin
+py:faststudio.model_admin.ModelAdmin.__init_subclass__
+py:faststudio.model_admin.ModelAdmin.actions
+py:faststudio.model_admin.ModelAdmin.audit_redact
+py:faststudio.model_admin.ModelAdmin.can_create
+py:faststudio.model_admin.ModelAdmin.can_delete
+py:faststudio.model_admin.ModelAdmin.can_edit
+py:faststudio.model_admin.ModelAdmin.can_export
+py:faststudio.model_admin.ModelAdmin.column_labels
+py:faststudio.model_admin.ModelAdmin.exclude
+py:faststudio.model_admin.ModelAdmin.export_fields
+py:faststudio.model_admin.ModelAdmin.extra_permissions
+py:faststudio.model_admin.ModelAdmin.has_create_permission
+py:faststudio.model_admin.ModelAdmin.has_delete_permission
+py:faststudio.model_admin.ModelAdmin.has_edit_permission
+py:faststudio.model_admin.ModelAdmin.has_view_permission
+py:faststudio.model_admin.ModelAdmin.help_texts
+py:faststudio.model_admin.ModelAdmin.icon
+py:faststudio.model_admin.ModelAdmin.identity
+py:faststudio.model_admin.ModelAdmin.list_display
+py:faststudio.model_admin.ModelAdmin.list_filter
+py:faststudio.model_admin.ModelAdmin.many_to_many
+py:faststudio.model_admin.ModelAdmin.many_to_many_limits
+py:faststudio.model_admin.ModelAdmin.model
+py:faststudio.model_admin.ModelAdmin.name
+py:faststudio.model_admin.ModelAdmin.name_plural
+py:faststudio.model_admin.ModelAdmin.ordering
+py:faststudio.model_admin.ModelAdmin.page_size
+py:faststudio.model_admin.ModelAdmin.readonly_fields
+py:faststudio.model_admin.ModelAdmin.related
+py:faststudio.model_admin.ModelAdmin.search_fields
+py:faststudio.model_admin.ModelAdmin.uploads
+py:faststudio.model_admin.ModelAdmin.visible_rows
+py:faststudio.model_admin.ModelAdmin.widgets
+py:faststudio.security.rate_limit.InMemoryRateLimiter
+py:faststudio.security.rate_limit.InMemoryRateLimiter(clock)
+py:faststudio.security.rate_limit.InMemoryRateLimiter(max_attempts)
+py:faststudio.security.rate_limit.InMemoryRateLimiter(max_keys)
+py:faststudio.security.rate_limit.InMemoryRateLimiter(window_seconds)
+py:faststudio.security.rate_limit.InMemoryRateLimiter.hit
+py:faststudio.security.rate_limit.InMemoryRateLimiter.reset
+py:faststudio.security.rate_limit.RateLimitDecision
+py:faststudio.security.rate_limit.RateLimitDecision.allowed
+py:faststudio.security.rate_limit.RateLimitDecision.retry_after
+py:faststudio.security.rate_limit.RateLimiter
+py:faststudio.security.rate_limit.RateLimiter.hit
+py:faststudio.security.rate_limit.RateLimiter.reset
+py:faststudio.security.rate_limit.RateLimiterUnavailable
+py:faststudio.sessions.InMemorySessionStore
+py:faststudio.sessions.InMemorySessionStore(clock)
+py:faststudio.sessions.InMemorySessionStore(max_sessions)
+py:faststudio.sessions.InMemorySessionStore(max_sessions_per_account)
+py:faststudio.sessions.InMemorySessionStore.__len__
+py:faststudio.sessions.InMemorySessionStore.create
+py:faststudio.sessions.InMemorySessionStore.get
+py:faststudio.sessions.InMemorySessionStore.revoke
+py:faststudio.sessions.InMemorySessionStore.revoke_account
+py:faststudio.sessions.InMemorySessionStore.touch
+py:faststudio.sessions.SessionStore
+py:faststudio.sessions.SessionStore.clear_expired
+py:faststudio.sessions.SessionStore.create
+py:faststudio.sessions.SessionStore.get
+py:faststudio.sessions.SessionStore.revoke
+py:faststudio.sessions.SessionStore.revoke_account
+py:faststudio.sessions.SessionStore.touch
+py:faststudio.sessions.StoreUnavailable
+py:faststudio.sessions.StoredSession
+py:faststudio.sessions.StoredSession.account_id
+py:faststudio.sessions.StoredSession.auth_version
+py:faststudio.sessions.StoredSession.created_at
+py:faststudio.sessions.StoredSession.expires_at
+py:faststudio.sessions.StoredSession.idle_timeout
+py:faststudio.sessions.StoredSession.seen
+py:faststudio.sessions.StoredSession.session_id
+py:faststudio.storage.LocalStorage
+py:faststudio.storage.LocalStorage(root)
+py:faststudio.storage.LocalStorage.delete
+py:faststudio.storage.LocalStorage.keys
+py:faststudio.storage.LocalStorage.open
+py:faststudio.storage.LocalStorage.save
+py:faststudio.storage.Storage
+py:faststudio.storage.Storage.delete
+py:faststudio.storage.Storage.keys
+py:faststudio.storage.Storage.open
+py:faststudio.storage.Storage.save
+py:faststudio.storage.StorageUnavailable
+py:faststudio.storage.Upload
+py:faststudio.storage.Upload.accept
+py:faststudio.storage.Upload.kind
+py:faststudio.storage.Upload.max_bytes
+py:faststudio.theme.Theme
+py:faststudio.theme.Theme(favicon)
+py:faststudio.theme.Theme(font_family)
+py:faststudio.theme.Theme(font_file)
+py:faststudio.theme.Theme(logo)
+py:faststudio.theme.Theme(logo_dark)
+py:faststudio.theme.Theme(primary)
+py:faststudio.theme.Theme(primary_dark)
+py:faststudio.theme.Theme.favicon
+py:faststudio.theme.Theme.font_family
+py:faststudio.theme.Theme.font_file
+py:faststudio.theme.Theme.logo
+py:faststudio.theme.Theme.logo_dark
+py:faststudio.theme.Theme.primary
+py:faststudio.theme.Theme.primary_dark
+route:DELETE /api/v1/models/{identity}/items/{pk}
+route:GET /api/v1/auth/me
+route:GET /api/v1/dashboard/{id}
+route:GET /api/v1/meta
+route:GET /api/v1/models/{identity}/export
+route:GET /api/v1/models/{identity}/fields/{field}/choices
+route:GET /api/v1/models/{identity}/items
+route:GET /api/v1/models/{identity}/items/{pk}
+route:GET /api/v1/models/{identity}/items/{pk}/files/{field}
+route:GET /api/v1/models/{identity}/items/{pk}/links
+route:GET,HEAD /branding/{name}
+route:PATCH /api/v1/models/{identity}/items/{pk}
+route:POST /api/v1/auth/login
+route:POST /api/v1/auth/logout
+route:POST /api/v1/auth/password
+route:POST /api/v1/auth/sign-out-everywhere
+route:POST /api/v1/models/{identity}/actions/{name}
+route:POST /api/v1/models/{identity}/fields/{field}/upload
+route:POST /api/v1/models/{identity}/items
+route:POST /api/v1/models/{identity}/items/{pk}/password
+serving:GET (base_url)
+serving:GET /
+serving:GET /api/v1/missing
+serving:GET /assets/app.css
+serving:GET /assets/missing.css
+serving:GET /books/1
+serving:GET /branding/missing.png
+serving:GET /favicon.svg
+serving:GET /index.html
+serving:HEAD /books/1
+serving:POST /books/1
+stored:audit.action action:<name>
+stored:audit.action change_password
+stored:audit.action cli:changepassword
+stored:audit.action cli:checkusers
+stored:audit.action cli:clearsessions
+stored:audit.action cli:createadmin
+stored:audit.action cli:pruneaudit
+stored:audit.action cli:pruneuploads
+stored:audit.action cli:syncpermissions
+stored:audit.action create
+stored:audit.action delete
+stored:audit.action export
+stored:audit.action login
+stored:audit.action login_failed
+stored:audit.action logout
+stored:audit.action set_password
+stored:audit.action sign_out_everywhere
+stored:audit.action update
+stored:audit.effects
+stored:audit.field_changes
+stored:audit.markers
+stored:audit.max_changes_bytes
+stored:audit.record_keys
+stored:audit.sources
+stored:identity
+stored:password_hashes.contrib_auth_unusable
+stored:password_hashes.identifier
+stored:password_hashes.parameter_names
+stored:password_hashes.prefix
+stored:password_hashes.segments_after_parameters
+stored:password_hashes.version
+stored:permission.create
+stored:permission.delete
+stored:permission.edit
+stored:permission.view
+stored:permissions.codenames
+stored:permissions.custom_actions
+stored:permissions.export_key
+stored:permissions.granted_by
+stored:permissions.sample_identity
+stored:permissions.stored_names
+stored:uploads.max_length
+stored:uploads.pattern
+stored:uploads.random_part
+stored:uploads.samples
+stored:uploads.separator
+wire:api_prefix
+wire:base_url_default
+wire:cookie faststudio_csrftoken
+wire:cookie faststudio_session
+wire:cookie path_rule
+wire:cookie secure_default
+wire:env FASTSTUDIO_SECRET_KEY
+wire:header x-faststudio-csrf
+wire:header x-faststudio-filename
+wire:schema_version
+wire:spa frontend/src/api/client.ts#CSRF_COOKIE
+wire:spa frontend/src/api/client.ts#CSRF_HEADER
+wire:spa frontend/src/api/client.ts#FILENAME_HEADER
+wire:storage faststudio:locale
+wire:storage faststudio:theme

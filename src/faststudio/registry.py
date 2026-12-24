@@ -78,6 +78,8 @@ _DEFAULT_LIST_COLUMNS = 4
 # Option names from Django Admin / SQLAdmin that users commonly carry over.
 _OPTION_ALIASES: dict[str, str] = {
     "list_per_page": "page_size",
+    "column_descriptions": "help_texts",
+    "help_text": "help_texts",
     "verbose_name": "name",
     "verbose_name_plural": "name_plural",
     "readonly": "readonly_fields",
@@ -1089,7 +1091,8 @@ class _Validator:
     def _checked_text(self, option: str, value: object, max_length: int) -> str:
         if not isinstance(value, str) or not value.strip() or len(value) > max_length:
             raise self.fail(f"{option} must be a non-empty str of at most {max_length} chars.")
-        if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in value):
+        # Cs: a lone surrogate cannot be encoded as UTF-8, so /meta would fail.
+        if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in value):
             raise self.fail(
                 f"{option} must not contain control or invisible formatting characters."
             )

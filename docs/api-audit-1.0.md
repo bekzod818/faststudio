@@ -1,24 +1,46 @@
 # Public API audit for 1.0
 
 This is the M68 audit of the v1.0 plan (docs/plans/v1.0.md §2.1). Every
-item that the M67 stability pins record, and every shape, property and enum
-value of the frozen contract baseline, gets one verdict here. ADR-0030
-("Public API at 1.0") turns the verdicts into decisions. ADR-0029 says what
-the stability promise covers.
+item that the M67 and M68 stability pins record, and every shape, property
+and enum value of the frozen contract baseline, gets one verdict here.
+ADR-0030 ("Public API at 1.0") turns the verdicts into decisions. ADR-0029
+says what the stability promise covers.
 
 ## How to read it
 
 - **Items.** An item is a stable id built by `tests/stability/_audit.py`
   from the committed tables in `tests/stability/tables/` and from
-  `tests/stability/contract/baseline.schema.json`, for example
-  `py:faststudio.admin.Admin(engine)`, `route:GET /api/v1/meta` or
-  `contract:FieldMeta.help_text`. The `hook` family holds the scenarios of
-  `http_hook_exceptions.json`: how an exception raised by host code maps to
-  an HTTP answer.
+  `tests/stability/contract/baseline.schema.json`. There are 1198 of them.
+  Examples, by kind:
+  - Python names: `py:faststudio.admin.Admin(engine)`, and re-export paths
+    such as `py:faststudio.Admin`, which are items of their own;
+  - Literal aliases and fields, and each of their values:
+    `literal:faststudio.storage.Upload.kind=image`;
+  - routes and serving rules: `route:GET /api/v1/meta`;
+  - error codes, and the code each `HTTPException` status maps to:
+    `error:http 404`;
+  - headers, and the pinned header scenarios: `header:scenario download`;
+  - hook exceptions (the scenarios of `http_hook_exceptions.json`, how an
+    exception raised by host code maps to an HTTP answer):
+    `hook:ActionRefused from an action`;
+  - CLI commands, arguments and exit codes, and whether a command is
+    required: `cli:command_required`;
+  - wire names, and the SPA's constants:
+    `wire:spa frontend/src/api/client.ts#CSRF_COOKIE`;
+  - contract shapes, properties and enum values:
+    `contract:FieldMeta.help_text`.
 - **Rows.** A row names one item or a pattern in which `*` matches any
   text. The most specific matching row decides: the one with the most
   literal characters, then the fewest `*`. Broad `keep` patterns come
-  first in each section; the rows after them override single items.
+  first in each section; the rows after them override single items. Two
+  equally specific best rows for one item, and a row that decides no item,
+  are errors.
+- **The frozen list.** `tests/stability/audit_items.txt` freezes the 1198
+  items this audit was written against. Wildcards decide only items on that
+  list. An item pinned after M68 must be decided by a row of its own,
+  without `*`, so a broad `keep` never accepts a new name silently. After
+  adding the row, regenerate the list with
+  `uv run python -m tests.stability._audit --write` and review the diff.
 - **Verdicts:**
   - **keep:** no change for 1.0. Where an item is pinned but not covered by
     ADR-0029 (the pins record more than the promise), the note says so.
@@ -32,20 +54,68 @@ the stability promise covers.
     or a bug fix.
 - **Migration.** Every verdict other than `keep` carries a `Migration:` line
   that can go into the CHANGELOG as written.
-- **Checks applied** (plan §2.1): naming patterns (`has_*`, `*_fields`,
-  `*_permission`, `Admin` arguments against `ModelAdmin` options), one
-  concept with two names, private or SQLAlchemy-internal types in public
-  signatures (ADR-0028), `Any` in public signatures, mutable defaults and
-  boolean traps, exceptions without a documented trigger, contract keys
-  whose meaning differs between routes, Literal and enum sets that should
-  be declared open, the status of `faststudio.exceptions`, and `contrib`
-  schema details that would hurt once frozen.
+
+## Checks and results
+
+The checks of plan §2.1, and what each found:
+
+- **Naming patterns** (`has_*`, `*_fields`, `*_permission`, `Admin`
+  arguments against `ModelAdmin` options): uneven in places (`exclude`,
+  `many_to_many_limits`, `Admin(rate_limiter)`, `Admin(audit_log)`), but
+  nothing worth a rename. These are listed in ADR-0030, "Alternatives".
+- **One concept, two names:**
+  - two import paths for one object (`faststudio.hash_password`, the
+    re-exported validators, the `contrib` admin factories): keep; both
+    paths are covered;
+  - `register_admins` is a flag on `DatabaseAuthBackend` and the callback
+    in `BackendCapabilities`: keep, because the flag decides whether the
+    callback is set.
+- **Private or SQLAlchemy-internal types** (ADR-0028):
+  - private Literal aliases and `_WhereValue` appear in field annotations:
+    keep; their values are covered;
+  - mixin columns pin as `MappedColumn`: keep; the schema is covered
+    through `contrib:`;
+  - SQLAlchemy engine, session and column types are the accepted surface.
+- **`Any` in public signatures:**
+  - `visible_events`: document;
+  - `redis: Any`, `type[Any]` for mapped classes, `async_sessionmaker[Any]`
+    and `WriteIntent.obj`: keep.
+- **Mutable defaults and boolean traps:** none (ADR-0030, finding 10).
+  Every boolean argument is keyword-only.
+- **Exceptions without a documented trigger:** every exception has one,
+  but the hook mapping had gaps:
+  - where `WriteRefused` is honoured;
+  - best-effort cleanup;
+  - `503` after a commit;
+  - unchecked refusal codes.
+
+  These are fixed or documented (ADR-0030 H1 to H6).
+- **Keys whose meaning differs:**
+  - the CLI audit `changes.deleted` is a list for `syncpermissions` and a
+    count elsewhere: keep, frozen per action;
+  - `204` on `POST /auth/password` means "session renewed" or, after the
+    H3 fix, "session ended": document (ADR-0030 §2);
+  - the download route ignores unknown query parameters while list, export
+    and choices refuse them: document;
+  - `invalid_query` is also the fallback for an unmapped 4xx: document.
+- **Literal sets that should be open:**
+  - declared open: `ModelMeta.export_formats`, `FilterMeta.kind`,
+    `ActionMeta.placement` and the audit `source`;
+  - kept closed: `WriteAction`, `RefusalCode` and `Effect`.
+- **`faststudio.exceptions`:** becomes a listed public module.
+- **`contrib` schema details:**
+  - `faststudio_audit_event.source` is `String(8)`, which bounds the open
+    `source` set;
+  - constraint names come from the host's naming convention and are not
+    covered;
+  - `faststudio_permission.codename` is `String(100)`, and `register()`
+    already enforces it;
+  - the audit attribute `key` maps to the column `record_key`.
 
 ## Result
 
 The audit finds no rename and nothing to make private. 1.0 is a promise
-about stability, not about perfect naming (plan §5). The candidates that
-were considered and rejected are listed in ADR-0030, "Alternatives".
+about stability, not about perfect naming (plan §5).
 
 - **fix (11 items):**
   - four exceptions that hosts raise from hooks gain `FastStudioError` as a
@@ -53,8 +123,8 @@ were considered and rejected are listed in ADR-0030, "Alternatives".
   - `WriteRefused` refuses a code outside `RefusalCode`;
   - `Theme` declares the keyword-only fields it already has;
   - the endpoint table states the logout rule correctly;
-  - a failure after a committed password change or sign-in no longer
-    answers `503` (ADR-0030 §2);
+  - a failure after a committed password change, or after a sign-in's
+    credentials are verified, no longer answers `503` (ADR-0030 §2);
   - an `ActionRefused` whose message is not a string is logged.
 - **document (36 items):**
   - `faststudio.exceptions` becomes a listed public module;
@@ -64,34 +134,56 @@ were considered and rejected are listed in ADR-0030, "Alternatives".
     derivation, the CLI audit `changes` keys, where `WriteRefused` is
     honoured, best-effort session and storage cleanup, and `503` without
     `Retry-After`.
-- **keep:** everything else, plus the new `ModelAdmin.help_texts` option
-  (new in 0.8, ADR-0030).
+- **keep (1151 items):** everything else, including the 17 re-export
+  paths and the new `ModelAdmin.help_texts` option (new in 0.8, ADR-0030).
 
-`tests/stability/test_audit.py` checks that every pinned item has exactly
-one deciding row, that no row is stale, and that every verdict other than
-`keep` has a migration line.
+`tests/stability/test_audit.py` checks:
+- that every pinned item has exactly one deciding row, and no tie;
+- that no row is stale or decides nothing;
+- that items added after the frozen list have rows of their own;
+- that every verdict other than `keep` has a migration line;
+- that the totals line below matches the computed counts.
 
 <!-- audit:begin -->
+
+Totals: keep 1151, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
 | Item | Verdict | Notes |
 |---|---|---|
 | `py:faststudio.__version__` | keep | |
+| `py:faststudio.ALL` | keep | Re-export of `faststudio.auth.capabilities.ALL`. |
+| `py:faststudio.Admin` | keep | Re-export of `faststudio.admin.Admin`. |
+| `py:faststudio.AuthBackend` | keep | The covered path; the defining module `faststudio.auth.backend` is not public. |
+| `py:faststudio.AuthenticatedUser` | keep | The covered path; the defining module is not public. |
+| `py:faststudio.BackendCapabilities` | keep | Re-export of `faststudio.auth.capabilities.BackendCapabilities`. |
+| `py:faststudio.ConfigurationError` | keep | Re-export; also covered at `faststudio.exceptions` from 0.8. |
+| `py:faststudio.FastStudioError` | keep | Re-export; also covered at `faststudio.exceptions` from 0.8. |
+| `py:faststudio.FlagAccountGuard` | keep | Re-export of `faststudio.auth.guard.FlagAccountGuard`. |
+| `py:faststudio.InMemoryRateLimiter` | keep | The covered path; `faststudio.security.rate_limit` is not public. |
+| `py:faststudio.ModelAdmin` | keep | Re-export of `faststudio.model_admin.ModelAdmin`. |
+| `py:faststudio.ModelUserBackend` | keep | The covered path; `faststudio.auth.model_backend` is not public. |
+| `py:faststudio.RateLimitDecision` | keep | The covered path; `faststudio.security.rate_limit` is not public. |
+| `py:faststudio.RateLimiter` | keep | The covered path; `faststudio.security.rate_limit` is not public. |
+| `py:faststudio.RateLimiterUnavailable` | keep | The covered path. The class gains `FastStudioError` as a base (see its defining row). |
+| `py:faststudio.cli.CliIO` | keep | The covered path; `faststudio.cli._io` is private. |
+| `py:faststudio.has_perm` | keep | Re-export of `faststudio.auth.permissions.has_perm`; both paths are covered. |
+| `py:faststudio.hash_password` | keep | Re-export of `faststudio.auth.passwords.hash_password`; both paths are covered. |
 | `py:faststudio.actions.*` | keep | |
 | `py:faststudio.actions.ActionRefused` | fix | Bases are inconsistent: `StorageUnavailable` subclasses `FastStudioError`, the other hook exceptions do not. Adding a base is additive (`except Exception` still catches it). Migration: `ActionRefused` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your action code should not catch it. |
 | `py:faststudio.admin.Admin*` | keep | `async_sessionmaker[Any]` and SQLAlchemy engine types are the accepted SQLAlchemy surface (ADR-0028). |
 | `py:faststudio.audit.*` | keep | `AuditEvent.changes` uses a private default factory: the empty-mapping default is covered, the factory is not. |
 | `py:faststudio.audit.visible_events(*_column)` | document | Annotated `Any`. Narrowing the annotation would break type-checked host code for no runtime gain, so the accepted values are documented instead. Migration: none; the docs now state that `model_column` and `key_column` are the audit model's mapped `model` and `key` attributes (or string column expressions). |
-| `py:faststudio.auth.backend.*` | keep | Defined in a module that is not public; the covered path is the re-export `faststudio.AuthBackend` / `faststudio.AuthenticatedUser` (ADR-0030). |
+| `py:faststudio.auth.backend.*` | keep | Defined in a module that is not public; the covered paths are the re-exports `faststudio.AuthBackend` and `faststudio.AuthenticatedUser`. |
 | `py:faststudio.auth.capabilities.*` | keep | `type[Any]` for mapped classes is the accepted SQLAlchemy surface. |
 | `py:faststudio.auth.guard.*` | keep | `WriteIntent.obj` is the ORM instance and stays `Any`. |
 | `py:faststudio.auth.guard.WriteRefused` | fix | Same base inconsistency as `ActionRefused`. Migration: `WriteRefused` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your guard should not catch it. |
-| `py:faststudio.auth.guard.WriteRefused(code)` | fix | The code is copied into the response's `code` without a check, so a host can send a value outside the contract's closed `ErrorCode` set. Migration: `WriteRefused(code, message)` now raises `ValueError` unless `code` is `"last_admin"` or `"self_lockout"`, the values its signature already allows. |
-| `py:faststudio.auth.guard.WriteRefused(message)` | document | Honoured (409, the host's code and text) only from the hooks that run inside a write: the account guard and its post-write check, actions, `AccountManager.set_password`, `rotate_session_token` and the audit sink. Raised anywhere else it is an unexpected error (`500 internal_error`). Migration: none; auth.md now lists where `WriteRefused` is honoured. |
+| `py:faststudio.auth.guard.WriteRefused(code)` | fix | The code is copied into the response's `code` unchecked, so a host can squat on FastStudio's codes (`forbidden`, `conflict`) with a 409, or send a value outside the closed `ErrorCode` set. Migration: `WriteRefused(code, message)` now raises `ValueError` unless `code` is `"last_admin"` or `"self_lockout"`, the values its signature already allows; an off-contract code from a subclass is answered as a logged `500`. |
+| `py:faststudio.auth.guard.WriteRefused(message)` | document | Honoured (409, the host's code and text) only from host code that runs inside a write: the account guard and its post-write check, actions, `AccountManager.set_password` and `rotate_session_token`. Raised anywhere else, an audit sink included, it is an unexpected error (`500 internal_error`): a sink never vetoes a write. Migration: none; auth.md now lists where `WriteRefused` is honoured. |
 | `py:faststudio.auth.model_backend.*` | keep | Covered path is `faststudio.ModelUserBackend` (module not public). |
-| `py:faststudio.auth.passwords.*` | keep | `hash_password` also at `faststudio.hash_password`; both paths are covered. |
-| `py:faststudio.auth.permissions.*` | keep | `has_perm` also at `faststudio.has_perm`; both paths are covered. |
+| `py:faststudio.auth.passwords.*` | keep | |
+| `py:faststudio.auth.permissions.*` | keep | |
 | `py:faststudio.auth.session.*` | keep | |
 | `py:faststudio.auth.validators.*` | keep | Also re-exported from `faststudio.contrib.auth`; both paths are covered. |
 | `py:faststudio.cli._io.CliIO*` | keep | Covered path is `faststudio.cli.CliIO`. Its fields are covered, its methods and the private default callables are not (ADR-0011, 0.2 review). |
@@ -114,7 +206,7 @@ one deciding row, that no row is stale, and that every verdict other than
 | `py:faststudio.storage.*` | keep | |
 | `py:faststudio.storage.Storage.keys` | document | Optional members are detected differently: `prune` and `clear_expired` must be coroutine functions, `keys` only callable (it is an async generator). Migration: none; the docs now state how each optional member is detected. |
 | `py:faststudio.theme.*` | keep | |
-| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: none; `Theme` was and stays keyword-only, and now declares it (`kw_only=True`). |
+| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` no longer matches; use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
 
 ## Literal types (literal)
 
@@ -156,8 +248,8 @@ one deciding row, that no row is stale, and that every verdict other than
 |---|---|---|
 | `hook:*` | keep | Mapped as ADR-0029 §1.1 covers: `409 action_refused`, `last_admin` or `self_lockout` with the host's text; `503 service_unavailable` for an unreachable store, limiter or storage, before anything is committed. On logout the `503` also clears the session cookie (ADR-0017 §10). |
 | `hook:ActionRefused from an action, message not a str` | fix | Falls back to the generic text without a trace. Migration: none; an `ActionRefused` whose message is not a `str` now logs a warning; the client still gets the generic text. |
-| `hook:RateLimiterUnavailable from RateLimiter.reset, *` | fix | The reset runs after the password is committed or the credentials are verified, yet the answer is `503`: the user cannot tell whether the password changed, and a correct sign-in fails. A missed reset only leaves a counter that expires. Migration: a rate limiter that fails to reset after a successful sign-in or password change is now logged, and the request succeeds instead of answering `503`. |
-| `hook:StoreUnavailable from SessionStore.create, change password` | fix | The new password is committed and the old session already ended, but the answer is `503`. Migration: when the session store fails after a committed password change, the answer is now `204` with the session cookie cleared, so the admin signs in again with the new password; it was `503`. |
+| `hook:RateLimiterUnavailable from RateLimiter.reset, *` | fix | On a password change the reset runs after the commit; on a sign-in, after the credentials are verified. Either way the answer is `503`: the user cannot tell whether the password changed, and a correct sign-in fails. A missed reset only leaves a counter that expires. Migration: a rate limiter that fails to reset after a successful sign-in or password change is now logged (without keys or username), and the request succeeds instead of answering `503`. |
+| `hook:StoreUnavailable from SessionStore.create, change password` | fix | The new password is committed and the old session already ended, but the answer is `503`. Migration: when the session store fails while issuing the new session after a committed password change, the answer is now `204` with the session and CSRF cookies replaced by ended ones, so the admin signs in again with the new password; it was `503`. |
 | `hook:StoreUnavailable from SessionStore.revoke_account, *` | document | Swallowed by design (`revoke_after_commit`): the committed change already rotated the account's `auth_version`, so the other sessions are refused at their next request. This holds only if a backend's `auth_version` changes with the password and with `rotate_session_token`. Migration: none; auth.md now states that a custom `AuthBackend` must change `auth_version` on a password change and on session-token rotation, and that a store outage after the change is logged, not reported. |
 | `hook:StorageUnavailable from Storage.delete, replacing a file` | document | The record is committed; deleting the replaced file is best-effort and logged (`_lifecycle.release`), and `pruneuploads` removes the orphan. Migration: none; configuration.md now says a storage outage while replacing or clearing a file leaves the old file for `pruneuploads`. |
 | `hook:StorageUnavailable while streaming a download` | document | The status is sent before the first chunk, so a mid-stream outage cannot become a `503`; the response is aborted, as an export is. Migration: none; api-contract.md now says a download that fails after it started is cut off, and clients must treat an incomplete body as a failure. |
