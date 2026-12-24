@@ -52,7 +52,7 @@ The preparation branch itself is **never** named `release/*`: use
 
 ## 2. Verify locally (show all output)
 Check the `Test (SQLAlchemy main, allowed to fail)` job of the last finished CI
-run on `REF` first. It cannot fail CI (the run stays green), so look at the job
+run on `$REF` first. It cannot fail CI (the run stays green), so look at the job
 itself:
 ```bash
 # Push or manual runs only: a fork's pull request from its own branch of that name also matches.

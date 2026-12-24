@@ -15,7 +15,8 @@ unchanged, and checks that it emits no warning at all on the current
 FastStudio (a warning-free 0.8 app runs unchanged, ADR-0029 §5). The public
 additions of 0.8 (`ModelAdmin.help_texts`, the public `faststudio.exceptions`
 module and `FastStudioDeprecationWarning`, `except FastStudioError` catching
-`ActionRefused` and `WriteRefused`, the keyword-only `Theme`) are not in the
+`ActionRefused`, `WriteRefused`, `RateLimiterUnavailable` and
+`StoreUnavailable`, the `WriteRefused` codes, the keyword-only `Theme`) are not in the
 README or an example: the test writes that code itself, the way the v0.8.0
 docs (`configuration.md`, `upgrading.md`, `stability.md`, `theming.md`) show it.
 That code is not hash-pinned, but its assertions are public assertions

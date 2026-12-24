@@ -8,10 +8,12 @@ While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes. From 1.0, the
 stability promise and the deprecation policy in `docs/stability.md` apply.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-25
 
 1.0 freezes the public API reviewed in ADR-0030. It removes nothing:
-0.8 deprecated nothing, so an app that runs on 0.8 runs unchanged.
+0.8 deprecated nothing, so an app that runs on 0.8 runs unchanged. See
+[docs/upgrading.md](docs/upgrading.md#08x--10) and
+[docs/stability.md](docs/stability.md).
 
 ### Changed
 
@@ -19,9 +21,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   and the README and the documentation home no longer say alpha.
 - From 1.0.0, 0.x (0.8 included) is no longer supported; the latest 1.x
   minor gets all fixes and each earlier 1.x minor gets security fixes for
-  6 months after its successor ships (ADR-0029 §3). There are no 0.8.x
-  patch releases: a fix found before 1.0.0 ships in the next 1.0.0
-  pre-release or in 1.0.0 (ADR-0029 §3, amended).
+  6 months after its successor ships (ADR-0029 §3). There were no 0.8.x
+  patch releases (ADR-0029 §3, amended).
 
 ### Documentation
 
@@ -34,6 +35,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   `--extra-index-url` (only the wheel from TestPyPI, its dependencies from
   PyPI) and uses annotated tags. CONTRIBUTING recommends protecting
   `release/*` branches and limiting the `testpypi` environment.
+- ADR-0029 §3 is amended (no 0.x patch releases once `main` carries a
+  1.0.0 pre-release) and has two errata: a `release/1.N` branch is cut at
+  the latest `v1.N.x` tag, and embargoed security fixes skip TestPyPI and
+  are merged, tagged and published to PyPI in one sitting.
 
 ### Tests
 
@@ -1275,7 +1280,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.0
 [0.8.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.8.0
 [0.7.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.1
 [0.7.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.0
