@@ -12,6 +12,8 @@
 </p>
 
 > **Status: alpha.** The public API may change in any `0.x` release until `1.0`.
+> What 1.0 will promise, and how deprecations and support work, is in
+> [Stability and support](https://bekzod818.github.io/faststudio/stability/).
 
 **Documentation:** https://bekzod818.github.io/faststudio/
 

@@ -89,6 +89,8 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- `SECURITY.md`: support for `0.x` ends when 1.0.0 ships. The README's
+  alpha note links to the stability and support page.
 - The 0.7 → 0.8 upgrade guide. `docs/api-contract.md`, `docs/auth.md` and
   `docs/configuration.md` apply the "document" verdicts of the API audit
   (ADR-0030): both meanings of a `204` from the password change, the

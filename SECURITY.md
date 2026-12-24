@@ -10,6 +10,9 @@ security reports seriously.
 | latest `0.x` minor | yes |
 | older `0.x` | no (please upgrade) |
 
+Support for `0.x` ends when 1.0.0 ships; from then on the 1.x support
+window applies (see [docs/stability.md](docs/stability.md)).
+
 ## Reporting a vulnerability
 
 **Do not open a public issue.** Use GitHub's private vulnerability reporting:
