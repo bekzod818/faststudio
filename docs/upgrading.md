@@ -1,5 +1,35 @@
 # Upgrading
 
+## 0.8.x → 1.0
+
+```bash
+pip install -U faststudio
+```
+
+1.0 changes nothing that 0.8 does not warn about, and 0.8 emits no
+deprecation warning: the 1.0 API review renamed and removed nothing
+([ADR-0030](adr/0030-public-api-at-1-0.md)). An app that runs on 0.8 runs on
+1.0 with the same routes, session cookie, database schema, settings and
+dependencies. Before you upgrade, check the 0.8 startup log for the
+`faststudio` warning about public attributes on your `ModelAdmin` subclasses
+(see the helper methods below); if there is none, nothing in your app is
+affected.
+
+### What 1.0 adds
+
+- **The stability promise.** From 1.0 the public API follows Semantic
+  Versioning: a 1.x release never removes or breaks covered API; a
+  deprecated name keeps working, with a warning, until 2.0 (security fixes
+  aside). What is covered, and what
+  is not, is in [Stability and support](stability.md).
+- **A support window.** The latest 1.x minor gets all fixes; each earlier
+  1.x minor gets security fixes for 6 months after its successor ships.
+  There are no 0.8.x patch releases: fixes ship in 1.0, so upgrade.
+- **Helper methods.** If you skipped the 0.8 advice, prefix your own
+  `ModelAdmin` helper methods with `_`
+  ([why](stability.md#your-modeladmin-helper-methods-need-a-_-prefix)): a
+  1.x minor may add a hook with the same name.
+
 ## 0.7.x → 0.8
 
 ```bash

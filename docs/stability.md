@@ -7,10 +7,11 @@ gets fixes. The full rules, with their reasons, are in
 of every public name is in [ADR-0030](adr/0030-public-api-at-1-0.md) and
 the [API audit](api-audit-1.0.md).
 
-Until 1.0.0 is released, FastStudio is in alpha (0.x) and the latest 0.x
-minor release gets fixes. 0.8 is the last 0.x minor, and 1.0 removes only
-what 0.8 warns about. (The 1.0 API review renamed and removed nothing, so
-0.8 has no deprecation warnings.)
+1.0 removes only what 0.8 warned about, and the 1.0 API review renamed and
+removed nothing, so 0.8 has no deprecation warnings and an app that runs on
+0.8 without warnings runs unchanged on 1.0. There are no 0.8.x patch
+releases: a fix found before 1.0.0 ships in the next 1.0.0 pre-release or in
+1.0.0 (ADR-0029 §3).
 
 ## What is covered
 
@@ -149,8 +150,8 @@ instead; warning filters do not apply to it.
 - 0.x is no longer supported once 1.0.0 is released.
 
 [Security policy](https://github.com/bekzod818/faststudio/security/policy)
-explains how to report a vulnerability. From 1.0.0 it also carries the
-table of supported releases and their dates.
+explains how to report a vulnerability and carries the table of supported
+releases and their dates.
 
 ## Python and dependency versions
 

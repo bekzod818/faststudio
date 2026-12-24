@@ -11,9 +11,10 @@
   <a href="https://github.com/astral-sh/ruff"><img alt="Code style: ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
 </p>
 
-> **Status: alpha.** The public API may change in any `0.x` release until `1.0`.
-> What 1.0 will promise, and how deprecations and support work, is in
-> [Stability and support](https://bekzod818.github.io/faststudio/stability/).
+> **Status: stable from 1.0.** The public API follows Semantic Versioning: a
+> 1.x release never removes or breaks covered API; a deprecated name keeps
+> working, with a warning, until 2.0 (security fixes aside). What is covered, how deprecations work and how long each release gets fixes
+> is in [Stability and support](https://bekzod818.github.io/faststudio/stability/).
 
 **Documentation:** https://bekzod818.github.io/faststudio/
 

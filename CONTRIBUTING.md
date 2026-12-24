@@ -206,9 +206,12 @@ Maintainers should configure (Settings → Rules → Rulesets):
 - Block force pushes and deletions; include administrators.
 - Restrict who can push tags matching `v*` (release tags publish to PyPI).
 - Protect the `pypi` and `testpypi` deployment environments with required
-  reviewers.
+  reviewers, and limit `testpypi` to `main` and `release/1.*` (today only
+  `pypi` has reviewers; the `release.yml` ref check guards TestPyPI).
+- Protect `release/*` branches (ADR-0029 §3) before the first release from
+  one.
 
 ## Releasing
 
 Maintainers follow the `release` procedure in `.claude/skills/release/SKILL.md`
-(TestPyPI first, then PyPI via a signed `vX.Y.Z` tag).
+(TestPyPI first, then PyPI via an annotated `vX.Y.Z` tag).

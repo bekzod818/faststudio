@@ -11,7 +11,7 @@
 - License: MIT, copyright "2026 Bekzod"
 - Tagline: "A modern, beautiful admin studio for FastAPI."
 - Short description: "Plug-and-play admin panel for FastAPI and SQLAlchemy 2.0 with a modern React UI."
-- Status: Alpha (v0.x); public API may change until v1.0
+- Status: 1.0 release candidate (1.0.0rc1); the public API is frozen and follows ADR-0029 (SemVer, deprecate before removing; docs/stability.md)
 - Default mount path `/admin` (`base_url`); default UI title "FastStudio"
 
 ## Purpose

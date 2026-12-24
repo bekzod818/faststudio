@@ -25,7 +25,12 @@
   and the maintainer's approval.
 - **Amendments:** §4 Python, 2026-12-24 (PR #118). §2 type checkers,
   2026-12-24 (maintainer approval, PR #120). ADR-0030 (Accepted) amends
-  §1.1 and §1.3.
+  §1.1 and §1.3. §3 0.x fixes before 1.0.0, 2026-12-24 (maintainer
+  approval, PR #125).
+- **Erratum (M72, PR #125, approved by the maintainer):** §3 "a
+  `release/1.N` branch is cut at the `v1.N.0` tag" means the latest
+  `v1.N.x` tag, so patches already released from `main` are kept. No
+  decision changes.
 
 ## Context
 
@@ -359,11 +364,16 @@ for defaults that exist to protect the host.
   - In practice there are at most two security-only minors at a time, and
     usually one.
 - **0.x** is unsupported from the day 1.0.0 is released, 0.8 included.
-  Until then the latest 0.x minor gets fixes, as today.
+  Until then the latest 0.x minor gets fixes, as today, while `main` is on
+  0.x. *(Amended 2026-12-24, PR #125.)* Once `main` carries a 1.0.0
+  pre-release, there are no 0.x patch releases: a fix found before 1.0.0
+  ships in the next 1.0.0 pre-release or in 1.0.0, because `release.yml`
+  builds only `main` or a `release/1.N` branch.
 - **Branches:**
   - Patches come from `main` while `main` has nothing unreleased beyond the
     patch.
-  - Otherwise a `release/1.N` branch is cut at the `v1.N.0` tag. The fix is
+  - Otherwise a `release/1.N` branch is cut at the latest `v1.N.x` tag
+    *(erratum, PR #125)*. The fix is
     cherry-picked onto it, it goes through the usual gate and TestPyPI, and
     it is tagged from that branch.
   - The release skill and `release.yml` take the ref as a parameter, not a
