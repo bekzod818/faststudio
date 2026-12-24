@@ -352,8 +352,8 @@ Implemented in PR #119 (commit 6eb325b).
   500 characters; an empty result is `null`. A comment never fails
   `register()`, because the schema may be shared with other tools. A
   comment that was plain text without surrounding whitespace, of at most
-  500 characters, is published unchanged. configuration.md says so and warns against secrets in
-  comments.
+  500 characters, is published unchanged. configuration.md says so and
+  warns against secrets in comments.
 - **Localization:** values are `LocalizedText`, resolved per request locale
   like `column_labels` (ADR-0025). The fallback is the request locale, then
   `default_locale`, then `en`. A locale mapping must contain text for

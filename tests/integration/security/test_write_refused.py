@@ -306,14 +306,80 @@ async def test_a_text_with_a_dirty_parameter_is_cleaned_in_every_locale(
     assert "\u202e" not in message
 
 
+class _Flip(Text):
+    """A host `Text` that renders clean while it is checked, then dirty."""
+
+    calls = 0
+
+    def render(self, locale: str) -> str:
+        type(self).calls += 1
+        return "clean" if type(self).calls <= 3 else "\x1b[2J\u202eEVIL"
+
+
+class _SlyParams(dict[str, Any]):
+    """A mapping assigned to `Text.params` that turns dirty after a few reads."""
+
+    reads = 0
+
+    def items(self) -> Any:
+        type(self).reads += 1
+        if type(self).reads <= 4:  # as many reads as the check makes
+            return super().items()
+        return {"error": "\x1b[2J\u202eEVIL"}.items()
+
+
+def _flipping_parameter() -> Text:
+    _Flip.calls = 0
+    return Text.english("Clean english", "issue.value_error", error=_Flip("error.last_admin"))
+
+
+def _reassigned_params() -> Text:
+    _SlyParams.reads = 0
+    text = Text.english("Clean english", "issue.value_error", error="fine")
+    text.params = _SlyParams(error="fine")
+    return text
+
+
 @pytest.mark.usefixtures("backend")
 @_EVERY_LOCALE
 @pytest.mark.parametrize("site", sorted(SITES))
 @pytest.mark.parametrize("locale", ["uz", "ru"])
-async def test_the_guard_texts_keep_their_translation(
-    sign_in: SignIn, site: str, locale: str
+@pytest.mark.parametrize(
+    "make", [_flipping_parameter, _reassigned_params], ids=["flipping-param", "sly-params"]
+)
+async def test_what_is_sent_is_what_was_checked(
+    sign_in: SignIn, site: str, locale: str, make: Callable[[], Text]
 ) -> None:
-    raw = Text("error.last_admin")
+    """A text that changes after the check (time of check, time of use) is sent as checked."""
+    Raised.error = WriteRefused("last_admin", make())
+    send, _ = SITES[site]
+    alice = await sign_in("alice")
+    alice.http.headers["accept-language"] = locale
+    response = await send(alice)
+    assert response.status_code == 409
+    message = response.json()["error"]["message"]
+    assert "\x1b" not in message
+    assert "\u202e" not in message
+    assert "EVIL" not in message
+
+
+@pytest.mark.usefixtures("backend")
+@_EVERY_LOCALE
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize("locale", ["uz", "ru"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        Text("error.last_admin"),
+        Text("guard.delete_self"),
+        Text("guard.own_status"),
+        Text("issue.value_error", error=Text("error.last_admin")),
+    ],
+    ids=["last-admin", "delete-self", "own-status", "nested"],
+)
+async def test_faststudio_texts_keep_their_translation(
+    sign_in: SignIn, site: str, locale: str, raw: Text
+) -> None:
     Raised.error = WriteRefused("last_admin", raw)
     send, _ = SITES[site]
     alice = await sign_in("alice")
@@ -327,11 +393,12 @@ async def test_the_guard_texts_keep_their_translation(
 @pytest.mark.usefixtures("backend")
 @_EVERY_LOCALE
 @pytest.mark.parametrize("site", sorted(SITES))
-async def test_a_text_with_a_host_typed_parameter_is_cleaned(sign_in: SignIn, site: str) -> None:
-    """A parameter of a host type (a `Text` subclass) may render differently
-    later than when checked, so the whole message is sent as cleaned English."""
-    raw = Text.english("Clean english", "issue.value_error", error=_LoudText("error.last_admin"))
-    Raised.error = WriteRefused("last_admin", raw)
+async def test_a_text_that_fails_to_render_is_sent_as_cleaned_english(
+    sign_in: SignIn, site: str
+) -> None:
+    text = Text.english("Clean english", "issue.value_error", error="fine")
+    text.params = {"error": text}  # a cycle: rendering never ends
+    Raised.error = WriteRefused("last_admin", text)
     send, _ = SITES[site]
     alice = await sign_in("alice")
     alice.http.headers["accept-language"] = "uz"

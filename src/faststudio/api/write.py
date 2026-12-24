@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, TypeGuard
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio._i18n import BUILTIN_LOCALES, Text
+from faststudio._i18n import BUILTIN_LOCALES, Label, Text
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
@@ -549,15 +549,21 @@ async def _delete_links(
             )
 
 
-def _own_text(value: object) -> TypeGuard[Text]:
-    """Tell whether `value` is an exact `Text` with plain `str`, `int` or such `Text` params.
+def _checked_text(raw: Text) -> Label | None:
+    """Render `raw` once per built-in locale; a frozen copy if every text is clean.
 
-    A host type (a `Text` subclass, a `Label`) could render differently later
-    than when it was checked, so it is never trusted.
+    The copy holds the strings that were checked, so nothing of the host's
+    object (a subclass, a parameter of its own type, a replaced `params`) is
+    read again after the check. None when a text needs cleaning or fails to
+    render.
     """
-    if type(value) is not Text:
-        return False
-    return all(type(param) in {str, int} or _own_text(param) for param in value.params.values())
+    try:
+        texts = {locale: raw.render(locale) for locale in BUILTIN_LOCALES}
+    except Exception:
+        return None
+    if any(plain_message(text) != text for text in texts.values()):
+        return None
+    return Label(texts["en"], texts, texts["en"])
 
 
 def refusal_error(exc: WriteRefused) -> ApiError:
@@ -578,13 +584,13 @@ def refusal_error(exc: WriteRefused) -> ApiError:
         )
         return ApiError(500, "internal_error")
     raw: object = getattr(exc, "message", None)
-    # FastStudio's own guard texts keep their translation; anything else (a
-    # `Text` subclass, a parameter of a host type, or a `Text` that needs
-    # cleaning in any built-in locale) is cleaned.
-    if _own_text(raw) and all(
-        plain_message(raw.render(locale)) == raw.render(locale) for locale in BUILTIN_LOCALES
-    ):
-        return ApiError(409, code, raw)
+    # FastStudio's own guard texts keep their translation, as a frozen copy of
+    # what was checked; anything else is sent as cleaned English.
+    if type(raw) is Text:
+        checked = _checked_text(raw)
+        if checked is not None:
+            return ApiError(409, code, checked)
+        return ApiError(409, code, plain_message(str.__str__(raw)))
     return ApiError(409, code, plain_message(raw if isinstance(raw, str) else None))
 
 
