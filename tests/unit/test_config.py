@@ -93,7 +93,9 @@ def test_secret_not_in_repr() -> None:
     assert settings.secret_key == key
 
 
-@pytest.mark.parametrize("title", ["", "   ", "x" * 101, "Admin\x00", "Ad\u202emin", "tab\tbed"])
+@pytest.mark.parametrize(
+    "title", ["", "   ", "x" * 101, "Admin\x00", "Ad\u202emin", "tab\tbed", "Ad\ud800min"]
+)
 def test_invalid_title(title: str) -> None:
     with pytest.raises(ConfigurationError, match="title"):
         _resolve(title=title)

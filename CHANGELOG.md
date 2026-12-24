@@ -11,11 +11,33 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Added
 
+- `ModelAdmin.help_texts`: form help text per field, a str or a mapping per
+  locale (at most 500 characters), shown under the field and published in
+  `/meta`. An entry replaces the column comment, which stays the default, so
+  `/meta` is unchanged without the option. Opted-in many-to-many fields can
+  have help text too. SQLModel users can publish `Field(description=...)`
+  with `help_texts = {n: f.description for n, f in Hero.model_fields.items()
+  if f.description}`; FastStudio never reads descriptions on its own.
 - Python 3.14 is supported: CI runs the test suite and the wheel smoke test
   on it, and the package declares it. Python 3.11 stays supported in 1.0.
 
+### Fixed
+
+- Host texts checked at startup (`ModelAdmin` labels, names and
+  `help_texts`, `Admin(title=...)`, action labels and confirmations, and
+  dashboard titles) now refuse lone surrogates. Such a text cannot be
+  encoded as UTF-8, so `/meta` or the page answered 500. Action messages
+  drop them at runtime, as they already drop control characters.
+- `column_descriptions` and `help_text` on a `ModelAdmin` now fail with
+  "did you mean 'help_texts'?".
+
 ### Documentation
 
+- The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
+  stability pins a verdict: keep, document or fix; nothing is renamed or
+  made private. ADR-0030 (Proposed) records the result, the 0.8 changes,
+  the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
+  records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
   promise, the deprecation policy and the support window), accepted on
   2026-12-24; the ROADMAP's v1.0 section links them. ADR-0003 and ADR-0011
@@ -48,6 +70,14 @@ listed under **Changed** or **Removed** with migration notes.
 - The Redis tests close their clients on every supported redis-py:
   `Redis.aclose()` arrived in 5.0.1, and 5.0.0 is the `redis` extra's
   floor.
+- A new stability pin, `http_hook_exceptions`, records how each exception
+  that host hooks raise (`ActionRefused`, `WriteRefused`,
+  `StorageUnavailable`, `StoreUnavailable`, `RateLimiterUnavailable`)
+  answers on every path, and fails when a new handler for one of them is
+  not covered (ADR-0029 §1.1).
+- `tests/stability/test_audit.py` fails when a pinned item has no verdict
+  in `docs/api-audit-1.0.md`, when a row matches nothing, or when a verdict
+  other than keep has no migration line.
 
 ### CI
 

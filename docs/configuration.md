@@ -1349,8 +1349,8 @@ with more than one locale (`Admin(locales=...)`), host text can be given per
 locale. These options take `faststudio.i18n.LocalizedText`, a plain `str`
 (used in every locale) or a mapping from built-in locale codes to texts:
 `Admin(title=...)`, `ModelAdmin.name`, `name_plural` and the values of
-`column_labels`, `@action(label=..., confirm=...)`, and the `title` of
-dashboard widgets.
+`column_labels` and `help_texts`, `@action(label=..., confirm=...)`, and the
+`title` of dashboard widgets.
 
 ```python
 from faststudio.actions import action
@@ -1422,7 +1422,8 @@ required database column can never be supplied (excluded, readonly or of an
 unsupported type).
 
 Field metadata sent to the admin UI includes scalar column **defaults** and
-column **comments** (as help text). Don't put secrets in either.
+help text: `ModelAdmin.help_texts`, else the column **comment**. Don't put
+secrets in any of them.
 Columns maintained by the database or SQLAlchemy (`onupdate`, `Sequence`,
 `Computed`, `Identity`, triggers, version id, polymorphic discriminator) are
 read-only automatically. Custom `TypeDecorator`s that convert values are shown
@@ -1441,6 +1442,7 @@ read-only (see `docs/api-contract.md`).
 | `readonly_fields` | `()` | shown, never writable |
 | `exclude` | `()` | never shown, searched, filtered, sorted or writable; cannot appear in any other option; the primary key cannot be excluded; every attribute mapped to an excluded column must be excluded too |
 | `column_labels` | `{}` | `{field: label}` display labels; each label a str or a mapping per locale ([Localized text](#localized-text)) |
+| `help_texts` | `{}` | `{field: text}` help text shown under the form field, replacing the column comment; each text a str or a mapping per locale ([Localized text](#localized-text)), at most 500 characters counted before surrounding whitespace is stripped, no control or invisible formatting characters; column comments are published as they are, without these checks; fields as for `column_labels` (opted-in many-to-many fields included, excluded fields refused); **published to the browser** |
 | `many_to_many` | `()` | many-to-many relationships shown as editable fields; each must be a plain association table (see [Many-to-many fields](#many-to-many-fields)); unlisted relationships stay invisible |
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
 | `related` | `()` | one-to-many relationships shown as panels of child records on the record page (see [Related panels](#related-panels)) |

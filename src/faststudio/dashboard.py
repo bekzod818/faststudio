@@ -68,7 +68,7 @@ def _title(widget: object, value: object) -> LocalizedText:
             raise fail(f"{option} must be a non-empty str.")
         if len(text.strip()) > _MAX_TITLE_LENGTH:
             raise fail(f"{option} must be at most {_MAX_TITLE_LENGTH} characters.")
-        if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in text):
+        if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in text):
             raise fail(f"{option} must not contain control or invisible formatting characters.")
         return text.strip()
 

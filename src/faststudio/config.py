@@ -109,7 +109,7 @@ def _title_text(option: str, value: object) -> str:
     if not clean or len(clean) > MAX_TITLE_LENGTH:
         msg = f"{option} must be 1-{MAX_TITLE_LENGTH} characters."
         raise ConfigurationError(msg)
-    if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in clean):
+    if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in clean):
         msg = f"{option} must not contain control or invisible formatting characters."
         raise ConfigurationError(msg)
     return clean

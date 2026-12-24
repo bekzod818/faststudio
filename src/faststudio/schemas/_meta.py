@@ -257,7 +257,7 @@ def _field_meta(
         timezone=spec.timezone,
         precision=spec.precision,
         scale=spec.scale,
-        help_text=spec.help_text,
+        help_text=None if spec.help_text is None else translate(spec.help_text, locale),
         max_items=None,
         widget=spec.widget,
         upload=None if spec.upload is None else _upload_meta(spec.upload),
@@ -289,7 +289,7 @@ def _many_meta(
         timezone=None,
         precision=None,
         scale=None,
-        help_text=None,
+        help_text=None if field.help_text is None else translate(field.help_text, locale),
         max_items=field.max_items,
     )
 

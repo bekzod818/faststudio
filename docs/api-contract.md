@@ -715,7 +715,7 @@ clients render unknown values with the type's default widget.
 | `relation` | single-column many-to-one foreign keys **to the target table's single-column primary key** only: `{target_identity, target_field, value_type}`; `target_identity` is `null` when the target model is not registered. Composite foreign keys and foreign keys to non-key columns are plain values. A foreign key to a table missing from the metadata is a `ConfigurationError`. |
 | `timezone` | `DateTime(timezone=True)` → `true`; other datetimes (adapted ones included) `false`; non-datetimes `null` |
 | `precision`, `scale` | `decimal` fields only |
-| `help_text` | the column `comment`, **published to the browser** |
+| `help_text` | `ModelAdmin.help_texts` in the request locale, else the column `comment` (many-to-many fields: `help_texts` only); **published to the browser** |
 | `upload` | file and image fields: `{max_bytes, accept}` from `Upload` (ADR-0023); `null` otherwise |
 | `widget` | `ModelAdmin.widgets` hint (ADR-0019): `textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`, or `null` for the type's default; clients treat unknown values as `null` |
 

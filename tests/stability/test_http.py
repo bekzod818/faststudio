@@ -8,31 +8,40 @@ unchanged output with the committed tables.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Coroutine
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI, Query, Request
 from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute
 
+from faststudio.api import write as api_write
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api.errors import ApiError
 from faststudio.api.models import list_items
 from faststudio.query import _params as query_params
 from faststudio.query._params import parse_list_params
+from faststudio.schemas.contract import ErrorCode
 from faststudio.security import headers as security_headers
+from faststudio.sessions import StoreUnavailable
 from tests.stability import _http
 from tests.stability._http import (
     Site,
     build_site,
+    check_hook_coverage,
     describe_route,
     endpoint_reads,
     errors_table,
     flat_routes,
+    hook_exception_sites,
     routes_table,
     session_probe,
     source_files,
 )
+from tests.stability._tables import path_for
 
 
 def _run(coroutine: Coroutine[Any, Any, dict[str, Any]]) -> dict[str, Any]:
@@ -294,6 +303,146 @@ def test_headers_cover_the_documented_behaviour() -> None:
     ]
     assert scenarios["unsafe request without X-FastStudio-CSRF"]["code"] == "csrf_failed"
     assert "strict-transport-security" not in scenarios["SPA shell over plain HTTP"]["headers"]
+
+
+# --------------------------------------------------------------------------- http_hook_exceptions
+
+
+def _committed_hooks() -> dict[str, Any]:
+    table: dict[str, Any] = json.loads(path_for("http_hook_exceptions").read_text("utf-8"))
+    return table
+
+
+class _StatusMovedError(ApiError):
+    """`ApiError` as if `writing` answered its refusals with 400 instead of 409."""
+
+    def __init__(
+        self, status_code: int, code: ErrorCode, message: str | None = None, **kwargs: Any
+    ) -> None:
+        super().__init__(400 if status_code == 409 else status_code, code, message, **kwargs)
+
+
+def test_a_changed_status_changes_http_hook_exceptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = _committed_hooks()["scenarios"]
+    monkeypatch.setattr(api_write, "ApiError", _StatusMovedError)
+    after = _http.collect_hook_exceptions()["scenarios"]
+    refusals = {name for name, s in before.items() if s["exception"] == "WriteRefused"}
+    assert len(refusals) == 11
+    assert {name for name in before if after[name] != before[name]} == refusals
+    for name in refusals:
+        assert before[name]["status"] == 409
+        assert after[name] == {**before[name], "status": 400}
+
+
+def test_hook_exceptions_cover_the_documented_behaviour() -> None:
+    scenarios = _committed_hooks()["scenarios"]
+    by_class: dict[str, set[tuple[int, str | None]]] = {}
+    for scenario in scenarios.values():
+        by_class.setdefault(scenario["exception"], set()).add(
+            (scenario["status"], scenario.get("code"))
+        )
+    assert set(by_class) == set(_http.HOOK_EXCEPTIONS)
+    assert by_class["ActionRefused"] == {(409, "action_refused")}
+    assert scenarios["ActionRefused from an action"]["message"] == "host text"
+    assert scenarios["WriteRefused from AccountGuard.before_write, update"] == {
+        "code": "last_admin",
+        "exception": "WriteRefused",
+        "message": "host text",
+        "request": "PATCH /api/v1/models/faststudio_user/items/1",
+        "status": 409,
+    }
+    for name in ("RateLimiterUnavailable", "StoreUnavailable", "StorageUnavailable"):
+        assert (503, "service_unavailable") in by_class[name], name
+
+
+@pytest.fixture(scope="module")
+def hook_scenarios() -> dict[str, Any]:
+    scenarios: dict[str, Any] = _committed_hooks()["scenarios"]
+    return scenarios
+
+
+def test_the_committed_scenarios_cover_every_handler(hook_scenarios: dict[str, Any]) -> None:
+    sites = hook_exception_sites(source_files())
+    check_hook_coverage(sites, hook_scenarios)
+    assert sites == sorted(_http.HANDLER_SCENARIOS)
+
+
+_TRY = "try:\n        pass\n    except {}:\n        pass"
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        ("api/extra.py", _TRY.format("StorageUnavailable")),
+        ("api/extra.py", _TRY.format("(ValueError, sessions.StoreUnavailable)")),
+        ("security/extra.py", "return isinstance(exc, (OSError, ActionRefused))"),
+        ("api/extra.py", "app.add_exception_handler(RateLimiterUnavailable, on_limiter)"),
+        # A second handler in a function that already has one is a new site too.
+        ("api/write.py", _TRY.format("WriteRefused")),
+    ],
+)
+def test_an_uncovered_handler_fails_the_collector(
+    hook_scenarios: dict[str, Any], path: str, code: str
+) -> None:
+    sources = source_files()
+    extra = f"\n\ndef writing():\n    {code}\n"
+    sources = {**sources, path: sources.get(path, "") + extra}
+    with pytest.raises(RuntimeError, match="not covered"):
+        check_hook_coverage(hook_exception_sites(sources), hook_scenarios)
+
+
+def test_repeated_handlers_get_their_own_sites() -> None:
+    module = (
+        "class Mw:\n"
+        "    async def f(self, exc):\n"
+        "        try:\n            pass\n        except WriteRefused:\n            pass\n"
+        "        return isinstance(exc, WriteRefused) or isinstance(exc, WriteRefused)\n"
+    )
+    sources = {"api/a.py": module, "cli/b.py": module, "contrib/c.py": module}
+    assert hook_exception_sites(sources) == [
+        "api/a.py:Mw.f: except WriteRefused",
+        "api/a.py:Mw.f: isinstance WriteRefused",
+        "api/a.py:Mw.f: isinstance WriteRefused #2",
+    ]
+
+
+def test_a_removed_handler_fails_the_collector(hook_scenarios: dict[str, Any]) -> None:
+    sources = source_files()
+    old = "except StoreUnavailable:"
+    assert sources["api/auth.py"].count(old) == 1
+    sources = {**sources, "api/auth.py": sources["api/auth.py"].replace(old, "except OSError:")}
+    with pytest.raises(RuntimeError, match="no longer in the source"):
+        check_hook_coverage(hook_exception_sites(sources), hook_scenarios)
+
+
+def test_a_class_without_scenarios_fails_the_collector(hook_scenarios: dict[str, Any]) -> None:
+    kept = {
+        name: s for name, s in hook_scenarios.items() if s["exception"] != "RateLimiterUnavailable"
+    }
+    with pytest.raises(RuntimeError, match="no http_hook_exceptions scenario for"):
+        check_hook_coverage(hook_exception_sites(source_files()), kept)
+
+
+def test_a_missing_mapped_scenario_fails_the_collector(hook_scenarios: dict[str, Any]) -> None:
+    kept = dict(hook_scenarios)
+    del kept["StoreUnavailable from SessionStore.revoke, logout"]
+    with pytest.raises(RuntimeError, match="no StoreUnavailable scenario"):
+        check_hook_coverage(hook_exception_sites(source_files()), kept)
+
+
+def test_a_scenario_whose_hook_never_ran_fails_the_collector() -> None:
+    async def run() -> None:
+        async with build_site() as site:
+            hooks = _http._Hooks(site, "StoreUnavailable", {})
+            store = site.admin._sub_app.state.faststudio.session_store
+            never = patch.object(store, "touch", _http._raising(StoreUnavailable("x")))
+            async with hooks.signed_in() as http:
+                await hooks(
+                    "StoreUnavailable never raised", http, "GET", f"{_http.API}/auth/me", [never]
+                )
+
+    with pytest.raises(RuntimeError, match="no StoreUnavailable was raised"):
+        asyncio.run(run())
 
 
 # --------------------------------------------------------------------------- endpoint_reads

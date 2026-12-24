@@ -15,11 +15,13 @@ from tests._stubs import StubAuthBackend
 from tests.factories.models import (
     Account,
     Address,
+    AllTypes,
     Category,
     Engineer,
     Gadget,
     Membership,
     NotMapped,
+    Person,
     Team,
     User,
     Vault,
@@ -432,6 +434,11 @@ def test_any_unknown_public_attribute_rejected(admin: Admin, attr: str) -> None:
     _assert_rejected(admin, f"unknown option '{attr}'.*start with '_'", **{attr: ["email"]})
 
 
+@pytest.mark.parametrize("alias", ["column_descriptions", "help_text"])
+def test_help_text_aliases_point_to_help_texts(admin: Admin, alias: str) -> None:
+    _assert_rejected(admin, f"'{alias}'; did you mean 'help_texts'", **{alias: {"email": "X"}})
+
+
 @pytest.mark.parametrize(
     "alias",
     [
@@ -556,7 +563,7 @@ def test_dialect_dependent_types_not_filterable(admin: Admin, field: str) -> Non
     _assert_rejected(admin, "list_filter", Gadget, list_filter=[field])
 
 
-@pytest.mark.parametrize("bad", ["Us\x00er", "User\u202e", "Us\u200ber", "a\nb"])
+@pytest.mark.parametrize("bad", ["Us\x00er", "User\u202e", "Us\u200ber", "a\nb", "Us\ud800er"])
 @pytest.mark.parametrize("option", ["name", "name_plural"])
 def test_display_text_rejects_control_and_format_chars(admin: Admin, option: str, bad: str) -> None:
     _assert_rejected(admin, "control or invisible", **{option: bad})
@@ -644,3 +651,86 @@ def test_humanize(class_name: str, expected: str) -> None:
     from faststudio.registry import _humanize  # noqa: PLC0415 - private helper
 
     assert _humanize(class_name) == expected
+
+
+# --------------------------------------------------------------------------- help_texts
+
+
+def test_help_texts_override_comments_and_strip(admin: Admin) -> None:
+    admin.register(
+        _admin_class(
+            Person,
+            many_to_many=("follows",),
+            help_texts={"name": "  Shown on the card.  ", "follows": "People this person follows."},
+        )
+    )
+    reg = admin._registry.get("people")
+    assert reg.field_specs["name"].help_text == "Shown on the card."
+    assert reg.field_specs["id"].help_text is None
+    assert reg.many_to_many["follows"].help_text == "People this person follows."
+
+
+def test_help_texts_default_keeps_the_column_comment(admin: Admin) -> None:
+    admin.register(_admin_class(AllTypes, help_texts={"i_int": "Seven by default."}))
+    specs = admin._registry.get("all_types").field_specs
+    assert specs["s_len"].help_text == "A short string"  # the column comment, as before
+    assert specs["i_int"].help_text == "Seven by default."
+
+
+def test_help_text_wins_over_the_column_comment(admin: Admin) -> None:
+    admin.register(_admin_class(AllTypes, help_texts={"s_len": "Up to 50 characters."}))
+    assert admin._registry.get("all_types").field_specs["s_len"].help_text == (
+        "Up to 50 characters."
+    )
+
+
+def test_help_text_accepts_the_longest_allowed_text(admin: Admin) -> None:
+    admin.register(_admin_class(help_texts={"bio": "x" * 500}))
+    assert admin._registry.get("users").field_specs["bio"].help_text == "x" * 500
+
+
+@pytest.mark.parametrize(
+    ("help_texts", "message"),
+    [
+        (["email"], "help_texts must be a mapping"),
+        ("email", "help_texts must be a mapping"),
+        ({"nope": "X"}, "help_texts: unknown field 'nope'"),
+        ({1: "X"}, r"help_texts: entries must be field names \(str\), got 1"),
+        ({"email": ""}, r"help_texts\['email'\] must be a non-empty str of at most 500"),
+        ({"email": "   "}, r"help_texts\['email'\] must be a non-empty str"),
+        ({"email": 1}, r"help_texts\['email'\] must be a non-empty str"),
+        ({"email": "x" * 501}, r"help_texts\['email'\] must be a non-empty str of at most 500"),
+        ({"email": "a\nb"}, "control or invisible"),
+        ({"email": "a\x00b"}, "control or invisible"),
+        ({"email": "Mail\u202e"}, "control or invisible"),
+        ({"email": "Ma\u200bil"}, "control or invisible"),
+        ({"email": "Ma\udc00il"}, "control or invisible"),
+        ({"email": {"de": "E-Mail"}}, r"help_texts\['email'\]: unknown locale 'de'"),
+        ({"email": {}}, r"help_texts\['email'\] must not be an empty mapping"),
+        ({"email": {"en": "x" * 501}}, r"help_texts\['email'\]\['en'\] must be a non-empty str"),
+        ({"email": {"en": "a\tb"}}, "control or invisible"),
+        ({"email": {"ru": "Pochta"}}, r"help_texts\['email'\] needs a text for 'en'"),
+    ],
+)
+def test_invalid_help_texts(admin: Admin, help_texts: Any, message: str) -> None:
+    with pytest.raises(ConfigurationError, match=message) as excinfo:
+        admin.register(_admin_class(help_texts=help_texts))
+    assert "UserAdmin" in str(excinfo.value)
+
+
+def test_excluded_field_cannot_have_help_text(admin: Admin) -> None:
+    _assert_rejected(
+        admin,
+        r"help_texts: 'password_hash' is excluded",
+        exclude=["password_hash"],
+        help_texts={"password_hash": "Argon2 hash"},
+    )
+
+
+def test_help_text_needs_the_many_to_many_opt_in(admin: Admin) -> None:
+    _assert_rejected(
+        admin,
+        "help_texts: 'follows' is a relationship, not a column",
+        Person,
+        help_texts={"follows": "Who they follow."},
+    )

@@ -58,6 +58,7 @@ def test_titles_are_trimmed() -> None:
         (5, "title must be a non-empty str"),
         ("a\nb", "control or invisible"),
         ("a\u200bb", "control or invisible"),
+        ("a\ud800b", "control or invisible"),
     ],
 )
 def test_titles_are_checked(title: object, match: str) -> None:
