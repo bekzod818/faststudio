@@ -152,8 +152,9 @@ except under the security exception in §1.7 and the hardening rule in
   - This amends ADR-0003 and ADR-0011, which required only `"2"`.
   - The ADR for 2.0 decides whether 2.0 still serves `/api/v1`.
   - Security limits may still tighten in a 1.x minor under §1.8. They keep
-    their documented status and error `code` (`400 invalid_query`), so no
-    new status code appears without notice.
+    their documented status and error `code` (for example
+    `400 invalid_query`, `413 payload_too_large`, `422 export_too_large`
+    or `429`), so no new status code appears without notice.
 - **Not covered:**
   - the human-readable `message` and `msg` texts, which are localized
     (ADR-0025);
@@ -239,8 +240,8 @@ do.
   in a patch release when the fix needs it.
 - **Warnings in a patch release.** A patch under this section may add a
   warning about an insecure configuration (for example
-  `secure_cookies=False`), although §2 otherwise allows new warnings only
-  in minor releases.
+  `secure_cookies=False`), although §2 otherwise lands deprecation
+  warnings only in minor releases.
   - The warning is a `faststudio` log record, as `admin.py` already
     reports host misuse with `logger.warning`.
   - It is never a `warnings.warn`: that would fail every host test suite
@@ -277,8 +278,8 @@ for defaults that exist to protect the host.
   - **Warning first.** When the tightened value would stop a configuration
     that starts today, the previous minor release warns first, through the
     `faststudio` logger at startup. Examples are a secret that becomes too
-    short, or a cookie-attribute option that is removed. §1.7 skips this
-    step.
+    short, or a cookie-attribute option whose least strict value is no
+    longer accepted. §1.7 skips this step.
   - **Changes that let the app still start** keep only the conditions
     above. Examples are headers, CSP, session lifetime and hash cost.
 - **What it does not cover.** Renaming or removing a name, a route or a
