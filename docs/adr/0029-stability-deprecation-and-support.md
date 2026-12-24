@@ -66,7 +66,8 @@ re-opens the questions "is this breaking, and how do we ship it?".
 ### 1. What the stability promise covers (from 1.0.0)
 
 "Covered" means a breaking change is allowed only in a major release (2.0),
-except under the security rule in §1.7.
+except under the security exception in §1.7 and the hardening rule in
+§1.8.
 
 #### 1.1 The Python API
 
@@ -187,13 +188,21 @@ The supported versions change only as §4 says.
     breaking.
 - **The values FastStudio writes and reads back:**
   - how a model's identity is derived, and the permission codenames
-    `<identity>.<action>`. A change here would silently grant or revoke
-    access, so it is security-relevant.
+    `<identity>.<action>`.
+    - A change here would silently revoke access (existing grants stop
+      matching) or grant it (a new or renamed model inherits a stale
+      codename), so it is security-relevant.
+    - Any such change, under §1.7 or in a major release, must either fail
+      loudly at startup or ship a data migration.
   - the audit `action` values and `changes` keys, as frozen in ADR-0011's
-    0.3–0.5 freeze reviews;
+    0.3–0.5 freeze reviews. Hosts build alerts and SIEM rules on them, so
+    a silent change would blind those rules.
   - the stored upload key format;
-  - password hashes: the hash parameters may change, but every hash that
-    was valid before must still verify.
+  - password hashes.
+    - The hash parameters may change, and hashes may be upgraded when a
+      user signs in.
+    - Every hash that was valid before must still verify, except under
+      §1.7, for example to retire a broken scheme.
 
 #### 1.6 Not covered
 
@@ -210,18 +219,54 @@ do.
 #### 1.7 Security exception
 
 - **Scope.** A minor or patch release, a backport included, may break a
-  covered use only to close a vulnerability. That means one of:
-  - a published GitHub security advisory (GHSA); or
-  - a finding the security reviewer signed off as one.
-
-  General hardening is not a vulnerability; it goes through deprecation
-  (§2). An example is a `__Host-` cookie prefix.
+  covered use only to close a vulnerability.
+  - **What counts:** a GitHub security advisory (GHSA, draft or published)
+    or a CVE that the maintainer confirms is a vulnerability.
+  - **Who decides:** the maintainer. The security review is input to that
+    decision, not the decision itself.
+  - **Coordinated disclosure:** the fixed releases usually ship before the
+    advisory is published.
+- **What is not a vulnerability:** a change of protocol or format, such
+  as switching cookie names to the `__Secure-` prefix. It goes through
+  deprecation (§2). Security defaults may still tighten in a minor release
+  under §1.8.
 - **How it breaks.** It prefers a loud failure, a `ConfigurationError` at
   startup, over a silent change in behaviour.
 - **What it may do to dependency floors.** It may raise a dependency floor
   in a patch release when the fix needs it.
+- **Warnings in a patch release.** A patch under this section may add a
+  warning about an insecure configuration (for example
+  `secure_cookies=False`), although §2 otherwise allows new warnings only
+  in minor releases.
 - **Records.** The CHANGELOG marks it **Security** and says what to change,
   and `SECURITY.md` states the exception.
+
+#### 1.8 Security hardening of defaults
+
+§1.1 and §1.2 freeze defaults, accepted ranges and limits. Under them, no
+security default could tighten until 2.0. This section is the exception
+for defaults that exist to protect the host.
+
+- **What it covers.** These may tighten in a 1.x minor release:
+  - the security headers and the CSP;
+  - cookie attributes;
+  - session lifetime and idle timeouts;
+  - password-hash cost;
+  - secret-strength checks (`MIN_SECRET_LENGTH`,
+    `MIN_HANDWRITTEN_SECRET_LENGTH`);
+  - rate limits;
+  - size and length limits (page size, `q` length, the list offset cap,
+    upload and import sizes).
+- **Conditions:**
+  - It ships only in a minor release, never in a patch, except under §1.7.
+  - It has a CHANGELOG **Security** entry that names the old and the new
+    value.
+  - It keeps a documented way to restore the old value where that is
+    feasible and safe (an `Admin` argument or a `ModelAdmin` option).
+  - It fails loudly when a host's configuration can no longer start, for
+    example a secret that is now too short.
+- **What it does not cover.** Renaming or removing a name, a route or a
+  wire name. Those still follow §2.
 
 ### 2. Deprecation policy
 
@@ -286,8 +331,14 @@ do.
     it is tagged from that branch.
   - The release skill and `release.yml` take the ref as a parameter, not a
     hard-coded `main`.
-  - Protecting `release/*` branches is a GitHub settings change, which the
-    maintainer makes.
+  - `release.yml` refuses to build any ref other than `main` or a
+    `release/1.N` branch. Tags are checked as today.
+  - Protecting `release/*` branches is a GitHub settings change that the
+    maintainer makes. It must be in place before the first release from a
+    `release/*` branch; until then such a release is not made.
+  - **Embargoed security fixes** are prepared in the GHSA's private fork,
+    not in a public PR. They are released on every supported line at the
+    same time, before the advisory is published.
 - **Where the dates are published.** `SECURITY.md` carries the table and
   the dates from 1.0.0 on. The ADR for 2.0 sets the 1.x end-of-life date.
 
@@ -349,8 +400,8 @@ today (CONTRIBUTING.md).
     for example `faststudio._sync_engine.THREAD_NAME_PREFIX`, and follows
     their refactors. Changing a public assertion is a change to the
     promise.
-  - **They assert only what the promise covers.** For example they check
-    the `SpaConfig` keys the SPA needs, never the whole block.
+  - **They assert only covered behaviour.** The one exception is the few
+    `SpaConfig` keys the SPA needs; they never check the whole block.
   - **When they use deprecated API,** a snapshot asserts the exact
     expected `FastStudioDeprecationWarning`s with `pytest.warns`. It does
     not filter them out.
