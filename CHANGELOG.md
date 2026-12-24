@@ -25,10 +25,9 @@ listed under **Changed** or **Removed** with migration notes.
   name, argument, `ModelAdmin` option or CLI flag keeps working and emits it
   (ADR-0029 §2); the message names the replacement and the removal version,
   and the warning points at your line. 0.8 deprecates nothing (the 1.0 API
-  review renamed and removed nothing). Python
-  shows a `DeprecationWarning` only under `__main__` and in test runners, so
-  run your tests with `-W default::DeprecationWarning` (or turn it into an
-  error) to see uses before an upgrade. A deprecated CLI flag also prints
+  review renamed and removed nothing). To find uses before an upgrade, run
+  your tests with `pytest -W error::faststudio.FastStudioDeprecationWarning`
+  (see `docs/deprecations.md`). A deprecated CLI flag also prints
   `Warning: ...` to stderr.
 - `faststudio.exceptions` is a listed public module with an `__all__`:
   `FastStudioError`, `ConfigurationError` and `FastStudioDeprecationWarning`
@@ -106,9 +105,9 @@ listed under **Changed** or **Removed** with migration notes.
   procedure gain the 1.x rules.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
-  made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,
-  the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
-  records the Python version decisions.
+  made private. ADR-0030 (accepted on 2026-12-24) records the result, the
+  0.8 changes, the new `help_texts` option and the maintainer's decisions.
+  ADR-0029 §4 records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
   promise, the deprecation policy and the support window), accepted on
   2026-12-24; the ROADMAP's v1.0 section links them. ADR-0003 and ADR-0011

@@ -5,7 +5,7 @@
 > v0.1 milestones are listed below; later ones are in
 > the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),
-> [v0.7](plans/v0.7.md)).
+> [v0.7](plans/v0.7.md), [v1.0](plans/v1.0.md)).
 > Guides: [languages](i18n.md), [theming](theming.md),
 > [synchronous engines](sync-engines.md), [SQLModel](sqlmodel.md).
 
