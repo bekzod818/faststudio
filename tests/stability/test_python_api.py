@@ -14,23 +14,29 @@ import decimal
 import enum
 import functools
 import getpass
+import importlib
 import inspect
 import json
 import re
 import time
 import typing
-from collections.abc import Callable, Iterator
-from pathlib import Path
+from collections.abc import Callable, Iterator, Mapping
 from types import MappingProxyType
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 import pytest
 
 import faststudio
+from faststudio import admin as admin_module
 from faststudio.admin import Admin
+from faststudio.auth import validators as validators_module
 from faststudio.auth.capabilities import ALL
 from faststudio.auth.passwords import hash_password, is_password_hash
-from faststudio.auth.validators import MinimumLengthValidator, NumericPasswordValidator
+from faststudio.auth.validators import (
+    CommonPasswordValidator,
+    MinimumLengthValidator,
+    NumericPasswordValidator,
+)
 from faststudio.dashboard import Chart
 from faststudio.exceptions import FastStudioError
 from faststudio.model_admin import OPTION_NAMES, ModelAdmin
@@ -50,11 +56,9 @@ from tests.stability._python_api import (
     normalise,
     type_namespace,
 )
+from tests.stability._source import REPO, SRC, called_name, module_name, source_files
 from tests.stability._tables import path_for, render
 from tests.unit.test_package import FROZEN_MODULES, V0_5_SIGNATURES
-
-REPO = Path(__file__).resolve().parents[2]
-SRC = REPO / "src" / "faststudio"
 
 
 def committed(name: str) -> dict[str, typing.Any]:
@@ -283,7 +287,7 @@ def test_an_optional_member_is_looked_up_with_getattr(
 ) -> None:
     del protocol, facts
     pattern = re.compile(rf'getattr\(\w+, "{re.escape(name)}"')
-    sources = (p.read_text(encoding="utf-8") for p in SRC.rglob("*.py"))
+    sources = source_files().values()
     assert any(pattern.search(source) for source in sources)
 
 
@@ -381,14 +385,150 @@ def _attribute_lookups(source: str) -> set[str]:
     return found
 
 
-def _module_name(path: Path) -> str:
-    return ".".join(path.relative_to(SRC.parent).with_suffix("").parts).removesuffix(".__init__")
+def _lookup_sites(tree: ast.AST) -> Iterator[tuple[ast.expr, ast.expr, ast.AST]]:
+    """``(object, name, node)`` of every lookup `_attribute_lookups` reads."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators, strict=True):
+                target = _namespace_of(right)
+                if isinstance(op, ast.In | ast.NotIn) and target is not None:
+                    yield target, node.left, node
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if _lookup_function(func) is not None and len(node.args) >= 2:
+                yield node.args[0], node.args[1], node
+            elif isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+                target = _namespace_of(func.value)
+                if target is not None:
+                    yield target, node.args[0], node
+
+
+def _strings(value: object) -> list[str] | None:
+    """A string, or a collection of strings, as sorted names; None for anything else."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, tuple | list | set | frozenset) and all(isinstance(v, str) for v in value):
+        return sorted(set(value))
+    return None
+
+
+def _feed_values(module: str, node: ast.expr | None) -> list[str] | None:
+    """The names a feed holds: a literal, a constant of `module`, or ``CONSTANT.items()``."""
+    if node is None:
+        return None
+    try:
+        return _strings(ast.literal_eval(node))
+    except ValueError:
+        pass
+    if isinstance(node, ast.Name):
+        return _strings(getattr(importlib.import_module(module), node.id, None))
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"items", "keys"}
+        and isinstance(node.func.value, ast.Name)
+    ):
+        mapping = getattr(importlib.import_module(module), node.func.value.id, None)
+        return _strings(tuple(mapping)) if isinstance(mapping, Mapping) else None
+    return None
+
+
+def _argument(
+    call: ast.Call, function: ast.FunctionDef | ast.AsyncFunctionDef, name: str
+) -> ast.expr | None:
+    """The argument `call` passes for parameter `name` of `function`."""
+    for keyword in call.keywords:
+        if keyword.arg == name:
+            return keyword.value
+    positional = [a.arg for a in (*function.args.posonlyargs, *function.args.args)]
+    if positional[:1] in (["self"], ["cls"]) and isinstance(call.func, ast.Attribute):
+        positional = positional[1:]
+    index = positional.index(name) if name in positional else len(call.args)
+    return call.args[index] if index < len(call.args) else None
+
+
+def _assigns(function: ast.AST, name: str) -> bool:
+    """Whether `function` binds `name` itself (an assignment, ``for`` target or ``with``)."""
+    return any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for n in ast.walk(function)
+    )
+
+
+def _binds(target: ast.expr, name: str) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(target))
+
+
+def _feeds(
+    module: str, tree: ast.Module, name: ast.Name, site: ast.AST, parents: dict[int, ast.AST]
+) -> dict[str, list[str]]:
+    """Where a computed lookup's name comes from, for the feeds that are FastStudio's own.
+
+    Walking out from the lookup: the innermost ``for`` or comprehension that
+    binds the name gives its iterable; a bare name iterated is followed in
+    turn. A parameter of the enclosing function gives the arguments of every
+    call to that function in the module. A name no scope binds is a module
+    constant. Anything else (host data, attributes) gives nothing.
+    """
+    node: ast.AST = site
+    current = name.id
+    while id(node) in parents:
+        child, node = node, parents[id(node)]
+        loops: list[tuple[ast.expr, ast.expr]] = []
+        if isinstance(node, ast.For | ast.AsyncFor) and child is not node.iter:
+            loops = [(node.target, node.iter)]
+        elif isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp):
+            loops = [(g.target, g.iter) for g in node.generators]
+        for target, iterable in loops:
+            if _binds(target, current):
+                values = _feed_values(module, iterable)
+                if values:
+                    return {ast.unparse(iterable): values}
+                if not isinstance(iterable, ast.Name):
+                    return {}
+                current = iterable.id  # `for m in methods`: follow `methods`
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            arguments = node.args
+            every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+            if current in {a.arg for a in every}:
+                found: set[str] = set()
+                for call in ast.walk(tree):
+                    if isinstance(call, ast.Call) and called_name(call) == node.name:
+                        found |= set(_feed_values(module, _argument(call, node, current)) or ())
+                return {f"{node.name}({current}=...)": sorted(found)} if found else {}
+            if _assigns(node, current):
+                return {}
+    values = _feed_values(module, ast.Name(id=current))
+    return {current: values} if values else {}
+
+
+def _lookup_feeds(module: str, source: str) -> dict[str, dict[str, list[str]]]:
+    """The FastStudio names behind each computed lookup of `module` (see `_LOOKUP_FEEDS`)."""
+    tree = ast.parse(source)
+    parents = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    found: dict[str, dict[str, list[str]]] = {}
+    for target, name, site in _lookup_sites(tree):
+        if isinstance(name, ast.Name):
+            feeds = _feeds(module, tree, name, site, parents)
+            if feeds:
+                key = f"<{ast.unparse(target)}, {name.id}>"
+                for text, values in feeds.items():
+                    merged = set(found.setdefault(key, {}).get(text, ())) | set(values)
+                    found[key][text] = sorted(merged)
+    return found
+
+
+def _feeds_in_src() -> dict[str, dict[str, dict[str, list[str]]]]:
+    feeds = {
+        module_name(SRC / path): _lookup_feeds(module_name(SRC / path), text)
+        for path, text in source_files().items()
+    }
+    return {module: found for module, found in feeds.items() if found}
 
 
 def _lookups_in_src() -> dict[str, set[str]]:
     lookups = {
-        _module_name(path): _attribute_lookups(path.read_text(encoding="utf-8"))
-        for path in sorted(SRC.rglob("*.py"))
+        module_name(SRC / path): _attribute_lookups(text) for path, text in source_files().items()
     }
     return {module: names for module, names in lookups.items() if names}
 
@@ -406,7 +546,11 @@ def _unexplained(lookups: dict[str, set[str]]) -> dict[str, list[str]]:
 def test_every_attribute_lookup_in_src_is_explained() -> None:
     """A ratchet (ADR-0029 §1.1): a new `getattr(obj, "x", default)` may be a new optional
     Protocol member, which must be reviewed and listed in `_OPTIONAL_MEMBERS`; any other
-    lookup goes in `_NON_PROTOCOL_LOOKUPS` with its reason."""
+    lookup goes in `_NON_PROTOCOL_LOOKUPS` with its reason.
+
+    Only `getattr`/`hasattr` probes (and the `vars()` forms) are seen: an optional member
+    must be probed that way, never with `try`/`except AttributeError` or `in dir(obj)`.
+    """
     assert _unexplained(_lookups_in_src()) == {}
 
 
@@ -432,6 +576,83 @@ def test_a_computed_lookup_is_caught() -> None:
     assert _unexplained({"faststudio.sessions": _attribute_lookups(source)}) == {
         "faststudio.sessions": ["<store, name>"]
     }
+
+
+def _pinned_feeds() -> dict[str, dict[str, dict[str, list[str]]]]:
+    return {
+        module: {
+            key: {feed: list(names) for feed, names in feeds.items()} for key, feeds in by.items()
+        }
+        for module, by in _python_api._LOOKUP_FEEDS.items()
+    }
+
+
+def test_the_names_behind_computed_lookups_are_pinned() -> None:
+    """Review M67 (computed lookups): the tuples feeding `<object, name>` lookups are pinned,
+    so a name added to one is reviewed like a new literal lookup."""
+    assert _feeds_in_src() == _pinned_feeds()
+
+
+def test_every_fed_lookup_is_a_listed_lookup() -> None:
+    listed = _python_api._NON_PROTOCOL_LOOKUPS
+    assert {
+        module: sorted(set(keys) - set(listed.get(module, {})))
+        for module, keys in _python_api._LOOKUP_FEEDS.items()
+        if set(keys) - set(listed.get(module, {}))
+    } == {}
+
+
+def test_a_name_added_to_a_feeding_constant_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation: `_STORE_METHODS` grows by one name; the ratchet itself still passes."""
+    monkeypatch.setattr(admin_module, "_STORE_METHODS", (*admin_module._STORE_METHODS, "peek"))
+    assert _unexplained(_lookups_in_src()) == {}
+    feeds = _feeds_in_src()
+    assert feeds != _pinned_feeds()
+    assert "peek" in feeds["faststudio.admin"]["<store, m>"]["_STORE_METHODS"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "key", "feed"),
+    [
+        pytest.param(
+            'for m in ("hit", "reset")',
+            'for m in ("hit", "reset", "peek")',
+            "<limiter, m>",
+            "('hit', 'reset', 'peek')",
+            id="literal-tuple",
+        ),
+        pytest.param(
+            'coroutines=("audit", "fix"),',
+            'coroutines=("audit", "fix", "peek"),',
+            "<value, method>",
+            "_check_protocol(coroutines=...)",
+            id="call-argument",
+        ),
+    ],
+)
+def test_a_name_added_in_the_source_is_caught(old: str, new: str, key: str, feed: str) -> None:
+    source = source_files()["admin.py"]
+    assert source.count(old) == 1, old
+    feeds = _lookup_feeds("faststudio.admin", source.replace(old, new))
+    assert "peek" in feeds[key][feed]
+    assert feeds != _pinned_feeds()["faststudio.admin"]
+
+
+def test_a_new_computed_lookup_fed_by_a_constant_is_caught() -> None:
+    source = (
+        "PROBED = ('describe_user',)\n"
+        "def f(backend):\n    return [getattr(backend, n, None) for n in PROBED]\n"
+    )
+    # `PROBED` is resolved from the real module: give it one that has the constant.
+    feeds = _lookup_feeds("faststudio.admin", source.replace("PROBED", "_STORE_METHODS"))
+    assert feeds == {"<backend, n>": {"_STORE_METHODS": sorted(admin_module._STORE_METHODS)}}
+
+
+def test_lookups_fed_by_host_data_have_no_feed() -> None:
+    source = "def f(obj, registered):\n    return getattr(obj, registered.pk_field)\n"
+    assert _lookup_feeds("faststudio.admin", source) == {}
+    shadowed = "def f(obj, rows):\n    for name in rows:\n        getattr(obj, name)\n"
+    assert _lookup_feeds("faststudio.admin", shadowed) == {}
 
 
 @pytest.mark.parametrize(
@@ -565,6 +786,81 @@ def test_default_validators_pin_their_arguments() -> None:
         "instance": "faststudio.auth.validators.MinimumLengthValidator",
         "state": {"min_length": 12},
     }
+
+
+def test_common_password_validator_pins_its_list_by_digest() -> None:
+    """Finding 42: the public state is the `passwords` property, never the 20 000 items."""
+    entry = committed("python_signatures")["faststudio.auth.validators.DEFAULT_VALIDATORS"]
+    common = entry["value"][3]
+    assert common["instance"] == "faststudio.auth.validators.CommonPasswordValidator"
+    rendered = common["state"]["passwords"]
+    assert re.fullmatch(r"<frozenset of 20000 str, sha256 [0-9a-f]{64}>", rendered)
+
+
+def test_signatures_catch_a_changed_common_password_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation: one more password in the bundled list moves the digest, not only the count."""
+    bundled = validators_module._bundled_passwords()
+    before = normalise(CommonPasswordValidator())
+    monkeypatch.setattr(validators_module, "_bundled_passwords", lambda: bundled | {"hunter2!"})
+    grown = normalise(CommonPasswordValidator())
+    swapped = frozenset({*sorted(bundled)[1:], "hunter2!"})
+    monkeypatch.setattr(validators_module, "_bundled_passwords", lambda: swapped)
+    same_size = normalise(CommonPasswordValidator())
+    states = [
+        typing.cast("dict[str, Any]", v)["state"]["passwords"] for v in (before, grown, same_size)
+    ]
+    assert len(set(states)) == 3
+    assert "of 20001 str" in states[1]
+    assert "of 20000 str" in states[2]
+
+
+def test_a_small_set_of_names_is_not_digested() -> None:
+    assert _python_api._digest(frozenset({"a", "b"})) == frozenset({"a", "b"})
+
+
+class _Slotted:
+    __slots__ = ("_hidden", "limit", "unset")
+
+    def __init__(self) -> None:
+        self.limit = 3
+        self._hidden = "x"
+
+
+class _Callable:
+    def __call__(self) -> None:
+        """A `__call__` instance: no signature in python_signatures."""
+
+
+def test_normalise_reads_slots_without_a_dict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M67 final review, minor 17: a `__slots__` instance rendered an empty state."""
+    monkeypatch.setattr(_Slotted, "__module__", "faststudio.fake")
+    assert normalise(_Slotted()) == {
+        "instance": f"faststudio.fake.{_Slotted.__qualname__}",
+        "state": {"limit": 3},
+    }
+
+
+def test_normalise_refuses_a_callable_faststudio_instance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Callable, "__module__", "faststudio.fake")
+    with pytest.raises(TypeError, match="callable"):
+        normalise(_Callable())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(MinimumLengthValidator(10).validate, id="bound-method"),
+        pytest.param(_Callable(), id="call-instance"),
+    ],
+)
+def test_a_public_callable_constant_without_a_signature_fails(value: object) -> None:
+    """M67 final review, minor 17: these were pinned as signature-less "constants"."""
+    with pytest.raises(TypeError, match="not a function, partial or wrapper"):
+        _python_api.value_entry("faststudio.fake.CHECK", value)
+
+
+def test_aliases_and_classes_are_still_values() -> None:
+    assert _python_api.value_entry("faststudio.fake.T", Literal["a"])["kind"] == "literal_alias"
 
 
 def test_normalise_names_a_platform_dependent_function_by_its_public_name() -> None:

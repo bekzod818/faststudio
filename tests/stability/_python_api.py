@@ -59,6 +59,16 @@ Four tables, all built from the public names: every module in
     (``getattr``, ``hasattr``, ``inspect.getattr_static``, ``vars(x).get``,
     ``name in vars(x)``) must be an optional member or appear, with its reason, in
     ``_NON_PROTOCOL_LOOKUPS``, so a new optional member fails until reviewed.
+    A computed lookup (``<store, m>``) whose names come from a FastStudio
+    tuple also has that tuple pinned in ``_LOOKUP_FEEDS``, so a name added to
+    the tuple is noticed too.
+
+    **Probe optional members with ``getattr`` or ``hasattr`` only.** The
+    ratchet reads those calls (and the ``vars()``/``__dict__`` forms above);
+    it does not see ``try: obj.name`` / ``except AttributeError``, ``"name" in
+    dir(obj)``, or a lookup through a helper that takes the name as data from
+    elsewhere. An optional member probed that way would escape the review this
+    ratchet exists for (M67 final review, nit 21).
 
 ``python_exceptions``
     For each public exception class (a public name subclassing
@@ -86,10 +96,16 @@ Stability across Python 3.11-3.14 and the lowest/current dependencies:
   ``"<class mod.Name>"``, ``"<function mod.name>"``; an object that is
   itself a public constant becomes ``"<constant path>"``; an instance of a
   FastStudio class becomes ``{"instance": "mod.Name", "state": {...}}`` with
-  its public dataclass fields or public instance attributes, normalised the
-  same way (so ``MinimumLengthValidator(12)`` in ``DEFAULT_VALIDATORS`` pins
-  the 12); an instance of any other class becomes ``"<TypeName instance>"``.
-  No ``repr`` with a memory address.
+  its public dataclass fields or public instance attributes (``__slots__``
+  when it has no ``__dict__``), normalised the same way (so
+  ``MinimumLengthValidator(12)`` in ``DEFAULT_VALIDATORS`` pins the 12),
+  plus the read-only properties ``_STATE_PROPERTIES`` lists
+  (``CommonPasswordValidator.passwords``, rendered as its size and a SHA-256
+  digest); an instance of any other class becomes ``"<TypeName instance>"``.
+  A callable FastStudio instance (``__call__``), and a public constant that
+  is callable without being a function, partial or wrapper (a bound method),
+  fail the collector: neither has a signature to pin. No ``repr`` with a
+  memory address.
 - **Wrapped callables** (``functools.wraps``, ``lru_cache``, ``partial``)
   are functions: they get the signature ``inspect.signature`` reports.
 - **Annotations** are included only when they are the literal source text,
@@ -107,6 +123,7 @@ import datetime
 import decimal
 import enum
 import functools
+import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -414,6 +431,160 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
 }
 
 
+#: The names behind each computed lookup of ``_NON_PROTOCOL_LOOKUPS`` whose names come
+#: from FastStudio itself, by module: the lookup -> the feeding expression as written
+#: (a constant, a literal tuple, ``CONSTANT.items()``, or ``function(parameter=...)``
+#: for the arguments of every call in the module) -> the names it holds. A test
+#: rebuilds this from the source, so a name added to a feeding tuple, a new
+#: feed, or a new computed lookup fed by a constant fails until reviewed here.
+#: Lookups whose names come from host data (columns, keys) have no entry.
+_LOOKUP_FEEDS: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
+    "faststudio._sync_engine": {
+        "<cursor, method>": {
+            "_fetch(method=...)": ("fetchall", "fetchmany", "fetchone"),
+            "_run(method=...)": ("execute", "executemany"),
+        },
+    },
+    "faststudio.actions": {
+        "<entry, SPEC_ATTRIBUTE>": {
+            "SPEC_ATTRIBUTE": ("__faststudio_action__",),
+        },
+    },
+    "faststudio.admin": {
+        "<backend, name>": {
+            "('authenticate', 'get_user')": ("authenticate", "get_user"),
+            "_LEGACY_GUARD_METHODS": ("before_write", "check_model", "guards"),
+        },
+        "<limiter, m>": {
+            "('hit', 'reset')": ("hit", "reset"),
+        },
+        "<route, _ADMIN_ATTR>": {
+            "_ADMIN_ATTR": ("_faststudio_admin",),
+        },
+        "<storage, name>": {
+            "('save', 'open', 'delete')": ("delete", "open", "save"),
+        },
+        "<store, m>": {
+            "_STORE_METHODS": ("create", "get", "revoke", "revoke_account", "touch"),
+        },
+        "<value, method>": {
+            "_check_protocol(coroutines=...)": (
+                "audit",
+                "before_write",
+                "check_password",
+                "create_admin",
+                "find_account",
+                "fix",
+                "resolve",
+                "resolve_accounts",
+                "rotate_session_token",
+                "set_password",
+                "user_inputs",
+            ),
+            "_check_protocol(sync=...)": (
+                "admin_flag",
+                "check_model",
+                "guards",
+                "protected_fields",
+                "required_fields",
+                "secret_fields",
+            ),
+        },
+    },
+    "faststudio.api._authz": {
+        "<request.state, _VIEWABLE_KEY>": {
+            "_VIEWABLE_KEY": ("faststudio_viewable",),
+        },
+    },
+    "faststudio.api._escalation": {
+        "<schema, kind>": {
+            "_KINDS.items()": (
+                "group_permissions",
+                "group_users",
+                "permission_groups",
+                "permission_users",
+                "user_groups",
+                "user_permissions",
+            ),
+        },
+    },
+    "faststudio.api._scope": {
+        "<request.state, _STATE_KEY>": {
+            "_STATE_KEY": ("faststudio_scopes",),
+        },
+    },
+    "faststudio.auth.backend": {
+        "<self, name>": {
+            "('id', 'username', 'auth_version')": ("auth_version", "id", "username"),
+        },
+    },
+    "faststudio.auth.permissions": {
+        "<request.state, _ADMIN_KEY>": {
+            "_ADMIN_KEY": ("faststudio_admin",),
+        },
+        "<request.state, _STATE_KEY>": {
+            "_STATE_KEY": ("faststudio_permissions",),
+        },
+    },
+    "faststudio.fields": {
+        "<self, name>": {
+            "('max_length', 'min_value', 'max_value')": ("max_length", "max_value", "min_value"),
+            "('to_python', 'to_wire')": ("to_python", "to_wire"),
+        },
+    },
+    "faststudio.introspection._columns": {
+        "<base, hook>": {
+            "_VALUE_HOOKS": (
+                "bind_expression",
+                "bind_processor",
+                "column_expression",
+                "process_bind_param",
+                "process_result_value",
+                "result_processor",
+            ),
+        },
+        "<cls, hook>": {
+            "_VALUE_HOOKS": (
+                "bind_expression",
+                "bind_processor",
+                "column_expression",
+                "process_bind_param",
+                "process_result_value",
+                "result_processor",
+            ),
+        },
+    },
+    "faststudio.registry": {
+        "<klass, option>": {
+            "_overridden(option=...)": ("page_size",),
+        },
+        "<self.cls, hook>": {
+            "PERMISSION_HOOKS": (
+                "has_create_permission",
+                "has_delete_permission",
+                "has_edit_permission",
+                "has_view_permission",
+                "visible_rows",
+            ),
+        },
+        "<self.cls, option>": {
+            "_flag(option=...)": ("can_create", "can_delete", "can_edit", "can_export"),
+            "_sequence(option=...)": ("many_to_many", "ordering"),
+        },
+    },
+    "faststudio.theme": {
+        "<os, flag>": {
+            "('O_NONBLOCK', 'O_NOCTTY', 'O_CLOEXEC', 'O_BINARY')": (
+                "O_BINARY",
+                "O_CLOEXEC",
+                "O_NOCTTY",
+                "O_NONBLOCK",
+            ),
+        },
+    },
+}
+
+
 _PARAMETER_KINDS = {
     inspect.Parameter.POSITIONAL_ONLY: "positional-only",
     inspect.Parameter.POSITIONAL_OR_KEYWORD: "positional-or-keyword",
@@ -613,27 +784,77 @@ def _opaque(value: object) -> str:
 _RENDERING: set[int] = set()
 
 
+#: Public state a FastStudio class keeps behind a read-only property instead of
+#: an attribute: class path -> property names. Rendered with the attributes.
+_STATE_PROPERTIES: dict[str, tuple[str, ...]] = {
+    # The folded list it refuses (finding 42); `_own` is private.
+    "faststudio.auth.validators.CommonPasswordValidator": ("passwords",),
+}
+#: A set of strings larger than this is rendered as its size and a digest.
+_DIGEST_OVER = 100
+
+
+def _digest(value: object) -> object:
+    """A large set of strings as its type, size and the SHA-256 of its sorted items.
+
+    ``"<frozenset of 20000 str, sha256 ...>"``: any added, removed or changed
+    item moves it, and the table stays readable. Other values are returned as
+    they are.
+    """
+    if (
+        isinstance(value, set | frozenset)
+        and len(value) > _DIGEST_OVER
+        and all(isinstance(item, str) for item in value)
+    ):
+        text = "\n".join(sorted(typing.cast("set[str]", value)))
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        return f"<{type(value).__name__} of {len(value)} str, sha256 {digest}>"
+    return value
+
+
+def _slot_values(value: object) -> dict[str, object]:
+    """The set ``__slots__`` of `value` along its MRO (an object without ``__dict__``)."""
+    items: dict[str, object] = {}
+    for klass in reversed(type(value).__mro__):
+        slots = klass.__dict__.get("__slots__", ())
+        for name in (slots,) if isinstance(slots, str) else slots:
+            if name not in {"__dict__", "__weakref__"} and hasattr(value, name):
+                items[name] = getattr(value, name)
+    return items
+
+
 def _instance(value: object) -> dict[str, object] | None:
     """An instance of a FastStudio class with its public state; None for other classes.
 
     The state is its public dataclass fields, or its public instance attributes
-    (``vars()`` without ``_`` names), each normalised like a default.
+    (``vars()``, or the ``__slots__`` of an object without ``__dict__``,
+    without ``_`` names), plus the properties of `_STATE_PROPERTIES`, each
+    normalised like a default. A callable instance (``__call__``) raises
+    `TypeError`: it behaves like a function, and its state says nothing about
+    what it does.
     """
     cls = type(value)
     if not cls.__module__.startswith(TOP_LEVEL):
         return None
+    if callable(value):
+        msg = f"cannot pin a callable {cls.__qualname__} instance by its state"
+        raise TypeError(msg)
     if id(value) in _RENDERING:
         return None
     if dataclasses.is_dataclass(value):
         items = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+    elif hasattr(value, "__dict__"):
+        items = dict(vars(value))
     else:
-        items = dict(getattr(value, "__dict__", {}))
+        items = _slot_values(value)
+    path = f"{cls.__module__}.{cls.__qualname__}"
+    items |= {name: _digest(getattr(value, name)) for name in _STATE_PROPERTIES.get(path, ())}
     _RENDERING.add(id(value))
     try:
         state = {name: normalise(item) for name, item in items.items() if not name.startswith("_")}
     finally:
         _RENDERING.discard(id(value))
-    return {"instance": f"{cls.__module__}.{cls.__qualname__}", "state": state}
+    return {"instance": path, "state": state}
 
 
 # ---------------------------------------------------------------- signatures
@@ -848,6 +1069,12 @@ def value_entry(path: str, obj: object) -> dict[str, object]:
         return {"kind": "literal_alias", "values": literal_values(obj)}
     if get_origin(obj) is not None or isinstance(obj, types.UnionType):
         return {"kind": "type_alias", "source": _source_text(path)}
+    if callable(obj) and not isinstance(obj, type):
+        # A bound method or a `__call__` instance: `object_entry` signs only
+        # functions, partials and wrappers. Pinned as a "constant" it would
+        # have no signature at all (M67 final review, minor 17).
+        msg = f"{path}: a public callable that is not a function, partial or wrapper"
+        raise TypeError(msg)
     entry: dict[str, object] = {"kind": "constant", "type": type(obj).__qualname__}
     if path in VOLATILE_VALUES:
         return entry

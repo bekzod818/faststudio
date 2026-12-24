@@ -27,7 +27,7 @@ from faststudio.auth.passwords import is_password_hash, verify_password_async
 from faststudio.contrib.auth.models import UserMixin
 from faststudio.contrib.sessions.models import SessionMixin
 from faststudio.registry import _Validator
-from tests.stability import _wire
+from tests.stability import _source, _wire
 from tests.stability._tables import path_for, render
 
 #: Produced by ``hash_password`` of FastStudio 0.7.1 (``src/`` has not changed
@@ -226,7 +226,7 @@ def test_audit_events_built_outside_the_emitters_fail_the_scan() -> None:
 
 
 def test_audit_events_are_built_only_by_the_known_emitters_today() -> None:
-    modules = list(_wire._modules())
+    modules = list(_source.modules())
     _wire.check_audit_event_constructions(modules)
     found = {
         (module, function)
@@ -234,3 +234,124 @@ def test_audit_events_are_built_only_by_the_known_emitters_today() -> None:
         for function in _wire._event_constructions(tree, "<module>")
     }
     assert found == _wire._EVENT_BUILDERS
+
+
+@pytest.mark.parametrize(
+    ("module", "source", "expected"),
+    [
+        pytest.param(
+            "faststudio.api.sudo",
+            "from faststudio.audit import AuditEvent as Event\n"
+            "def sign_in():\n    return Event(action='sudo')\n",
+            ["faststudio.api.sudo:1 imports AuditEvent", "faststudio.api.sudo:sign_in"],
+            id="alias-import",
+        ),
+        pytest.param(
+            "faststudio.api.sudo",
+            "from faststudio import audit\ndef sign_in():\n    return audit.AuditEvent()\n",
+            ["faststudio.api.sudo:sign_in"],
+            id="attribute-call",
+        ),
+        pytest.param(
+            "faststudio.api.sudo",
+            "from faststudio import audit\nBUILD = getattr(audit, 'AuditEvent')\n",
+            ["faststudio.api.sudo:2 names AuditEvent"],
+            id="getattr",
+        ),
+        pytest.param(
+            "faststudio.api.sudo",
+            "from faststudio import audit\nBUILD = audit.AuditEvent\n",
+            ["faststudio.api.sudo:2 uses AuditEvent"],
+            id="attribute-reference",
+        ),
+        pytest.param(
+            "faststudio.api._audit",
+            "from faststudio.audit import AuditEvent\nMake = AuditEvent\n"
+            "def http_event():\n    return AuditEvent()\n"
+            "def sudo():\n    return Make()\n",
+            ["faststudio.api._audit:sudo"],
+            id="alias-in-the-emitting-module",
+        ),
+        pytest.param(
+            "faststudio.contrib.audit.sink",
+            "import dataclasses\nfrom typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from faststudio.audit import AuditEvent\n"
+            "def record(event: AuditEvent) -> None:\n"
+            "    keep(dataclasses.replace(event, action='sudo'))\n",
+            ["faststudio.contrib.audit.sink:record copies an AuditEvent"],
+            id="dataclasses-replace",
+        ),
+        pytest.param(
+            "faststudio.contrib.audit.sink",
+            "from copy import replace as clone\nfrom typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from faststudio.audit import AuditEvent\n"
+            "def record(event: 'AuditEvent', other: AuditEvent) -> None:\n"
+            "    keep(clone(other, action='sudo'), event.__replace__(action='x'))\n",
+            [
+                "faststudio.contrib.audit.sink:record copies an AuditEvent",
+                "faststudio.contrib.audit.sink:record copies an AuditEvent",
+            ],
+            id="copy-replace-alias",
+        ),
+        pytest.param(
+            "faststudio.contrib.audit.sink",
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from faststudio.audit import AuditEvent\n"
+            "async def record(event: AuditEvent) -> None:\n"
+            "    label = event.action.replace('_', ' ')\n",
+            [],
+            id="annotations-only-are-allowed",
+        ),
+    ],
+)
+def test_the_audit_event_guard_resolves_aliases_and_copies(
+    module: str, source: str, expected: list[str]
+) -> None:
+    """M67 final review, nit 20: an alias or a copy used to bypass the guard."""
+    assert sorted(_wire.audit_event_misuse(module, ast.parse(source))) == sorted(expected)
+
+
+# --------------------------------------------------------------- the root logger
+
+
+def _logger_modules(*names: str) -> list[tuple[str, ast.Module]]:
+    return [
+        (f"faststudio.m{i}", ast.parse(f"import logging\nlog = logging.getLogger({name})\n"))
+        for i, name in enumerate(names)
+    ]
+
+
+def test_the_root_logger_is_pinned() -> None:
+    assert _wire.root_logger(_source.modules()) == "faststudio"
+    assert json.loads(path_for("wire_names").read_text("utf-8"))["logger"] == "faststudio"
+
+
+def test_a_renamed_root_logger_changes_wire_names() -> None:
+    """Mutation: every logger renamed together moves the pin."""
+    renamed = []
+    for module, tree in _source.modules():
+        text = ast.unparse(tree).replace("getLogger('faststudio", "getLogger('fast_studio")
+        renamed.append((module, ast.parse(text)))
+    assert _wire.root_logger(renamed) == "fast_studio"
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        pytest.param(("'faststudio'", "'faststudio.api'", "'uvicorn'"), "one root", id="two-roots"),
+        pytest.param(("'faststudio'", "__name__"), "cannot resolve", id="not-a-literal"),
+        pytest.param(("'faststudio'", ""), "cannot resolve", id="no-name"),
+        pytest.param((), "one root", id="none"),
+    ],
+)
+def test_a_logger_outside_the_root_fails_the_collector(
+    names: tuple[str, ...], message: str
+) -> None:
+    with pytest.raises(RuntimeError, match=message):
+        _wire.root_logger(_logger_modules(*names))
+
+
+def test_child_loggers_are_not_pinned() -> None:
+    assert _wire.root_logger(_logger_modules("'faststudio'", "'faststudio.new_child'")) == (
+        "faststudio"
+    )

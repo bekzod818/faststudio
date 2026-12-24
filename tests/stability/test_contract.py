@@ -643,3 +643,49 @@ def test_response_defaults_are_ignored() -> None:
     old, new = _base(), _base()
     _resp(new)["label"]["default"] = "x"
     assert check(old, new, shapes=SHAPES) == []
+
+
+def _branch_default(default: object) -> dict[str, Any]:
+    doc = _base()
+    _req(doc)["either"] = {"anyOf": [{"type": "string", "default": default}, INT]}
+    return doc
+
+
+def test_a_changed_default_inside_a_union_member_is_rejected() -> None:
+    """M67 final review, nit 19: a member's own `default` is compared too."""
+    assert check(_branch_default("a"), _branch_default("a"), shapes=SHAPES) == []
+    assert check(_branch_default("a"), _branch_default("b"), shapes=SHAPES) == [
+        "Req.either: default of a union member changed"
+    ]
+
+
+def test_a_union_member_default_counts_only_for_requests() -> None:
+    old, new = _base(), _base()
+    _resp(old)["label"] = {"anyOf": [{"type": "string", "default": "a"}, NULL]}
+    _resp(new)["label"] = {"anyOf": [{"type": "string", "default": "b"}, NULL]}
+    assert check(old, new, shapes=SHAPES) == []
+
+
+def test_a_field_default_is_reported_once() -> None:
+    old, new = _base(), _base()
+    _req(new)["mode"]["default"] = "slow"
+    assert check(old, new, shapes=SHAPES) == ["Req.mode: default changed"]
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        pytest.param("items", [STR, INT], "tuple form", id="list-form-items"),
+        pytest.param("additionalProperties", "yes", "boolean or a schema", id="bad-extra"),
+    ],
+)
+def test_malformed_items_and_additional_properties_raise(
+    side: str, key: str, value: object, message: str
+) -> None:
+    """M67 final review, nit 18: these crashed with AttributeError before."""
+    changed = _base()
+    _req(changed)["tags"][key] = value
+    old, new = (changed, _base()) if side == "old" else (_base(), changed)
+    with pytest.raises(_contract.UnsupportedSchemaError, match=message):
+        check(old, new, shapes=SHAPES)

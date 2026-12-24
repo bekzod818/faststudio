@@ -36,7 +36,9 @@ referred to it. Titles, descriptions and response defaults are ignored.
 - no narrowed type: no enum value removed, no ``maxLength``/``maximum``/
   ``maxItems`` lowered, no ``minLength``/``minimum``/``minItems`` raised, no new
   or changed ``pattern``, no ``additionalProperties`` closed or narrowed, no
-  ``number`` that becomes ``integer``, no changed default.
+  ``number`` that becomes ``integer``, no changed default (the field's, or
+  one inside an ``anyOf``/``oneOf`` member, which Pydantic does not emit
+  today).
 
 **Rules for responses** (an old client must still read every new body):
 
@@ -77,8 +79,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
-REPO = Path(__file__).resolve().parents[2]
-CURRENT = REPO / "src" / "faststudio" / "schemas" / "contract.schema.json"
+from tests.stability._source import REPO, SRC
+
+CURRENT = SRC / "schemas" / "contract.schema.json"
 BASELINE = Path(__file__).resolve().parent / "contract" / "baseline.schema.json"
 #: The role of each top-level shape when the baseline was accepted (written with it).
 ROLES = BASELINE.parent / "roles.json"
@@ -215,6 +218,15 @@ def _validate_node(node: object, path: str) -> None:
         raise UnsupportedSchemaError(msg)
     for name, sub in node.get("properties", {}).items():
         _validate_node(sub, f"{path}/properties/{name}")
+    # Draft-07 tuple validation (`items` as a list) is compared by nobody: refuse it
+    # rather than crash on it later (M67 final review, nit 18).
+    if "items" in node and not isinstance(node["items"], Mapping):
+        msg = f"{path}/items: only a single schema is compared, not a list (tuple form)"
+        raise UnsupportedSchemaError(msg)
+    extra = node.get("additionalProperties", True)
+    if not isinstance(extra, bool | Mapping):
+        msg = f"{path}/additionalProperties: expected a boolean or a schema"
+        raise UnsupportedSchemaError(msg)
     for key in ("items", "additionalProperties"):
         if isinstance(node.get(key), Mapping):
             _validate_node(node[key], f"{path}/{key}")
@@ -247,15 +259,23 @@ def load_roles(path: Path) -> dict[str, Role]:
     return data
 
 
-def _alternatives(node: Schema, doc: Schema) -> list[tuple[Schema, str | None]]:
-    """Flatten `anyOf`/`oneOf` and `type` lists into single-type alternatives."""
+def _alternatives(
+    node: Schema, doc: Schema, *, branch: bool = False
+) -> list[tuple[Schema, str | None]]:
+    """Flatten `anyOf`/`oneOf` and `type` lists into single-type alternatives.
+
+    A union member keeps its own `default`, for `_compare_single`; the
+    `default` of the node itself is left out, as `_compare` compares it.
+    """
     resolved, name = _resolve(node, doc)
     for key in ("anyOf", "oneOf"):
         if key in resolved:
             found: list[tuple[Schema, str | None]] = []
             for item in resolved[key]:
-                found.extend(_alternatives(item, doc))
+                found.extend(_alternatives(item, doc, branch=True))
             return found
+    if not branch and "default" in resolved:
+        resolved = {k: v for k, v in resolved.items() if k != "default"}
     kind = resolved.get("type")
     if isinstance(kind, list):
         return [({**resolved, "type": single}, name) for single in kind]
@@ -388,7 +408,11 @@ def _compare_tagged(old: Schema, new: Schema, ctx: _Context) -> list[str]:
 
 def _compare_single(old: Schema, new: Schema, ctx: _Context) -> list[str]:
     """Two alternatives of compatible JSON types."""
-    errors = _compare_values(old, new, ctx)
+    errors: list[str] = []
+    changed_default = "default" in old and old["default"] != new.get("default", _MISSING)
+    if ctx.role == "request" and changed_default:
+        errors.append(f"{ctx.path}: default of a union member changed")
+    errors += _compare_values(old, new, ctx)
     errors += _compare_bounds(old, new, ctx)
     kind = _kind(old) if _kind(old) != "any" else _kind(new)
     if kind == "object":

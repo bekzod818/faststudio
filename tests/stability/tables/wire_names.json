@@ -57,6 +57,7 @@
       "source": "faststudio.api.uploads.FILENAME_HEADER"
     }
   },
+  "logger": "faststudio",
   "schema_version": "1",
   "spa": {
     "constants": {

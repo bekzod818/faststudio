@@ -8,7 +8,10 @@ unchanged output with the committed tables.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 import json
+import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 from unittest.mock import patch
@@ -18,14 +21,18 @@ from fastapi import FastAPI, Query, Request
 from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute
 
+from faststudio import registry
+from faststudio.api import auth as api_auth
 from faststudio.api import write as api_write
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api.errors import ApiError
 from faststudio.api.models import list_items
+from faststudio.auth.session import SessionManager
 from faststudio.query import _params as query_params
 from faststudio.query._params import parse_list_params
 from faststudio.schemas.contract import ErrorCode
 from faststudio.security import headers as security_headers
+from faststudio.security.rate_limit import RateLimiterUnavailable
 from faststudio.sessions import StoreUnavailable
 from tests.stability import _http
 from tests.stability._http import (
@@ -39,8 +46,8 @@ from tests.stability._http import (
     hook_exception_sites,
     routes_table,
     session_probe,
-    source_files,
 )
+from tests.stability._source import source_files
 from tests.stability._tables import path_for
 
 
@@ -275,6 +282,45 @@ def test_a_changed_limit_changes_http_limits(monkeypatch: pytest.MonkeyPatch) ->
     assert after["list"]["q_max_length"] == 100
 
 
+@pytest.mark.parametrize(
+    ("constant", "key", "pinned"),
+    [
+        ("_MAX_HELP_TEXT_LENGTH", "help_text_max_length", 500),
+        ("_MAX_NAME_LENGTH", "label_max_length", 100),
+    ],
+)
+def test_a_changed_model_admin_cap_changes_http_limits(
+    monkeypatch: pytest.MonkeyPatch, constant: str, key: str, pinned: int
+) -> None:
+    """ADR-0030 §5: the `register()` caps are pinned (M69)."""
+    before = _http.limits_table()
+    monkeypatch.setattr(registry, constant, pinned - 1)
+    after = _http.limits_table()
+    assert before["model_admin"][key] == pinned
+    assert after["model_admin"][key] == pinned - 1
+    assert {**after, "model_admin": before["model_admin"]} == before
+
+
+def test_the_pinned_caps_are_the_ones_register_enforces() -> None:
+    caps = _http.limits_table()["model_admin"]
+    assert caps == {
+        "help_text_max_length": registry._MAX_HELP_TEXT_LENGTH,
+        "label_max_length": registry._MAX_NAME_LENGTH,
+    }
+
+
+def test_a_changed_page_default_changes_http_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding 41: the default is read through a public parser, not `_page` itself."""
+    assert "._page(" not in inspect.getsource(_http.limits_table)
+    page = query_params._page
+    monkeypatch.setattr(
+        query_params,
+        "_page",
+        lambda raw, **kwargs: 2 if raw is None else page(raw, **kwargs),
+    )
+    assert _http.limits_table()["list"]["page_default"] == 2
+
+
 # --------------------------------------------------------------------------- http_headers
 
 
@@ -428,6 +474,75 @@ def test_a_missing_mapped_scenario_fails_the_collector(hook_scenarios: dict[str,
     del kept["StoreUnavailable from SessionStore.revoke, logout"]
     with pytest.raises(RuntimeError, match="no StoreUnavailable scenario"):
         check_hook_coverage(hook_exception_sites(source_files()), kept)
+
+
+def test_h7_scenarios_answer_503_like_the_other_store_and_limiter_failures(
+    hook_scenarios: dict[str, Any],
+) -> None:
+    """H7 (ADR-0030 §7): `SessionStore.touch` and the other limiter buckets are pinned."""
+    for name in (
+        "StoreUnavailable from SessionStore.touch, safe request",
+        "StoreUnavailable from SessionStore.touch, unsafe request",
+        "RateLimiterUnavailable from RateLimiter.hit, login, account bucket",
+        "RateLimiterUnavailable from RateLimiter.hit, login, client budget",
+        "RateLimiterUnavailable from RateLimiter.hit, change password, client budget",
+    ):
+        scenario = hook_scenarios[name]
+        assert (scenario["status"], scenario["code"]) == (503, "service_unavailable"), name
+        assert "cookies" not in scenario, name
+
+
+def test_a_touch_outage_answers_503_before_the_write_is_committed() -> None:
+    """The allowed path (no outage) writes; the outage answers 503 and writes nothing."""
+
+    async def run() -> tuple[int, int, str]:
+        async with build_site(session_idle_timeout=_http.IDLE_TIMEOUT) as site:
+            context = site.admin._sub_app.state.faststudio
+            hooks = _http._Hooks(site, "StoreUnavailable", {})
+            book = f"{_http.API}/models/books/items/1"
+            async with hooks.signed_in() as http:
+                later = patch.object(context.sessions, "_clock", lambda: time.time() + 200)
+                failing = patch.object(
+                    context.session_store, "touch", _http._raising(StoreUnavailable("x"))
+                )
+                with later, failing:
+                    refused = await http.patch(
+                        book, json={"title": "Lost"}, headers=hooks.csrf(http)
+                    )
+                allowed = await http.patch(book, json={"title": "Kept"}, headers=hooks.csrf(http))
+                title = (await http.get(book)).text
+            return refused.status_code, allowed.status_code, title
+
+    refused, allowed, title = asyncio.run(run())
+    assert (refused, allowed) == (503, 200)
+    assert "Kept" in title
+    assert "Lost" not in title
+
+
+def test_a_touch_that_never_runs_fails_the_collector(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation: without an activity record due, the touch scenarios cannot be pinned."""
+    monkeypatch.setattr(SessionManager, "refresh_due_since", lambda *_a, **_k: False)
+    with pytest.raises(RuntimeError, match="no StoreUnavailable was raised"):
+        asyncio.run(_http._store_touch_unavailable({}))
+
+
+def test_a_swallowed_account_bucket_outage_changes_http_hook_exceptions(
+    monkeypatch: pytest.MonkeyPatch, hook_scenarios: dict[str, Any]
+) -> None:
+    """Mutation: an account bucket that ignores its limiter's outage signs the user in."""
+    strict = api_auth._check_account_limit
+
+    async def lenient(*args: Any) -> None:
+        with contextlib.suppress(RateLimiterUnavailable):
+            await strict(*args)
+
+    monkeypatch.setattr(api_auth, "_check_account_limit", lenient)
+    after = asyncio.run(_http.hook_scenarios(["RateLimiterUnavailable"]))
+    changed = {name for name, scenario in after.items() if hook_scenarios[name] != scenario}
+    assert changed == {"RateLimiterUnavailable from RateLimiter.hit, login, account bucket"}
+    assert (
+        after["RateLimiterUnavailable from RateLimiter.hit, login, account bucket"]["status"] == 200
+    )
 
 
 def test_a_scenario_whose_hook_never_ran_fails_the_collector() -> None:

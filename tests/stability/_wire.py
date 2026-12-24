@@ -4,15 +4,19 @@ Four tables:
 
 - ``cli``: the ``faststudio`` commands, their flags and the exit codes.
 - ``wire_names``: environment variables, cookies, headers, browser storage
-  keys, the default ``base_url``, the API prefix and ``schema_version``.
+  keys, the default ``base_url``, the API prefix, ``schema_version`` and the
+  root logger name.
 - ``contrib_schemas``: the tables of ``contrib.auth``, ``contrib.audit`` and
   ``contrib.sessions`` as their documented defaults declare them.
 - ``stored_values``: identity derivation, permission codenames, audit
   ``action`` values and ``changes`` shapes, the upload key format and the
   password hash format.
 
-Logger names are not pinned: ADR-0029 §1.3 does not list them and §1.6
-leaves log records uncovered.
+Of the logger names only the root, ``faststudio``, is pinned: ADR-0030 §4
+adds it to ADR-0029 §1.3 because the warnings of §1.7 and §1.8 are delivered
+through it. Child names (``faststudio.audit``) and record wording (§1.6) are
+not covered; the collector only checks that every logger is a child of the
+root, so that a handler on the root sees every record.
 
 Every value is read from the code itself (constants, the argparse parser,
 the SQLAlchemy metadata, the real helpers) and rendered in a form that is
@@ -32,7 +36,6 @@ import re
 import string
 import types
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast, get_args
 
@@ -43,8 +46,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.schema import CheckConstraint, UniqueConstraint
 from starlette.requests import Request
 
-REPO = Path(__file__).resolve().parents[2]
-SRC = REPO / "src" / "faststudio"
+from tests.stability._source import REPO, called_name, modules, parse_set_cookie
+
 FRONTEND_SRC = REPO / "frontend" / "src"
 
 JSON = dict[str, Any]
@@ -219,12 +222,6 @@ def collect_cli() -> JSON:
 # -------------------------------------------------------------------- wire_names
 
 
-def _modules() -> Iterator[tuple[str, ast.Module]]:
-    for path in sorted(SRC.rglob("*.py")):
-        relative = path.relative_to(SRC.parent).with_suffix("")
-        yield ".".join(relative.parts), ast.parse(path.read_text(encoding="utf-8"))
-
-
 def _module_constants(tree: ast.Module) -> dict[str, str]:
     """Module-level ``NAME = "text"`` (annotated or not)."""
     found: dict[str, str] = {}
@@ -274,7 +271,7 @@ def environment_variables() -> dict[str, list[str]]:
     collector instead of going unpinned.
     """
     found: dict[str, set[str]] = {}
-    for module, tree in _modules():
+    for module, tree in modules():
         constants = _module_constants(tree)
         for argument in _environment_reads(tree):
             if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
@@ -290,17 +287,13 @@ def environment_variables() -> dict[str, list[str]]:
 
 def _cookie_attributes(header: str) -> JSON:
     """A ``Set-Cookie`` value without its (opaque) value: attribute names and flags."""
-    _, *attributes = (part.strip() for part in header.split(";"))
-    parsed: JSON = {}
-    for attribute in attributes:
-        key, sep, value = attribute.partition("=")
-        parsed[key] = value if sep else True
+    parsed = parse_set_cookie(header).attributes
     return {
-        "same_site": parsed.get("SameSite"),
-        "http_only": parsed.get("HttpOnly", False),
-        "secure": parsed.get("Secure", False),
-        "persistent": "Max-Age" in parsed,
-        "path": parsed.get("Path"),
+        "same_site": parsed.get("samesite"),
+        "http_only": parsed.get("httponly", False),
+        "secure": parsed.get("secure", False),
+        "persistent": "max-age" in parsed,
+        "path": parsed.get("path"),
     }
 
 
@@ -444,6 +437,52 @@ def spa_wire_names() -> JSON:
     return scan_spa(_frontend_files())
 
 
+def _logger_name(node: ast.Call) -> str | None:
+    """The name argument of ``logging.getLogger(...)`` or ``getLogger(...)``; else None."""
+    func = node.func
+    getlogger = (isinstance(func, ast.Name) and func.id == "getLogger") or (
+        isinstance(func, ast.Attribute)
+        and func.attr == "getLogger"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "logging"
+    )
+    if not getlogger:
+        return None
+    argument = node.args[0] if node.args else None
+    if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+        shown = ast.unparse(argument) if argument is not None else "no name"
+        msg = f"cannot resolve the logger name {shown}"
+        raise RuntimeError(msg)
+    return argument.value
+
+
+def root_logger(trees: Iterable[tuple[str, ast.Module]]) -> str:
+    """The one root logger name FastStudio logs under (ADR-0030 §4).
+
+    A source scan of every ``getLogger`` call. Each name must be a literal, and
+    all of them the root or one of its children: a logger outside the root
+    would bypass a host's handler on it, and two roots would leave nothing to
+    pin. Raises `RuntimeError` otherwise.
+    """
+    names: dict[str, set[str]] = {}
+    for module, tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                try:
+                    name = _logger_name(node)
+                except RuntimeError as exc:
+                    msg = f"{module}: {exc}"
+                    raise RuntimeError(msg) from None
+                if name is not None:
+                    names.setdefault(name.split(".", 1)[0], set()).add(module)
+    if len(names) != 1:
+        found = {root: sorted(where) for root, where in sorted(names.items())}
+        msg = f"expected one root logger, found {found}"
+        raise RuntimeError(msg)
+    (root,) = names
+    return root
+
+
 def collect_wire_names() -> JSON:
     """Names a deployment, a proxy or a browser sees (ADR-0029 §1.3).
 
@@ -469,6 +508,7 @@ def collect_wire_names() -> JSON:
             "faststudio.api._paths.API_PREFIX": ROUTES_API_PREFIX,
         },
         "schema_version": SCHEMA_VERSION,
+        "logger": root_logger(modules()),
     }
 
 
@@ -798,15 +838,6 @@ _EMITTERS: Mapping[str, tuple[int, str]] = {
 }
 
 
-def _callee(node: ast.Call) -> str | None:
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return None
-
-
 def _argument_of(node: ast.Call, index: int | None, keyword: str) -> ast.expr | None:
     """The argument passed as `keyword`, or positionally at `index` (None: keyword-only)."""
     for item in node.keywords:
@@ -862,7 +893,7 @@ def _changes_shape(node: ast.expr | None, function: ast.AST) -> list[str]:
         keys: list[str] = []
         for key, value in zip(node.keys, node.values, strict=True):
             if key is None:
-                helper = _callee(value) if isinstance(value, ast.Call) else None
+                helper = called_name(value) if isinstance(value, ast.Call) else None
                 keys.append(f"**{helper}")
             elif isinstance(key, ast.Constant):
                 keys.append(str(key.value))
@@ -901,30 +932,175 @@ def _functions(tree: ast.Module) -> Iterator[ast.FunctionDef | ast.AsyncFunction
 _EVENT_BUILDERS: frozenset[tuple[str, str]] = frozenset(
     {("faststudio.api._audit", "http_event"), ("faststudio.api._audit", "cli_event")}
 )
+#: The modules that may use `AuditEvent` at run time: where it is defined and built.
+_EVENT_MODULES = frozenset({"faststudio.audit", "faststudio.api._audit"})
+_EVENT = "AuditEvent"
 
 
-def _event_constructions(node: ast.AST, function: str) -> Iterator[str]:
-    """The enclosing function (``<module>`` at top level) of each ``AuditEvent(...)`` call."""
+def _event_names(tree: ast.Module) -> frozenset[str]:
+    """The names a module binds to `AuditEvent`: its class, imports and aliases of it."""
+    names = (
+        {_EVENT}
+        if any(isinstance(n, ast.ClassDef) and n.name == _EVENT for n in tree.body)
+        else set()
+    )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names |= {a.asname or a.name for a in node.names if a.name == _EVENT}
+    for _ in range(2):  # `Event = AuditEvent`, and an alias of that alias
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and _is_event(node.value, names):
+                names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    return frozenset(names)
+
+
+def _is_event(node: ast.AST, names: frozenset[str] | set[str]) -> bool:
+    """`AuditEvent`, an alias of it, or ``<anything>.AuditEvent``."""
+    return (isinstance(node, ast.Name) and node.id in names) or (
+        isinstance(node, ast.Attribute) and node.attr == _EVENT
+    )
+
+
+def _names_event(node: ast.AST, names: frozenset[str] | set[str]) -> bool:
+    """`_is_event`, or a string annotation that mentions the class (``"AuditEvent"``)."""
+    return _is_event(node, names) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, str) and _EVENT in node.value
+    )
+
+
+def _event_constructions(
+    node: ast.AST, function: str, names: frozenset[str] = frozenset({_EVENT})
+) -> Iterator[str]:
+    """The enclosing function (``<module>`` at top level) of each ``AuditEvent(...)`` call.
+
+    `names` are the module's aliases of the class (`_event_names`).
+    """
     for child in ast.iter_child_nodes(node):
         inside = function
         if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
             inside = child.name
-        elif isinstance(child, ast.Call) and _callee(child) == "AuditEvent":
+        elif isinstance(child, ast.Call) and _is_event(child.func, names):
             yield function
-        yield from _event_constructions(child, inside)
+        yield from _event_constructions(child, inside, names)
+
+
+def _annotation_ids(tree: ast.Module) -> set[int]:
+    """Every node inside an annotation (parameters, returns, annotated assignments)."""
+    roots: list[ast.expr | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            arguments = node.args
+            every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+            every += [a for a in (arguments.vararg, arguments.kwarg) if a is not None]
+            roots += [a.annotation for a in every]
+            roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+    return {id(n) for root in roots if root is not None for n in ast.walk(root)}
+
+
+def _type_checking_ids(tree: ast.Module) -> set[int]:
+    """Every node under ``if TYPE_CHECKING:`` (imports for annotations only)."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and (
+            (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING")
+            or (isinstance(node.test, ast.Attribute) and node.test.attr == "TYPE_CHECKING")
+        ):
+            found |= {id(n) for statement in node.body for n in ast.walk(statement)}
+    return found
+
+
+def _replace_calls(tree: ast.Module) -> Iterator[tuple[str, ast.Call]]:
+    """``dataclasses.replace``/``copy.replace``/``__replace__`` calls in functions about events.
+
+    A function is about events when an annotation of it names `AuditEvent`:
+    a copy with another ``action`` would skip the emitters as a constructor
+    call would.
+    """
+    replace = {
+        a.asname or a.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module in {"dataclasses", "copy"}
+        for a in node.names
+        if a.name == "replace"
+    }
+    names = _event_names(tree) | {_EVENT}
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        arguments = function.args
+        annotations = [
+            a.annotation
+            for a in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+            if a.annotation is not None
+        ]
+        annotations += [function.returns] if function.returns is not None else []
+        if not any(_names_event(n, names) for a in annotations for n in ast.walk(a)):
+            continue
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (
+                (isinstance(func, ast.Name) and func.id in replace)
+                or (isinstance(func, ast.Attribute) and func.attr == "__replace__")
+                or (
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "replace"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id in {"dataclasses", "copy"}
+                )
+            ):
+                yield function.name, node
+
+
+def audit_event_misuse(module: str, tree: ast.Module) -> list[str]:
+    """Where `module` builds or copies an `AuditEvent` outside the scanned emitters.
+
+    - Everywhere: a constructor call (through any alias, or ``x.AuditEvent``)
+      outside `_EVENT_BUILDERS`.
+    - Outside ``faststudio.audit`` and ``faststudio.api._audit``: any other
+      run-time reference to the class (an import outside ``if
+      TYPE_CHECKING:``, a name or attribute outside annotations, the string
+      ``"AuditEvent"``); annotations are allowed.
+    - Everywhere but the emitters: ``dataclasses.replace`` and the like in a
+      function whose annotations name `AuditEvent`.
+    """
+    names = _event_names(tree) | {_EVENT}
+    found = [
+        f"{module}:{function}"
+        for function in _event_constructions(tree, "<module>", names)
+        if (module, function) not in _EVENT_BUILDERS
+    ]
+    if module not in _EVENT_MODULES:
+        called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        skipped = _annotation_ids(tree) | _type_checking_ids(tree) | called
+        for node in ast.walk(tree):
+            if id(node) in skipped:
+                continue
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.ImportFrom) and any(a.name == _EVENT for a in node.names):
+                found.append(f"{module}:{line} imports AuditEvent")
+            elif _is_event(node, names) and not isinstance(getattr(node, "ctx", None), ast.Store):
+                found.append(f"{module}:{line} uses AuditEvent")
+            elif isinstance(node, ast.Constant) and node.value == _EVENT:
+                found.append(f"{module}:{line} names AuditEvent")
+    found += [
+        f"{module}:{function} copies an AuditEvent"
+        for function, _ in _replace_calls(tree)
+        if (module, function) not in _EVENT_BUILDERS
+    ]
+    return found
 
 
 def check_audit_event_constructions(modules: Iterable[tuple[str, ast.Module]]) -> None:
     """Fail when an `AuditEvent` is built outside the emitters `audit_actions` scans.
 
-    An event built anywhere else would carry an `action` no pin sees.
+    An event built anywhere else would carry an `action` no pin sees; see
+    `audit_event_misuse` for what counts (M67 final review, nit 20).
     """
-    stray = sorted(
-        f"{module}:{function}"
-        for module, tree in modules
-        for function in _event_constructions(tree, "<module>")
-        if (module, function) not in _EVENT_BUILDERS
-    )
+    stray = sorted(f for module, tree in modules for f in audit_event_misuse(module, tree))
     if stray:
         msg = f"AuditEvent built outside the scanned emitters: {', '.join(stray)}"
         raise RuntimeError(msg)
@@ -941,14 +1117,14 @@ def audit_actions() -> JSON:
     """
     from faststudio.api._audit import cli_event  # noqa: PLC0415
 
-    check_audit_event_constructions(_modules())
+    check_audit_event_constructions(modules())
     found: dict[str, dict[str, set[Any]]] = {}
-    for module, tree in _modules():
+    for module, tree in modules():
         for function in _functions(tree):
             for node in ast.walk(function):
                 if not isinstance(node, ast.Call):
                     continue
-                callee = _callee(node)
+                callee = called_name(node)
                 if callee is None or callee not in _EMITTERS or function.name in _EMITTERS:
                     continue
                 if callee == "_record" and module != "faststudio.cli._commands":

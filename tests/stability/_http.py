@@ -18,7 +18,11 @@ Five tables, rebuilt from the code and compared with ``tables/http_*.json``:
   position or keyword; a call where either cannot be resolved (a variable,
   ``*args``, ``**kwargs``) fails the collector.
 - ``http_limits``: the documented limits and their defaults, read from the
-  constants and the ``Admin``, ``ModelAdmin`` and ``Upload`` defaults.
+  constants and the ``Admin``, ``ModelAdmin`` and ``Upload`` defaults; a
+  default is read through a public name where one exists. ``model_admin``
+  holds the ``register()`` length caps of ADR-0030 §5: ``label_max_length``
+  (labels, ``name`` and ``name_plural``), ``help_text_max_length`` for
+  ``help_texts`` (M69).
 - ``http_headers``: real requests over ``https://testserver`` with an
   ``Origin`` header: the security headers and CSP of every kind of response,
   the download CSP of files and branding, ``Content-Disposition``,
@@ -32,7 +36,11 @@ Five tables, rebuilt from the code and compared with ``tables/http_*.json``:
   patches one hook or host object of the pinned site for one request. Every
   ``except``, ``isinstance`` and ``add_exception_handler`` naming one of the
   five classes in ``api/`` and ``security/`` must be covered by a scenario,
-  and every class must have one, or the collector fails.
+  and every class must have one, or the collector fails. The
+  ``SessionStore.touch`` scenarios run on a variant with
+  ``session_idle_timeout`` (the store records activity only then), and the
+  limiter scenarios cover each bucket a request counts against: the client's
+  budget, the username keys and the matched account's bucket (H7, M69).
 
 The configuration is fixed and switches on every feature that adds a route
 or changes one:
@@ -75,6 +83,7 @@ import re
 import secrets
 import sys
 import tempfile
+import time
 import types
 import typing
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
@@ -101,8 +110,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from starlette.requests import Request
 from starlette.routing import BaseRoute, Mount, Route
 
-import faststudio
-from faststudio import Admin, ModelAdmin, config, hash_password, storage
+from faststudio import Admin, ModelAdmin, config, hash_password, registry, storage
 from faststudio import admin as admin_module
 from faststudio._i18n import translate
 from faststudio.actions import ActionRefused, action
@@ -133,6 +141,7 @@ from faststudio.storage import LocalStorage, Upload
 from faststudio.theme import Theme
 from tests import _theme_files
 from tests.factories.contrib_models import AUDIT, AUTH, SESSIONS, ContribBase
+from tests.stability._source import called_name, parse_set_cookie, source_files
 
 ORIGIN = "https://testserver"
 BASE_URL = "/admin"
@@ -252,8 +261,14 @@ async def _seed(engine: AsyncEngine) -> None:
 
 
 @asynccontextmanager
-async def build_site(*, session_store: bool = True) -> AsyncIterator[Site]:
-    """Build the pinned configuration over a fresh aiosqlite database."""
+async def build_site(
+    *, session_store: bool = True, session_idle_timeout: int | None = None
+) -> AsyncIterator[Site]:
+    """Build the pinned configuration over a fresh aiosqlite database.
+
+    `session_idle_timeout` is set only for the `SessionStore.touch` scenarios
+    of `http_hook_exceptions`: the store records activity only with one.
+    """
     with tempfile.TemporaryDirectory(prefix="faststudio-pins-") as tmp:
         root = Path(tmp)
         static = _fake_spa(root / "static")
@@ -282,6 +297,7 @@ async def build_site(*, session_store: bool = True) -> AsyncIterator[Site]:
                     storage=LocalStorage(root / "uploads"),
                     audit_log=DatabaseAuditSink(AUDIT),
                     session_store=store if session_store else None,
+                    session_idle_timeout=session_idle_timeout,
                     dashboard=(
                         Metric(Book, "Books"),
                         RecentRecords(Book, "Latest books", ordering=("-id",)),
@@ -433,7 +449,7 @@ def _parser_allowlists() -> dict[str, dict[str, object]]:
         if not isinstance(node, ast.FunctionDef) or node.name not in _PARSERS:
             continue
         for call in ast.walk(node):
-            if isinstance(call, ast.Call) and _called(call) == "_single":
+            if isinstance(call, ast.Call) and called_name(call) == "_single":
                 names = ast.literal_eval(call.args[1])
                 filters = next(k.value for k in call.keywords if k.arg == "allow_filters")
                 found[node.name] = {
@@ -444,15 +460,6 @@ def _parser_allowlists() -> dict[str, dict[str, object]]:
         msg = f"could not read the allowlists of {sorted(set(_PARSERS) - set(found))}"
         raise RuntimeError(msg)
     return found
-
-
-def _called(call: ast.Call) -> str | None:
-    func = call.func
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return None
 
 
 @cache
@@ -504,7 +511,7 @@ def _check_query_access(module: str, function: ast.FunctionDef | ast.AsyncFuncti
             and call.func is method
             and not call.args
             and isinstance(parser, ast.Call)
-            and _called(parser) in _PARSERS
+            and called_name(parser) in _PARSERS
             and parser.args[:1] == [call]
         )
         if not known:
@@ -559,7 +566,7 @@ def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
         _check_query_access(endpoint.__module__, functions[name])
         for node in ast.walk(functions[name]):
             if isinstance(node, ast.Call):
-                called = _called(node)
+                called = called_name(node)
                 if called in _PARSERS:
                     allowlist = _parser_allowlists()[called]
                     query.update(typing.cast("list[str]", allowlist["names"]))
@@ -754,15 +761,6 @@ _ISSUE_PASS_THROUGH = {
 }
 
 
-def source_files() -> dict[str, str]:
-    """Every module of the installed package, by path relative to `faststudio/`."""
-    root = Path(faststudio.__file__).resolve().parent
-    return {
-        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
-        for path in sorted(root.rglob("*.py"))
-    }
-
-
 def _module_ints(tree: ast.Module) -> dict[str, int]:
     """Module-level `NAME = <int>` constants (statuses such as `_NOT_FOUND`)."""
     found: dict[str, int] = {}
@@ -801,7 +799,7 @@ def _issue_types(path: str, tree: ast.Module) -> set[str]:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
     }
     for call in ast.walk(tree):
-        if not (isinstance(call, ast.Call) and _called(call) in {"Issue", "ValidationIssue"}):
+        if not (isinstance(call, ast.Call) and called_name(call) in {"Issue", "ValidationIssue"}):
             continue
         kind = next((k.value for k in call.keywords if k.arg == "type"), None)
         if kind is None:  # pragma: no cover - positional issue
@@ -831,7 +829,7 @@ def _argument_values(
     index = positional.index(parameter) if parameter in positional else None
     values: set[str] = set()
     for node in ast.walk(ast.Module(body=list(functions.values()), type_ignores=[])):
-        if not (isinstance(node, ast.Call) and _called(node) == function.name):
+        if not (isinstance(node, ast.Call) and called_name(node) == function.name):
             continue
         arg = next((k.value for k in node.keywords if k.arg == parameter), None)
         if arg is None and index is not None and index < len(node.args):
@@ -869,7 +867,7 @@ def _error_arguments(path: str, call: ast.Call) -> tuple[ast.expr, ast.expr]:
     ):
         msg = f"{where}: cannot pin a call with unpacked arguments"
         raise RuntimeError(msg)
-    names = _error_parameters()[typing.cast("str", _called(call))]
+    names = _error_parameters()[typing.cast("str", called_name(call))]
     keywords = {keyword.arg: keyword.value for keyword in call.keywords}
     found: list[ast.expr] = []
     for index, name in enumerate(names):
@@ -890,7 +888,9 @@ def errors_table(sources: Mapping[str, str]) -> dict[str, Any]:
         ints = _module_ints(tree)
         issue_types |= _issue_types(path, tree)
         for call in ast.walk(tree):
-            if not (isinstance(call, ast.Call) and _called(call) in {"ApiError", "error_response"}):
+            if not (
+                isinstance(call, ast.Call) and called_name(call) in {"ApiError", "error_response"}
+            ):
                 continue
             status_node, code_node = _error_arguments(path, call)
             status = _status(status_node, ints)
@@ -979,7 +979,8 @@ def limits_table() -> dict[str, Any]:
         "list": {
             "q_max_length": query_params.MAX_QUERY_LENGTH,
             "ordering_max_fields": query_params.MAX_ORDERING_FIELDS,
-            "page_default": query_params._page(None, page_size=1, max_list_offset=1),
+            # Through a public parser: `page` absent. Every page parameter shares the default.
+            "page_default": query_params.parse_choices_params((), max_list_offset=1)[0],
             "last_page_with_defaults": query_params.last_reachable_page(
                 typing.cast("int", _default(Admin, "max_list_offset")), ModelAdmin.page_size
             ),
@@ -1029,6 +1030,11 @@ def limits_table() -> dict[str, Any]:
             "session_max_age_min_seconds": int(config.MIN_SESSION_MAX_AGE.total_seconds()),
             "session_idle_timeout_default": _default(Admin, "session_idle_timeout"),
         },
+        "model_admin": {
+            # ADR-0030 §5: counted before stripping; refused at register(), never truncated.
+            "label_max_length": registry._MAX_NAME_LENGTH,
+            "help_text_max_length": registry._MAX_HELP_TEXT_LENGTH,
+        },
         "errors": {
             "max_issues": api_errors._MAX_ISSUES,
             "loc_part_max_length": api_errors._MAX_LOC_PART,
@@ -1055,13 +1061,9 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 def _cookie(header: str) -> dict[str, object]:
     """A `Set-Cookie` header without its value and expiry date."""
-    first, *attributes = (part.strip() for part in header.split(";"))
-    name, _, value = first.partition("=")
-    parsed: dict[str, object] = {"name": name, "cleared": value in {"", '""'}}
-    for attribute in attributes:
-        key, _, setting = attribute.partition("=")
-        if key.lower() != "expires":
-            parsed[key.lower()] = setting or True
+    cookie = parse_set_cookie(header)
+    parsed: dict[str, object] = {"name": cookie.name, "cleared": cookie.cleared}
+    parsed.update((key, v) for key, v in cookie.attributes.items() if key != "expires")
     return parsed
 
 
@@ -1318,7 +1320,10 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": (
         "RateLimiterUnavailable from RateLimiter.hit, change password",
+        "RateLimiterUnavailable from RateLimiter.hit, change password, client budget",
         "RateLimiterUnavailable from RateLimiter.hit, login",
+        "RateLimiterUnavailable from RateLimiter.hit, login, account bucket",
+        "RateLimiterUnavailable from RateLimiter.hit, login, client budget",
         "RateLimiterUnavailable from RateLimiter.reset, change password",
         "RateLimiterUnavailable from RateLimiter.reset, login",
     ),
@@ -1328,6 +1333,8 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
         "StoreUnavailable from SessionStore.get, safe request",
         "StoreUnavailable from SessionStore.revoke, login with a session",
         "StoreUnavailable from SessionStore.revoke, stale session",
+        "StoreUnavailable from SessionStore.touch, safe request",
+        "StoreUnavailable from SessionStore.touch, unsafe request",
     ),
     "api/uploads.py:_store: isinstance StorageUnavailable": (
         "StorageUnavailable from Storage.save, upload",
@@ -1403,7 +1410,7 @@ class _SiteFinder(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        called = _called(node)
+        called = called_name(node)
         if called == "isinstance" and len(node.args) == 2:
             self._add("isinstance", _exception_names(node.args[1]))
         elif called == "add_exception_handler" and node.args:
@@ -1479,6 +1486,20 @@ def _recording(method: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
             raise
 
     return records
+
+
+def _raising_for(
+    method: Callable[[str], Awaitable[Any]], exception: BaseException, key_part: str
+) -> Callable[[str], Awaitable[Any]]:
+    """`method(key)` unchanged, except that it raises `exception` for keys holding `key_part`."""
+
+    async def raises(key: str) -> Any:
+        if key_part in key:
+            _RAISED.append(type(exception).__name__)
+            raise exception
+        return await method(key)
+
+    return raises
 
 
 def _returning(value: object) -> Callable[..., Any]:
@@ -1873,6 +1894,42 @@ async def _store_unavailable(hooks: _Hooks) -> None:
             json={"current_password": _NEW_PASSWORD, "new_password": PASSWORD},
             headers=hooks.csrf(http),
         )
+    await _store_touch_unavailable(hooks.scenarios)
+
+
+#: The idle timeout of the `SessionStore.touch` site, and how far its clock moves
+#: on: past a quarter of the timeout (activity is due) but not past the timeout.
+IDLE_TIMEOUT = 600
+_IDLE_STEP = 200
+
+
+async def _store_touch_unavailable(scenarios: dict[str, dict[str, object]]) -> None:
+    """`SessionStore.touch` (H7, ADR-0030 §7) on a site with an idle timeout.
+
+    The store records activity at most once per refresh window, so the
+    request runs `_IDLE_STEP` seconds after the sign-in on the session
+    manager's clock (the store keeps its own, real clock).
+    """
+    async with build_site(session_idle_timeout=IDLE_TIMEOUT) as site:
+        hooks = _Hooks(site, "StoreUnavailable", scenarios)
+        sessions = hooks.context.sessions
+        store = hooks.context.session_store
+        for kind, method, body in (
+            ("safe request", "GET", {}),
+            ("unsafe request", "PATCH", {"json": {"title": "Touched"}}),
+        ):
+            later = patch.object(sessions, "_clock", lambda: time.time() + _IDLE_STEP)
+            failing = patch.object(store, "touch", _raising(StoreUnavailable(HOST_TEXT)))
+            async with hooks.signed_in() as http:
+                await hooks(
+                    f"StoreUnavailable from SessionStore.touch, {kind}",
+                    http,
+                    method,
+                    f"{API}/auth/me" if method == "GET" else f"{API}/models/books/items/1",
+                    [later, failing],
+                    headers=hooks.csrf(http),
+                    **body,
+                )
 
 
 async def _limiter_unavailable(hooks: _Hooks) -> None:
@@ -1891,6 +1948,36 @@ async def _limiter_unavailable(hooks: _Hooks) -> None:
                 json=login,
                 headers={CSRF_HEADER: token},
             )
+    # The two other buckets a sign-in counts against: the client's budget across
+    # all usernames (its own limiter) and, once the username matched an
+    # account, that account's bucket (H7, ADR-0030 §7).
+    client_limiter = hooks.context.client_rate_limiter
+    account = patch.object(limiter, "hit", _raising_for(limiter.hit, unavailable, "#"))
+    for name, patcher in (
+        ("login, client budget", patch.object(client_limiter, "hit", _raising(unavailable))),
+        ("login, account bucket", account),
+    ):
+        async with client(hooks.site.app) as http:
+            token = await anonymous_token(http)
+            await hooks(
+                f"RateLimiterUnavailable from RateLimiter.hit, {name}",
+                http,
+                "POST",
+                f"{API}/auth/login",
+                [patcher],
+                json=login,
+                headers={CSRF_HEADER: token},
+            )
+    async with hooks.signed_in() as http:
+        await hooks(
+            "RateLimiterUnavailable from RateLimiter.hit, change password, client budget",
+            http,
+            "POST",
+            f"{API}/auth/password",
+            [patch.object(client_limiter, "hit", _raising(unavailable))],
+            json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
+            headers=hooks.csrf(http),
+        )
     # `reset` last: the new password is committed before the limiter is asked.
     for method in ("hit", "reset"):
         async with hooks.signed_in() as http:

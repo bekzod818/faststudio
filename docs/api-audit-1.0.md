@@ -10,7 +10,8 @@ says what the stability promise covers.
 
 - **Items.** An item is a stable id built by `tests/stability/_audit.py`
   from the committed tables in `tests/stability/tables/` and from
-  `tests/stability/contract/baseline.schema.json`. There are 1198 of them.
+  `tests/stability/contract/baseline.schema.json`. There are 1208 of them:
+  the 1198 of the M68 audit and 10 pinned in M69.
   Examples, by kind:
   - Python names: `py:faststudio.admin.Admin(engine)`, and re-export paths
     such as `py:faststudio.Admin`, which are items of their own;
@@ -134,8 +135,10 @@ about stability, not about perfect naming (plan §5).
     derivation, the CLI audit `changes` keys, where `WriteRefused` is
     honoured, best-effort session and storage cleanup, and `503` without
     `Retry-After`.
-- **keep (1151 items):** everything else, including the 17 re-export
+- **keep (1161 items):** everything else, including the 17 re-export
   paths and the new `ModelAdmin.help_texts` option (new in 0.8, ADR-0030).
+  M69 added 8 items, each with a row of its own: the root logger name, the
+  two `register()` length caps, and five hook scenarios (H7).
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -146,7 +149,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1153, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -254,6 +257,11 @@ Totals: keep 1153, document 36, fix 11, rename 0, make private 0.
 | `hook:StoreUnavailable from SessionStore.create, change password` | fix | The new password is committed and the old session already ended, but the answer is `503`. Migration: when the session store fails while issuing the new session after a committed password change, the answer is now `204` with the session and CSRF cookies replaced by ended ones, so the admin signs in again with the new password; it was `503`. |
 | `hook:StoreUnavailable from SessionStore.revoke_account, *` | document | Swallowed by design (`revoke_after_commit`): the committed change already rotated the account's `auth_version`, so the other sessions are refused at their next request. This holds only if a backend's `auth_version` changes with the password and with `rotate_session_token`. Migration: none; auth.md now states that a custom `AuthBackend` must change `auth_version` on a password change and on session-token rotation, and that a store outage after the change is logged, not reported. |
 | `hook:StorageUnavailable from Storage.delete, replacing a file` | document | The record is committed; deleting the replaced file is best-effort and logged (`_lifecycle.release`), and `pruneuploads` removes the orphan. Migration: none; configuration.md now says a storage outage while replacing or clearing a file leaves the old file for `pruneuploads`. |
+| `hook:RateLimiterUnavailable from RateLimiter.hit, change password, client budget` | keep | New in M69 (H7): the client's budget across all usernames, counted before the current password is checked; `503` before anything is committed. |
+| `hook:RateLimiterUnavailable from RateLimiter.hit, login, account bucket` | keep | New in M69 (H7): the matched account's bucket, counted before the password is checked; `503` before anything is committed. |
+| `hook:RateLimiterUnavailable from RateLimiter.hit, login, client budget` | keep | New in M69 (H7): the client's budget across all usernames, counted first; `503` before anything is committed. |
+| `hook:StoreUnavailable from SessionStore.touch, safe request` | keep | New in M69 (H7): pinned on a site with `session_idle_timeout`, the only configuration in which the store records activity; `503` before the route runs. |
+| `hook:StoreUnavailable from SessionStore.touch, unsafe request` | keep | New in M69 (H7): as the safe request; the write is not committed (`test_http.py`). |
 | `hook:StorageUnavailable while streaming a download` | document | The status is sent before the first chunk, so a mid-stream outage cannot become a `503`; the response is aborted, as an export is. Migration: none; api-contract.md now says a download that fails after it started is cut off, and clients must treat an incomplete body as a failure. |
 
 ## Limits and headers (limit, header)
@@ -261,6 +269,8 @@ Totals: keep 1153, document 36, fix 11, rename 0, make private 0.
 | Item | Verdict | Notes |
 |---|---|---|
 | `limit:*` | keep | Covered where api-contract.md documents them; security limits tighten only under ADR-0029 §1.8. |
+| `limit:model_admin.help_text_max_length` | keep | New in M69 (ADR-0030 §5): 500 characters per `help_texts` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
+| `limit:model_admin.label_max_length` | keep | New in M69 (ADR-0030 §5): 100 characters per label, `name` or `name_plural` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
 | `limit:uploads.token_max_length` | keep | Not covered: upload tokens are opaque (ADR-0029 §1.3), so their length cap stays an internal guard. |
 | `header:*` | keep | Security headers and the download CSP may tighten under ADR-0029 §1.8. |
 
@@ -278,6 +288,7 @@ Totals: keep 1153, document 36, fix 11, rename 0, make private 0.
 | `wire:*` | keep | |
 | `wire:api_prefix` | keep | Defined twice internally (`config`, `api._paths`); deduplicating is private. |
 | `wire:header x-faststudio-filename` | keep | Covered; ADR-0030 adds it to the ADR-0029 §1.3 list, as ADR-0011's 0.5 review already froze it. |
+| `wire:logger faststudio` | keep | New in M69 (ADR-0030 §4, finding 32): the root logger name only; child names and record wording are not covered. |
 | `wire:storage faststudio:theme` | document | Only CLAUDE.md names it. Migration: none; configuration.md now documents the `faststudio:theme` browser storage key next to `faststudio:locale`. |
 
 ## contrib tables (contrib)
