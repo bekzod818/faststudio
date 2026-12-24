@@ -1,6 +1,7 @@
 # ADR-0030: Public API at 1.0
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-24, maintainer approval of PR #119 at
+  `77dfd47`). Proposed in M68.
 - **Date:** 2026-12-24
 - **Plan:** docs/plans/v1.0.md §2.1 (milestone M68).
 - **Related:** ADR-0029 (stability promise, deprecation policy, support

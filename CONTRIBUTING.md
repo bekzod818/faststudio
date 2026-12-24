@@ -87,6 +87,19 @@ those tests is skipped.
   run `uv run python -m tests.stability --write` (and, for an additive
   contract change, `uv run python -m tests.stability.contract_baseline
   --write`, which refuses a breaking one), and say so in the PR.
+  - The baseline is never replaced wholesale. Run
+    `uv run python -m tests.stability.contract_baseline` first and quote
+    its output in the PR: the reviewer checks that every listed difference
+    is additive or cited under ADR-0029 §1.7 or §1.8.
+  - Optional members of host protocols are probed only with `getattr` or
+    `hasattr` (the stability ratchet reads those); a new probe needs an
+    entry in `tests/stability/_python_api.py` with its reason.
+- `docs/api-audit-1.0.md` gives every pinned item a verdict
+  (`tests/stability/test_audit.py`). A new pinned item needs its own row,
+  without `*`. `tests/stability/audit_items.txt`, the item list frozen at
+  M68, changes only through `uv run python -m tests.stability._audit
+  --write`; that is a reviewed public-API change, and the reviewer checks
+  every added id.
 - Tests dispose every engine and close every connection they open; engine
   fixtures are function-scoped and dispose the engine in their teardown. A
   guard in `tests/conftest.py` (`tests/_leaks.py`) fails the test that leaves
@@ -104,6 +117,47 @@ those tests is skipped.
   are exactly its `__all__`, everything else (and every other module, such as
   `faststudio.api`) is private. `tests/unit/test_package.py` pins each
   `__all__`; renaming or removing a public name needs an ADR.
+- Helper methods on a `ModelAdmin` subclass start with `_`: a later minor
+  release may add a hook with the same name (ADR-0029 §1.1).
+
+## Stability rules (from 1.0)
+
+[Stability and support](docs/stability.md) is the user-facing summary of
+ADR-0029. When a change touches anything it covers:
+
+- **Deprecate, don't break** (§2). The old name, argument, option or flag
+  keeps working and warns with `FastStudioDeprecationWarning` through the
+  private helper in `faststudio/_deprecation.py`, which names the
+  replacement and the removal version and points at the caller's line.
+  Every deprecation needs:
+  - a CHANGELOG **Deprecated** entry with the migration;
+  - a row in `docs/deprecations.md`;
+  - a test asserting the exact warning with `pytest.warns`;
+  - a test that the old path still works.
+
+  Deprecations land only in minor releases. In 1.x, removal waits for the
+  next major release. A behaviour change keeps the old default, warns, and
+  flips only in a major release.
+- **No silent breaks.** A change that ADR-0029 calls breaking is not merged
+  into a 1.x branch, whatever the review verdicts say, unless it meets
+  §1.7 or §1.8.
+- **Security exception** (§1.7): only for a GitHub security advisory or a
+  CVE the maintainer confirms. Prefer a startup `ConfigurationError` to a
+  silent change. A warning about an insecure configuration in a patch is a
+  `faststudio` log record, never `warnings.warn`. The CHANGELOG entry is
+  marked **Security** and says what to change.
+- **Tighter security defaults** (§1.8): minor releases only, a
+  **Security** CHANGELOG entry naming the old and the new value, a way to
+  restore the old value where safe, never lowering a value the host set,
+  and a startup log warning one minor earlier when the new value would
+  stop an app that starts today.
+- **Enforcement** (§5): the stability pins, the contract baseline, the
+  API audit and the compat snapshots in `tests/compat/` must stay green.
+  Every minor release adds a compat snapshot; a snapshot that uses
+  deprecated API asserts the exact warnings instead of filtering them.
+  The release skill runs `scripts/check_changelog_policy.py`, which
+  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
+  unless it is marked **Security**.
 
 ## Recommended branch protection for `main`
 

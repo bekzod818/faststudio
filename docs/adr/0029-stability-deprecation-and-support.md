@@ -15,7 +15,7 @@
 - **Amends:**
   - ADR-0003 and ADR-0011, on how a breaking HTTP change is shipped
     (§1.2);
-  - CONTRIBUTING.md, on pins (M67, done) and on deprecations (M69).
+  - CONTRIBUTING.md, on pins (M67, done) and on deprecations (M69, done).
 - **Maintainer decisions (2026-12-24):** the support window, the
   deprecation rule, the path to 1.0 and the scope of the promise (plan
   §1). This ADR turns them into rules and changes no code.
@@ -23,7 +23,7 @@
   Pydantic v2 stay locked. §4 says when changing them could be considered.
   Each such change still needs its own ADR, or an amendment to this one,
   and the maintainer's approval.
-- **Amendments:** §4 Python, 2026-12-24 (PR #118). ADR-0030 (Proposed)
+- **Amendments:** §4 Python, 2026-12-24 (PR #118). ADR-0030 (Accepted)
   amends §1.1 and §1.3.
 
 ## Context

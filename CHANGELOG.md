@@ -33,9 +33,15 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- `docs/stability.md` summarizes the stability promise, the deprecation
+  policy and the support window for users (ADR-0029); `docs/deprecations.md`
+  lists what is deprecated (nothing yet). CONTRIBUTING and the release
+  procedure gain the 1.x rules, and `scripts/check_changelog_policy.py`
+  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
+  unless it is marked **Security**.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
-  made private. ADR-0030 (Proposed) records the result, the 0.8 changes,
+  made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,
   the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
   records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability

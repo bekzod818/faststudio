@@ -87,6 +87,8 @@ nav:
       - Internationalization: i18n.md
       - Theming: theming.md
       - Upgrading: upgrading.md
+      - Stability and support: stability.md
+      - Deprecations: deprecations.md
   - Reference:
       - Architecture: architecture.md
       - API contract: api-contract.md
