@@ -11,7 +11,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 ## [1.0.0] - 2026-12-25
 
 1.0 freezes the public API reviewed in ADR-0030. It removes nothing:
-0.8 deprecated nothing, so an app that runs on 0.8 runs unchanged.
+0.8 deprecated nothing, so an app that runs on 0.8 runs unchanged. See
+[docs/upgrading.md](docs/upgrading.md#08x--10) and
+[docs/stability.md](docs/stability.md).
 
 ### Changed
 
@@ -19,9 +21,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   and the README and the documentation home no longer say alpha.
 - From 1.0.0, 0.x (0.8 included) is no longer supported; the latest 1.x
   minor gets all fixes and each earlier 1.x minor gets security fixes for
-  6 months after its successor ships (ADR-0029 §3). There are no 0.8.x
-  patch releases: a fix found before 1.0.0 ships in the next 1.0.0
-  pre-release or in 1.0.0 (ADR-0029 §3, amended).
+  6 months after its successor ships (ADR-0029 §3). There were no 0.8.x
+  patch releases (ADR-0029 §3, amended).
 
 ### Documentation
 

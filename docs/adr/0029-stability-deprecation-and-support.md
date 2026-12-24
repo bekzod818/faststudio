@@ -31,7 +31,7 @@
   `release/1.N` branch is cut at the `v1.N.0` tag" means the latest
   `v1.N.x` tag, so patches already released from `main` are kept. No
   decision changes.
-- **Erratum (M73, approved by the maintainer):** §3 "embargoed security
+- **Erratum (M73, PR #126, approved by the maintainer):** §3 "embargoed security
   fixes": they skip TestPyPI, which would publish the patched wheel during
   the embargo, and are merged, tagged and published to PyPI in one
   sitting, before the advisory. No decision changes.
@@ -391,7 +391,7 @@ for defaults that exist to protect the host.
     not in a public PR. They are released on every supported line at the
     same time, before the advisory is published. They skip TestPyPI and
     are merged, tagged and published to PyPI in one sitting *(erratum,
-    M73)*.
+    PR #126)*.
 - **Where the dates are published.** `SECURITY.md` carries the table and
   the dates from 1.0.0 on. The ADR for 2.0 sets the 1.x end-of-life date.
 

@@ -11,7 +11,7 @@ Today and from 1.0.0 (ADR-0029 §3, [docs/stability.md](docs/stability.md)):
 |---|---|---|
 | latest `1.x` minor | all fixes, as patch releases | its successor ships, then as below |
 | earlier `1.x` minor | security fixes only | 6 months after its immediate successor ships |
-| `0.8` | none as 0.8.x: fixes ship in the next 1.0.0 pre-release or 1.0.0 | — |
+| `0.8` | no: upgrade to 1.0 (no 0.8.x patches) | ended 2026-12-25 |
 | older `0.x` | no (please upgrade) | — |
 
 Releases and the dates they end, filled in as minors ship:
