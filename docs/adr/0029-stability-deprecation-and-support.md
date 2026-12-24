@@ -21,7 +21,10 @@
   §1). This ADR turns them into rules and changes no code.
 - **Locked decisions are kept.** Python ≥ 3.11, SQLAlchemy 2.0 async and
   Pydantic v2 stay locked. §4 says when changing them could be considered.
-  Each such change still needs its own ADR and the maintainer's approval.
+  Each such change still needs its own ADR, or an amendment to this one,
+  and the maintainer's approval.
+- **Amendments:** §4 Python, 2026-12-24 (PR #118). ADR-0030 (Proposed)
+  amends §1.1 and §1.3.
 
 ## Context
 

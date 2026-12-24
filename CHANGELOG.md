@@ -23,6 +23,11 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
+  stability pins a verdict: keep, document or fix; nothing is renamed or
+  made private. ADR-0030 (Proposed) records the result, the 0.8 changes,
+  the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
+  records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
   promise, the deprecation policy and the support window), accepted on
   2026-12-24; the ROADMAP's v1.0 section links them. ADR-0003 and ADR-0011
@@ -55,6 +60,14 @@ listed under **Changed** or **Removed** with migration notes.
 - The Redis tests close their clients on every supported redis-py:
   `Redis.aclose()` arrived in 5.0.1, and 5.0.0 is the `redis` extra's
   floor.
+- A new stability pin, `http_hook_exceptions`, records how each exception
+  that host hooks raise (`ActionRefused`, `WriteRefused`,
+  `StorageUnavailable`, `StoreUnavailable`, `RateLimiterUnavailable`)
+  answers on every path, and fails when a new handler for one of them is
+  not covered (ADR-0029 §1.1).
+- `tests/stability/test_audit.py` fails when a pinned item has no verdict
+  in `docs/api-audit-1.0.md`, when a row matches nothing, or when a verdict
+  other than keep has no migration line.
 
 ### CI
 

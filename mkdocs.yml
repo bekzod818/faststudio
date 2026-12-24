@@ -90,6 +90,7 @@ nav:
   - Reference:
       - Architecture: architecture.md
       - API contract: api-contract.md
+      - "API audit for 1.0": api-audit-1.0.md
       - Threat model: threat-model.md
   - Decisions (ADRs):
       - "ADR-0001: Record architecture decisions": adr/0001-record-architecture-decisions.md
@@ -121,6 +122,7 @@ nav:
       - "ADR-0027: Synchronous SQLAlchemy engines": adr/0027-synchronous-engines.md
       - "ADR-0028: Tortoise ORM and Beanie evaluation": adr/0028-tortoise-and-beanie-evaluation.md
       - "ADR-0029: Stability, deprecation and support": adr/0029-stability-deprecation-and-support.md
+      - "ADR-0030: Public API at 1.0": adr/0030-public-api-at-1-0.md
   - Plans:
       - "v0.2": plans/v0.2.md
       - "v0.3": plans/v0.3.md

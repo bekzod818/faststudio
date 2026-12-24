@@ -1,6 +1,6 @@
-"""HTTP pins (ADR-0029 §1.2, plan v1.0 §2.1): routes, errors, limits and headers of the API.
+"""HTTP pins (ADR-0029 §1.1-§1.2, plan v1.0 §2.1): routes, errors, limits, headers, hooks.
 
-Four tables, rebuilt from the code and compared with ``tables/http_*.json``:
+Five tables, rebuilt from the code and compared with ``tables/http_*.json``:
 
 - ``http_routes``: every route of the admin sub-application (method, path
   relative to ``base_url``, endpoint name, success status, response and body
@@ -24,6 +24,15 @@ Four tables, rebuilt from the code and compared with ``tables/http_*.json``:
   the download CSP of files and branding, ``Content-Disposition``,
   ``Vary``/``Content-Language`` with several locales, cookie attributes, and
   the request headers ``X-FastStudio-CSRF`` and ``X-FastStudio-Filename``.
+- ``http_hook_exceptions`` (ADR-0029 §1.1): how the exceptions hosts raise
+  from hooks and host objects (``ActionRefused``, ``WriteRefused``,
+  ``StorageUnavailable``, ``StoreUnavailable``, ``RateLimiterUnavailable``)
+  are answered: status, error code, whether the host's message is shown,
+  ``Retry-After`` and cookies, one named scenario per path. Each scenario
+  patches one hook or host object of the pinned site for one request. Every
+  ``except``, ``isinstance`` and ``add_exception_handler`` naming one of the
+  five classes in ``api/`` and ``security/`` must be covered by a scenario,
+  and every class must have one, or the collector fails.
 
 The configuration is fixed and switches on every feature that adds a route
 or changes one:
@@ -59,6 +68,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import dataclasses
 import inspect
 import re
@@ -67,7 +77,7 @@ import sys
 import tempfile
 import types
 import typing
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -94,7 +104,8 @@ from starlette.routing import BaseRoute, Mount, Route
 import faststudio
 from faststudio import Admin, ModelAdmin, config, hash_password, storage
 from faststudio import admin as admin_module
-from faststudio.actions import action
+from faststudio._i18n import translate
+from faststudio.actions import ActionRefused, action
 from faststudio.api import errors as api_errors
 from faststudio.api import uploads as api_uploads
 from faststudio.api import write as api_write
@@ -102,7 +113,7 @@ from faststudio.api._export import XLSX_CELL_LIMIT
 from faststudio.api._serialize import MAX_LABEL_LENGTH, MAX_UNSUPPORTED_LENGTH
 from faststudio.api._uploads import TOKEN_MAX_AGE
 from faststudio.auth.csrf import CSRF_COOKIE, CSRF_HEADER
-from faststudio.auth.guard import RefusalCode
+from faststudio.auth.guard import RefusalCode, WriteRefused
 from faststudio.contrib.audit import DatabaseAuditSink, audit_admin
 from faststudio.contrib.auth import DatabaseAuthBackend
 from faststudio.contrib.sessions import DatabaseSessionStore
@@ -115,7 +126,9 @@ from faststudio.security.rate_limit import (
     CLIENT_MAX_ATTEMPTS,
     CLIENT_WINDOW_SECONDS,
     InMemoryRateLimiter,
+    RateLimiterUnavailable,
 )
+from faststudio.sessions import StoreUnavailable
 from faststudio.storage import LocalStorage, Upload
 from faststudio.theme import Theme
 from tests import _theme_files
@@ -154,10 +167,16 @@ class Book(_PinBase):
     author: Mapped[Author] = relationship(back_populates="books")
 
 
+async def _publish_hook(objects: list[Book]) -> None:
+    """What `publish` runs: nothing, except where `http_hook_exceptions` patches it to raise."""
+    del objects
+
+
 @action(label="Publish", permission="edit")
 async def publish(request: Request, session: AsyncSession, objects: list[Book]) -> str | None:
     """A no-op action: only its route and metadata matter here."""
-    del request, session, objects
+    del request, session
+    await _publish_hook(objects)
     return None
 
 
@@ -1263,9 +1282,668 @@ def collect_headers() -> dict[str, Any]:
     return asyncio.run(_headers())
 
 
+# --------------------------------------------------------------------------- http_hook_exceptions
+
+#: The exceptions hosts raise from hooks and host objects (ADR-0029 §1.1).
+HOOK_EXCEPTIONS = (
+    "ActionRefused",
+    "WriteRefused",
+    "StorageUnavailable",
+    "StoreUnavailable",
+    "RateLimiterUnavailable",
+)
+#: Exceptions that carry the host's text: the table says whether it is shown.
+_HOST_TEXT_EXCEPTIONS = frozenset({"ActionRefused", "WriteRefused"})
+#: The host's text in every refusal (plain ASCII: no sanitizing applies to it).
+HOST_TEXT = "Refused by the host for the pins."
+#: The directories whose handlers must each be covered by a scenario.
+_HANDLER_DIRS = ("api/", "security/")
+USERS = "faststudio_user"
+_NEW_PASSWORD = "quiet harbour lamps at dusk"
+
+#: Every handler site of `hook_exception_sites`, with the scenarios that reach it.
+HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
+    "api/_session_state.py:revoke_after_commit: except StoreUnavailable": (
+        "StoreUnavailable from SessionStore.revoke_account, change password",
+        "StoreUnavailable from SessionStore.revoke_account, set password",
+        "StoreUnavailable from SessionStore.revoke_account, sign out everywhere",
+    ),
+    "api/actions.py:_run_host_action: except ActionRefused": (
+        "ActionRefused from an action",
+        "ActionRefused from an action, message not a str",
+    ),
+    "api/actions.py:_run_host_action: except WriteRefused": ("WriteRefused from an action",),
+    "api/auth.py:logout: except StoreUnavailable": (
+        "StoreUnavailable from SessionStore.revoke, logout",
+    ),
+    "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": (
+        "RateLimiterUnavailable from RateLimiter.hit, change password",
+        "RateLimiterUnavailable from RateLimiter.hit, login",
+        "RateLimiterUnavailable from RateLimiter.reset, change password",
+        "RateLimiterUnavailable from RateLimiter.reset, login",
+    ),
+    "api/errors.py:install_error_handlers: add_exception_handler StoreUnavailable": (
+        "StoreUnavailable from SessionStore.create, change password",
+        "StoreUnavailable from SessionStore.create, login",
+        "StoreUnavailable from SessionStore.get, safe request",
+        "StoreUnavailable from SessionStore.revoke, login with a session",
+        "StoreUnavailable from SessionStore.revoke, stale session",
+    ),
+    "api/uploads.py:_store: isinstance StorageUnavailable": (
+        "StorageUnavailable from Storage.save, upload",
+    ),
+    "api/uploads.py:download_file: except StorageUnavailable": (
+        "StorageUnavailable from Storage.open, download",
+    ),
+    "api/uploads.py:download_file: isinstance StorageUnavailable": (
+        "StorageUnavailable from the first chunk, inline download",
+    ),
+    "api/write.py:writing: except WriteRefused": (
+        "WriteRefused from AccountGuard.before_write, create",
+        "WriteRefused from AccountGuard.before_write, delete",
+        "WriteRefused from AccountGuard.before_write, delete_selected",
+        "WriteRefused from AccountGuard.before_write, update",
+        "WriteRefused from AccountManager.set_password, change password",
+        "WriteRefused from AccountManager.set_password, set password",
+        "WriteRefused from FlagAccountGuard, deleting one's own account",
+        "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere",
+        "WriteRefused from a PostWriteCheck, delete",
+        "WriteRefused from a PostWriteCheck, update",
+        "WriteRefused from an action",
+    ),
+    "security/csrf.py:CsrfMiddleware._store_mode: except StoreUnavailable": (
+        "StoreUnavailable from SessionStore.get, logout",
+        "StoreUnavailable from SessionStore.get, unsafe request",
+    ),
+}
+
+
+def _exception_names(node: ast.expr | None) -> list[str]:
+    """The names of the five classes in an `except` type or `isinstance` class argument."""
+    parts = node.elts if isinstance(node, ast.Tuple) else [node]
+    names = [
+        part.id if isinstance(part, ast.Name) else part.attr
+        for part in parts
+        if isinstance(part, ast.Name | ast.Attribute)
+    ]
+    return [name for name in names if name in HOOK_EXCEPTIONS]
+
+
+class _SiteFinder(ast.NodeVisitor):
+    """Collect `<path>:<qualified function>: <form> <exception>` keys of one module."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.scope: list[str] = []
+        self.found: list[str] = []
+
+    def _add(self, form: str, names: list[str]) -> None:
+        where = ".".join(self.scope) or "<module>"
+        for name in names:
+            key = f"{self.path}:{where}: {form} {name}"
+            count = sum(1 for k in self.found if k == key or k.startswith(f"{key} #"))
+            self.found.append(key if count == 0 else f"{key} #{count + 1}")
+
+    def _scoped(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.scope.append(node.name)
+        self.generic_visit(node)
+        self.scope.pop()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._scoped(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._scoped(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._scoped(node)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        self._add("except", _exception_names(node.type))
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        called = _called(node)
+        if called == "isinstance" and len(node.args) == 2:
+            self._add("isinstance", _exception_names(node.args[1]))
+        elif called == "add_exception_handler" and node.args:
+            self._add("add_exception_handler", _exception_names(node.args[0]))
+        self.generic_visit(node)
+
+
+def hook_exception_sites(sources: Mapping[str, str]) -> list[str]:
+    """Every place in `api/` and `security/` that catches or maps one of the five classes."""
+    found: list[str] = []
+    for path, text in sorted(sources.items()):
+        if path.startswith(_HANDLER_DIRS):
+            finder = _SiteFinder(path)
+            finder.visit(ast.parse(text))
+            found += finder.found
+    return sorted(found)
+
+
+def check_hook_coverage(
+    sites: Iterable[str], scenarios: Mapping[str, Mapping[str, object]]
+) -> None:
+    """Raise unless every class has a scenario and every handler site is covered.
+
+    A site found in the source without an entry in `HANDLER_SCENARIOS` is a new
+    handler nobody pinned; an entry without a site is a handler that is gone.
+    """
+    missing = [
+        e for e in HOOK_EXCEPTIONS if not any(s["exception"] == e for s in scenarios.values())
+    ]
+    if missing:
+        msg = f"no http_hook_exceptions scenario for {', '.join(missing)}"
+        raise RuntimeError(msg)
+    found = set(sites)
+    uncovered = sorted(found - set(HANDLER_SCENARIOS))
+    if uncovered:
+        msg = f"handlers not covered by an http_hook_exceptions scenario: {uncovered}"
+        raise RuntimeError(msg)
+    gone = sorted(set(HANDLER_SCENARIOS) - found)
+    if gone:
+        msg = f"HANDLER_SCENARIOS lists handlers that are no longer in the source: {gone}"
+        raise RuntimeError(msg)
+    for site, names in HANDLER_SCENARIOS.items():
+        exception = site.split(" #")[0].rsplit(" ", 1)[-1]
+        for name in names:
+            if scenarios.get(name, {}).get("exception") != exception:
+                msg = f"{site}: no {exception} scenario {name!r}"
+                raise RuntimeError(msg)
+
+
+#: Names of the exceptions the patched hooks raised during the current request.
+_RAISED: list[str] = []
+
+
+def _raising(exception: BaseException) -> Callable[..., Any]:
+    """A replacement for a hook or host method that raises `exception`."""
+
+    async def raises(*args: object, **kwargs: object) -> Any:
+        del args, kwargs
+        _RAISED.append(type(exception).__name__)
+        raise exception
+
+    return raises
+
+
+def _recording(method: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
+    """`method` unchanged, except that what it raises is recorded in `_RAISED`."""
+
+    async def records(*args: object, **kwargs: object) -> Any:
+        try:
+            return await method(*args, **kwargs)
+        except Exception as exc:
+            _RAISED.append(type(exc).__name__)
+            raise
+
+    return records
+
+
+def _returning(value: object) -> Callable[..., Any]:
+    """A replacement for a host method that returns `value`."""
+
+    async def returns(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        return value
+
+    return returns
+
+
+class _FailingChunks:
+    """A file whose first read raises `StorageUnavailable`, as a lost backend would."""
+
+    def __aiter__(self) -> _FailingChunks:
+        return self
+
+    async def __anext__(self) -> bytes:
+        _RAISED.append("StorageUnavailable")
+        raise storage.StorageUnavailable(HOST_TEXT)
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _message(code: str, message: str) -> str:
+    """Whether a refusal shows the host's text, the code's generic text or another one."""
+    if message == HOST_TEXT:
+        return "host text"
+    generic = api_errors._MESSAGES.get(typing.cast("contract.ErrorCode", code))
+    if generic is not None and message == translate(generic, "en"):
+        return "generic text"
+    return "other text"
+
+
+def describe_hook_response(response: httpx.Response, exception: str) -> dict[str, object]:
+    """Status, error code, the host's message, `Retry-After` and cookies of one answer."""
+    out: dict[str, object] = {"status": response.status_code}
+    if response.headers.get("content-type") == "application/json" and response.status_code >= 400:
+        error = response.json()["error"]
+        out["code"] = error["code"]
+        if exception in _HOST_TEXT_EXCEPTIONS:
+            out["message"] = _message(error["code"], error["message"])
+    if "retry-after" in response.headers:
+        out["retry_after"] = response.headers["retry-after"]
+    cookies = [_cookie(value) for value in response.headers.get_list("set-cookie")]
+    if cookies:
+        out["cookies"] = sorted(
+            f"{c['name']} {'cleared' if c['cleared'] else 'set'}" for c in cookies
+        )
+    return out
+
+
+class _Hooks:
+    """Scenarios of one exception class on one pinned site, one request each."""
+
+    def __init__(self, site: Site, exception: str, scenarios: dict[str, dict[str, object]]) -> None:
+        self.site = site
+        self.exception = exception
+        self.scenarios = scenarios
+        self.context = site.admin._sub_app.state.faststudio
+
+    @asynccontextmanager
+    async def signed_in(self) -> AsyncIterator[httpx.AsyncClient]:
+        async with client(self.site.app) as http:
+            await sign_in(http)
+            yield http
+
+    @staticmethod
+    def csrf(http: httpx.AsyncClient) -> dict[str, str]:
+        return {CSRF_HEADER: http.cookies[CSRF_COOKIE]}
+
+    async def __call__(
+        self,
+        name: str,
+        http: httpx.AsyncClient,
+        method: str,
+        path: str,
+        patches: Iterable[contextlib.AbstractContextManager[object]],
+        **kwargs: Any,
+    ) -> httpx.Response:
+        if name in self.scenarios or not name.startswith(f"{self.exception} "):
+            msg = f"bad scenario name {name!r}"  # pragma: no cover - a typo in this module
+            raise RuntimeError(msg)
+        _RAISED.clear()
+        with contextlib.ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            response = await http.request(method, path, **kwargs)
+        if self.exception not in _RAISED:  # the request failed before the hook ran
+            msg = f"{name}: no {self.exception} was raised ({response.status_code})"
+            raise RuntimeError(msg)
+        self.scenarios[name] = {
+            "exception": self.exception,
+            "request": f"{method} {path.removeprefix(BASE_URL)}",
+            **describe_hook_response(response, self.exception),
+        }
+        return response
+
+    async def create_account(self, http: httpx.AsyncClient) -> str:
+        """A second admin account, for the routes that refuse one's own."""
+        response = await http.post(
+            f"{API}/models/{USERS}/items",
+            json={"username": "other", "is_active": True},
+            headers=self.csrf(http),
+        )
+        if response.status_code != 201:  # pragma: no cover - the pins cannot be built
+            msg = f"account creation failed: {response.status_code} {response.text}"
+            raise RuntimeError(msg)
+        return str(response.json()["pk"])
+
+
+async def _action_refused(hooks: _Hooks) -> None:
+    run = f"{API}/models/books/actions/publish"
+    for name, message in (
+        ("ActionRefused from an action", HOST_TEXT),
+        ("ActionRefused from an action, message not a str", typing.cast("str", 42)),
+    ):
+        async with hooks.signed_in() as http:
+            hook = patch.object(
+                sys.modules[__name__], "_publish_hook", _raising(ActionRefused(message))
+            )
+            await hooks(
+                name, http, "POST", run, [hook], json={"pks": ["1"]}, headers=hooks.csrf(http)
+            )
+
+
+async def _write_refused(hooks: _Hooks) -> None:
+    refused = WriteRefused("last_admin", HOST_TEXT)
+    guard = hooks.context.capabilities.account_guard
+    accounts = hooks.context.capabilities.accounts
+    revocation = hooks.context.capabilities.session_revocation
+    users = f"{API}/models/{USERS}/items"
+    before_write = patch.object(guard, "before_write", _raising(refused))
+
+    async def check_refuses(*args: object, **kwargs: object) -> Callable[[], Awaitable[None]]:
+        del args, kwargs
+        return _raising(refused)
+
+    post_write = patch.object(guard, "before_write", check_refuses)
+    async with hooks.signed_in() as http:
+        csrf = hooks.csrf(http)
+        other = await hooks.create_account(http)
+        guarded = [
+            ("create", "POST", users, {"json": {"username": "refused"}}),
+            ("update", "PATCH", f"{users}/1", {"json": {"email": "root@example.com"}}),
+            ("delete", "DELETE", f"{users}/1", {}),
+        ]
+        for action_name, method, path, body in guarded:
+            await hooks(
+                f"WriteRefused from AccountGuard.before_write, {action_name}",
+                http,
+                method,
+                path,
+                [before_write],
+                headers=csrf,
+                **body,
+            )
+        for action_name, method, path, body in guarded[1:]:
+            await hooks(
+                f"WriteRefused from a PostWriteCheck, {action_name}",
+                http,
+                method,
+                path,
+                [post_write],
+                headers=csrf,
+                **body,
+            )
+        # Hosts may offer `delete_selected` on their account model; the pinned
+        # users admin does not, so the guard covers `books` for this request.
+        original = guard.guards
+        await hooks(
+            "WriteRefused from AccountGuard.before_write, delete_selected",
+            http,
+            "POST",
+            f"{API}/models/books/actions/delete_selected",
+            [
+                before_write,
+                patch.object(guard, "guards", lambda model: model is Book or original(model)),
+            ],
+            json={"pks": ["1"]},
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused from an action",
+            http,
+            "POST",
+            f"{API}/models/books/actions/publish",
+            [patch.object(sys.modules[__name__], "_publish_hook", _raising(refused))],
+            json={"pks": ["1"]},
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused from AccountManager.set_password, set password",
+            http,
+            "POST",
+            f"{users}/{other}/password",
+            [patch.object(accounts, "set_password", _raising(refused))],
+            json={"new_password": _NEW_PASSWORD},
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused from AccountManager.set_password, change password",
+            http,
+            "POST",
+            f"{API}/auth/password",
+            [patch.object(accounts, "set_password", _raising(refused))],
+            json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere",
+            http,
+            "POST",
+            f"{API}/auth/sign-out-everywhere",
+            [patch.object(revocation, "rotate_session_token", _raising(refused))],
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused from FlagAccountGuard, deleting one's own account",
+            http,
+            "DELETE",
+            f"{users}/1",
+            [patch.object(guard, "before_write", _recording(guard.before_write))],
+            headers=csrf,
+        )
+
+
+_PNG = {"content-type": "image/png", api_uploads.FILENAME_HEADER: "cover.png"}
+
+
+async def _upload(hooks: _Hooks, http: httpx.AsyncClient) -> str:
+    response = await http.post(
+        f"{API}/models/books/fields/cover/upload",
+        content=_theme_files.PNG,
+        headers={**hooks.csrf(http), **_PNG},
+    )
+    if response.status_code != 201:  # pragma: no cover - the pins cannot be built
+        msg = f"upload failed: {response.status_code}"
+        raise RuntimeError(msg)
+    return str(response.json()["token"])
+
+
+async def _storage_unavailable(hooks: _Hooks) -> None:
+    store = hooks.context.storage
+    unavailable = storage.StorageUnavailable(HOST_TEXT)
+    files = f"{API}/models/books/items/1/files/cover"
+
+    async def failing_file(*args: object, **kwargs: object) -> _FailingChunks:
+        del args, kwargs
+        return _FailingChunks()
+
+    async with hooks.signed_in() as http:
+        csrf = hooks.csrf(http)
+        await hooks(
+            "StorageUnavailable from Storage.save, upload",
+            http,
+            "POST",
+            f"{API}/models/books/fields/cover/upload",
+            [patch.object(store, "save", _raising(unavailable))],
+            content=_theme_files.PNG,
+            headers={**csrf, **_PNG},
+        )
+        book = f"{API}/models/books/items/1"
+        await http.patch(book, json={"cover": await _upload(hooks, http)}, headers=csrf)
+        await hooks(
+            "StorageUnavailable from Storage.open, download",
+            http,
+            "GET",
+            files,
+            [patch.object(store, "open", _raising(unavailable))],
+        )
+        await hooks(
+            "StorageUnavailable from the first chunk, inline download",
+            http,
+            "GET",
+            f"{files}?inline=1",
+            [patch.object(store, "open", failing_file)],
+        )
+        await hooks(
+            "StorageUnavailable while streaming a download",
+            http,
+            "GET",
+            files,
+            [patch.object(store, "open", failing_file)],
+        )
+        await hooks(
+            "StorageUnavailable from Storage.delete, replacing a file",
+            http,
+            "PATCH",
+            book,
+            [patch.object(store, "delete", _raising(unavailable))],
+            json={"cover": await _upload(hooks, http)},
+            headers=csrf,
+        )
+
+
+async def _store_unavailable(hooks: _Hooks) -> None:
+    store = hooks.context.session_store
+    unavailable = StoreUnavailable(HOST_TEXT)
+
+    def failing(method: str) -> contextlib.AbstractContextManager[object]:
+        return patch.object(store, method, _raising(unavailable))
+
+    for method, kind, path, request in (
+        ("get", "safe request", f"{API}/auth/me", "GET"),
+        ("get", "unsafe request", f"{API}/models/books/items/1", "PATCH"),
+        ("get", "logout", f"{API}/auth/logout", "POST"),
+        ("revoke", "logout", f"{API}/auth/logout", "POST"),
+    ):
+        async with hooks.signed_in() as http:
+            body = {"json": {"title": "First"}} if request == "PATCH" else {}
+            await hooks(
+                f"StoreUnavailable from SessionStore.{method}, {kind}",
+                http,
+                request,
+                path,
+                [failing(method)],
+                headers=hooks.csrf(http),
+                **body,
+            )
+    login = {"username": USERNAME, "password": PASSWORD}
+    async with client(hooks.site.app) as http:
+        token = await anonymous_token(http)
+        await hooks(
+            "StoreUnavailable from SessionStore.create, login",
+            http,
+            "POST",
+            f"{API}/auth/login",
+            [failing("create")],
+            json=login,
+            headers={CSRF_HEADER: token},
+        )
+    async with hooks.signed_in() as http:
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke, login with a session",
+            http,
+            "POST",
+            f"{API}/auth/login",
+            [failing("revoke")],
+            json=login,
+            headers=hooks.csrf(http),
+        )
+    backend = hooks.context.auth_backend
+    async with hooks.signed_in() as http:
+        # The account is gone (no user loaded): the stored session is revoked.
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke, stale session",
+            http,
+            "GET",
+            f"{API}/auth/me",
+            [failing("revoke"), patch.object(backend, "get_user", _returning(None))],
+        )
+    async with hooks.signed_in() as http:
+        other = await hooks.create_account(http)
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke_account, set password",
+            http,
+            "POST",
+            f"{API}/models/{USERS}/items/{other}/password",
+            [failing("revoke_account")],
+            json={"new_password": _NEW_PASSWORD},
+            headers=hooks.csrf(http),
+        )
+    async with hooks.signed_in() as http:
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke_account, sign out everywhere",
+            http,
+            "POST",
+            f"{API}/auth/sign-out-everywhere",
+            [failing("revoke_account")],
+            headers=hooks.csrf(http),
+        )
+    # Last: both change the pinned password, committed before the store is asked.
+    async with hooks.signed_in() as http:
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke_account, change password",
+            http,
+            "POST",
+            f"{API}/auth/password",
+            [failing("revoke_account")],
+            json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
+            headers=hooks.csrf(http),
+        )
+        await hooks(
+            "StoreUnavailable from SessionStore.create, change password",
+            http,
+            "POST",
+            f"{API}/auth/password",
+            [failing("create")],
+            json={"current_password": _NEW_PASSWORD, "new_password": PASSWORD},
+            headers=hooks.csrf(http),
+        )
+
+
+async def _limiter_unavailable(hooks: _Hooks) -> None:
+    limiter = hooks.context.rate_limiter
+    unavailable = RateLimiterUnavailable(HOST_TEXT)
+    login = {"username": USERNAME, "password": PASSWORD}
+    for method in ("hit", "reset"):
+        async with client(hooks.site.app) as http:
+            token = await anonymous_token(http)
+            await hooks(
+                f"RateLimiterUnavailable from RateLimiter.{method}, login",
+                http,
+                "POST",
+                f"{API}/auth/login",
+                [patch.object(limiter, method, _raising(unavailable))],
+                json=login,
+                headers={CSRF_HEADER: token},
+            )
+    # `reset` last: the new password is committed before the limiter is asked.
+    for method in ("hit", "reset"):
+        async with hooks.signed_in() as http:
+            await hooks(
+                f"RateLimiterUnavailable from RateLimiter.{method}, change password",
+                http,
+                "POST",
+                f"{API}/auth/password",
+                [patch.object(limiter, method, _raising(unavailable))],
+                json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
+                headers=hooks.csrf(http),
+            )
+
+
+#: One group of scenarios per class, each on a fresh site (fresh rate limits).
+_HOOK_GROUPS: dict[str, Callable[[_Hooks], Awaitable[None]]] = {
+    "ActionRefused": _action_refused,
+    "WriteRefused": _write_refused,
+    "StorageUnavailable": _storage_unavailable,
+    "StoreUnavailable": _store_unavailable,
+    "RateLimiterUnavailable": _limiter_unavailable,
+}
+
+
+async def hook_scenarios(only: Iterable[str] = HOOK_EXCEPTIONS) -> dict[str, dict[str, object]]:
+    """Run the scenarios of the classes in `only`, each class on a fresh pinned site."""
+    scenarios: dict[str, dict[str, object]] = {}
+    for exception in only:
+        async with build_site() as site:
+            await _HOOK_GROUPS[exception](_Hooks(site, exception, scenarios))
+    return scenarios
+
+
+def hook_exceptions_table(
+    scenarios: Mapping[str, Mapping[str, object]], sources: Mapping[str, str]
+) -> dict[str, Any]:
+    """Build `http_hook_exceptions`; raises on a class or handler site without a scenario."""
+    sites = hook_exception_sites(sources)
+    check_hook_coverage(sites, scenarios)
+    return {
+        "handlers": {site: sorted(HANDLER_SCENARIOS[site]) for site in sites},
+        "scenarios": {name: dict(scenario) for name, scenario in sorted(scenarios.items())},
+    }
+
+
+def collect_hook_exceptions() -> dict[str, Any]:
+    return hook_exceptions_table(asyncio.run(hook_scenarios()), source_files())
+
+
 TABLES: dict[str, Callable[[], object]] = {
     "http_errors": collect_errors,
     "http_headers": collect_headers,
+    "http_hook_exceptions": collect_hook_exceptions,
     "http_limits": collect_limits,
     "http_routes": collect_routes,
 }

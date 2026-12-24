@@ -1,0 +1,282 @@
+{
+  "handlers": {
+    "api/_session_state.py:revoke_after_commit: except StoreUnavailable": [
+      "StoreUnavailable from SessionStore.revoke_account, change password",
+      "StoreUnavailable from SessionStore.revoke_account, set password",
+      "StoreUnavailable from SessionStore.revoke_account, sign out everywhere"
+    ],
+    "api/actions.py:_run_host_action: except ActionRefused": [
+      "ActionRefused from an action",
+      "ActionRefused from an action, message not a str"
+    ],
+    "api/actions.py:_run_host_action: except WriteRefused": [
+      "WriteRefused from an action"
+    ],
+    "api/auth.py:logout: except StoreUnavailable": [
+      "StoreUnavailable from SessionStore.revoke, logout"
+    ],
+    "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": [
+      "RateLimiterUnavailable from RateLimiter.hit, change password",
+      "RateLimiterUnavailable from RateLimiter.hit, login",
+      "RateLimiterUnavailable from RateLimiter.reset, change password",
+      "RateLimiterUnavailable from RateLimiter.reset, login"
+    ],
+    "api/errors.py:install_error_handlers: add_exception_handler StoreUnavailable": [
+      "StoreUnavailable from SessionStore.create, change password",
+      "StoreUnavailable from SessionStore.create, login",
+      "StoreUnavailable from SessionStore.get, safe request",
+      "StoreUnavailable from SessionStore.revoke, login with a session",
+      "StoreUnavailable from SessionStore.revoke, stale session"
+    ],
+    "api/uploads.py:_store: isinstance StorageUnavailable": [
+      "StorageUnavailable from Storage.save, upload"
+    ],
+    "api/uploads.py:download_file: except StorageUnavailable": [
+      "StorageUnavailable from Storage.open, download"
+    ],
+    "api/uploads.py:download_file: isinstance StorageUnavailable": [
+      "StorageUnavailable from the first chunk, inline download"
+    ],
+    "api/write.py:writing: except WriteRefused": [
+      "WriteRefused from AccountGuard.before_write, create",
+      "WriteRefused from AccountGuard.before_write, delete",
+      "WriteRefused from AccountGuard.before_write, delete_selected",
+      "WriteRefused from AccountGuard.before_write, update",
+      "WriteRefused from AccountManager.set_password, change password",
+      "WriteRefused from AccountManager.set_password, set password",
+      "WriteRefused from FlagAccountGuard, deleting one's own account",
+      "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere",
+      "WriteRefused from a PostWriteCheck, delete",
+      "WriteRefused from a PostWriteCheck, update",
+      "WriteRefused from an action"
+    ],
+    "security/csrf.py:CsrfMiddleware._store_mode: except StoreUnavailable": [
+      "StoreUnavailable from SessionStore.get, logout",
+      "StoreUnavailable from SessionStore.get, unsafe request"
+    ]
+  },
+  "scenarios": {
+    "ActionRefused from an action": {
+      "code": "action_refused",
+      "exception": "ActionRefused",
+      "message": "host text",
+      "request": "POST /api/v1/models/books/actions/publish",
+      "status": 409
+    },
+    "ActionRefused from an action, message not a str": {
+      "code": "action_refused",
+      "exception": "ActionRefused",
+      "message": "generic text",
+      "request": "POST /api/v1/models/books/actions/publish",
+      "status": 409
+    },
+    "RateLimiterUnavailable from RateLimiter.hit, change password": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 503
+    },
+    "RateLimiterUnavailable from RateLimiter.hit, login": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "RateLimiterUnavailable from RateLimiter.reset, change password": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 503
+    },
+    "RateLimiterUnavailable from RateLimiter.reset, login": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "StorageUnavailable from Storage.delete, replacing a file": {
+      "exception": "StorageUnavailable",
+      "request": "PATCH /api/v1/models/books/items/1",
+      "status": 200
+    },
+    "StorageUnavailable from Storage.open, download": {
+      "code": "service_unavailable",
+      "exception": "StorageUnavailable",
+      "request": "GET /api/v1/models/books/items/1/files/cover",
+      "status": 503
+    },
+    "StorageUnavailable from Storage.save, upload": {
+      "code": "service_unavailable",
+      "exception": "StorageUnavailable",
+      "request": "POST /api/v1/models/books/fields/cover/upload",
+      "status": 503
+    },
+    "StorageUnavailable from the first chunk, inline download": {
+      "code": "service_unavailable",
+      "exception": "StorageUnavailable",
+      "request": "GET /api/v1/models/books/items/1/files/cover?inline=1",
+      "status": 503
+    },
+    "StorageUnavailable while streaming a download": {
+      "exception": "StorageUnavailable",
+      "request": "GET /api/v1/models/books/items/1/files/cover",
+      "status": 200
+    },
+    "StoreUnavailable from SessionStore.create, change password": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.create, login": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.get, logout": {
+      "code": "service_unavailable",
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session cleared"
+      ],
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/logout",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.get, safe request": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "GET /api/v1/auth/me",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.get, unsafe request": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "PATCH /api/v1/models/books/items/1",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.revoke, login with a session": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.revoke, logout": {
+      "code": "service_unavailable",
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session cleared"
+      ],
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/logout",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.revoke, stale session": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "GET /api/v1/auth/me",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.revoke_account, change password": {
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session set"
+      ],
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 204
+    },
+    "StoreUnavailable from SessionStore.revoke_account, set password": {
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/models/faststudio_user/items/2/password",
+      "status": 204
+    },
+    "StoreUnavailable from SessionStore.revoke_account, sign out everywhere": {
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session cleared"
+      ],
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/sign-out-everywhere",
+      "status": 204
+    },
+    "WriteRefused from AccountGuard.before_write, create": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/models/faststudio_user/items",
+      "status": 409
+    },
+    "WriteRefused from AccountGuard.before_write, delete": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "DELETE /api/v1/models/faststudio_user/items/1",
+      "status": 409
+    },
+    "WriteRefused from AccountGuard.before_write, delete_selected": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/models/books/actions/delete_selected",
+      "status": 409
+    },
+    "WriteRefused from AccountGuard.before_write, update": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "PATCH /api/v1/models/faststudio_user/items/1",
+      "status": 409
+    },
+    "WriteRefused from AccountManager.set_password, change password": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/auth/password",
+      "status": 409
+    },
+    "WriteRefused from AccountManager.set_password, set password": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/models/faststudio_user/items/2/password",
+      "status": 409
+    },
+    "WriteRefused from FlagAccountGuard, deleting one's own account": {
+      "code": "self_lockout",
+      "exception": "WriteRefused",
+      "message": "other text",
+      "request": "DELETE /api/v1/models/faststudio_user/items/1",
+      "status": 409
+    },
+    "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/auth/sign-out-everywhere",
+      "status": 409
+    },
+    "WriteRefused from a PostWriteCheck, delete": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "DELETE /api/v1/models/faststudio_user/items/1",
+      "status": 409
+    },
+    "WriteRefused from a PostWriteCheck, update": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "PATCH /api/v1/models/faststudio_user/items/1",
+      "status": 409
+    },
+    "WriteRefused from an action": {
+      "code": "last_admin",
+      "exception": "WriteRefused",
+      "message": "host text",
+      "request": "POST /api/v1/models/books/actions/publish",
+      "status": 409
+    }
+  }
+}
