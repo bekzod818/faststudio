@@ -30,6 +30,7 @@ from faststudio import (
 )
 from faststudio.cli import CliIO, console_main, main
 from faststudio.cli import _parser as cli_parser
+from faststudio.model_admin import OPTION_NAMES, PERMISSION_HOOKS
 from tests._stubs import StubAuthBackend
 from tests.factories.models import Team, User
 
@@ -338,6 +339,58 @@ def test_old_and_new_option_together_are_refused(admin: Admin) -> None:
 
 
 @pytest.mark.usefixtures("renamed_option")
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [(0, "page_size must be a positive int"), (10**6, r"page_size 1000000 exceeds Admin")],
+)
+def test_a_value_under_the_old_name_is_validated_like_the_new_one(
+    admin: Admin, value: int, error: str
+) -> None:
+    with (
+        pytest.warns(FastStudioDeprecationWarning),
+        pytest.raises(ConfigurationError, match=error),
+    ):
+        admin.register(_admin_class(per_page=value))
+
+
+def _unsafe_option_renames() -> list[str]:
+    """Option renames that would bypass a check: each new name must be a plain option.
+
+    A hook (a permission hook or `visible_rows`) is read from the class at request
+    time, not through `_Validator.option()`, so a renamed hook would be skipped
+    silently and the default would apply. Hooks are deprecated with `deprecated()` or
+    a shim on `ModelAdmin` instead.
+    """
+    return [
+        f"{old} -> {rename.new}"
+        for old, rename in _deprecation._OPTIONS.items()
+        if old != rename.old
+        or rename.new not in OPTION_NAMES
+        or rename.new in PERMISSION_HOOKS
+        or old in OPTION_NAMES
+    ]
+
+
+def test_every_option_rename_targets_a_plain_option() -> None:
+    assert _unsafe_option_renames() == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("row_filter", "visible_rows"), ("can_view", "has_view_permission"), ("x", "nothing")],
+)
+def test_a_rename_to_a_hook_or_unknown_name_is_caught(
+    monkeypatch: pytest.MonkeyPatch, old: str, new: str
+) -> None:
+    monkeypatch.setitem(
+        _deprecation._OPTIONS,
+        old,
+        _deprecation.Renamed(old=old, new=new, since="0.8", removed_in="1.0"),
+    )
+    assert _unsafe_option_renames() == [f"{old} -> {new}"]
+
+
+@pytest.mark.usefixtures("renamed_option")
 def test_options_without_deprecated_names_do_not_warn(admin: Admin) -> None:
     admin.register(_admin_class(page_size=9))  # filterwarnings = error: no warning
     assert admin._registry.get("users").page_size == 9
@@ -458,14 +511,15 @@ def test_warnings_skip_every_faststudio_frame() -> None:
 
     # Pretend the intermediate frame is FastStudio's by compiling it under its path.
     namespace: dict[str, Any] = {}
-    source = "def relay(call):\n    return call()\n"
+    source = "def relay(function):\n    return function(1)\n"
     exec(  # a fixed snippet, compiled under FastStudio's path for the test
         compile(source, _deprecation.__file__, "exec"), namespace
     )
     relay = namespace["relay"]
     line = _line() + 2
     with pytest.warns(FastStudioDeprecationWarning) as record:
-        via_faststudio(lambda: relay(lambda: _old_function(1)))
+        via_faststudio(lambda: relay(_old_function))
     warning = _only(record)
-    # The lambda calling _old_function is the user's line, not the relay.
+    # The relay calls the deprecated function itself: the warning skips it and lands
+    # on the user's line that called into it.
     assert (warning.filename, warning.lineno) == (__file__, line)

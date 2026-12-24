@@ -2,13 +2,18 @@
 
 A 1.x minor or patch release (any X.Y.Z with X >= 1 that is not X.0.0) may
 not contain:
-- a **Removed** entry;
-- a **Changed** entry marked **Breaking**;
-- in a patch release (Z > 0), a **Deprecated** entry.
+- an entry under a **Removed** heading;
+- an entry marked **Breaking**, under any heading;
+- in a patch release (Z > 0), an entry under a **Deprecated** heading.
 
-An entry marked **Security** passes: the security exception (§1.7) and the
-hardening of security defaults (§1.8). Major releases and 0.x are not
-checked.
+An entry whose leading markers include **Security** passes: the security
+exception (§1.7) and the hardening of security defaults (§1.8). In a patch
+release it must also cite its GHSA or CVE id, because §1.8 hardening ships
+only in a minor release. Major releases and 0.x are not checked.
+
+The parser fails closed: any bullet (``-``, ``*``, ``+``) is an entry, every
+other non-blank line continues the entry above it, a heading is known by its
+first word in any case, and **Breaking** counts wherever it appears.
 
 Usage: python scripts/check_changelog_policy.py 1.2.0
 """
@@ -21,7 +26,10 @@ from pathlib import Path
 
 CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?")
-_HEADING = re.compile(r"^### (.+?)\s*$")
+_HEADING = re.compile(r"^#{3,}\s+(\S+)")
+_BULLET = re.compile(r"^[-*+]\s")
+_LEADING_MARKERS = re.compile(r"^[-*+]\s+((?:\*\*\w+\*\*\s*)+)")
+_ADVISORY = re.compile(r"\b(?:GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})\b", re.IGNORECASE)
 SECURITY = "**Security**"
 BREAKING = "**Breaking**"
 
@@ -35,20 +43,24 @@ def _section(text: str, version: str) -> str:
     return match.group(1)
 
 
-def _entries(section: str) -> dict[str, list[str]]:
-    """Each `### Kind` heading's list entries, one string per entry."""
-    found: dict[str, list[str]] = {}
-    kind: str | None = None
+def _entries(section: str) -> list[tuple[str, str]]:
+    """Each entry as ``(heading kind, text)``; the kind is the heading's first word."""
+    found: list[tuple[str, str]] = []
+    kind = ""
     for line in section.splitlines():
         heading = _HEADING.match(line)
         if heading is not None:
-            kind = heading.group(1)
-            found.setdefault(kind, [])
-        elif kind is not None and line.startswith("- "):
-            found[kind].append(line.strip())
-        elif kind is not None and found[kind] and line.startswith("  "):
-            found[kind][-1] += " " + line.strip()
+            kind = heading.group(1).strip("*_").casefold()
+        elif _BULLET.match(line):
+            found.append((kind, line.strip()))
+        elif line.strip() and found:
+            found[-1] = (found[-1][0], f"{found[-1][1]} {line.strip()}")
     return found
+
+
+def _security_marked(entry: str) -> bool:
+    markers = _LEADING_MARKERS.match(entry)
+    return markers is not None and SECURITY in markers.group(1)
 
 
 def problems(text: str, version: str) -> list[str]:
@@ -61,23 +73,24 @@ def problems(text: str, version: str) -> list[str]:
     major, minor, patch = (int(part) for part in parsed.groups())
     if major == 0 or (minor == 0 and patch == 0):
         return []
-    found = [
-        f"{version}: a Removed entry is allowed only in a major release, "
-        f"or marked {SECURITY} (ADR-0029 §1.7, §1.8): {entry}"
-        for entry in entries.get("Removed", [])
-        if SECURITY not in entry
-    ]
-    found += [
-        f"{version}: a {BREAKING} Changed entry is allowed only in a major release, "
-        f"or marked {SECURITY} (ADR-0029 §1.7, §1.8): {entry}"
-        for entry in entries.get("Changed", [])
-        if BREAKING in entry and SECURITY not in entry
-    ]
-    if patch > 0:
-        found += [
-            f"{version}: deprecations land only in minor releases (ADR-0029 §2): {entry}"
-            for entry in entries.get("Deprecated", [])
-        ]
+    found: list[str] = []
+    for kind, entry in entries:
+        breaks = kind == "removed" or BREAKING in entry
+        if breaks and not _security_marked(entry):
+            what = "a Removed entry" if kind == "removed" else f"a {BREAKING} entry"
+            found.append(
+                f"{version}: {what} is allowed only in a major release, "
+                f"or marked {SECURITY} (ADR-0029 §1.7, §1.8): {entry}"
+            )
+        elif breaks and patch > 0 and _ADVISORY.search(entry) is None:
+            found.append(
+                f"{version}: a {SECURITY} break in a patch release must cite its GHSA or "
+                f"CVE id; tightening a default waits for a minor (ADR-0029 §1.7, §1.8): {entry}"
+            )
+        if kind == "deprecated" and patch > 0:
+            found.append(
+                f"{version}: deprecations land only in minor releases (ADR-0029 §2): {entry}"
+            )
     return found
 
 

@@ -1208,6 +1208,7 @@ def resolve_model_admin(
         msg = f"register() expects a ModelAdmin subclass, got {admin_class!r}."
         raise ConfigurationError(msg)
     label = admin_class.__name__
+    # `model` is also the class keyword, so it is never an option `_OPTIONS` may rename.
     model: object = getattr(admin_class, "model", None)
     if model is None:
         msg = f"{label}: no model; declare it as `class X(ModelAdmin, model=MyModel)`."

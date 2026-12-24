@@ -105,21 +105,42 @@ async def test_login_never_runs_unlimited(
     )
 
 
+async def _stored_hash(engine: AsyncEngine) -> str:
+    async with async_sessionmaker(engine)() as session:
+        user = await session.get(AdminUser, 1)
+        assert user is not None
+        return user.password_hash
+
+
+@pytest.mark.parametrize("which", ["rate_limiter", "client_rate_limiter"])
+@pytest.mark.parametrize("down", [True, False], ids=["limiter-down", "limiter-up"])
 async def test_password_changes_need_the_limiter_too(
-    app: FastAPI, engine: AsyncEngine, secret_key: str
+    app: FastAPI, engine: AsyncEngine, secret_key: str, which: str, *, down: bool
 ) -> None:
+    """H7: with either limiter down, the change answers 503 before anything is
+    committed, so the old password still verifies; with it up, the change applies."""
     limiter = Limiter()
-    _mount(app, engine, secret_key, rate_limiter=limiter)
+    _mount(app, engine, secret_key, **{which: limiter})
     response, http = await _login(app)
     assert response.status_code == 200
-    limiter.hit_down = True
+    limiter.hit_down = down
     changed = await http.post(
         f"{API}/auth/password",
         json={"current_password": PASSWORD, "new_password": "a brand new passphrase 9"},
         headers={"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": ORIGIN},
     )
     await http.aclose()
-    assert changed.status_code == 503
+    if down:
+        assert changed.status_code == 503
+        assert changed.json()["error"]["code"] == "service_unavailable"
+        assert await _stored_hash(engine) == HASH
+        limiter.hit_down = False
+        again, http = await _login(app)
+        await http.aclose()
+        assert again.status_code == 200  # the old password still signs in
+    else:
+        assert changed.status_code == 204
+        assert await _stored_hash(engine) != HASH
 
 
 async def test_the_per_client_budget_is_configurable(

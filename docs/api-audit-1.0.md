@@ -138,8 +138,9 @@ about stability, not about perfect naming (plan §5).
     `Retry-After`.
 - **keep (1161 items):** everything else, including the 17 re-export
   paths and the new `ModelAdmin.help_texts` option (new in 0.8, ADR-0030).
-  M69 added 8 items, each with a row of its own: the root logger name, the
-  two `register()` length caps, and five hook scenarios (H7).
+  M69 added 10 items, each with a row of its own: the two paths of
+  `FastStudioDeprecationWarning`, the root logger name, the two
+  `register()` length caps, and five hook scenarios (H7).
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;

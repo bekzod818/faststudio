@@ -18,6 +18,19 @@ Using an old name together with its new one raises `ConfigurationError`.
 Every warning points at the first frame outside the ``faststudio`` package
 (skipping importlib's internal frames, as `warnings.warn` does), so it lands
 on the user's line however deep inside FastStudio it is raised.
+
+Known limits, to resolve before the first real deprecation of that kind
+(CONTRIBUTING.md, "Stability rules"):
+- `renamed_keyword` keeps only the new signature, so a type checker reports
+  the old keyword as unknown, not as deprecated;
+- a module ``__getattr__`` from `alias_getattr` makes type checkers accept
+  any attribute of that module; pair each alias with a ``TYPE_CHECKING``
+  stub;
+- `Renamed` is a plain rename, with no value conversion, and only a plain
+  option may be renamed (permission hooks and ``visible_rows`` are read from
+  the class at request time);
+- argparse abbreviations of an old or new CLI flag are not recognised;
+- a coroutine started with ``create_task`` is attributed to asyncio's frame.
 """
 
 from __future__ import annotations

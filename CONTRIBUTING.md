@@ -135,6 +135,23 @@ ADR-0029. When a change touches anything it covers:
   - a test asserting the exact warning with `pytest.warns`;
   - a test that the old path still works.
 
+  The helper has known limits; deal with the one that applies before the
+  first real deprecation of that kind:
+  - `renamed_keyword` exposes only the new signature, so a host type
+    checker reports the old keyword as unknown rather than deprecated;
+  - an `alias_getattr` module `__getattr__` makes type checkers accept any
+    attribute of that module, so never add one to `faststudio/__init__.py`
+    without a `TYPE_CHECKING` stub for each alias;
+  - `Renamed` is a plain rename: an option whose value also changes needs
+    a conversion step;
+  - only a plain option may be renamed through `_OPTIONS`; a permission
+    hook or `visible_rows` is read from the class at request time, so
+    deprecate it with `deprecated()` or a shim on `ModelAdmin`
+    (`tests/unit/test_deprecation.py` enforces this);
+  - argparse abbreviations of a renamed CLI flag are not recognised;
+  - the `faststudio` console script prints a deprecated flag's warning to
+    stderr, outside the warning filters.
+
   Deprecations land only in minor releases. In 1.x, removal waits for the
   next major release. A behaviour change keeps the old default, warns, and
   flips only in a major release.
@@ -155,9 +172,11 @@ ADR-0029. When a change touches anything it covers:
   API audit and the compat snapshots in `tests/compat/` must stay green.
   Every minor release adds a compat snapshot; a snapshot that uses
   deprecated API asserts the exact warnings instead of filtering them.
-  The release skill runs `scripts/check_changelog_policy.py`, which
-  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
-  unless it is marked **Security**.
+  The release skill runs `scripts/check_changelog_policy.py`. In a 1.x
+  minor or patch it refuses a **Removed** entry or a **Breaking** one
+  unless the entry starts with **Security**; in a patch, such an entry
+  must also cite its GHSA or CVE id, and a **Deprecated** entry is
+  refused.
 
 ## Recommended branch protection for `main`
 

@@ -57,7 +57,7 @@ def test_a_breaking_change_in_a_patch_is_refused(policy: ModuleType) -> None:
     body = "### Changed\n\n- **Breaking** `page` now starts at 0,\n  not 1.\n"
     found = policy.problems(_changelog("1.0.3", body), "1.0.3")
     assert len(found) == 1
-    assert found[0].startswith("1.0.3: a **Breaking** Changed entry is allowed only in a major")
+    assert found[0].startswith("1.0.3: a **Breaking** entry is allowed only in a major")
     assert "not 1." in found[0]
 
 
@@ -69,6 +69,50 @@ def test_security_marked_entries_pass(policy: ModuleType) -> None:
         "- **Security** the insecure `md5` hash fallback.\n"
     )
     assert policy.problems(_changelog("1.2.0", body), "1.2.0") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "### Removed\n\n* `Admin(foo=)`.\n",
+        "### Removed\n\n+ `Admin(foo=)`.\n",
+        "### removed\n\n- `Admin(foo=)`.\n",
+        "### Removed (Breaking)\n\n- `Admin(foo=)`.\n",
+        "### Removed\n\n- Removed the **Security** page; see `Admin(foo=)`.\n",
+        "### Fixed\n\n- **Breaking** `page` now starts at 0.\n",
+        "### Changed\n\n- `page` now starts at 0.\n**Breaking** for clients.\n",
+        "### Changed\n\n- `page` now starts at 0.\n\tIt is **Breaking**.\n",
+    ],
+    ids=[
+        "star-bullet",
+        "plus-bullet",
+        "lower-case-heading",
+        "heading-with-suffix",
+        "security-not-leading",
+        "breaking-under-fixed",
+        "lazy-continuation",
+        "tab-continuation",
+    ],
+)
+def test_entries_cannot_slip_past_the_check(policy: ModuleType, body: str) -> None:
+    found = policy.problems(_changelog("1.1.0", body), "1.1.0")
+    assert len(found) == 1, found
+    assert "`page`" in found[0] or "`Admin(foo=)`" in found[0]
+
+
+def test_a_security_break_in_a_patch_needs_an_advisory(policy: ModuleType) -> None:
+    hardening = "### Changed\n\n- **Security** **Breaking** sessions expire after 8 hours.\n"
+    assert policy.problems(_changelog("1.2.1", hardening), "1.2.1") == [
+        "1.2.1: a **Security** break in a patch release must cite its GHSA or CVE id; "
+        "tightening a default waits for a minor (ADR-0029 §1.7, §1.8): "
+        "- **Security** **Breaking** sessions expire after 8 hours."
+    ]
+    fix = (
+        "### Removed\n\n- **Security** the `md5` hash fallback "
+        "(GHSA-abcd-1234-wxyz, CVE-2027-12345).\n"
+    )
+    assert policy.problems(_changelog("1.2.1", fix), "1.2.1") == []
+    assert policy.problems(_changelog("1.3.0", hardening), "1.3.0") == []
 
 
 def test_a_deprecation_in_a_patch_is_refused(policy: ModuleType) -> None:

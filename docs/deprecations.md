@@ -14,8 +14,10 @@ nothing private, so 0.8 deprecates nothing.
 | What | Deprecated in | Removed in | Use instead |
 |---|---|---|---|
 
-To see every deprecation warning your app triggers, run its tests with:
+To fail your tests on every deprecation warning your app triggers, use
+pytest's `-W` option (Python's own `python -W` cannot name a class from a
+package that is not imported yet):
 
 ```bash
-python -W error::faststudio.FastStudioDeprecationWarning -m pytest
+pytest -W error::faststudio.FastStudioDeprecationWarning
 ```

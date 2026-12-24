@@ -36,6 +36,11 @@ class _CommandParser(argparse.ArgumentParser):
     """A command's parser: renames its deprecated flags before parsing (ADR-0029 §2).
 
     Messages for the flags it renamed go in the namespace's ``_deprecated_flags``.
+
+    This relies on two argparse details: the subparser action calls
+    ``parse_known_args`` with the command's own argument list, and ``prog``
+    ends with the command name. `tests/unit/test_deprecation.py` exercises
+    both on every supported Python, so a change in argparse fails there.
     """
 
     def parse_known_args(  # type: ignore[override]  # the subparser action passes `args`

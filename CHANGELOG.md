@@ -50,7 +50,8 @@ listed under **Changed** or **Removed** with migration notes.
   lists what is deprecated (nothing yet). CONTRIBUTING and the release
   procedure gain the 1.x rules, and `scripts/check_changelog_policy.py`
   refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
-  unless it is marked **Security**.
+  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
+  and a **Deprecated** entry in a patch.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
   made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,

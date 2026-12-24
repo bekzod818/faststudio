@@ -8,9 +8,9 @@ of every public name is in [ADR-0030](adr/0030-public-api-at-1-0.md) and
 the [API audit](api-audit-1.0.md).
 
 Until 1.0.0 is released, FastStudio is in alpha (0.x) and the latest 0.x
-minor release gets fixes. 0.8 is the last 0.x minor: it warns about
-anything that 1.0 changes, so an app that runs on 0.8 without
-deprecation warnings runs on 1.0.
+minor release gets fixes. 0.8 is the last 0.x minor, and 1.0 removes only
+what 0.8 warns about. (The 1.0 API review renamed and removed nothing, so
+0.8 has no deprecation warnings.)
 
 ## What is covered
 
@@ -37,10 +37,15 @@ vulnerability fixes and the tightening of security defaults.
   routes, new response fields and new values in sets documented as open
   are not breaking, so a client must ignore what it does not know and
   handle an unknown error `code` by its HTTP status.
-- **The CLI and wire names:** the `faststudio` commands, flags and exit
-  codes; `FASTSTUDIO_` environment variables; the cookie names; the CSRF
-  header; the `faststudio:` browser storage keys; the default mount path
-  `/admin`.
+- **The CLI and wire names:**
+  - the `faststudio` commands, flags and exit codes;
+  - the documented `FASTSTUDIO_` environment variables;
+  - the cookie names and the `X-FastStudio-CSRF` and
+    `X-FastStudio-Filename` headers;
+  - the `faststudio:` browser storage keys;
+  - the default mount path `/admin`;
+  - the root logger name `faststudio`, which carries FastStudio's startup
+    and security warnings (its child loggers are not covered).
 - **Data in your database and storage:** the `contrib` table schemas,
   model identities and permission codenames, audit `action` values and
   `changes` keys, the upload key format, and password hashes. Every hash
@@ -51,6 +56,11 @@ vulnerability fixes and the tightening of security defaults.
 These may change in any minor release, and the CHANGELOG says when they
 do:
 - private modules and names, and anything starting with `_`;
+- `faststudio.api` and `faststudio.schemas` as Python modules (the HTTP API
+  and its JSON contract are covered), and `SpaConfig`, the configuration
+  block the admin page passes to its own frontend;
+- child logger names such as `faststudio.api`;
+- `FASTSTUDIO_ALLOW_MISSING_FRONTEND`, a development switch;
 - the admin UI's layout and look, the `--fs-` CSS custom properties and
   the generated TypeScript (the `Theme` options are covered);
 - the wording of log records, error messages and CLI output;
@@ -86,10 +96,13 @@ arguments warn once, when the admin starts.
   warning, until the next major release.
 
 Python shows `DeprecationWarning` only in `__main__` and under test
-runners, so run your tests with the warnings visible, or as errors:
+runners, so run your tests with the warnings turned into errors. Use
+pytest's own `-W` option: it imports `faststudio` to find the class.
+Python's `python -W` reads its filters before any package is imported, so
+it ignores a filter that names `faststudio.FastStudioDeprecationWarning`.
 
 ```bash
-python -W error::faststudio.FastStudioDeprecationWarning -m pytest
+pytest -W error::faststudio.FastStudioDeprecationWarning
 ```
 
 or in `pyproject.toml`:
@@ -99,6 +112,9 @@ or in `pyproject.toml`:
 filterwarnings = ["error::faststudio.FastStudioDeprecationWarning"]
 ```
 
+A deprecated `faststudio` CLI flag prints a `Warning:` line to stderr
+instead; warning filters do not apply to it.
+
 [Deprecations](deprecations.md) lists everything currently deprecated, and
 [Upgrading](upgrading.md) gives the steps for each release.
 
@@ -106,9 +122,9 @@ filterwarnings = ["error::faststudio.FastStudioDeprecationWarning"]
 
 - **Vulnerability fixes.** To close a vulnerability that the maintainer
   confirms (a GitHub security advisory or a CVE), a minor or patch release
-  may break a covered use. It fails loudly at startup rather than change
-  behaviour silently, and the CHANGELOG marks it **Security** and says
-  what to change.
+  may break a covered use. Where it can, it fails loudly at startup rather
+  than change behaviour silently, and the CHANGELOG marks it **Security**,
+  cites the advisory and says what to change.
 - **Tighter security defaults.** A 1.x minor release may tighten the
   security headers and CSP, cookie attributes, session lifetimes,
   password-hash cost, the secret-strength rule, rate limits and size

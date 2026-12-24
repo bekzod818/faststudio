@@ -683,10 +683,11 @@ def test_a_feed_passed_through_a_parameter_is_followed() -> None:
     source = (
         "class V:\n"
         "    def option(self, option):\n        return getattr(self.cls, option)\n"
-        "    def _flag(self, option):\n        return self.option(option)\n"
+        "    def _flag(self, option):\n"
+        "        self._other(option)\n        return self.option(option)\n"
+        "    def _other(self, option):\n        return self._flag(option)\n"
         "    def run(self):\n"
         "        self.option('icon')\n        self._flag('can_create')\n"
-        "    def loop(self, option):\n        return self.loop(option)\n"
     )
     feeds = _lookup_feeds("faststudio.admin", source)
     assert feeds == {"<self.cls, option>": {"option(option=...)": ["can_create", "icon"]}}
