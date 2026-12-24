@@ -145,6 +145,8 @@ def test_a_manual_run_from_main_or_a_maintenance_branch_is_allowed(
     "ref",
     [
         "refs/heads/release/0.8.0rc1",
+        "refs/heads/release/1.0.0rc1",
+        "refs/heads/release/1.0.0",
         "refs/heads/release/1",
         "refs/heads/release/1.01",
         "refs/heads/release/2.0",

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-24
 
 ### Added
 
@@ -25,10 +25,9 @@ listed under **Changed** or **Removed** with migration notes.
   name, argument, `ModelAdmin` option or CLI flag keeps working and emits it
   (ADR-0029 §2); the message names the replacement and the removal version,
   and the warning points at your line. 0.8 deprecates nothing (the 1.0 API
-  review renamed and removed nothing). Python
-  shows a `DeprecationWarning` only under `__main__` and in test runners, so
-  run your tests with `-W default::DeprecationWarning` (or turn it into an
-  error) to see uses before an upgrade. A deprecated CLI flag also prints
+  review renamed and removed nothing). To find uses before an upgrade, run
+  your tests with `pytest -W error::faststudio.FastStudioDeprecationWarning`
+  (see `docs/deprecations.md`). A deprecated CLI flag also prints
   `Warning: ...` to stderr.
 - `faststudio.exceptions` is a listed public module with an `__all__`:
   `FastStudioError`, `ConfigurationError` and `FastStudioDeprecationWarning`
@@ -102,16 +101,13 @@ listed under **Changed** or **Removed** with migration notes.
   backends, the identity rules and the `faststudio:theme` storage key.
 - `docs/stability.md` summarizes the stability promise, the deprecation
   policy and the support window for users (ADR-0029); `docs/deprecations.md`
-  lists what is deprecated (nothing yet). CONTRIBUTING and the release
-  procedure gain the 1.x rules, and `scripts/check_changelog_policy.py`
-  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
-  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
-  and a **Deprecated** entry in a patch.
+  lists what is deprecated (nothing). CONTRIBUTING and the release
+  procedure gain the 1.x rules.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
-  made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,
-  the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
-  records the Python version decisions.
+  made private. ADR-0030 (accepted on 2026-12-24) records the result, the
+  0.8 changes, the new `help_texts` option and the maintainer's decisions.
+  ADR-0029 §4 records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
   promise, the deprecation policy and the support window), accepted on
   2026-12-24; the ROADMAP's v1.0 section links them. ADR-0003 and ADR-0011
@@ -170,7 +166,10 @@ listed under **Changed** or **Removed** with migration notes.
 - A manual TestPyPI run of the release workflow builds and publishes only
   from `main` or a `release/1.N` branch (ADR-0029 §3); before, any branch
   could take a version number on TestPyPI.
-- The 1.x CHANGELOG policy check refuses headings other than Keep a
+- `scripts/check_changelog_policy.py` enforces the 1.x CHANGELOG rules: it
+  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
+  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
+  a **Deprecated** entry in a patch, and headings other than Keep a
   Changelog's six and Documentation, Tests and CI.
 - The `lowest dependencies` job installs both extras at their floors
   (openpyxl 3.1.3, redis-py 5.0.0) and runs against a Redis server, so the
@@ -1238,7 +1237,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.8.0
 [0.7.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.1
 [0.7.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.6.0

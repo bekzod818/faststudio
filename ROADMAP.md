@@ -95,7 +95,8 @@ amendment).
   security fixes for 6 months *(ADR-0029)*
 - Compat snapshots for every minor (v0.7.1 first) and CI pins for the
   promise
-- Path: 0.8.0 ships the audit's deprecations, then 1.0.0rc1 and 1.0.0
+- Path: 0.8.0 (released) ships the audit's fixes, `help_texts` and the
+  deprecation machinery, with no deprecations; then 1.0.0rc1 and 1.0.0
 
 ## Post-1.0 (not planned)
 
