@@ -416,7 +416,10 @@ header:x-frame-options
 hook:ActionRefused from an action
 hook:ActionRefused from an action, message not a str
 hook:RateLimiterUnavailable from RateLimiter.hit, change password
+hook:RateLimiterUnavailable from RateLimiter.hit, change password, client budget
 hook:RateLimiterUnavailable from RateLimiter.hit, login
+hook:RateLimiterUnavailable from RateLimiter.hit, login, account bucket
+hook:RateLimiterUnavailable from RateLimiter.hit, login, client budget
 hook:RateLimiterUnavailable from RateLimiter.reset, change password
 hook:RateLimiterUnavailable from RateLimiter.reset, login
 hook:StorageUnavailable from Storage.delete, replacing a file
@@ -435,6 +438,8 @@ hook:StoreUnavailable from SessionStore.revoke, stale session
 hook:StoreUnavailable from SessionStore.revoke_account, change password
 hook:StoreUnavailable from SessionStore.revoke_account, set password
 hook:StoreUnavailable from SessionStore.revoke_account, sign out everywhere
+hook:StoreUnavailable from SessionStore.touch, safe request
+hook:StoreUnavailable from SessionStore.touch, unsafe request
 hook:WriteRefused from AccountGuard.before_write, create
 hook:WriteRefused from AccountGuard.before_write, delete
 hook:WriteRefused from AccountGuard.before_write, delete_selected
@@ -490,6 +495,8 @@ limit:list.page_default
 limit:list.page_size_default
 limit:list.q_max_length
 limit:list.unsupported_value_max_length
+limit:model_admin.help_text_max_length
+limit:model_admin.label_max_length
 limit:uploads.filename_header_max_length
 limit:uploads.max_bytes_ceiling
 limit:uploads.max_bytes_default
@@ -615,6 +622,7 @@ py:faststudio.AuthBackend
 py:faststudio.AuthenticatedUser
 py:faststudio.BackendCapabilities
 py:faststudio.ConfigurationError
+py:faststudio.FastStudioDeprecationWarning
 py:faststudio.FastStudioError
 py:faststudio.FlagAccountGuard
 py:faststudio.InMemoryRateLimiter
@@ -981,6 +989,7 @@ py:faststudio.dashboard.RecentRecords.model
 py:faststudio.dashboard.RecentRecords.ordering
 py:faststudio.dashboard.RecentRecords.title
 py:faststudio.exceptions.ConfigurationError
+py:faststudio.exceptions.FastStudioDeprecationWarning
 py:faststudio.exceptions.FastStudioError
 py:faststudio.fields.FieldAdapter
 py:faststudio.fields.FieldAdapter.accepts
@@ -1190,6 +1199,7 @@ wire:cookie secure_default
 wire:env FASTSTUDIO_SECRET_KEY
 wire:header x-faststudio-csrf
 wire:header x-faststudio-filename
+wire:logger faststudio
 wire:schema_version
 wire:spa frontend/src/api/client.ts#CSRF_COOKIE
 wire:spa frontend/src/api/client.ts#CSRF_HEADER

@@ -460,15 +460,24 @@ def _binds(target: ast.expr, name: str) -> bool:
 
 
 def _feeds(
-    module: str, tree: ast.Module, name: ast.Name, site: ast.AST, parents: dict[int, ast.AST]
+    module: str,
+    tree: ast.Module,
+    name: ast.Name,
+    site: ast.AST,
+    parents: dict[int, ast.AST],
+    *,
+    seen: frozenset[tuple[str, str]] = frozenset(),
 ) -> dict[str, list[str]]:
     """Where a computed lookup's name comes from, for the feeds that are FastStudio's own.
 
     Walking out from the lookup: the innermost ``for`` or comprehension that
     binds the name gives its iterable; a bare name iterated is followed in
     turn. A parameter of the enclosing function gives the arguments of every
-    call to that function in the module. A name no scope binds is a module
-    constant. Anything else (host data, attributes) gives nothing.
+    call to that function in the module; an argument that is itself a
+    parameter of the caller is followed the same way (``_flag(option)``
+    passing its name on to ``option(option)``), once per parameter. A name no
+    scope binds is a module constant. Anything else (host data, attributes)
+    gives nothing.
     """
     node: ast.AST = site
     current = name.id
@@ -491,15 +500,35 @@ def _feeds(
             arguments = node.args
             every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
             if current in {a.arg for a in every}:
-                found: set[str] = set()
-                for call in ast.walk(tree):
-                    if isinstance(call, ast.Call) and called_name(call) == node.name:
-                        found |= set(_feed_values(module, _argument(call, node, current)) or ())
+                found = _passed_names(module, tree, node, current, parents=parents, seen=seen)
                 return {f"{node.name}({current}=...)": sorted(found)} if found else {}
             if _assigns(node, current):
                 return {}
     values = _feed_values(module, ast.Name(id=current))
     return {current: values} if values else {}
+
+
+def _passed_names(
+    module: str,
+    tree: ast.Module,
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    parameter: str,
+    *,
+    parents: dict[int, ast.AST],
+    seen: frozenset[tuple[str, str]],
+) -> set[str]:
+    """The names every call in the module passes for `parameter` of `function`."""
+    hop = seen | {(function.name, parameter)}
+    found: set[str] = set()
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and called_name(call) == function.name:
+            argument = _argument(call, function, parameter)
+            values = _feed_values(module, argument)
+            if values is None and isinstance(argument, ast.Name) and hop != seen:
+                passed = _feeds(module, tree, argument, call, parents, seen=hop)
+                values = [value for names in passed.values() for value in names]
+            found |= set(values or ())
+    return found
 
 
 def _lookup_feeds(module: str, source: str) -> dict[str, dict[str, list[str]]]:
@@ -646,6 +675,21 @@ def test_a_new_computed_lookup_fed_by_a_constant_is_caught() -> None:
     # `PROBED` is resolved from the real module: give it one that has the constant.
     feeds = _lookup_feeds("faststudio.admin", source.replace("PROBED", "_STORE_METHODS"))
     assert feeds == {"<backend, n>": {"_STORE_METHODS": sorted(admin_module._STORE_METHODS)}}
+
+
+def test_a_feed_passed_through_a_parameter_is_followed() -> None:
+    """M69: `_flag("can_create")` passes its name on to `option(option)`, which looks it
+    up; the names of every hop reach the pin, and a cycle ends."""
+    source = (
+        "class V:\n"
+        "    def option(self, option):\n        return getattr(self.cls, option)\n"
+        "    def _flag(self, option):\n        return self.option(option)\n"
+        "    def run(self):\n"
+        "        self.option('icon')\n        self._flag('can_create')\n"
+        "    def loop(self, option):\n        return self.loop(option)\n"
+    )
+    feeds = _lookup_feeds("faststudio.admin", source)
+    assert feeds == {"<self.cls, option>": {"option(option=...)": ["can_create", "icon"]}}
 
 
 def test_lookups_fed_by_host_data_have_no_feed() -> None:

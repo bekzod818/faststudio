@@ -72,6 +72,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- M69 pins: the root logger name `faststudio`, the 100-character label and
+  500-character help-text caps, the outage answers of `SessionStore.touch`
+  under an idle timeout and of the login account bucket, the password-change
+  client budget, the `CommonPasswordValidator` list (by size and hash), and
+  the names FastStudio itself feeds into computed attribute lookups. A new
+  security test checks that every request shape in the contract is closed
+  (`additionalProperties: false`, `extra="forbid"`). The stability helpers
+  share one source module.
 - `tests/compat/test_v0_7_1.py` runs a frozen copy of the v0.7.1 README,
   `examples/sync` and `examples/sqlmodel` against the current code.
 - Stability pins (ADR-0029 §5, M67): `tests/stability/` rebuilds tables of

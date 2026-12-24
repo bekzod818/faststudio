@@ -36,8 +36,9 @@ says what the stability promise covers.
   first in each section; the rows after them override single items. Two
   equally specific best rows for one item, and a row that decides no item,
   are errors.
-- **The frozen list.** `tests/stability/audit_items.txt` freezes the 1198
-  items this audit was written against. Wildcards decide only items on that
+- **The frozen list.** `tests/stability/audit_items.txt` holds the 1198
+  items this audit was written against, plus the 10 pinned in M69, each
+  decided by its own row. Wildcards decide only items on that
   list. An item pinned after M68 must be decided by a row of its own,
   without `*`, so a broad `keep` never accepts a new name silently. After
   adding the row, regenerate the list with
