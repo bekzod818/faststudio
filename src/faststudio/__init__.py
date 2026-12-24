@@ -20,7 +20,7 @@ from faststudio.security.rate_limit import (
     RateLimiterUnavailable,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.1.0.dev0"
 
 __all__ = [
     "ALL",
