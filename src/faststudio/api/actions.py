@@ -206,7 +206,8 @@ async def _run_host_action(
         with _no_commit(session):
             result: object = await function(request, session, objects)
     except ActionRefused as exc:
-        raw: object = exc.message  # host code may pass anything
+        # Host code may pass anything, or subclass without calling `__init__`.
+        raw: object = getattr(exc, "message", None)
         if not isinstance(raw, str):  # H6 (ADR-0030 §2): generic text, and the host is told
             logger.warning(
                 "Action %s on %s raised ActionRefused with a %s message, not a str; "
@@ -219,7 +220,9 @@ async def _run_host_action(
         message = plain_message(raw if isinstance(raw, str) else None, locale)
         raise ApiError(409, "action_refused", message) from None
     except WriteRefused as exc:
-        raise refusal_error(exc) from None  # rolled back by `writing`
+        # Mapped here (code checked, message cleaned); `writing` then receives
+        # the ApiError, not the WriteRefused, and rolls the action back.
+        raise refusal_error(exc) from None
     except (ApiError, StatementError, StaleDataError):
         raise  # mapped by `writing`
     except Exception as exc:

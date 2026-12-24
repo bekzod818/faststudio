@@ -111,7 +111,7 @@ The checks of plan §2.1, and what each found:
   - constraint names come from the host's naming convention and are not
     covered;
   - `faststudio_permission.codename` is `String(100)`, and `register()`
-    already enforces it;
+    already enforces it (test: `tests/unit/test_permission_options.py`);
   - the audit attribute `key` maps to the column `record_key`.
 
 ## Result

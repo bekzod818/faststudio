@@ -8,6 +8,7 @@ record, not `warnings.warn`) once per `register()`.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import secrets
 import warnings
@@ -276,3 +277,38 @@ def test_the_examples_do_not_warn(
     with caplog.at_level(logging.WARNING, logger="faststudio"):
         build(f"sqlite+aiosqlite:///{tmp_path}/example.db", tmp_path)
     assert _helper_warnings(caplog) == []
+
+
+_COMPAT_APPS = sorted(
+    ".".join(path.with_suffix("").parts) for path in Path("tests/compat").glob("v*/*/app.py")
+)
+
+
+@pytest.mark.parametrize("module_name", _COMPAT_APPS)
+def test_the_compat_snapshot_admins_do_not_warn(
+    caplog: pytest.LogCaptureFixture, module_name: str
+) -> None:
+    """Admins written against earlier releases stay quiet (ADR-0030, decision 4)."""
+    if module_name == "tests.compat.v0_7_1.sqlmodel.app":
+        # Its models need a registry of their own beside examples/sqlmodel.
+        from tests.compat.test_v0_7_1 import _sqlmodel_create_app  # noqa: PLC0415
+
+        _sqlmodel_create_app()
+    module = importlib.import_module(module_name)
+    admins = [
+        value
+        for value in vars(module).values()
+        if isinstance(value, type)
+        and issubclass(value, ModelAdmin)
+        and value is not ModelAdmin
+        and value.__module__ == module_name
+    ]
+    assert admins, module_name
+    with caplog.at_level(logging.WARNING, logger="faststudio"):
+        for model_admin in admins:
+            resolve_model_admin(model_admin, max_page_size=100)
+    assert _helper_warnings(caplog) == []
+
+
+def test_the_compat_snapshots_are_all_checked() -> None:
+    assert len(_COMPAT_APPS) == 8

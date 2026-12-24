@@ -21,7 +21,9 @@ database schema and settings, and no new runtime dependency.
   `register()` for each public callable, classmethod, staticmethod,
   property or nested class of your subclass (or of a mixin between it and
   `ModelAdmin`) that is not a FastStudio hook or option. Rename it with a
-  `_` prefix: `def make_slug(...)` becomes `def _make_slug(...)`.
+  `_` prefix: `def make_slug(...)` becomes `def _make_slug(...)`. A mixin
+  listed after `ModelAdmin` in the bases is not checked: list mixins before
+  `ModelAdmin`, and prefix their helpers with `_` too.
 - **A failure after a change is saved no longer answers `503`.**
   - Your own password change answers `204` even when the session store
     fails while issuing the new session. The response then ends this
@@ -29,13 +31,13 @@ database schema and settings, and no new runtime dependency.
     password.
   - A shared rate limiter that cannot reset its counter after a successful
     sign-in or password change is logged, and the request succeeds.
-  - A failed sign-in to the session store is no longer recorded as a
-    successful sign-in in the audit log.
+  - A sign-in that fails because the session store is unavailable is no
+    longer recorded as a successful sign-in in the audit log.
 - **Host messages are sanitized.** The message of a `WriteRefused` is sent
-  as plain text, capped in length, with control and invisible formatting
-  characters removed. Column comments shown as help text are cleaned the
-  same way and cut to 500 characters (line breaks become spaces); startup
-  never fails because of a comment.
+  as plain text, capped at 500 characters, with control and invisible
+  formatting characters removed (line breaks too). Column comments shown as
+  help text are cleaned too, but a line break or tab becomes a space; they
+  are cut to 500 characters, and startup never fails because of a comment.
 
 ### Check these if they apply to you
 

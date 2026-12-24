@@ -180,6 +180,8 @@ def check_auth_version_changed(before: str | None, after: str | None, change: st
     """
     if before is None or after is None:
         return
+    # A diagnostic, not an authentication check; compared in constant time
+    # like every other `auth_version` comparison, so no one "simplifies" one.
     if hmac.compare_digest(before.encode(), after.encode()):
         logger.error(
             "Auth backend contract violation: auth_version did not change after %s. A "

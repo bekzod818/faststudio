@@ -304,6 +304,10 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
     "faststudio.api.actions": {
         "<o, registered.pk_field>": "host model primary key",
         "<obj, registered.pk_field>": "host model primary key",
+        "message": (
+            "ActionRefused.message, read with a default: a host subclass may skip "
+            "ActionRefused.__init__ (ADR-0030 §2, H6)"
+        ),
     },
     "faststudio.api.models": {
         "<obj, parent.pk_field>": "host model primary key",

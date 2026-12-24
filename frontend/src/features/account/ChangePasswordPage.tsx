@@ -69,6 +69,9 @@ export function ChangePasswordPage() {
                 changed();
               },
               (error: unknown) => {
+                // The 401 handler has sent the admin to sign in with the notice.
+                // (If the in-place sign-in dialog was already open, it handles
+                // the 401 instead and the form stays; signing in there works.)
                 if (error instanceof ApiError && error.code === "not_authenticated") return;
                 changed(); // e.g. offline: the password was changed all the same
               },

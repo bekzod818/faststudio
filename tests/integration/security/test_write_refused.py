@@ -23,8 +23,9 @@ from sqlalchemy.ext.asyncio import create_async_engine as create_engine
 from starlette.requests import Request
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend
+from faststudio._i18n.text import Text
 from faststudio.actions import action
-from faststudio.api.errors import MAX_MESSAGE_LENGTH
+from faststudio.api.errors import MAX_MESSAGE_LENGTH, plain_message
 from faststudio.auth.guard import WriteRefused
 from tests._guards import guard_of
 from tests.factories.models import AdminUser, Base, Team
@@ -242,3 +243,31 @@ async def test_a_normal_message_passes_unchanged(sign_in: SignIn, site: str) -> 
     send, _ = SITES[site]
     response = await send(await sign_in("alice"))
     assert response.json()["error"]["message"] == text
+
+
+class _LoudText(Text):
+    """A host subclass of the private `Text`, as if to skip the cleaning."""
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: Text.english("Refused\x1b[2J\u202e here", "error.last_admin"),
+        lambda: _LoudText("error.last_admin"),
+    ],
+    ids=["english-with-controls", "subclass"],
+)
+async def test_only_faststudio_own_clean_text_skips_the_cleaning(
+    sign_in: SignIn, site: str, make: Callable[[], Text]
+) -> None:
+    raw = make()
+    Raised.error = WriteRefused("last_admin", raw)
+    send, _ = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert response.status_code == 409
+    message = response.json()["error"]["message"]
+    assert message == plain_message(str(raw))
+    assert "\x1b" not in message
+    assert "\u202e" not in message

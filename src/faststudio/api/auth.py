@@ -257,6 +257,8 @@ async def reset_rate_limits(context: AdminContext, keys: list[str]) -> None:
     committed password change, so an unreachable limiter is only logged, and
     the counters expire on their own. The check that matters, `hit`, ran
     first and failed closed. Any other exception still fails the request.
+    The first failed reset ends the loop: the limiter is down, so the other
+    keys would fail the same way.
     """
     try:
         for key in dict.fromkeys(keys):

@@ -115,4 +115,23 @@ describe("a password change that ended the session", () => {
     await client.get("/auth/me").catch(() => undefined);
     expect(getToasts().map((t) => t.message)).toEqual([ENDED]);
   });
+
+  it.each([
+    ["a server error", () => json(500, { error: { code: "internal_error", message: "Oops." } })],
+    [
+      "a network failure",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("reports the change when the check fails with %s", async (_name, me) => {
+    const { router } = setup(me);
+    await changePassword();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+    });
+    expect(getToasts().map((t) => t.message)).toEqual([
+      "Password changed. Other sessions were signed out.",
+    ]);
+  });
 });

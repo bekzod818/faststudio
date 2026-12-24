@@ -567,7 +567,9 @@ def refusal_error(exc: WriteRefused) -> ApiError:
         )
         return ApiError(500, "internal_error")
     raw: object = getattr(exc, "message", None)
-    if isinstance(raw, Text):
+    # FastStudio's own guard texts keep their translation; anything else (a
+    # `Text` subclass, or a `Text` whose English needs cleaning) is cleaned.
+    if type(raw) is Text and plain_message(raw) == str(raw):
         return ApiError(409, code, raw)
     return ApiError(409, code, plain_message(raw if isinstance(raw, str) else None))
 
