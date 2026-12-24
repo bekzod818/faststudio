@@ -1,7 +1,7 @@
 # Architecture
 
-> Status: v0.8.0 released, the last 0.x minor (the 1.0 stability promise,
-> the public API audit and its fixes; see [stability](stability.md)).
+> Status: v0.8.0 released, the last 0.x minor; 1.0.0rc1 is the release
+> candidate of 1.0, which freezes the public API (see [stability](stability.md)).
 > v0.1 milestones are listed below; later ones are in
 > the release plans ([v0.2](plans/v0.2.md), [v0.3](plans/v0.3.md),
 > [v0.4](plans/v0.4.md), [v0.5](plans/v0.5.md), [v0.6](plans/v0.6.md),
@@ -129,8 +129,9 @@ change.
 
 ## Extension points
 
-Public (frozen at 0.2.0 through 0.6.0; 0.7.0 and 0.7.1 add no names; 0.8.0
-adds `FastStudioDeprecationWarning` and lists `faststudio.exceptions`):
+Public (frozen at 1.0.0 under ADR-0029; the 0.2.0 through 0.6.0 surface,
+plus `FastStudioDeprecationWarning` and the `faststudio.exceptions` listing
+from 0.8.0; 1.0 adds and removes nothing):
 
 - `AuthBackend`: who signs in (`ModelUserBackend`, `contrib.auth`, or yours).
 - `BackendCapabilities` returned from `faststudio_capabilities`: permissions

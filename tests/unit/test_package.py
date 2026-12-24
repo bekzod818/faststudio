@@ -1,6 +1,8 @@
 import dataclasses
 import importlib
 import re
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -40,10 +42,13 @@ def test_public_api_is_explicit() -> None:
     ]
 
 
-#: The public surface frozen at 0.2.0 through 0.6.0 (ADR-0011 "Public API
-#: at 0.2.0" through "Public API at 0.5.0", ADR-0025 §5, ADR-0026 §1); 0.7.0
-#: and 0.7.1 add no names (ADR-0027). 0.8 lists `faststudio.exceptions` and
-#: adds `FastStudioDeprecationWarning` (ADR-0030 §3, ADR-0029 §2; M69).
+#: The public surface frozen at 1.0.0 (ADR-0030 "Public API at 1.0", final
+#: pin in M72; ADR-0029 governs every change from here). It is the 0.2.0
+#: through 0.6.0 surface (ADR-0011 "Public API at 0.2.0" through "Public API
+#: at 0.5.0", ADR-0025 §5, ADR-0026 §1), 0.7.0 and 0.7.1 add no names
+#: (ADR-0027), and 0.8 lists `faststudio.exceptions` and adds
+#: `FastStudioDeprecationWarning` (ADR-0030 §3, ADR-0029 §2; M69). 1.0 adds
+#: and removes nothing (ADR-0030 §1).
 #:
 #: In a public module the public names are exactly its ``__all__``;
 #: changing this table is a public API change (CONTRIBUTING.md).
@@ -201,3 +206,30 @@ def test_local_storage_exposes_only_the_protocol() -> None:
     public = {name for name in dir(LocalStorage) if not name.startswith("_")}
     assert public == {"save", "open", "delete", "keys"}
     assert not hasattr(LocalStorage("."), "root")
+
+
+def _project() -> dict[str, object]:
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    assert isinstance(project, dict)
+    return project
+
+
+def test_development_status_matches_the_version() -> None:
+    """From 1.0 the package says Production/Stable (v1.0 plan §2.3, M72); 0.x says Alpha."""
+    classifiers = _project()["classifiers"]
+    assert isinstance(classifiers, list)
+    status = [c for c in classifiers if c.startswith("Development Status ::")]
+    major = int(faststudio.__version__.split(".")[0])
+    expected = "5 - Production/Stable" if major >= 1 else "3 - Alpha"
+    assert status == [f"Development Status :: {expected}"]
+
+
+@pytest.mark.parametrize("path", ["README.md", "docs/index.md"])
+def test_status_note_matches_the_version(path: str) -> None:
+    """The README and the docs home no longer say alpha from 1.0 (M72)."""
+    text = (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+    major = int(faststudio.__version__.split(".")[0])
+    assert ("**Status: alpha.**" in text) is (major < 1)
+    if major >= 1:
+        assert "stability" in text.lower()

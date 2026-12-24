@@ -5,9 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While in `0.x`, minor releases may contain breaking changes; they are always
-listed under **Changed** or **Removed** with migration notes.
+listed under **Changed** or **Removed** with migration notes. From 1.0, the
+stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
+
+1.0 freezes the public API reviewed in ADR-0030. It removes nothing:
+0.8 deprecated nothing, so an app that runs on 0.8 runs unchanged.
+
+### Changed
+
+- The package is classified `Development Status :: 5 - Production/Stable`,
+  and the README and the documentation home no longer say alpha.
+- From 1.0.0, 0.x (0.8 included) is no longer supported; the latest 1.x
+  minor gets all fixes and each earlier 1.x minor gets security fixes for
+  6 months after its successor ships (ADR-0029 §3).
+
+### Documentation
+
+- `SECURITY.md` has the 1.x support table and the dates of each release.
+- `docs/upgrading.md` has the 0.8 → 1.0 guide.
+- The release procedure takes the branch as a parameter (`main` or
+  `release/1.N`), adds a patch procedure for `release/1.N` and an
+  embargoed security backport procedure, names preparation branches
+  `chore/release-X.Y.Z`, installs a TestPyPI candidate without
+  `--extra-index-url` (only the wheel from TestPyPI, its dependencies from
+  PyPI) and uses annotated tags. CONTRIBUTING recommends protecting
+  `release/*` branches and limiting the `testpypi` environment.
+
+### Tests
+
+- A v0.8.0 compat snapshot (`tests/compat/v0_8_0/`) runs the v0.8.0 README
+  quickstart and the 0.8 additions (`help_texts`, `faststudio.exceptions`)
+  against 1.0, with no warning.
+- The public-module pins are final "at 1.0.0", and the package
+  classifier and status notes are checked against the version.
 
 ## [0.8.0] - 2026-12-24
 

@@ -8,9 +8,22 @@ description: The full FastStudio release procedure - version bump, changelog, lo
 **Rule: never run `git push`, `git tag`, `gh release` or any publish command
 without the maintainer explicitly confirming that exact step.**
 
-## 1. Prepare (on a `release/vX.Y.Z` branch)
-1. Choose version (SemVer; 0.x breaking → minor bump). Pre-releases:
-   `X.Y.ZrcN`.
+## 0. Choose the ref (ADR-0029 §3)
+`REF` is the branch the release is built from; every step below takes it.
+- **`main`**: a minor or major release, and a patch while `main` has
+  nothing unreleased beyond the patch.
+- **`release/1.N`**: a patch of an earlier 1.x minor, or of the current one
+  when `main` already holds unreleased work. See §6 and §7. Only after the
+  maintainer has protected `release/*` branches (a settings change only they
+  make); until then, no release is made from such a branch.
+
+`release.yml` refuses to build any other ref (`check_release_tag.py --ref`).
+The preparation branch itself is **never** named `release/*`: use
+`chore/release-X.Y.Z`, so it cannot be mistaken for a maintenance branch.
+
+## 1. Prepare (on a `chore/release-X.Y.Z` branch off `REF`)
+1. Choose version (SemVer; from 1.0 a breaking change needs a major).
+   Pre-releases: `X.Y.ZrcN`.
 2. Set `__version__` in `src/faststudio/__init__.py`.
 3. CHANGELOG: move "Unreleased" to `## [X.Y.Z] - YYYY-MM-DD`, update links.
    Pin README image URLs (`raw.githubusercontent.com/.../main/...`) to the
@@ -34,7 +47,8 @@ without the maintainer explicitly confirming that exact step.**
 5. Every **Deprecated** entry has a row in `docs/deprecations.md`, a test
    asserting the exact `FastStudioDeprecationWarning`, and a test that the
    old path still works (ADR-0029 §2).
-6. Commit: `chore(release): prepare vX.Y.Z`. Open PR, wait for green CI, merge.
+6. Commit: `chore(release): prepare vX.Y.Z`. Open a PR against `REF`, wait
+   for green CI, merge.
 
 ## 2. Verify locally (show all output)
 Check the `Test (SQLAlchemy main, allowed to fail)` job of the last finished CI
@@ -62,17 +76,25 @@ uv run python scripts/changelog_notes.py X.Y.Z
 
 ## 3. TestPyPI (after confirmation)
 ```bash
-gh workflow run release.yml -f target=testpypi --ref main
+gh workflow run release.yml -f target=testpypi --ref "$REF"
 gh run watch
 ```
-Then in a clean venv:
-`pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ faststudio==X.Y.Z`
-and run the README quickstart.
+Then install in a clean venv. Take **only** the FastStudio wheel from
+TestPyPI and every dependency from PyPI: never `--extra-index-url`, which
+lets anything uploaded to TestPyPI under a dependency's name win the
+resolution (dependency confusion).
+```bash
+python -m venv /tmp/fs-rc && cd "$(mktemp -d)"
+/tmp/fs-rc/bin/pip download --no-deps -d wheel -i https://test.pypi.org/simple/ faststudio==X.Y.Z
+shasum -a 256 wheel/*.whl      # compare with the wheel in the run's dist artifact
+/tmp/fs-rc/bin/pip install -i https://pypi.org/simple/ wheel/*.whl aiosqlite uvicorn
+```
+Then run the README quickstart (`createadmin` needs a terminal).
 
 ## 4. PyPI (after confirmation)
 ```bash
-git switch main && git pull --ff-only
-git tag -s vX.Y.Z -m "FastStudio vX.Y.Z"
+git switch "$REF" && git pull --ff-only
+git tag -a vX.Y.Z -m "FastStudio vX.Y.Z"   # annotated, on the merged commit
 git push origin vX.Y.Z
 ```
 The tag triggers `release.yml`: build → publish to PyPI (environment `pypi`,
@@ -83,3 +105,24 @@ needs reviewer approval) → GitHub release with changelog notes.
 - Verify https://pypi.org/project/faststudio/ and the GitHub release.
 - Add a fresh `## [Unreleased]` section; bump `__version__` to the next
   `.dev0`.
+- On a `release/1.N` branch, forward-port any fix that `main` lacks in a
+  normal PR to `main`.
+
+## 6. Patch from `release/1.N`
+For a fix to an earlier 1.x minor, or to the current one when `main`
+already holds unreleased work:
+1. If `release/1.N` does not exist, the maintainer creates it at the
+   `v1.N.0` tag (`git switch -c release/1.N v1.N.0`, push needs their OK).
+2. Cherry-pick the fix (`git cherry-pick -x <sha>`) onto a branch off
+   `release/1.N`, open the PR against `release/1.N`, full gate and reviews.
+3. Then §1 to §5 with `REF=release/1.N`: CHANGELOG entry under the patch
+   version, `check_changelog_policy.py` (a patch has no **Deprecated** and
+   no **Removed**/**Breaking** unless **Security** with its GHSA or CVE id).
+
+## 7. Security backport (embargoed)
+1. Prepare the fix in the GitHub security advisory's private fork, not in a
+   public PR (ADR-0029 §3).
+2. Make one fix per supported line: `main` and each `release/1.N` still
+   inside its window (docs/stability.md, SECURITY.md table).
+3. With the maintainer, publish all lines at the same time: TestPyPI, then
+   tags and PyPI for every line, then the advisory.

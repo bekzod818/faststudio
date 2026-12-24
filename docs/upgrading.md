@@ -1,5 +1,33 @@
 # Upgrading
 
+## 0.8.x → 1.0
+
+```bash
+pip install -U faststudio
+```
+
+1.0 changes nothing that 0.8 does not warn about, and 0.8 warns about
+nothing: the 1.0 API review renamed and removed nothing
+([ADR-0030](adr/0030-public-api-at-1-0.md)). An app that runs on 0.8 runs on
+1.0 with the same routes, session cookie, database schema, settings and
+dependencies. To check before you upgrade, run your tests on 0.8 with
+`pytest -W error::faststudio.FastStudioDeprecationWarning`; if they pass,
+nothing in your app is affected.
+
+### What 1.0 adds
+
+- **The stability promise.** From 1.0 the public API follows Semantic
+  Versioning: a 1.x minor or patch release breaks nothing without a
+  deprecation warning in an earlier minor first. What is covered, and what
+  is not, is in [Stability and support](stability.md).
+- **A support window.** The latest 1.x minor gets all fixes; each earlier
+  1.x minor gets security fixes for 6 months after its successor ships.
+  0.x, 0.8 included, is unsupported from the day 1.0.0 ships, so upgrade.
+- **Helper methods.** If you skipped the 0.8 advice, prefix your own
+  `ModelAdmin` helper methods with `_`
+  ([why](stability.md#your-modeladmin-helper-methods-need-a-_-prefix)): a
+  1.x minor may add a hook with the same name.
+
 ## 0.7.x → 0.8
 
 ```bash

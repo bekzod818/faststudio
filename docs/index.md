@@ -2,7 +2,9 @@
 
 *A modern, beautiful admin studio for FastAPI.*
 
-> **Status: alpha.** The public API may change in any `0.x` release until `1.0`.
+> **Status: stable from 1.0.** The public API follows Semantic Versioning: a
+> 1.x release removes or breaks nothing without a deprecation warning first;
+> see [Stability and support](stability.md).
 
 FastStudio adds a Django-Admin-style panel to any FastAPI application backed
 by SQLAlchemy 2.0, on an async or a sync engine. You register your models with declarative `ModelAdmin`
