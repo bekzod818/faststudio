@@ -77,6 +77,16 @@ those tests is skipped.
 - `tests/compat/v0_1_0/` is a frozen copy of the v0.1.0 README quickstart and
   `examples/basic`. Never edit it: `tests/compat/test_v0_1_0.py` checks its
   hashes and proves that v0.1 apps keep working unchanged.
+- `tests/stability/` pins the covered surface (ADR-0029 §5): committed
+  tables under `tests/stability/tables/` of the Python API (signatures,
+  Protocols, exceptions, `Literal` values), the HTTP API (routes, error
+  codes, limits, headers), the CLI, wire names, the `contrib` table
+  schemas and stored values, plus a frozen copy of the contract schema
+  (`tests/stability/contract/`). When a test there fails, the change is a
+  change to what users rely on. If it is intended and ADR-0029 allows it,
+  run `uv run python -m tests.stability --write` (and, for an additive
+  contract change, `uv run python -m tests.stability.contract_baseline
+  --write`, which refuses a breaking one), and say so in the PR.
 - Tests dispose every engine and close every connection they open; engine
   fixtures are function-scoped and dispose the engine in their teardown. A
   guard in `tests/conftest.py` (`tests/_leaks.py`) fails the test that leaves

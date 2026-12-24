@@ -12,8 +12,14 @@ listed under **Changed** or **Removed** with migration notes.
 ### Documentation
 
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
-  promise, the deprecation policy and the support window, proposed); the
-  ROADMAP's v1.0 section links them.
+  promise, the deprecation policy and the support window), accepted on
+  2026-12-24; the ROADMAP's v1.0 section links them. ADR-0003 and ADR-0011
+  note the amendment.
+- `docs/api-contract.md` documents the list offset cap (`max_list_offset`):
+  the last reachable page and the `400 invalid_query` past it, for lists
+  and the choices endpoint. The `page` row said "1 … 100 000", which the
+  code never enforced. It also documents `Vary: Accept-Language` and
+  `Content-Language` with several locales, and which responses omit them.
 - `docs/api-contract.md`: clients handle an error `code` they do not know
   by the response's HTTP status; from 1.0 a breaking HTTP change needs
   `/api/v2` in a major release; the SPA config block is not part of the
@@ -23,6 +29,28 @@ listed under **Changed** or **Removed** with migration notes.
 
 - `tests/compat/test_v0_7_1.py` runs a frozen copy of the v0.7.1 README,
   `examples/sync` and `examples/sqlmodel` against the current code.
+- Stability pins (ADR-0029 §5, M67): `tests/stability/` rebuilds tables of
+  the covered surface from the code and compares them with committed copies.
+  The tables cover the Python API (signatures, parameter kinds and
+  defaults, Protocol members required and optional, exception bases,
+  `Literal` values), the HTTP API (routes, query parameters, error codes and
+  issue types, limits, headers on real responses), the CLI (commands,
+  flags, exit codes), wire names, the `contrib` table schemas and stored
+  values (identities, permission codenames, audit actions and `changes`
+  shapes, upload keys, the password-hash scheme). An additive-only checker
+  compares `contract.schema.json` with a frozen baseline. A password hash
+  made by 0.7.1 must still verify.
+- The Redis tests close their clients on every supported redis-py:
+  `Redis.aclose()` arrived in 5.0.1, and 5.0.0 is the `redis` extra's
+  floor.
+
+### CI
+
+- The `lowest dependencies` job installs both extras at their floors
+  (openpyxl 3.1.3, redis-py 5.0.0) and runs against a Redis server, so the
+  `redis` extra is tested together with the core floors (ADR-0029 §4). The
+  `Redis 7.4, redis-py 5.0` job had resolved `redis==5.0.*` to the newest
+  5.0 release, so 5.0.0 itself had not been tested.
 
 ## [0.7.1] - 2026-12-23
 

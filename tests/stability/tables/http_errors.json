@@ -1,0 +1,88 @@
+{
+  "codes": {
+    "action_refused": [
+      409
+    ],
+    "conflict": [
+      409
+    ],
+    "csrf_failed": [
+      403
+    ],
+    "export_too_large": [
+      422
+    ],
+    "forbidden": [
+      403
+    ],
+    "internal_error": [
+      500
+    ],
+    "invalid_credentials": [
+      401
+    ],
+    "invalid_query": [
+      400
+    ],
+    "last_admin": [
+      409
+    ],
+    "method_not_allowed": [
+      405
+    ],
+    "not_authenticated": [
+      401
+    ],
+    "not_found": [
+      404
+    ],
+    "out_of_scope": [
+      403
+    ],
+    "payload_too_large": [
+      413
+    ],
+    "rate_limited": [
+      429
+    ],
+    "self_lockout": [
+      409
+    ],
+    "service_unavailable": [
+      503
+    ],
+    "validation_error": [
+      422
+    ]
+  },
+  "http_exception_codes": {
+    "400": "invalid_query",
+    "401": "not_authenticated",
+    "403": "forbidden",
+    "404": "not_found",
+    "405": "method_not_allowed",
+    "409": "conflict",
+    "413": "payload_too_large",
+    "422": "validation_error",
+    "429": "rate_limited",
+    "other": "invalid_query",
+    "other, status >= 500": "internal_error"
+  },
+  "issue_types": [
+    "content_type",
+    "database",
+    "extra_forbidden",
+    "extra_required",
+    "file_type",
+    "filename",
+    "foreign_key",
+    "inline",
+    "invalid",
+    "password",
+    "too_long",
+    "truncated",
+    "upload_in_use",
+    "upload_invalid",
+    "value_error"
+  ]
+}

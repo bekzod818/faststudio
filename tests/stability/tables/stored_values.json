@@ -1,0 +1,544 @@
+{
+  "audit": {
+    "actions": {
+      "action:<name>": {
+        "changes": [
+          "**deleted",
+          "**diff",
+          "**link_changes"
+        ],
+        "effect": [
+          null,
+          "deleted",
+          "updated"
+        ],
+        "emitted_by": [
+          "faststudio.api.actions"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "change_password": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.passwords"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "cli:changepassword": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:checkusers": {
+        "changes": [
+          "repaired"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:clearsessions": {
+        "changes": [
+          "deleted"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:createadmin": {
+        "changes": [],
+        "effect": [
+          "created"
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:pruneaudit": {
+        "changes": [
+          "deleted",
+          "older_than"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:pruneuploads": {
+        "changes": [
+          "deleted",
+          "older_than"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "cli:syncpermissions": {
+        "changes": [
+          "deleted"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.cli._commands"
+        ],
+        "source": [
+          "cli"
+        ]
+      },
+      "create": {
+        "changes": [
+          "**created",
+          "**link_changes"
+        ],
+        "effect": [
+          "created"
+        ],
+        "emitted_by": [
+          "faststudio.api.write"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "delete": {
+        "changes": [
+          "**deleted",
+          "**link_changes"
+        ],
+        "effect": [
+          "deleted"
+        ],
+        "emitted_by": [
+          "faststudio.api.write"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "export": {
+        "changes": [
+          "filters",
+          "format",
+          "rows",
+          "search"
+        ],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.export"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "login": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.auth"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "login_failed": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.auth"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "logout": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.auth"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "set_password": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.passwords"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "sign_out_everywhere": {
+        "changes": [],
+        "effect": [
+          null
+        ],
+        "emitted_by": [
+          "faststudio.api.sessions"
+        ],
+        "source": [
+          "http"
+        ]
+      },
+      "update": {
+        "changes": [
+          "**diff",
+          "**link_changes"
+        ],
+        "effect": [
+          "updated"
+        ],
+        "emitted_by": [
+          "faststudio.api.write"
+        ],
+        "source": [
+          "http"
+        ]
+      }
+    },
+    "effects": [
+      "created",
+      "updated",
+      "deleted"
+    ],
+    "field_changes": {
+      "capped": {
+        "title": [
+          "[truncated]",
+          "short"
+        ]
+      },
+      "created": {
+        "attachment": [
+          null,
+          {
+            "name": "report.pdf"
+          }
+        ],
+        "id": [
+          null,
+          1
+        ],
+        "internal": [
+          null,
+          "[redacted]"
+        ],
+        "title": [
+          null,
+          "new"
+        ]
+      },
+      "deleted": {
+        "attachment": [
+          {
+            "name": "report.pdf"
+          },
+          null
+        ],
+        "id": [
+          1,
+          null
+        ],
+        "internal": [
+          "[redacted]",
+          null
+        ],
+        "title": [
+          "old",
+          null
+        ]
+      },
+      "diff": {
+        "attachment": [
+          {
+            "name": "report.pdf"
+          },
+          {
+            "name": "report.pdf"
+          }
+        ],
+        "internal": [
+          "[redacted]",
+          "[redacted]"
+        ],
+        "title": [
+          "old",
+          "new"
+        ]
+      },
+      "link_changes": {
+        "tags": {
+          "added": [
+            1,
+            2
+          ],
+          "removed": [
+            3
+          ]
+        }
+      },
+      "link_changes_too_many": {
+        "tags": "[truncated]"
+      }
+    },
+    "markers": {
+      "anonymous": "[anonymous]",
+      "redacted": "[redacted]",
+      "truncated": "[truncated]",
+      "unknown": "[unknown]"
+    },
+    "max_changes_bytes": 65536,
+    "record_keys": {
+      "composite key (int, str with , / %)": "7,a%2Cb%2Fc%25",
+      "integer key": "42"
+    },
+    "sources": [
+      "http",
+      "cli"
+    ]
+  },
+  "identity": {
+    "64-character table": {
+      "class": "Long64",
+      "explicit_identity": null,
+      "identity": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+      "table": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+    },
+    "65-character table": {
+      "class": "Long65",
+      "explicit_identity": null,
+      "identity": "error: ConfigurationError",
+      "table": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+    },
+    "CamelCase table": {
+      "class": "S3Bucket",
+      "explicit_identity": null,
+      "identity": "error: ConfigurationError",
+      "table": "S3Bucket"
+    },
+    "acronym class": {
+      "class": "HTTPRequestLog",
+      "explicit_identity": null,
+      "identity": "http_request_log",
+      "table": "http_request_log"
+    },
+    "already-plural class": {
+      "class": "Categories",
+      "explicit_identity": null,
+      "identity": "categories",
+      "table": "categories"
+    },
+    "class with digits": {
+      "class": "Order2",
+      "explicit_identity": null,
+      "identity": "order2",
+      "table": "order2"
+    },
+    "explicit identity": {
+      "class": "Widget",
+      "explicit_identity": "widgets",
+      "identity": "widgets",
+      "table": "widget_table"
+    },
+    "hyphenated table": {
+      "class": "AuditLog",
+      "explicit_identity": null,
+      "identity": "audit-log",
+      "table": "audit-log"
+    },
+    "joined-inheritance subclass": {
+      "class": "Employee",
+      "explicit_identity": null,
+      "identity": "employee",
+      "table": "employee"
+    },
+    "plural table": {
+      "class": "Article",
+      "explicit_identity": null,
+      "identity": "articles",
+      "table": "articles"
+    },
+    "schema-qualified table": {
+      "class": "Invoice",
+      "explicit_identity": null,
+      "identity": "invoice",
+      "table": "billing.invoice"
+    },
+    "single-table-inheritance subclass": {
+      "class": "Manager",
+      "explicit_identity": null,
+      "identity": "people",
+      "table": "people"
+    },
+    "snake_case table": {
+      "class": "BlogPost",
+      "explicit_identity": null,
+      "identity": "blog_post",
+      "table": "blog_post"
+    },
+    "table starting with _": {
+      "class": "Hidden",
+      "explicit_identity": null,
+      "identity": "error: ConfigurationError",
+      "table": "_hidden"
+    }
+  },
+  "password_hashes": {
+    "contrib_auth_unusable": {
+      "is_password_hash": false,
+      "prefix": "!"
+    },
+    "identifier": "argon2id",
+    "parameter_names": [
+      "m",
+      "t",
+      "p"
+    ],
+    "prefix": "$argon2id$v=19$",
+    "segments_after_parameters": 2,
+    "version": "v=19"
+  },
+  "permissions": {
+    "builtin_actions": [
+      "view",
+      "create",
+      "edit",
+      "delete"
+    ],
+    "codenames": [
+      "pin_notes.view",
+      "pin_notes.create",
+      "pin_notes.edit",
+      "pin_notes.delete",
+      "pin_notes.publish",
+      "pin_notes.archive",
+      "pin_notes.export"
+    ],
+    "custom_actions": {
+      "delete_selected": {
+        "codename": "pin_notes.delete",
+        "permission": "delete"
+      },
+      "publish": {
+        "codename": "pin_notes.publish",
+        "permission": "publish"
+      },
+      "touch": {
+        "codename": "pin_notes.edit",
+        "permission": "edit"
+      }
+    },
+    "export_key": "export",
+    "granted_by": {
+      "pin_notes.archive": [
+        "pin_notes.archive"
+      ],
+      "pin_notes.create": [
+        "pin_notes.create"
+      ],
+      "pin_notes.delete": [
+        "pin_notes.delete"
+      ],
+      "pin_notes.edit": [
+        "pin_notes.edit"
+      ],
+      "pin_notes.export": [
+        "pin_notes.export"
+      ],
+      "pin_notes.publish": [
+        "pin_notes.publish"
+      ],
+      "pin_notes.view": [
+        "pin_notes.edit",
+        "pin_notes.view"
+      ]
+    },
+    "sample_identity": "pin_notes",
+    "stored_names": {
+      "pin_notes.archive": "Can archive notes",
+      "pin_notes.create": "Can create notes",
+      "pin_notes.delete": "Can delete notes",
+      "pin_notes.edit": "Can edit notes",
+      "pin_notes.export": "Can export notes",
+      "pin_notes.publish": "Can publish notes",
+      "pin_notes.view": "Can view notes"
+    }
+  },
+  "uploads": {
+    "max_length": 133,
+    "pattern": "[0-9a-f]{32}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}",
+    "random_part": {
+      "alphabet": "0123456789abcdef",
+      "length": 32
+    },
+    "samples": {
+      "": "<32 hex>/file",
+      "../../etc/passwd": "<32 hex>/passwd",
+      ".htaccess": "<32 hex>/htaccess",
+      "C:\\Users\\ann\\cv.docx": "<32 hex>/cv.docx",
+      "CON.txt": "<32 hex>/file_CON.txt",
+      "Report 2026.PDF": "<32 hex>/Report_2026.PDF",
+      "archive.tar.gz": "<32 hex>/archive.tar.gz",
+      "naïve café.jpg": "<32 hex>/na_ve_caf_.jpg",
+      "photo.png": "<32 hex>/photo.png",
+      "trailing.": "<32 hex>/trailing",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.jpeg": "<32 hex>/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.jpeg",
+      "Отчёт.xlsx": "<32 hex>/file.xlsx"
+    },
+    "separator": "/"
+  }
+}

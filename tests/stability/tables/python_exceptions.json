@@ -1,0 +1,66 @@
+{
+  "faststudio.actions.ActionRefused": {
+    "aliases": [],
+    "mro": [
+      "faststudio.actions.ActionRefused",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.auth.guard.WriteRefused": {
+    "aliases": [],
+    "mro": [
+      "faststudio.auth.guard.WriteRefused",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.exceptions.ConfigurationError": {
+    "aliases": [
+      "faststudio.ConfigurationError"
+    ],
+    "mro": [
+      "faststudio.exceptions.ConfigurationError",
+      "faststudio.exceptions.FastStudioError",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.exceptions.FastStudioError": {
+    "aliases": [
+      "faststudio.FastStudioError"
+    ],
+    "mro": [
+      "faststudio.exceptions.FastStudioError",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.security.rate_limit.RateLimiterUnavailable": {
+    "aliases": [
+      "faststudio.RateLimiterUnavailable"
+    ],
+    "mro": [
+      "faststudio.security.rate_limit.RateLimiterUnavailable",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.sessions.StoreUnavailable": {
+    "aliases": [],
+    "mro": [
+      "faststudio.sessions.StoreUnavailable",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
+  "faststudio.storage.StorageUnavailable": {
+    "aliases": [],
+    "mro": [
+      "faststudio.storage.StorageUnavailable",
+      "faststudio.exceptions.FastStudioError",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  }
+}
