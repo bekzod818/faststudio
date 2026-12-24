@@ -135,10 +135,15 @@ ADR-0029. When a change touches anything it covers:
   - a test asserting the exact warning with `pytest.warns`;
   - a test that the old path still works.
 
-  Type checkers must see the old name as deprecated (PEP 702), not as
-  unknown (§2, amended in PR #120). The helper does not do that yet, and it
-  has other known limits; deal with the one that applies before the first
-  real deprecation of that kind:
+  A deprecation must not turn type-checked host code into an error under
+  the checkers' default settings, and where PEP 702 applies (functions,
+  methods, classes, overloads, module aliases) type checkers must also see
+  the old name as deprecated (§2, amended in PR #120). The helper does not
+  do that yet, and it has other known limits; deal with the one that
+  applies before the first real deprecation of that kind:
+  - `deprecated()` does not yet apply `typing_extensions.deprecated`, so
+    type checkers see the callable as a normal one; wrap it before first
+    use;
   - `renamed_keyword` exposes only the new signature, so a host type
     checker reports the old keyword as unknown. Keep the old parameter
     (keyword-only, sentinel default) or add an overload marked
@@ -147,6 +152,10 @@ ADR-0029. When a change touches anything it covers:
     attribute of that module. Declare each alias under `TYPE_CHECKING`,
     marked `@deprecated`, and define `__getattr__` only when not
     type checking;
+  - `@deprecated` needs `typing_extensions` on Python 3.11 and 3.12, which
+    FastStudio gets only through Pydantic and FastAPI today: declare
+    `typing_extensions>=4.5` as a direct dependency (or import it only
+    under `TYPE_CHECKING` where that is enough) with the first use;
   - `Renamed` is a plain rename: an option whose value also changes needs
     a conversion step;
   - only a plain option may be renamed through `_OPTIONS`; a permission

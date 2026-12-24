@@ -309,12 +309,20 @@ for defaults that exist to protect the host.
     warn once, at `register()` or `Admin()`.
   - **Repeated warnings** for other calls are left to Python's warning
     filters.
-  - **Type checkers** (amended 2026-12-24, PR #120). A deprecation keeps
-    type-checked host code passing: type checkers see the old name as
-    deprecated (PEP 702), not as unknown. A renamed keyword keeps the old
-    parameter, or an overload marked `@deprecated`; a deprecated alias has
-    a `TYPE_CHECKING` declaration marked `@deprecated`. A mypy or pyright
-    error in host code that used the old name is a break under §1.1.
+  - **Type checkers** (amended 2026-12-24, PR #120). A deprecation never
+    turns type-checked host code into an error under the checkers' default
+    settings: a mypy or pyright error in host code that used the old name
+    is a break under §1.1. Where PEP 702 applies (functions, methods,
+    classes, overloads, module aliases), type checkers also see the old
+    name as deprecated:
+    - a renamed keyword keeps the old parameter, or adds an overload
+      marked `@deprecated`;
+    - a deprecated callable is marked `@deprecated`;
+    - a deprecated alias has a `TYPE_CHECKING` declaration marked
+      `@deprecated`.
+
+    Renamed `ModelAdmin` options and CLI flags need only the runtime
+    warning.
 - **When a deprecation lands.** Deprecations land only in minor releases,
   never in patches.
 - **Window.** The warning ships in at least one minor release published

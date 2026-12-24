@@ -22,9 +22,12 @@ Every warning points at the first frame outside the ``faststudio`` package
 on the user's line however deep inside FastStudio it is raised.
 
 Known limits, to resolve before the first real deprecation of that kind
-(CONTRIBUTING.md, "Stability rules"). ADR-0029 §2 requires type checkers to
-see an old name as deprecated (PEP 702), not as unknown, and the first two
-do not meet that yet:
+(CONTRIBUTING.md, "Stability rules"). ADR-0029 §2 requires that a
+deprecation never turns type-checked host code into an error and, where
+PEP 702 applies, that type checkers see the old name as deprecated; the
+first three do not meet that yet:
+- `deprecated` does not apply ``typing_extensions.deprecated``, so type
+  checkers see the callable as a normal one;
 - `renamed_keyword` keeps only the new signature, so a type checker reports
   the old keyword as unknown, not as deprecated;
 - a module ``__getattr__`` from `alias_getattr` makes type checkers accept
