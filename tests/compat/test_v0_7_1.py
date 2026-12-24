@@ -20,6 +20,7 @@ import time
 import types
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,18 +55,15 @@ INDEX = """<!doctype html>
   </body>
 </html>
 """
-#: The full v0.7.1 shell config at its defaults (one locale, no theme).
+#: The v0.7.1 shell config keys this snapshot relies on (one locale, no
+#: theme). The block as a whole is outside the stability promise (ADR-0029
+#: §1.2), so new keys may appear; these must keep their values.
 V0_7_CONFIG: dict[str, Any] = {
     "api_url": "/admin/api/v1",
     "base_url": "/admin",
     "locale": "en",
-    "locales": ["en"],
-    "logo_dark_url": None,
-    "logo_url": None,
-    "max_list_offset": 10000,
     "schema_version": "1",
     "title": "FastStudio",
-    "titles": {},
 }
 
 
@@ -154,7 +152,8 @@ async def _shell_and_sign_in(s: _Session, username: str, password: str) -> None:
     page = await s.client.get("/admin/")
     assert page.status_code == 200, page.text
     assert '<html lang="en">' in page.text
-    assert _config(page) == V0_7_CONFIG
+    config = _config(page)
+    assert {key: config.get(key) for key in V0_7_CONFIG} == V0_7_CONFIG
     anonymous = await s.client.get(f"{API}/meta")
     assert anonymous.status_code == 401, anonymous.text
     assert (await s.client.get(f"{API}/auth/me")).status_code == 401
@@ -360,6 +359,26 @@ async def test_v0_7_1_sync_example_crud(sync_app: FastAPI) -> None:
         assert len(titles) == 5
 
 
+async def test_v0_7_1_sync_example_run_sync_action(sync_app: FastAPI) -> None:
+    """The `mark_returned` action hands the app's sync helper its Session (`run_sync`)."""
+    async with _running(sync_app) as s:
+        assert await s.sign_in(*ADMIN) == 200
+        loans = await s.client.get(f"{API}/models/loans/items")
+        assert loans.status_code == 200, loans.text
+        rows = loans.json()["items"]
+        open_pks = [row["pk"] for row in rows if row["data"]["returned_on"] is None]
+        assert open_pks
+        response = await s.client.post(
+            f"{API}/models/loans/actions/mark_returned",
+            json={"pks": open_pks[:1]},
+            headers=s.headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {"message": "1 loan marked returned.", "count": 1}
+        read = await s.client.get(f"{API}/models/loans/items/{open_pks[0]}")
+        assert read.json()["data"]["returned_on"] == datetime.now(UTC).date().isoformat()
+
+
 async def test_v0_7_1_disposing_the_host_engine_stops_the_sync_workers(
     sync_app: FastAPI,
 ) -> None:
@@ -391,6 +410,9 @@ def _sqlmodel_create_app() -> Callable[..., FastAPI]:
     `SQLModel.metadata`, and `examples/sqlmodel` defines the same tables and
     class names, so the snapshot's models get a registry of their own: what a
     v0.7.1 app, alone in its process, has anyway. The code itself is unchanged.
+    Only the mapping is isolated (`__mapper__.registry`, `__table__.metadata`):
+    once the patch is undone, `Hero.metadata` resolves to SQLModel's again,
+    which the app never reads (it creates its tables from `TABLES`).
     """
     pytest.importorskip("sqlmodel")
     from sqlalchemy.orm import registry  # noqa: PLC0415
@@ -402,6 +424,10 @@ def _sqlmodel_create_app() -> Callable[..., FastAPI]:
             mp.setattr(SQLModel, "_sa_registry", isolated)
             mp.setattr(SQLModel, "metadata", isolated.metadata)
             from tests.compat.v0_7_1.sqlmodel import models  # noqa: F401, PLC0415
+    # Imported first through `app` (not through the patch above), the models
+    # would map into SQLModel's registry and clash with examples/sqlmodel.
+    snapshot_models = sys.modules[_SQLMODEL_MODELS]
+    assert snapshot_models.Hero.__mapper__.registry is not SQLModel._sa_registry
     from tests.compat.v0_7_1.sqlmodel.app import create_app  # noqa: PLC0415
 
     return create_app

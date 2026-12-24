@@ -14,6 +14,10 @@ listed under **Changed** or **Removed** with migration notes.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
   promise, the deprecation policy and the support window, proposed); the
   ROADMAP's v1.0 section links them.
+- `docs/api-contract.md`: clients handle an error `code` they do not know
+  by the response's HTTP status; from 1.0 a breaking HTTP change needs
+  `/api/v2` in a major release; the SPA config block is not part of the
+  stability promise.
 
 ### Tests
 

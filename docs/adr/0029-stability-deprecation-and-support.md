@@ -124,12 +124,17 @@ except under the security rule in §1.7.
   - the routes and methods, and the status codes they answer with;
   - query parameter names;
   - request and response JSON;
-  - the documented headers (`Content-Disposition`,
-    `X-FastStudio-Filename`, `Vary`, `Content-Language`, the CSRF header);
+  - the headers it documents (today `Content-Disposition`,
+    `X-FastStudio-Filename` and the CSRF header);
   - error `code` and issue `type` values;
-  - the documented limits (the `q` length, the page-size cap, the
-    `max_list_offset` range);
+  - the limits it documents (today the `q` length and the page-size cap);
   - `schema_version "1"`.
+
+  Behaviour that is real but not yet in `api-contract.md` is documented
+  there in M67, before it is pinned. That covers `Vary: Accept-Language`
+  and `Content-Language` with several locales (ADR-0025), and the list
+  offset cap (`max_list_offset`) with its `400`. Only from then on is it
+  covered.
 - **Additive changes are not breaking:**
   - new routes and new optional request fields or parameters;
   - new response fields;
@@ -214,7 +219,7 @@ do.
 - **How it breaks.** It prefers a loud failure, a `ConfigurationError` at
   startup, over a silent change in behaviour.
 - **What it may do to dependency floors.** It may raise a dependency floor
-  in a patch release, as 0.x already did for a Starlette CVE.
+  in a patch release when the fix needs it.
 - **Records.** The CHANGELOG marks it **Security** and says what to change,
   and `SECURITY.md` states the exception.
 
@@ -306,15 +311,16 @@ the versions are locked decisions.
   - A new major of either could be considered in a 1.x minor only if the
     public API stays the same for users. Otherwise it waits for a
     FastStudio major.
-- **Floors are tested.** The `lowest dependencies` CI job tests the
-  floors.
-  - Today it installs only the `excel` extra, so the `redis>=5` floor is
-    not tested. M67 closes that gap.
+- **Floors are tested.** The `lowest dependencies` CI job tests the core
+  floors, and the Redis job tests redis-py 5.0, the `redis` extra's floor.
+  - No job combines redis 5.0 with the core floors, because the lowest job
+    installs only the `excel` extra. M67 closes that gap.
 
 ### 5. How the promise is enforced
 
 Before 1.0, the plan adds tests that turn the promise into CI failures
-(plan M67):
+(plan M67). They include at least the following; plan §2.1 has the full
+list.
 - the existing `FROZEN_MODULES` and top-level-export pins;
 - a signature snapshot that records each parameter's kind and default, for
   `Admin`, `ModelAdmin` and every public function and dataclass,
@@ -328,7 +334,9 @@ Before 1.0, the plan adds tests that turn the promise into CI failures
 - a table of HTTP routes, status codes and error codes;
 - a CLI command and flag table;
 - the wire-name constants;
-- the `contrib` table schemas.
+- the public exception classes and their bases, and the values of public
+  Literal types;
+- the `contrib` table schemas and the stored values in §1.5.
 
 Changing a pin is a reviewed public API change, as `FROZEN_MODULES` is
 today (CONTRIBUTING.md).
@@ -336,6 +344,13 @@ today (CONTRIBUTING.md).
 - **Compat snapshots.** Every minor release adds one: a frozen copy of the
   README and the examples, run against `main` in `tests/compat/`.
   - **Within a major,** snapshots of supported versions never go red.
+  - **What is frozen** is the vendored files and the public behaviour the
+    snapshot asserts. Its test harness may use private FastStudio helpers,
+    for example `faststudio._sync_engine.THREAD_NAME_PREFIX`, and follows
+    their refactors. Changing a public assertion is a change to the
+    promise.
+  - **They assert only what the promise covers.** For example they check
+    the `SpaConfig` keys the SPA needs, never the whole block.
   - **When they use deprecated API,** a snapshot asserts the exact
     expected `FastStudioDeprecationWarning`s with `pytest.warns`. It does
     not filter them out.
