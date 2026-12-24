@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-24
 
 ### Added
 
@@ -102,11 +102,8 @@ listed under **Changed** or **Removed** with migration notes.
   backends, the identity rules and the `faststudio:theme` storage key.
 - `docs/stability.md` summarizes the stability promise, the deprecation
   policy and the support window for users (ADR-0029); `docs/deprecations.md`
-  lists what is deprecated (nothing yet). CONTRIBUTING and the release
-  procedure gain the 1.x rules, and `scripts/check_changelog_policy.py`
-  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
-  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
-  and a **Deprecated** entry in a patch.
+  lists what is deprecated (nothing). CONTRIBUTING and the release
+  procedure gain the 1.x rules.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
   made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,
@@ -170,7 +167,10 @@ listed under **Changed** or **Removed** with migration notes.
 - A manual TestPyPI run of the release workflow builds and publishes only
   from `main` or a `release/1.N` branch (ADR-0029 §3); before, any branch
   could take a version number on TestPyPI.
-- The 1.x CHANGELOG policy check refuses headings other than Keep a
+- `scripts/check_changelog_policy.py` enforces the 1.x CHANGELOG rules: it
+  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
+  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
+  a **Deprecated** entry in a patch, and headings other than Keep a
   Changelog's six and Documentation, Tests and CI.
 - The `lowest dependencies` job installs both extras at their floors
   (openpyxl 3.1.3, redis-py 5.0.0) and runs against a Redis server, so the
@@ -1238,7 +1238,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.8.0
 [0.7.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.1
 [0.7.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.6.0

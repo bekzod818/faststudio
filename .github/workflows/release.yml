@@ -134,8 +134,9 @@ jobs:
 
   publish-testpypi:
     name: Publish to TestPyPI
-    # The build job also checks the ref; this keeps the publish job itself
-    # from running for any other ref (ADR-0029 §3).
+    # The build job's script check is authoritative (exact main or
+    # release/1.N); this prefix test only keeps the publish job itself from
+    # running for any other ref (ADR-0029 §3).
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/1.'))
