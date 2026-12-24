@@ -47,6 +47,10 @@
     "q_max_length": 200,
     "unsupported_value_max_length": 200
   },
+  "model_admin": {
+    "help_text_max_length": 500,
+    "label_max_length": 100
+  },
   "uploads": {
     "filename_header_max_length": 1024,
     "max_bytes_ceiling": 1073741824,

@@ -24,6 +24,7 @@ from sqlalchemy.exc import NoReferenceError
 from sqlalchemy.orm import Mapper, RelationshipDirection
 from sqlalchemy.orm.exc import UnmappedColumnError
 
+from faststudio._deprecation import is_deprecated_option, renamed_options
 from faststudio._files import MAX_KEY_LENGTH
 from faststudio._i18n import Text, english_text
 from faststudio._i18n.labels import check_localized, require_fallback, resolve_label
@@ -322,13 +323,23 @@ class _Validator:
         self.excluded: frozenset[str] = frozenset()  # set once `exclude` is validated
         self.relationships: frozenset[str] = frozenset(mapper.relationships.keys())
         self.m2m_names: tuple[str, ...] = ()  # set once `many_to_many` is validated
+        #: Values of deprecated options set on the class, by their new name (ADR-0029 §2).
+        self.renamed: Mapping[str, object] = {}
 
     def fail(self, message: str) -> ConfigurationError:
         return ConfigurationError(f"{self.label}: {message}")
 
+    def option(self, option: str) -> object:
+        """Return an option's value: a deprecated option's under its new name, or the class's."""
+        if option in self.renamed:
+            return self.renamed[option]
+        value: object = getattr(self.cls, option)
+        return value
+
     # ------------------------------------------------------------------ entry
     def resolve(self) -> RegisteredModel:
         self._check_hooks()
+        self.renamed = renamed_options(self.cls, ModelAdmin)  # warns once per registration
         self._check_unknown_options()
         pk_fields = self._pk_fields()
         pk_field = pk_fields[0]
@@ -479,7 +490,7 @@ class _Validator:
         )
 
     def _actions(self, extra_permissions: Mapping[str, str]) -> Mapping[str, ResolvedAction]:
-        value: object = self.cls.actions
+        value: object = self.option("actions")
         if isinstance(value, str) or not isinstance(value, Sequence):
             raise self.fail("actions must be a list or tuple of @action functions.")
         resolved: dict[str, ResolvedAction] = {}
@@ -651,7 +662,7 @@ class _Validator:
     def _audit_redact(
         self, visible: Mapping[str, object], many_to_many: Mapping[str, object]
     ) -> frozenset[str]:
-        value: object = self.cls.audit_redact
+        value: object = self.option("audit_redact")
         if isinstance(value, str) or not isinstance(value, (list, tuple)):
             raise self.fail("audit_redact must be a list or tuple of field names.")
         for name in value:
@@ -664,7 +675,7 @@ class _Validator:
 
     def _export_fields(self, list_display: Sequence[str]) -> tuple[str, ...]:
         """Resolve `export_fields` (ADR-0022 §1): columns only, never excluded ones."""
-        if self.cls.export_fields is None:
+        if self.option("export_fields") is None:
             return tuple(list_display)
         fields = self._fields("export_fields", visible_only=True)
         if not fields:
@@ -672,7 +683,7 @@ class _Validator:
         return tuple(fields)
 
     def _extra_permissions(self, identity: str, can_export: bool) -> Mapping[str, str]:
-        value: object = self.cls.extra_permissions
+        value: object = self.option("extra_permissions")
         if not isinstance(value, Mapping):
             raise self.fail("extra_permissions must be a mapping of key to description.")
         result: dict[str, str] = {}
@@ -706,7 +717,7 @@ class _Validator:
             if klass in (ModelAdmin, object):
                 continue
             for attr, value in vars(klass).items():
-                if attr.startswith("_") or attr in OPTION_NAMES:
+                if attr.startswith("_") or attr in OPTION_NAMES or is_deprecated_option(attr):
                     continue
                 if callable(value) or isinstance(value, (classmethod, staticmethod, property)):
                     continue
@@ -725,12 +736,12 @@ class _Validator:
         )
 
     def _overridden(self, option: str) -> bool:
-        return any(
+        return option in self.renamed or any(
             option in vars(klass) for klass in self.cls.__mro__ if klass not in (ModelAdmin, object)
         )
 
     def _sequence(self, option: str) -> Sequence[object]:
-        value: object = getattr(self.cls, option)
+        value: object = self.option(option)
         if isinstance(value, str) or not isinstance(value, (list, tuple)):
             raise self.fail(f"{option} must be a list or tuple of field names.")
         return value
@@ -813,7 +824,7 @@ class _Validator:
 
     def _related(self, pk_fields: tuple[str, ...]) -> dict[str, RelatedPanel]:
         """Resolve `related` to one-to-many panels (ADR-0021 §1)."""
-        value: object = self.cls.related
+        value: object = self.option("related")
         if isinstance(value, str) or not isinstance(value, (list, tuple)):
             raise self.fail("related must be a list or tuple of relationship names.")
         panels: dict[str, RelatedPanel] = {}
@@ -940,7 +951,7 @@ class _Validator:
         return names
 
     def _many_to_many_limits(self) -> dict[str, int]:
-        limits: object = self.cls.many_to_many_limits
+        limits: object = self.option("many_to_many_limits")
         if not isinstance(limits, Mapping):
             raise self.fail("many_to_many_limits must be a mapping of field name to int.")
         result: dict[str, int] = {}
@@ -990,10 +1001,10 @@ class _Validator:
         ordering: Sequence[tuple[str, bool]],
     ) -> dict[str, Upload]:
         """Resolve `ModelAdmin.uploads` (ADR-0023 §1): string columns holding keys."""
-        value: object = self.cls.uploads
+        value: object = self.option("uploads")
         if not isinstance(value, Mapping):
             raise self.fail("uploads must be a mapping of field name to faststudio.storage.Upload.")
-        widgets: object = self.cls.widgets
+        widgets: object = self.option("widgets")
         with_widget = set(widgets) if isinstance(widgets, Mapping) else set()
         result: dict[str, Upload] = {}
         for name, upload in value.items():
@@ -1036,7 +1047,7 @@ class _Validator:
 
     def _with_widgets(self, specs: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
         """Apply `ModelAdmin.widgets`, each checked against its field's type (ADR-0019 §9)."""
-        value: object = self.cls.widgets
+        value: object = self.option("widgets")
         if not isinstance(value, Mapping):
             raise self.fail("widgets must be a mapping of field name to widget.")
         result = dict(specs)
@@ -1072,7 +1083,7 @@ class _Validator:
         return tuple(result)
 
     def _identity(self) -> str:
-        value: object = self.cls.identity
+        value: object = self.option("identity")
         if value is None:
             value = getattr(self.mapper.local_table, "name", None)
         if not isinstance(value, str) or not _IDENTITY.fullmatch(value):
@@ -1108,23 +1119,23 @@ class _Validator:
         return resolve_label(value, self.locales, self.default_locale)
 
     def _name(self) -> str:
-        if self.cls.name is None:
+        if self.option("name") is None:
             return _humanize(self.mapper.class_.__name__)
-        return self._localized("name", self.cls.name)
+        return self._localized("name", self.option("name"))
 
     def _name_plural(self, name: str) -> str:
-        if self.cls.name_plural is None:
-            value: object = self.cls.name
+        if self.option("name_plural") is None:
+            value: object = self.option("name")
             if isinstance(value, Mapping) and set(value) - {"en"}:
                 raise self.fail(
                     "name_plural is required when name has texts for locales other than 'en' "
                     "(the default plural is English)."
                 )
             return _pluralize(english_text(name))
-        return self._localized("name_plural", self.cls.name_plural)
+        return self._localized("name_plural", self.option("name_plural"))
 
     def _icon(self) -> str | None:
-        icon: object = self.cls.icon
+        icon: object = self.option("icon")
         if icon is None:
             return None
         if not isinstance(icon, str) or len(icon) > _MAX_ICON_LENGTH or not _ICON.fullmatch(icon):
@@ -1132,7 +1143,7 @@ class _Validator:
         return icon
 
     def _column_labels(self) -> Mapping[str, str]:
-        labels: object = self.cls.column_labels
+        labels: object = self.option("column_labels")
         if not isinstance(labels, Mapping):
             raise self.fail("column_labels must be a mapping of field name to label.")
         result: dict[str, str] = {}
@@ -1145,7 +1156,7 @@ class _Validator:
 
     def _help_texts(self) -> Mapping[str, str]:
         """Resolve `help_texts`: fields as for `column_labels`, texts up to 500 chars."""
-        texts: object = self.cls.help_texts
+        texts: object = self.option("help_texts")
         if not isinstance(texts, Mapping):
             raise self.fail("help_texts must be a mapping of field name to help text.")
         result: dict[str, str] = {}
@@ -1160,7 +1171,7 @@ class _Validator:
         return MappingProxyType(result)
 
     def _page_size(self) -> int:
-        size: object = self.cls.page_size
+        size: object = self.option("page_size")
         if not isinstance(size, int) or isinstance(size, bool) or size < 1:
             raise self.fail("page_size must be a positive int.")
         if size > self.max_page_size:
@@ -1170,7 +1181,7 @@ class _Validator:
         return size
 
     def _flag(self, option: str) -> bool:
-        value: object = getattr(self.cls, option)
+        value: object = self.option(option)
         if not isinstance(value, bool):
             raise self.fail(f"{option} must be True or False.")
         return value
@@ -1197,6 +1208,7 @@ def resolve_model_admin(
         msg = f"register() expects a ModelAdmin subclass, got {admin_class!r}."
         raise ConfigurationError(msg)
     label = admin_class.__name__
+    # `model` is also the class keyword, so it is never an option `_OPTIONS` may rename.
     model: object = getattr(admin_class, "model", None)
     if model is None:
         msg = f"{label}: no model; declare it as `class X(ModelAdmin, model=MyModel)`."

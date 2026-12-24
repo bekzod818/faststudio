@@ -15,7 +15,7 @@
 - **Amends:**
   - ADR-0003 and ADR-0011, on how a breaking HTTP change is shipped
     (§1.2);
-  - CONTRIBUTING.md, on pins (M67, done) and on deprecations (M69).
+  - CONTRIBUTING.md, on pins (M67, done) and on deprecations (M69, done).
 - **Maintainer decisions (2026-12-24):** the support window, the
   deprecation rule, the path to 1.0 and the scope of the promise (plan
   §1). This ADR turns them into rules and changes no code.
@@ -23,8 +23,9 @@
   Pydantic v2 stay locked. §4 says when changing them could be considered.
   Each such change still needs its own ADR, or an amendment to this one,
   and the maintainer's approval.
-- **Amendments:** §4 Python, 2026-12-24 (PR #118). ADR-0030 (Proposed)
-  amends §1.1 and §1.3.
+- **Amendments:** §4 Python, 2026-12-24 (PR #118). §2 type checkers,
+  2026-12-24 (maintainer approval, PR #120). ADR-0030 (Accepted) amends
+  §1.1 and §1.3.
 
 ## Context
 
@@ -308,6 +309,20 @@ for defaults that exist to protect the host.
     warn once, at `register()` or `Admin()`.
   - **Repeated warnings** for other calls are left to Python's warning
     filters.
+  - **Type checkers** (amended 2026-12-24, PR #120). A deprecation never
+    turns type-checked host code into an error under the checkers' default
+    settings: a mypy or pyright error in host code that used the old name
+    is a break under §1.1. Where PEP 702 applies (functions, methods,
+    classes, overloads, module aliases), type checkers also see the old
+    name as deprecated:
+    - a renamed keyword keeps the old parameter, or adds an overload
+      marked `@deprecated`;
+    - a deprecated callable is marked `@deprecated`;
+    - a deprecated alias has a `TYPE_CHECKING` declaration marked
+      `@deprecated`.
+
+    Renamed `ModelAdmin` options and CLI flags need only the runtime
+    warning.
 - **When a deprecation lands.** Deprecations land only in minor releases,
   never in patches.
 - **Window.** The warning ships in at least one minor release published

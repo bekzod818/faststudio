@@ -29,10 +29,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tests.stability._source import REPO
 from tests.stability._tables import path_for
 
-ROOT = Path(__file__).resolve().parents[2]
-DOCUMENT = ROOT / "docs" / "api-audit-1.0.md"
+DOCUMENT = REPO / "docs" / "api-audit-1.0.md"
 BASELINE = Path(__file__).resolve().parent / "contract" / "baseline.schema.json"
 FROZEN_ITEMS = Path(__file__).resolve().parent / "audit_items.txt"
 
@@ -69,7 +69,8 @@ FAMILIES = {
     ),
     "wire": (
         "cookies, environment variables, header names, storage keys, prefixes,"
-        " and SPA constants (`wire:spa frontend/src/api/client.ts#CSRF_COOKIE`)"
+        " SPA constants (`wire:spa frontend/src/api/client.ts#CSRF_COOKIE`) and"
+        " the root logger name (`wire:logger faststudio`)"
     ),
     "contrib": "`contrib` tables, columns and mapped classes",
     "stored": "stored values: audit records, permissions, uploads, password hashes",
@@ -137,8 +138,7 @@ def _python_items() -> set[str]:
         for group in ("required", "optional"):
             items |= {f"py:{name}.{member}" for member in entry[group]}
     items |= {f"py:{name}" for name in _table("python_exceptions")}
-    # A re-export path (``faststudio.Admin``) is an item of its own unless the
-    # defining path already is one.
+    # A re-export path (``faststudio.Admin``) is an item of its own.
     return items | aliases
 
 
@@ -196,6 +196,7 @@ def _wire_items() -> set[str]:
     items |= {f"wire:header {entry['name']}" for entry in wire["headers"].values()}
     items |= {f"wire:storage {key}" for key in wire["spa"]["storage_keys"]}
     items |= {f"wire:spa {key}" for key in wire["spa"]["constants"]}
+    items.add(f"wire:logger {wire['logger']}")
     return items
 
 

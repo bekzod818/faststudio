@@ -25,6 +25,7 @@ def test_public_api_is_explicit() -> None:
         "AuthenticatedUser",
         "BackendCapabilities",
         "ConfigurationError",
+        "FastStudioDeprecationWarning",
         "FastStudioError",
         "FlagAccountGuard",
         "InMemoryRateLimiter",
@@ -41,13 +42,19 @@ def test_public_api_is_explicit() -> None:
 
 #: The public surface frozen at 0.2.0 through 0.6.0 (ADR-0011 "Public API
 #: at 0.2.0" through "Public API at 0.5.0", ADR-0025 §5, ADR-0026 §1); 0.7.0
-#: and 0.7.1 add no names (ADR-0027).
+#: and 0.7.1 add no names (ADR-0027). 0.8 lists `faststudio.exceptions` and
+#: adds `FastStudioDeprecationWarning` (ADR-0030 §3, ADR-0029 §2; M69).
 #:
 #: In a public module the public names are exactly its ``__all__``;
 #: changing this table is a public API change (CONTRIBUTING.md).
 FROZEN_MODULES = {
     "faststudio.admin": ["Admin"],
     "faststudio.model_admin": ["ModelAdmin"],
+    "faststudio.exceptions": [
+        "ConfigurationError",
+        "FastStudioDeprecationWarning",
+        "FastStudioError",
+    ],
     "faststudio.auth.capabilities": [
         "ALL",
         "AccountManager",

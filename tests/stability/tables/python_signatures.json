@@ -1136,7 +1136,9 @@
             },
             {
               "instance": "faststudio.auth.validators.CommonPasswordValidator",
-              "state": {}
+              "state": {
+                "passwords": "<frozenset of 20000 str, sha256 fbb65525948d425dfa3daa694ef53a221be97d84a91f4dedee6cd609df176951>"
+              }
             }
           ],
           "has_default": true,
@@ -1447,7 +1449,9 @@
       },
       {
         "instance": "faststudio.auth.validators.CommonPasswordValidator",
-        "state": {}
+        "state": {
+          "passwords": "<frozenset of 20000 str, sha256 fbb65525948d425dfa3daa694ef53a221be97d84a91f4dedee6cd609df176951>"
+        }
       }
     ]
   },
@@ -2070,7 +2074,9 @@
             },
             {
               "instance": "faststudio.auth.validators.CommonPasswordValidator",
-              "state": {}
+              "state": {
+                "passwords": "<frozenset of 20000 str, sha256 fbb65525948d425dfa3daa694ef53a221be97d84a91f4dedee6cd609df176951>"
+              }
             }
           ],
           "has_default": true,
@@ -3338,7 +3344,20 @@
     "init": null,
     "kind": "exception",
     "members": {},
-    "public": false
+    "public": true
+  },
+  "faststudio.exceptions.FastStudioDeprecationWarning": {
+    "aliases": [
+      "faststudio.FastStudioDeprecationWarning"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.DeprecationWarning"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": true
   },
   "faststudio.exceptions.FastStudioError": {
     "aliases": [
@@ -3351,7 +3370,7 @@
     "init": null,
     "kind": "exception",
     "members": {},
-    "public": false
+    "public": true
   },
   "faststudio.fields.FieldAdapter": {
     "aliases": [],

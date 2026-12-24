@@ -17,7 +17,10 @@
     ],
     "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": [
       "RateLimiterUnavailable from RateLimiter.hit, change password",
+      "RateLimiterUnavailable from RateLimiter.hit, change password, client budget",
       "RateLimiterUnavailable from RateLimiter.hit, login",
+      "RateLimiterUnavailable from RateLimiter.hit, login, account bucket",
+      "RateLimiterUnavailable from RateLimiter.hit, login, client budget",
       "RateLimiterUnavailable from RateLimiter.reset, change password",
       "RateLimiterUnavailable from RateLimiter.reset, login"
     ],
@@ -26,7 +29,9 @@
       "StoreUnavailable from SessionStore.create, login",
       "StoreUnavailable from SessionStore.get, safe request",
       "StoreUnavailable from SessionStore.revoke, login with a session",
-      "StoreUnavailable from SessionStore.revoke, stale session"
+      "StoreUnavailable from SessionStore.revoke, stale session",
+      "StoreUnavailable from SessionStore.touch, safe request",
+      "StoreUnavailable from SessionStore.touch, unsafe request"
     ],
     "api/uploads.py:_store: isinstance StorageUnavailable": [
       "StorageUnavailable from Storage.save, upload"
@@ -76,7 +81,25 @@
       "request": "POST /api/v1/auth/password",
       "status": 503
     },
+    "RateLimiterUnavailable from RateLimiter.hit, change password, client budget": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 503
+    },
     "RateLimiterUnavailable from RateLimiter.hit, login": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "RateLimiterUnavailable from RateLimiter.hit, login, account bucket": {
+      "code": "service_unavailable",
+      "exception": "RateLimiterUnavailable",
+      "request": "POST /api/v1/auth/login",
+      "status": 503
+    },
+    "RateLimiterUnavailable from RateLimiter.hit, login, client budget": {
       "code": "service_unavailable",
       "exception": "RateLimiterUnavailable",
       "request": "POST /api/v1/auth/login",
@@ -200,6 +223,18 @@
       "exception": "StoreUnavailable",
       "request": "POST /api/v1/auth/sign-out-everywhere",
       "status": 204
+    },
+    "StoreUnavailable from SessionStore.touch, safe request": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "GET /api/v1/auth/me",
+      "status": 503
+    },
+    "StoreUnavailable from SessionStore.touch, unsafe request": {
+      "code": "service_unavailable",
+      "exception": "StoreUnavailable",
+      "request": "PATCH /api/v1/models/books/items/1",
+      "status": 503
     },
     "WriteRefused from AccountGuard.before_write, create": {
       "code": "last_admin",

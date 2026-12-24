@@ -7,7 +7,11 @@ from faststudio.auth.guard import FlagAccountGuard
 from faststudio.auth.model_backend import ModelUserBackend
 from faststudio.auth.passwords import hash_password
 from faststudio.auth.permissions import has_perm
-from faststudio.exceptions import ConfigurationError, FastStudioError
+from faststudio.exceptions import (
+    ConfigurationError,
+    FastStudioDeprecationWarning,
+    FastStudioError,
+)
 from faststudio.model_admin import ModelAdmin
 from faststudio.security.rate_limit import (
     InMemoryRateLimiter,
@@ -25,6 +29,7 @@ __all__ = [
     "AuthenticatedUser",
     "BackendCapabilities",
     "ConfigurationError",
+    "FastStudioDeprecationWarning",
     "FastStudioError",
     "FlagAccountGuard",
     "InMemoryRateLimiter",

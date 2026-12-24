@@ -20,6 +20,18 @@ listed under **Changed** or **Removed** with migration notes.
   if f.description}`; FastStudio never reads descriptions on its own.
 - Python 3.14 is supported: CI runs the test suite and the wheel smoke test
   on it, and the package declares it. Python 3.11 stays supported in 1.0.
+- `FastStudioDeprecationWarning` (in `faststudio` and `faststudio.exceptions`),
+  a subclass of `DeprecationWarning`, not of `FastStudioError`. A deprecated
+  name, argument, `ModelAdmin` option or CLI flag keeps working and emits it
+  (ADR-0029 §2); the message names the replacement and the removal version,
+  and the warning points at your line. Nothing is deprecated yet. Python
+  shows a `DeprecationWarning` only under `__main__` and in test runners, so
+  run your tests with `-W default::DeprecationWarning` (or turn it into an
+  error) to see uses before an upgrade. A deprecated CLI flag also prints
+  `Warning: ...` to stderr.
+- `faststudio.exceptions` is a listed public module with an `__all__`:
+  `FastStudioError`, `ConfigurationError` and `FastStudioDeprecationWarning`
+  (ADR-0030 §3).
 
 ### Fixed
 
@@ -33,9 +45,16 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- `docs/stability.md` summarizes the stability promise, the deprecation
+  policy and the support window for users (ADR-0029); `docs/deprecations.md`
+  lists what is deprecated (nothing yet). CONTRIBUTING and the release
+  procedure gain the 1.x rules, and `scripts/check_changelog_policy.py`
+  refuses a **Removed** or **Breaking** entry in a 1.x minor or patch
+  unless it starts with **Security** (in a patch, with its GHSA or CVE id),
+  and a **Deprecated** entry in a patch.
 - The 1.0 public API audit (`docs/api-audit-1.0.md`) gives every item of the
   stability pins a verdict: keep, document or fix; nothing is renamed or
-  made private. ADR-0030 (Proposed) records the result, the 0.8 changes,
+  made private. ADR-0030 (accepted on 2026-12-24) records the result, the 0.8 changes,
   the new `help_texts` option and the maintainer's decisions. ADR-0029 §4
   records the Python version decisions.
 - The v1.0 plan (`docs/plans/v1.0.md`) and ADR-0029 (the stability
@@ -54,6 +73,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- M69 pins: the root logger name `faststudio`, the 100-character label and
+  500-character help-text caps, the outage answers of `SessionStore.touch`
+  under an idle timeout and of the login account bucket, the password-change
+  client budget, the `CommonPasswordValidator` list (by size and hash), and
+  the names FastStudio itself feeds into computed attribute lookups. A new
+  security test checks that every request shape in the contract is closed
+  (`additionalProperties: false`, `extra="forbid"`). The stability helpers
+  share one source module.
 - `tests/compat/test_v0_7_1.py` runs a frozen copy of the v0.7.1 README,
   `examples/sync` and `examples/sqlmodel` against the current code.
 - Stability pins (ADR-0029 §5, M67): `tests/stability/` rebuilds tables of

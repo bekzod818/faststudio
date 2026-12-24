@@ -15,7 +15,26 @@ without the maintainer explicitly confirming that exact step.**
 3. CHANGELOG: move "Unreleased" to `## [X.Y.Z] - YYYY-MM-DD`, update links.
    Pin README image URLs (`raw.githubusercontent.com/.../main/...`) to the
    tag `vX.Y.Z` so the PyPI page never changes with `main`.
-4. Commit: `chore(release): prepare vX.Y.Z`. Open PR, wait for green CI, merge.
+4. Check the section against the stability rules (ADR-0029 §2, §5):
+   `uv run python scripts/check_changelog_policy.py X.Y.Z`. From 1.0, a 1.x
+   minor or patch has no **Removed** entry and no **Changed** entry marked
+   **Breaking**, and a patch has no **Deprecated** entry. Entries marked
+   **Security** pass:
+   - **§1.7 (vulnerability fix):** only for a GitHub security advisory or a
+     CVE that the maintainer confirms. May ship in a patch. Prefers a
+     startup `ConfigurationError` to a silent change. A warning it adds is a
+     `faststudio` log record, never `warnings.warn`.
+   - **§1.8 (tighter security default):** headers, CSP, cookie attributes,
+     session lifetimes, hash cost, the secret-strength rule, rate and size
+     limits. Minor releases only. The entry names the old and the new value
+     and how to restore the old one where that is safe. If the new value
+     would stop an app that starts today, the previous minor must already
+     have logged a startup warning.
+   Confirm each **Security** entry with the maintainer before tagging.
+5. Every **Deprecated** entry has a row in `docs/deprecations.md`, a test
+   asserting the exact `FastStudioDeprecationWarning`, and a test that the
+   old path still works (ADR-0029 §2).
+6. Commit: `chore(release): prepare vX.Y.Z`. Open PR, wait for green CI, merge.
 
 ## 2. Verify locally (show all output)
 Check the `Test (SQLAlchemy main, allowed to fail)` job of the last finished CI
