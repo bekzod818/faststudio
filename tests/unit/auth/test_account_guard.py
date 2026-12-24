@@ -226,6 +226,23 @@ def test_refusal_carries_code_and_safe_message() -> None:
     assert str(refused) == "last_admin"
 
 
+@pytest.mark.parametrize(
+    "code",
+    ["forbidden", "conflict", "internal_error", "Last_Admin", "last_admin ", "", None, 409],
+)
+def test_a_code_outside_refusal_code_is_refused_at_construction(code: Any) -> None:
+    """H5 (ADR-0030 §2): the code becomes the response's `code`; only `RefusalCode` may."""
+    with pytest.raises(ValueError, match="RefusalCode") as caught:
+        WriteRefused(code, "A message.")
+    assert "last_admin" in str(caught.value)
+    assert "self_lockout" in str(caught.value)
+
+
+@pytest.mark.parametrize("code", ["last_admin", "self_lockout"])
+def test_every_refusal_code_is_accepted(code: Any) -> None:
+    assert WriteRefused(code, "A message.").code == code
+
+
 async def test_unknown_actions_are_refused(db: AsyncEngine) -> None:
     await _seed(db, (1, True, True), (2, True, True))
     async with AsyncSession(db) as session:

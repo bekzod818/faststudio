@@ -33,8 +33,52 @@ listed under **Changed** or **Removed** with migration notes.
   `FastStudioError`, `ConfigurationError` and `FastStudioDeprecationWarning`
   (ADR-0030 §3).
 
+### Changed
+
+- `ActionRefused`, `WriteRefused`, `RateLimiterUnavailable` and
+  `StoreUnavailable` subclass `FastStudioError`, so every exception
+  FastStudio defines does (ADR-0030 §2). A broad `except FastStudioError`
+  now also catches them.
+- `WriteRefused` accepts only the codes `last_admin` and `self_lockout`:
+  another code raises `ValueError`, and a subclass that sends one anyway
+  gets a logged `500 internal_error`; the write is rolled back.
+- `Theme` is declared keyword-only (`kw_only=True`). Construction does not
+  change; a positional `case Theme(...)` pattern now raises `TypeError`.
+- Steps after a committed change are best-effort (ADR-0030 §2, maintainer
+  decision 3):
+  - a shared rate limiter that cannot reset its counter after a
+    successful sign-in or password change is logged, without keys or
+    usernames, and the request succeeds instead of answering `503`;
+  - when the session store fails while issuing the new session after a
+    committed password change, `POST /auth/password` answers `204` with
+    the session cookie cleared and an anonymous CSRF cookie, instead of
+    `503`. The admin page then asks you to sign in with the new password.
+- `register()` logs a warning for each public method, classmethod,
+  staticmethod, property or nested class of a `ModelAdmin` subclass that
+  is not a FastStudio hook or option: name helpers with a leading `_`, as
+  a 1.x release may add hooks (ADR-0029 §1.1, ADR-0030 decision 4).
+- Password changes, set password and "sign out everywhere" log an error
+  when a custom backend's `auth_version` did not change; other sessions
+  rely on it to end.
+- Column comments used as help text are cleaned instead of published as
+  they are: control, format and lone-surrogate characters are dropped,
+  line breaks become spaces, and the text is cut to 500 characters.
+- The 1.x CHANGELOG policy check refuses headings other than Keep a
+  Changelog's six and Documentation, Tests and CI.
+
 ### Fixed
 
+- The `login` audit event is recorded only after the session was issued;
+  a sign-in that failed in the session store answered `503` but was
+  logged as successful.
+- The message of a `WriteRefused` is sent as plain text: control, format
+  and lone-surrogate characters are removed and it is capped at 500
+  characters.
+- An `ActionRefused` whose message is not a `str` now logs a warning (the
+  client still gets the generic text).
+- `faststudio changepassword` prints `Password not changed: <reason>` and
+  exits with code 1 when the backend refuses the change, instead of
+  failing with a traceback.
 - Host texts checked at startup (`ModelAdmin` labels, names and
   `help_texts`, `Admin(title=...)`, action labels and confirmations, and
   dashboard titles) now refuse lone surrogates. Such a text cannot be
@@ -45,6 +89,14 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Documentation
 
+- The 0.7 → 0.8 upgrade guide. `docs/api-contract.md`, `docs/auth.md` and
+  `docs/configuration.md` apply the "document" verdicts of the API audit
+  (ADR-0030): both meanings of a `204` from the password change, the
+  missing endpoint-table rows, undocumented issue types, the download
+  route's query rules, the `invalid_query` fallback, no `Retry-After` on
+  `503`, where `WriteRefused` is honoured, the open response sets, every
+  audit event's `changes`, the `auth_version` contract for custom
+  backends, the identity rules and the `faststudio:theme` storage key.
 - `docs/stability.md` summarizes the stability promise, the deprecation
   policy and the support window for users (ADR-0029); `docs/deprecations.md`
   lists what is deprecated (nothing yet). CONTRIBUTING and the release
@@ -73,6 +125,10 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### Tests
 
+- Security tests for every post-commit failure point of a password change,
+  limiter resets, the `auth_version` contract check, both `WriteRefused`
+  mapping sites (codes and message cleaning) and the CLI refusal path; the
+  hook pin records the new outcomes and three new scenarios.
 - M69 pins: the root logger name `faststudio`, the 100-character label and
   500-character help-text caps, the outage answers of `SessionStore.touch`
   under an idle timeout and of the login account bucket, the password-change

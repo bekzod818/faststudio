@@ -10,8 +10,8 @@ says what the stability promise covers.
 
 - **Items.** An item is a stable id built by `tests/stability/_audit.py`
   from the committed tables in `tests/stability/tables/` and from
-  `tests/stability/contract/baseline.schema.json`. There are 1208 of them:
-  the 1198 of the M68 audit and 10 pinned in M69.
+  `tests/stability/contract/baseline.schema.json`. There are 1211 of them:
+  the 1198 of the M68 audit, 10 pinned in M69 and 3 in M70.
   Examples, by kind:
   - Python names: `py:faststudio.admin.Admin(engine)`, and re-export paths
     such as `py:faststudio.Admin`, which are items of their own;
@@ -37,8 +37,8 @@ says what the stability promise covers.
   equally specific best rows for one item, and a row that decides no item,
   are errors.
 - **The frozen list.** `tests/stability/audit_items.txt` holds the 1198
-  items this audit was written against, plus the 10 pinned in M69, each
-  decided by its own row. Wildcards decide only items on that
+  items this audit was written against, plus the 10 pinned in M69 and the
+  3 in M70, each decided by its own row. Wildcards decide only items on that
   list. An item pinned after M68 must be decided by a row of its own,
   without `*`, so a broad `keep` never accepts a new name silently. After
   adding the row, regenerate the list with
@@ -111,7 +111,7 @@ The checks of plan §2.1, and what each found:
   - constraint names come from the host's naming convention and are not
     covered;
   - `faststudio_permission.codename` is `String(100)`, and `register()`
-    already enforces it;
+    already enforces it (test: `tests/unit/test_permission_options.py`);
   - the audit attribute `key` maps to the column `record_key`.
 
 ## Result
@@ -136,11 +136,14 @@ about stability, not about perfect naming (plan §5).
     derivation, the CLI audit `changes` keys, where `WriteRefused` is
     honoured, best-effort session and storage cleanup, and `503` without
     `Retry-After`.
-- **keep (1161 items):** everything else, including the 17 re-export
+- **keep (1164 items):** everything else, including the 17 re-export
   paths and the new `ModelAdmin.help_texts` option (new in 0.8, ADR-0030).
   M69 added 10 items, each with a row of its own: the two paths of
   `FastStudioDeprecationWarning`, the root logger name, the two
   `register()` length caps, and five hook scenarios (H7).
+  M70 added 3 hook scenarios, each with a row of its own: the second
+  failure point of a password change's new session (H3), and an
+  off-contract `WriteRefused` code at each of its two mapping sites (H5).
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -151,7 +154,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -213,7 +216,7 @@ Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.storage.*` | keep | |
 | `py:faststudio.storage.Storage.keys` | document | Optional members are detected differently: `prune` and `clear_expired` must be coroutine functions, `keys` only callable (it is an async generator). Migration: none; the docs now state how each optional member is detected. |
 | `py:faststudio.theme.*` | keep | |
-| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` no longer matches; use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
+| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` raises `TypeError` (ADR-0030 erratum); use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
 
 ## Literal types (literal)
 
@@ -264,6 +267,9 @@ Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
 | `hook:RateLimiterUnavailable from RateLimiter.hit, login, client budget` | keep | New in M69 (H7): the client's budget across all usernames, counted first; `503` before anything is committed. |
 | `hook:StoreUnavailable from SessionStore.touch, safe request` | keep | New in M69 (H7): pinned on a site with `session_idle_timeout`, the only configuration in which the store records activity; `503` before the route runs. |
 | `hook:StoreUnavailable from SessionStore.touch, unsafe request` | keep | New in M69 (H7): as the safe request; the write is not committed (`test_http.py`). |
+| `hook:StoreUnavailable from SessionStore.revoke, change password` | keep | New in M70 (H3): revoking the presented session inside `start_store_session`, after the new password is committed. As for `SessionStore.create`, the answer is `204` with the session cookie cleared and an anonymous CSRF cookie; the presented session is refused at its next request because its `auth_version` changed. |
+| `hook:WriteRefused subclass with an off-contract code, from AccountGuard.before_write` | keep | New in M70 (H5): a subclass that skips `WriteRefused.__init__` to send a code outside `RefusalCode` gets a logged `500 internal_error` from `writing`, never its own text, and the write is rolled back. |
+| `hook:WriteRefused subclass with an off-contract code, from an action` | keep | New in M70 (H5): as from the account guard, checked at `_run_host_action`; the action's changes are rolled back. |
 | `hook:StorageUnavailable while streaming a download` | document | The status is sent before the first chunk, so a mid-stream outage cannot become a `503`; the response is aborted, as an export is. Migration: none; api-contract.md now says a download that fails after it started is cut off, and clients must treat an incomplete body as a failure. |
 
 ## Limits and headers (limit, header)

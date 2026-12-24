@@ -372,11 +372,13 @@ def test_a_changed_status_changes_http_hook_exceptions(monkeypatch: pytest.Monke
     before = _committed_hooks()["scenarios"]
     monkeypatch.setattr(api_write, "ApiError", _StatusMovedError)
     after = _http.collect_hook_exceptions()["scenarios"]
-    refusals = {name for name, s in before.items() if s["exception"] == "WriteRefused"}
+    refused = {name for name, s in before.items() if s["exception"] == "WriteRefused"}
+    # The 409s move; an off-contract code (ADR-0030 §2, H5) stays a 500.
+    refusals = {name for name in refused if before[name]["status"] == 409}
     assert len(refusals) == 11
+    assert {before[name]["status"] for name in refused - refusals} == {500}
     assert {name for name in before if after[name] != before[name]} == refusals
     for name in refusals:
-        assert before[name]["status"] == 409
         assert after[name] == {**before[name], "status": 400}
 
 
@@ -399,6 +401,48 @@ def test_hook_exceptions_cover_the_documented_behaviour() -> None:
     }
     for name in ("RateLimiterUnavailable", "StoreUnavailable", "StorageUnavailable"):
         assert (503, "service_unavailable") in by_class[name], name
+
+
+def test_post_commit_failures_answer_what_happened() -> None:
+    """ADR-0030 §2 (H3): after a commit or verified credentials, nothing answers 503.
+
+    A failed reset keeps the renewed session; a lost session store ends it.
+    """
+    scenarios = _committed_hooks()["scenarios"]
+    renewed = ["faststudio_csrftoken set", "faststudio_session set"]
+    ended = ["faststudio_csrftoken set", "faststudio_session cleared"]
+    expected = {
+        "RateLimiterUnavailable from RateLimiter.reset, login": (200, renewed),
+        "RateLimiterUnavailable from RateLimiter.reset, change password": (204, renewed),
+        "StoreUnavailable from SessionStore.create, change password": (204, ended),
+        "StoreUnavailable from SessionStore.revoke, change password": (204, ended),
+    }
+    for name, (status, cookies) in expected.items():
+        assert (scenarios[name]["status"], scenarios[name]["cookies"]) == (status, cookies), name
+        assert "code" not in scenarios[name], name
+    # Login has no session yet: a lost store there stays a 503.
+    login = scenarios["StoreUnavailable from SessionStore.create, login"]
+    assert (login["status"], login["code"]) == (503, "service_unavailable")
+
+
+def test_off_contract_refusal_codes_are_500_at_both_sites() -> None:
+    """ADR-0030 §2 (H5): a subclass skipping `WriteRefused.__init__` gains nothing."""
+    scenarios = _committed_hooks()["scenarios"]
+    handlers = _committed_hooks()["handlers"]
+    for site, name in (
+        (
+            "api/write.py:writing: except WriteRefused",
+            "WriteRefused subclass with an off-contract code, from AccountGuard.before_write",
+        ),
+        (
+            "api/actions.py:_run_host_action: except WriteRefused",
+            "WriteRefused subclass with an off-contract code, from an action",
+        ),
+    ):
+        assert name in handlers[site]
+        assert scenarios[name]["status"] == 500
+        assert scenarios[name]["code"] == "internal_error"
+        assert scenarios[name]["message"] == "generic text"
 
 
 @pytest.fixture(scope="module")
@@ -425,6 +469,10 @@ _TRY = "try:\n        pass\n    except {}:\n        pass"
         ("api/extra.py", "app.add_exception_handler(RateLimiterUnavailable, on_limiter)"),
         # A second handler in a function that already has one is a new site too.
         ("api/write.py", _TRY.format("WriteRefused")),
+        # ADR-0030 §2: the base of all five also catches them (M70).
+        ("api/extra.py", _TRY.format("FastStudioError")),
+        ("security/extra.py", _TRY.format("(KeyError, exceptions.FastStudioError)")),
+        ("api/extra.py", "return isinstance(exc, FastStudioError)"),
     ],
 )
 def test_an_uncovered_handler_fails_the_collector(
@@ -449,6 +497,20 @@ def test_repeated_handlers_get_their_own_sites() -> None:
         "api/a.py:Mw.f: except WriteRefused",
         "api/a.py:Mw.f: isinstance WriteRefused",
         "api/a.py:Mw.f: isinstance WriteRefused #2",
+    ]
+
+
+def test_an_except_fast_studio_error_is_a_hook_site() -> None:
+    """ADR-0030 §2: a broad `except FastStudioError` could swallow any of the five."""
+    module = (
+        "async def handle(exc):\n"
+        "    try:\n        pass\n    except FastStudioError:\n        pass\n"
+        "    try:\n        pass\n    except ConfigurationError:\n        pass\n"
+    )
+    sources = {"api/a.py": module, "security/b.py": module, "cli/c.py": module}
+    assert hook_exception_sites(sources) == [
+        "api/a.py:handle: except FastStudioError",
+        "security/b.py:handle: except FastStudioError",
     ]
 
 

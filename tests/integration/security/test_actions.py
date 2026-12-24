@@ -225,6 +225,28 @@ async def account_flip(request: Request, session: AsyncSession, objects: Sequenc
     account.is_superuser = True  # type: ignore[attr-defined]
 
 
+class _BareRefusal(ActionRefused):
+    """A host subclass that never calls `ActionRefused.__init__`: it has no `message`."""
+
+    def __init__(self) -> None:  # deliberately skips ActionRefused.__init__
+        Exception.__init__(self, "secret host data")
+
+
+def _list_refusal() -> ActionRefused:
+    return ActionRefused(["secret", "host data"])  # type: ignore[arg-type]  # host misuse
+
+
+#: What `refuse_oddly` raises; a test may swap it.
+ODD_REFUSAL: dict[str, Callable[[], ActionRefused]] = {"raise": _list_refusal}
+
+
+@action(label="Refuse oddly", permission="edit")
+async def refuse_oddly(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, session
+    objects[0].title = "half done"
+    raise ODD_REFUSAL["raise"]()
+
+
 BUSY_CALLS: list[int] = []
 
 
@@ -258,6 +280,7 @@ class ArticleAdmin(ModelAdmin, model=Article):
         grant_reverse,
         link_grant,
         account_flip,
+        refuse_oddly,
         "delete_selected",
     )
 
@@ -442,6 +465,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "grant_reverse",
             "link_grant",
             "account_flip",
+            "refuse_oddly",
             "delete_selected",
         ],
         "publisher": ["publish"],
@@ -463,6 +487,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "grant_reverse",
             "link_grant",
             "account_flip",
+            "refuse_oddly",
         ],
         "deleter": ["delete_selected"],
         "viewer": [],
@@ -541,6 +566,53 @@ async def test_action_refused_rolls_back_with_a_plain_message(
     assert (response.status_code, _code(response)) == (409, "action_refused")
     assert response.json()["error"]["message"] == "Empty articlescannot be published."
     assert (await _articles(db))[1][2] is False
+
+
+async def test_a_string_refusal_logs_nothing(
+    sign_in: SignIn, caplog: pytest.LogCaptureFixture
+) -> None:
+    publisher = await sign_in("publisher")
+    with caplog.at_level("WARNING", logger="faststudio"):
+        response = await publisher.run("publish", ["2"])
+    assert (response.status_code, _code(response)) == (409, "action_refused")
+    assert not [r for r in caplog.records if r.name.startswith("faststudio")]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "kind"),
+    [(_list_refusal, "list"), (_BareRefusal, "NoneType")],
+    ids=["list-message", "subclass-without-message"],
+)
+async def test_a_refusal_with_a_non_string_message_is_generic_and_logged(
+    sign_in: SignIn,
+    db: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    refusal: Callable[[], ActionRefused],
+    kind: str,
+) -> None:
+    """H6 (ADR-0030 §2): the client keeps the generic text; the host is told why. A
+    subclass that skipped `__init__` (no `message` at all) takes the same path."""
+    monkeypatch.setitem(ODD_REFUSAL, "raise", refusal)
+    editor = await sign_in("editor")
+    before = await _articles(db)
+    with caplog.at_level("WARNING", logger="faststudio"):
+        response = await editor.run("refuse_oddly", ["1"])
+    assert (response.status_code, _code(response)) == (409, "action_refused")
+    assert response.json()["error"]["message"] == "The action was refused."
+    assert "secret" not in response.text
+    assert "host data" not in response.text
+    assert await _articles(db) == before
+    records = [r for r in caplog.records if r.name == "faststudio.api"]
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        (
+            "WARNING",
+            f"Action refuse_oddly on articles raised ActionRefused with a {kind} message, "
+            "not a str; the admin sees the generic text.",
+        )
+    ]
+    assert "secret" not in caplog.text
 
 
 async def test_host_errors_roll_back_and_leak_nothing(sign_in: SignIn, db: AsyncEngine) -> None:

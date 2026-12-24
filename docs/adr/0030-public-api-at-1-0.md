@@ -1,7 +1,8 @@
 # ADR-0030: Public API at 1.0
 
 - **Status:** Accepted (2026-12-24, maintainer approval of PR #119 at
-  `77dfd47`). Proposed in M68.
+  `77dfd47`). Proposed in M68. Amended in M70 (PR #121); see "Amendments
+  and errata".
 - **Date:** 2026-12-24
 - **Plan:** docs/plans/v1.0.md §2.1 (milestone M68).
 - **Related:** ADR-0029 (stability promise, deprecation policy, support
@@ -124,7 +125,9 @@ argued below.
   - the sites that map the exception (`writing` and `_run_host_action`)
     also check `exc.code` against `RefusalCode`, so a subclass that
     overrides `__init__` cannot bypass the check. An off-contract code
-    there becomes a logged `500 internal_error`.
+    there becomes a logged `500 internal_error`;
+  - the host's message is sent as plain text, cleaned and capped like an
+    `ActionRefused` message (amended in M70, PR #121).
 
   The write is refused and rolled back in every case, so nothing becomes
   less safe.
@@ -209,7 +212,8 @@ returns a non-string already does. Settled in this ADR.
 §1.1 then treats `Theme` as a keyword-only dataclass.
 - Construction does not change.
 - `Theme.__match_args__` becomes empty, so a positional pattern such as
-  `case Theme(primary)` stops matching; keyword patterns still work.
+  `case Theme(primary)` raises `TypeError` when it is tried against a
+  `Theme` instance; keyword patterns still work.
 - Settled in this ADR; the CHANGELOG states the `match` effect.
 
 **fix: logout in the endpoint table (findings 13, 29).** api-contract.md
@@ -250,7 +254,7 @@ anyway: accepting more is not breaking (ADR-0029 §1.1).
 - **Where `WriteRefused` is honoured (H5):** only from host code that runs
   inside a write: the account guard and its post-write check, actions,
   `AccountManager.set_password` and `rotate_session_token`. There it
-  answers `409` with the host's code and text.
+  answers `409` with the host's code and its cleaned text (see above).
   - An audit sink cannot refuse a write: `record_change`
     (`api/_audit.py:337-345`) catches every sink exception, so a
     `WriteRefused` from a sink is a `500 internal_error`, and the change
@@ -342,9 +346,14 @@ Implemented in PR #119 (commit 6eb325b).
 - **Precedence:** a `help_texts` entry, then the column `comment`, then
   `null`. A many-to-many field has no comment, so its help text comes only
   from `help_texts`.
-- **Column comments are unchanged:** a plain comment is published byte for
-  byte as before, still without length or character checks.
-  configuration.md says so and warns against secrets in comments.
+- **Column comments are cleaned (amended in M70, PR #121):** a column
+  comment published as help text has Unicode Cc, Cf and Cs characters
+  removed (a line break or tab becomes a space), is stripped, and is cut to
+  500 characters; an empty result is `null`. A comment never fails
+  `register()`, because the schema may be shared with other tools. A
+  comment that was plain text without surrounding whitespace, of at most
+  500 characters, is published unchanged. configuration.md says so and
+  warns against secrets in comments.
 - **Localization:** values are `LocalizedText`, resolved per request locale
   like `column_labels` (ADR-0025). The fallback is the request locale, then
   `default_locale`, then `en`. A locale mapping must contain text for
@@ -456,7 +465,7 @@ The hook-exception mapping is frozen as pinned in
 | H5 | `WriteRefused` mapped by context; code unchecked | document where it is honoured (an audit sink is never one of them); fix: `ValueError` at construction and a check at both mapping sites (§2). M70 tests the CLI path (`changepassword`) |
 | H6 | Non-string `ActionRefused` message is silent | fix: log a warning (§2) |
 | H7 | Not pinned: `SessionStore.touch`, the account-bucket limiter hit | no item to judge; M69 extends the hook pin with a configuration that has an idle timeout and with the account bucket. The behaviour is expected to be the same: `503` before anything is committed |
-| – | `MAX_CODENAME_LENGTH` against `faststudio_permission.codename` (`String(100)`) | already enforced: `register()` refuses a longer codename (`registry.py:691-695`). M70 cites or adds the test |
+| – | `MAX_CODENAME_LENGTH` against `faststudio_permission.codename` (`String(100)`) | already enforced: the `MAX_CODENAME_LENGTH` check in `register()` refuses a longer codename; test: `tests/unit/test_permission_options.py::test_codenames_have_a_length_limit` |
 
 ### 8. Compat snapshots at 1.0
 
@@ -491,7 +500,7 @@ assertion comes back to this ADR.
   `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable`.
 - `WriteRefused` accepts only `"last_admin"` and `"self_lockout"`.
 - `Theme` is declared keyword-only: a positional `case Theme(...)` pattern
-  no longer matches.
+  now raises `TypeError` (use keyword patterns).
 - `faststudio.exceptions` is a documented module. Import from it or from
   `faststudio`.
 - A custom `AuthBackend` must change `auth_version` when the password
@@ -575,10 +584,11 @@ assertion comes back to this ADR.
 - **The 0.x snapshots stay through 1.x** (§8).
 - **The `help_texts` cap:** 500 characters, as implemented (§5).
 - **The permission codename width is already enforced** by `register()`
-  (`registry.py:691-695`, `MAX_CODENAME_LENGTH = 100`). M70 only cites or
-  adds the test.
-- **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so positional
-  `case Theme(...)` patterns stop matching. The CHANGELOG says so (§2).
+  (the `MAX_CODENAME_LENGTH = 100` check; test:
+  `tests/unit/test_permission_options.py::test_codenames_have_a_length_limit`).
+- **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so a
+  positional `case Theme(...)` pattern raises `TypeError`. The CHANGELOG
+  says so (§2).
 - **The H6 warning** for a non-string `ActionRefused` message (§2).
 
 No locked decision is affected.
@@ -664,3 +674,14 @@ ADR-0029:
   - new values in the open sets;
   - `Retry-After` on `503`;
   - new `ModelAdmin` hooks (hence the `_` rule and the 0.8 warning).
+
+## Amendments and errata
+
+- **Amendment (M70, PR #121, approved by the maintainer):** column comments
+  published as help text are cleaned (§5), and a `WriteRefused` message is
+  sent as plain text, cleaned and capped (§2, H5). Both are hardening: a
+  lone surrogate in a comment made `/meta` answer `500`, and bidi controls
+  could reorder what the admin reads.
+- **Erratum (M70, PR #121):** the `match` effect of `kw_only=True` was
+  described as "stops matching"; Python raises `TypeError`. No decision
+  changes.

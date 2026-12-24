@@ -76,11 +76,13 @@ class _Asset(NamedTuple):
     extension: str
 
 
-@dataclass(frozen=True, init=False, repr=False, slots=True)
+@dataclass(frozen=True, init=False, kw_only=True, repr=False, slots=True)
 class Theme:
     """The admin's look: colors, logo, favicon and font (ADR-0026).
 
     Every argument is optional and keyword-only; `None` keeps FastStudio's own.
+    The fields are keyword-only too, so ``match`` takes keyword patterns only
+    (``case Theme(primary=color)``).
 
     Args:
         primary: The primary color in light mode, ``"#rgb"`` or ``"#rrggbb"``.

@@ -11,7 +11,8 @@ exception (§1.7) and the hardening of security defaults (§1.8). In a patch
 release it must also cite its GHSA or CVE id, because §1.8 hardening ships
 only in a minor release. Major releases and 0.x are not checked.
 
-The parser fails closed: any bullet (``-``, ``*``, ``+``) is an entry, every
+The parser fails closed: a heading other than the known ones (`KNOWN`) is
+refused, any bullet (``-``, ``*``, ``+``) is an entry, every
 other non-blank line continues the entry above it, a heading is known by its
 first word in any case (``Removals`` and ``Removed:`` are Removed), a
 deeper heading keeps its parent's kind, and **Breaking** counts wherever it
@@ -32,6 +33,18 @@ _HEADING = re.compile(r"^(#{3,})\s*[*_]*([A-Za-z]*)")
 _BULLET = re.compile(r"^[-*+]\s")
 _LEADING_MARKERS = re.compile(r"^[-*+]\s+((?:\*\*\w+\*\*\s*)+)")
 _ADVISORY = re.compile(r"\b(?:GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})\b", re.IGNORECASE)
+#: The ``###`` headings a section may use: Keep a Changelog's six plus this project's three.
+KNOWN = (
+    "added",
+    "changed",
+    "deprecated",
+    "removed",
+    "fixed",
+    "security",
+    "documentation",
+    "tests",
+    "ci",
+)
 SECURITY = "**Security**"
 BREAKING = "**Breaking**"
 
@@ -54,14 +67,15 @@ def _kind(word: str) -> str:
     return word
 
 
-def _entries(section: str) -> list[tuple[str, str]]:
-    """Each entry as ``(heading kind, text)``.
+def _entries(section: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Each entry as ``(heading kind, text)``, and the headings it does not know.
 
     Only a ``###`` heading sets the kind; a deeper one (``#### Python API``)
-    keeps its parent's. Any heading ends the entry above it, so a later
-    paragraph never continues it.
+    keeps its parent's, and is unknown without one. Any heading ends the
+    entry above it, so a later paragraph never continues it.
     """
     found: list[tuple[str, str]] = []
+    unknown: list[str] = []
     kind = ""
     open_entry = False
     for line in section.splitlines():
@@ -69,13 +83,17 @@ def _entries(section: str) -> list[tuple[str, str]]:
         if heading is not None:
             if len(heading.group(1)) == 3:  # noqa: PLR2004 - a `###` heading
                 kind = _kind(heading.group(2))
+                if kind not in KNOWN:
+                    unknown.append(line.strip())
+            elif not kind:
+                unknown.append(line.strip())
             open_entry = False
         elif _BULLET.match(line):
             found.append((kind, line.strip()))
             open_entry = True
         elif line.strip() and open_entry:
             found[-1] = (found[-1][0], f"{found[-1][1]} {line.strip()}")
-    return found
+    return found, unknown
 
 
 def _security_marked(entry: str) -> bool:
@@ -89,11 +107,15 @@ def problems(text: str, version: str) -> list[str]:
     if parsed is None:
         msg = f"version {version!r} must look like X.Y.Z (optionally aN, bN or rcN)"
         raise ValueError(msg)
-    entries = _entries(_section(text, version))
+    entries, unknown = _entries(_section(text, version))
     major, minor, patch = (int(part) for part in parsed.groups())
     if major == 0 or (minor == 0 and patch == 0):
         return []
-    found: list[str] = []
+    names = ", ".join("CI" if kind == "ci" else kind.capitalize() for kind in KNOWN)
+    found = [
+        f"{version}: unknown heading {heading!r}; use one of {names} (ADR-0029 §5)"
+        for heading in unknown
+    ]
     for kind, entry in entries:
         breaks = kind == "removed" or BREAKING in entry
         if breaks and not _security_marked(entry):

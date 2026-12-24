@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "@/api/hooks";
 import { getToasts, toast } from "@/lib/toast";
 
-import { appPath, createUnauthorizedHandler, loginPath } from "./session";
+import {
+  appPath,
+  clearPasswordChanged,
+  createUnauthorizedHandler,
+  loginPath,
+  notePasswordChanged,
+} from "./session";
 
 describe("appPath", () => {
   it.each([
@@ -28,6 +34,7 @@ describe("loginPath", () => {
 describe("unauthorized handler", () => {
   afterEach(() => {
     toast.clear();
+    clearPasswordChanged();
   });
 
   function setup(pathname: string, signedIn: boolean, reauthenticating = false) {
@@ -73,5 +80,42 @@ describe("unauthorized handler", () => {
     const { navigate, handler } = setup("/admin/login", true);
     handler();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  describe("after a password change (ADR-0030 §2, H3)", () => {
+    const CHANGED = "Your password was changed. Please sign in with your new password.";
+    const ENDED = "Your session has ended. Please sign in again.";
+
+    it("says the password was changed when the next request is refused", () => {
+      const { navigate, handler } = setup("/admin/", true);
+      notePasswordChanged();
+      handler();
+      expect(navigate).toHaveBeenCalledWith("/login?next=%2F%3Fq%3Dx", {
+        replace: true,
+        state: { skipGuard: true },
+      });
+      expect(getToasts().map((t) => t.message)).toEqual([CHANGED]);
+    });
+
+    it("keeps the usual notice for a 401 without a password change", () => {
+      const { handler } = setup("/admin/models/users", true);
+      handler();
+      expect(getToasts().map((t) => t.message)).toEqual([ENDED]);
+    });
+
+    it("uses the notice once: a later 401 is a plain session end", () => {
+      notePasswordChanged();
+      setup("/admin/", true).handler();
+      toast.clear();
+      setup("/admin/", true).handler();
+      expect(getToasts().map((t) => t.message)).toEqual([ENDED]);
+    });
+
+    it("forgets the change once cleared (the session was renewed)", () => {
+      notePasswordChanged();
+      clearPasswordChanged();
+      setup("/admin/", true).handler();
+      expect(getToasts().map((t) => t.message)).toEqual([ENDED]);
+    });
   });
 });

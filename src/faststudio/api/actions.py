@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -25,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstanceState, RelationshipProperty, Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio._i18n import Text, scope_locale, translate
+from faststudio._i18n import Text, scope_locale
 from faststudio.actions import ActionRefused
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, resolve_permissions, viewable
@@ -37,8 +36,8 @@ from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError, Issue, validation_issues
-from faststudio.api.write import _read_body, audit_links, delete_record, writing
+from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
+from faststudio.api.write import _read_body, audit_links, delete_record, refusal_error, writing
 from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
@@ -61,8 +60,6 @@ router = APIRouter(
 LOCK_ATTEMPTS = 5
 #: No new attempt starts later than this many seconds after the first one.
 LOCK_BUDGET = 2.0
-#: Longest message shown to the admin (characters).
-MAX_MESSAGE_LENGTH = 500
 # Module-level references, so a test can replace the retry timing locally.
 _sleep = asyncio.sleep
 _monotonic = time.monotonic
@@ -87,20 +84,6 @@ async def action_allowed(
 
 class HostCommitError(RuntimeError):
     """Raised when action code commits the request's transaction (it must not)."""
-
-
-def plain_message(message: str | None, locale: str = "en") -> str | None:
-    """Translate into `locale`, then drop control and formatting characters; cap at 500.
-
-    Bidi overrides go too. Translation comes first: cleaning a `Text` would give
-    its plain English `str`.
-    """
-    if message is None:
-        return None
-    text = translate(message, locale)
-    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf", "Cs"})
-    cleaned = cleaned.strip()[:MAX_MESSAGE_LENGTH]
-    return cleaned or None
 
 
 def _invalid(issues: list[Issue]) -> ApiError:
@@ -223,11 +206,24 @@ async def _run_host_action(
         with _no_commit(session):
             result: object = await function(request, session, objects)
     except ActionRefused as exc:
-        raw: object = exc.message  # host code may pass anything
+        # Host code may pass anything, or subclass without calling `__init__`.
+        raw: object = getattr(exc, "message", None)
+        if not isinstance(raw, str):  # H6 (ADR-0030 §2): generic text, and the host is told
+            logger.warning(
+                "Action %s on %s raised ActionRefused with a %s message, not a str; "
+                "the admin sees the generic text.",
+                found.name,
+                registered.identity,
+                type(raw).__name__,
+            )
         locale = scope_locale(request.scope)
         message = plain_message(raw if isinstance(raw, str) else None, locale)
         raise ApiError(409, "action_refused", message) from None
-    except (ApiError, WriteRefused, StatementError, StaleDataError):
+    except WriteRefused as exc:
+        # Mapped here (code checked, message cleaned); `writing` then receives
+        # the ApiError, not the WriteRefused, and rolls the action back.
+        raise refusal_error(exc) from None
+    except (ApiError, StatementError, StaleDataError):
         raise  # mapped by `writing`
     except Exception as exc:
         logger.warning(

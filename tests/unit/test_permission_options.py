@@ -75,6 +75,23 @@ def test_codenames_have_a_length_limit(admin: Admin) -> None:
     admin.register(_admin_class(identity=identity, extra_permissions={"b" * 39: ""}))
 
 
+def test_the_codename_limit_fits_the_stored_column() -> None:
+    """ADR-0030 §7: every codename `register()` accepts fits `faststudio_permission.codename`."""
+    from sqlalchemy import String  # noqa: PLC0415
+    from sqlalchemy import inspect as sa_inspect  # noqa: PLC0415
+    from sqlalchemy.orm import DeclarativeBase  # noqa: PLC0415
+
+    from faststudio.contrib.auth import AuthModels  # noqa: PLC0415
+    from faststudio.registry import MAX_CODENAME_LENGTH  # noqa: PLC0415
+
+    class Base(DeclarativeBase):
+        pass
+
+    column_type = sa_inspect(AuthModels(Base).permission).columns["codename"].type
+    assert isinstance(column_type, String)
+    assert column_type.length == MAX_CODENAME_LENGTH == 100
+
+
 # --------------------------------------------------------------------------- hooks
 
 

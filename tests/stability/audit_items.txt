@@ -432,6 +432,7 @@ hook:StoreUnavailable from SessionStore.create, login
 hook:StoreUnavailable from SessionStore.get, logout
 hook:StoreUnavailable from SessionStore.get, safe request
 hook:StoreUnavailable from SessionStore.get, unsafe request
+hook:StoreUnavailable from SessionStore.revoke, change password
 hook:StoreUnavailable from SessionStore.revoke, login with a session
 hook:StoreUnavailable from SessionStore.revoke, logout
 hook:StoreUnavailable from SessionStore.revoke, stale session
@@ -451,6 +452,8 @@ hook:WriteRefused from SessionRevocation.rotate_session_token, sign out everywhe
 hook:WriteRefused from a PostWriteCheck, delete
 hook:WriteRefused from a PostWriteCheck, update
 hook:WriteRefused from an action
+hook:WriteRefused subclass with an off-contract code, from AccountGuard.before_write
+hook:WriteRefused subclass with an off-contract code, from an action
 issue:content_type
 issue:database
 issue:extra_forbidden

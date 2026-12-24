@@ -1,5 +1,86 @@
 # Upgrading
 
+## 0.7.x → 0.8
+
+```bash
+pip install -U faststudio
+```
+
+0.8 is the last 0.x release: **1.0 changes nothing that 0.8 does not
+warn about**, and 0.8 itself deprecates nothing (the 1.0 API review renamed
+and removed nothing; see [Stability and support](stability.md)). An app
+that runs on 0.7 starts on 0.8 with the same routes, session cookie,
+database schema and settings, and no new runtime dependency.
+
+### Visible in every app
+
+- **Startup warns about public helper attributes on `ModelAdmin`
+  subclasses.** From 1.x, FastStudio may add new hooks to `ModelAdmin` in
+  a minor release, and a hook with the name of one of your methods would
+  then be called. 0.8 logs a warning on the `faststudio` logger at
+  `register()` for each public callable, classmethod, staticmethod,
+  property or nested class of your subclass (or of a mixin between it and
+  `ModelAdmin`) that is not a FastStudio hook or option. Rename it with a
+  `_` prefix: `def make_slug(...)` becomes `def _make_slug(...)`. A mixin
+  listed after `ModelAdmin` in the bases is not checked: list mixins before
+  `ModelAdmin`, and prefix their helpers with `_` too.
+- **A failure after a change is saved no longer answers `503`.**
+  - Your own password change answers `204` even when the session store
+    fails while issuing the new session. The response then ends this
+    browser's session, and the admin page asks you to sign in with the new
+    password.
+  - A shared rate limiter that cannot reset its counter after a successful
+    sign-in or password change is logged, and the request succeeds.
+  - A sign-in that fails because the session store is unavailable is no
+    longer recorded as a successful sign-in in the audit log.
+- **Host messages are sanitized.** The message of a `WriteRefused` is sent
+  as plain text, capped at 500 characters, with control and invisible
+  formatting characters removed (line breaks too). Column comments shown as
+  help text are cleaned too, but a line break or tab becomes a space; they
+  are cut to 500 characters, and startup never fails because of a comment.
+
+### Check these if they apply to you
+
+- **`except FastStudioError`** now also catches `ActionRefused`,
+  `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable`, so that
+  every exception FastStudio defines subclasses `FastStudioError`. A broad
+  handler around code that raises them now catches them too.
+- **`WriteRefused` accepts only `"last_admin"` and `"self_lockout"`.**
+  Another code raises `ValueError` when the exception is created, and an
+  off-contract code from a subclass answers `500`. The write is rolled
+  back in every case.
+- **An `ActionRefused` whose message is not a `str`** still shows the
+  generic text, and now logs a warning.
+- **`faststudio changepassword`** prints `Password not changed: <reason>`
+  and exits with code 1 when the auth backend refuses the change with
+  `WriteRefused`; before, the exception escaped with a traceback.
+- **`Theme` is declared keyword-only.** Construction does not change, but
+  a positional pattern such as `case Theme(primary)` now raises
+  `TypeError` ("accepts 0 positional sub-patterns"); use keyword patterns
+  (`case Theme(primary=primary)`).
+- **A custom `AuthBackend`** must change `auth_version` when the password
+  changes and when `rotate_session_token` runs. This was already required
+  for stateless sessions; 0.8 logs an error when it does not happen. See
+  [auth.md](auth.md#auth_version-in-your-own-backend).
+- **Custom API clients** must ignore `export_formats` entries, list-filter
+  `kind` values and action `placement` values they do not know. Custom
+  `AuditSink`s must accept `source` values they do not know. See
+  [API contract](api-contract.md#forward-compatibility).
+- **`faststudio.exceptions`** is now a documented public module. Import
+  `FastStudioError`, `ConfigurationError` and the new
+  `FastStudioDeprecationWarning` from it or from `faststudio`.
+- **Deprecation warnings.** Run your tests with
+  `pytest -W error::faststudio.FastStudioDeprecationWarning` (see
+  [Stability and support](stability.md#how-deprecations-work)) so that
+  later 1.x deprecations show up early.
+
+### New in 0.8, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| Help text per field, up to 500 characters, which beats the column comment (FastStudio never copies SQLModel's `Field(description=...)` by itself) | `ModelAdmin.help_texts = {"field": "text"}` | [configuration.md](configuration.md#modeladmin-options) |
+| The stability promise for 1.0 and the deprecation list | – | [stability.md](stability.md), [deprecations.md](deprecations.md) |
+
 ## 0.6.x → 0.7
 
 ```bash

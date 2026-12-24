@@ -304,6 +304,10 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
     "faststudio.api.actions": {
         "<o, registered.pk_field>": "host model primary key",
         "<obj, registered.pk_field>": "host model primary key",
+        "message": (
+            "ActionRefused.message, read with a default: a host subclass may skip "
+            "ActionRefused.__init__ (ADR-0030 §2, H6)"
+        ),
     },
     "faststudio.api.models": {
         "<obj, parent.pk_field>": "host model primary key",
@@ -320,6 +324,14 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
     "faststudio.api.write": {
         "<obj, name>": "host model column values",
         "<obj, registered.pk_field>": "host model primary key",
+        "code": (
+            "WriteRefused.code, read with a default: a host subclass may skip "
+            "WriteRefused.__init__ (ADR-0030 §2, H5)"
+        ),
+        "message": (
+            "WriteRefused.message, read with a default: a host subclass may skip "
+            "WriteRefused.__init__ (ADR-0030 §2, H5)"
+        ),
         "name": "SQLAlchemy table name",
     },
     "faststudio.audit": {"table": "SQLAlchemy column table"},

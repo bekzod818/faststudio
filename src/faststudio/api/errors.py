@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -63,6 +64,9 @@ _SERVER_ERROR = 500
 # 422 bodies may contain client-chosen keys in `loc`; bound their size.
 _MAX_ISSUES = 50
 _MAX_LOC_PART = 64
+#: Longest host message shown to the admin (characters): action results and
+#: the messages of `ActionRefused` and `WriteRefused`.
+MAX_MESSAGE_LENGTH = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +106,21 @@ class ApiError(Exception):
         self.headers = headers
         self.set_cookies = tuple(set_cookies)
         self.details = details
+
+
+def plain_message(message: str | None, locale: str = "en") -> str | None:
+    """Translate into `locale`, then drop control and formatting characters; cap at 500.
+
+    Bidi overrides go too, and lone surrogates (they cannot be encoded as
+    UTF-8). Translation comes first: cleaning a `Text` would give its plain
+    English `str`. None when nothing is left to show.
+    """
+    if message is None:
+        return None
+    text = translate(message, locale)
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf", "Cs"})
+    cleaned = cleaned.strip()[:MAX_MESSAGE_LENGTH]
+    return cleaned or None
 
 
 def _sent_issue(issue: Issue, locale: str) -> ValidationIssue:

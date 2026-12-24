@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, assert_never, cast, runtime_checkable
+from typing import Any, Literal, Protocol, assert_never, cast, get_args, runtime_checkable
 
 from sqlalchemy import ColumnElement, and_, select, true
 from sqlalchemy import inspect as sa_inspect
@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapper
 
 from faststudio._i18n import Text
 from faststudio.auth.backend import AuthenticatedUser
-from faststudio.exceptions import ConfigurationError
+from faststudio.exceptions import ConfigurationError, FastStudioError
 
 __all__ = [
     "AccountGuard",
@@ -34,6 +34,8 @@ __all__ = [
 
 WriteAction = Literal["create", "update", "delete"]
 RefusalCode = Literal["self_lockout", "last_admin"]
+
+_REFUSAL_CODES: tuple[RefusalCode, ...] = get_args(RefusalCode)
 
 #: Runs after the write is flushed, before commit; raises `WriteRefused` to undo it.
 PostWriteCheck = Callable[[], Awaitable[None]]
@@ -58,17 +60,40 @@ class WriteIntent:
     changes: Mapping[str, object]
 
 
-class WriteRefused(Exception):  # noqa: N818 - a refusal, not an internal error
+class WriteRefused(FastStudioError):  # noqa: N818 - a refusal, not an internal error
     """The guard refused a write; the API answers 409 with `code`.
 
     `message` is shown to the admin and must not contain stored values.
     """
 
     def __init__(self, code: RefusalCode, message: str) -> None:
-        """Create a refusal with a contract error code and a safe message."""
+        """Create a refusal with a contract error code and a safe message.
+
+        Raises:
+            ValueError: `code` is not a `RefusalCode` (ADR-0030 §2).
+
+        """
+        if _refusal_code(code) is None:
+            msg = f"WriteRefused code must be a RefusalCode ({', '.join(_REFUSAL_CODES)})."
+            raise ValueError(msg)
         super().__init__(code)
         self.code: RefusalCode = code
         self.message = message
+
+
+def _refusal_code(value: object) -> RefusalCode | None:
+    """Return `value` as the `RefusalCode` it equals, or None.
+
+    A `str` subclass compares by its text, and the code returned is FastStudio's
+    own. The API checks codes again where it maps a refusal: a subclass may
+    skip `WriteRefused.__init__` (ADR-0030 §2).
+    """
+    if isinstance(value, str):
+        text = str.__str__(value)
+        for code in _REFUSAL_CODES:
+            if text == code:
+                return code
+    return None
 
 
 @runtime_checkable

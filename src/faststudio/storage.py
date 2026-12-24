@@ -121,7 +121,10 @@ class Storage(Protocol):
     (``<32 hex>/<ASCII name>``). A storage may also offer
     ``def keys(self) -> AsyncIterator[tuple[str, datetime]]`` (each key and
     its timezone-aware UTC modification time), used by
-    ``faststudio pruneuploads``.
+    ``faststudio pruneuploads``. It is used when it is callable: an async
+    generator function is not a coroutine function, unlike the optional
+    ``prune`` of an audit sink and ``clear_expired`` of a session store,
+    which are used only when they are coroutine functions.
     """
 
     async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:

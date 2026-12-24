@@ -838,7 +838,8 @@ read-only fields show the name with a download link.
 (replaced or cleared) is deleted, and deleting a record through the admin
 (the delete button or `delete_selected`) deletes its files, unless another
 row still stores the key in that column. Failures to delete are logged, not
-raised. Custom actions, your own code, Core statements and database
+raised: the record is already committed, so a storage outage while a file is
+replaced or cleared leaves the old file for `pruneuploads`. Custom actions, your own code, Core statements and database
 cascades leave files behind, as do uploads that were never saved. Remove
 them with `faststudio pruneuploads --app main:admin --older-than 7` (see
 [Command line](#command-line-faststudio)), for example from a daily cron
@@ -1155,7 +1156,7 @@ never runs, and the CLI never creates tables: run your migrations first.
 | Command | Does |
 |---|---|
 | `faststudio createadmin --app main:admin [--username U] [--set FIELD=VALUE ...]` | Creates an active account with every permission (`ModelUserBackend`: its active/admin flags; `contrib.auth`: a superuser). Asks for required columns without a default (e.g. `email`); `--set` gives text columns. |
-| `faststudio changepassword USERNAME --app main:admin` | Sets a new password; the account is signed out everywhere. |
+| `faststudio changepassword USERNAME --app main:admin` | Sets a new password; the account is signed out everywhere. When the auth backend refuses the change (`WriteRefused`), it prints `Password not changed: <reason>`, changes nothing and exits with code 1. |
 | `faststudio syncpermissions --app main:admin [--dry-run] [--prune [--yes]]` | Creates a permission for every `<identity>.<action>` and `extra_permissions` entry, updates names, and lists stale codenames (no registered model produces them, e.g. after renaming an `identity`) and orphaned ones (stale but still granted). One transaction; idempotent. Deletes stale permissions and their grants only with `--prune`, after confirmation or `--yes`. |
 | `faststudio checkusers --app main:admin [--fix [--yes]]` | `contrib.auth`: reports usernames whose normalized form drifted and case-insensitive collisions; `--fix` repairs drift that does not collide, after confirmation or `--yes`. |
 | `faststudio pruneaudit --app main:admin --older-than DAYS [--yes]` | deletes audit events older than DAYS days (1 to 36 500) through the sink's `prune()` (`contrib.audit`), after confirmation or `--yes`, and records a `cli:pruneaudit` event. Exit code 2 when the sink has no `prune`. |
@@ -1388,7 +1389,9 @@ async def ship(request, session, objects): ...
 page show a language switcher, each language named in itself. The first
 visit uses the language the server chose from the browser's
 `Accept-Language`; a choice made in the switcher is kept in the browser
-(`localStorage["faststudio:locale"]`, nothing is stored on the server) and
+(`localStorage["faststudio:locale"]`, nothing is stored on the server; the
+light or dark theme choice is kept the same way in
+`localStorage["faststudio:theme"]`) and
 wins on later visits while it is still one of `locales`. The SPA sends the
 chosen locale as `Accept-Language` on every API call, so `/meta`, lists,
 messages and validation errors follow it; file links are navigations and
@@ -1431,7 +1434,7 @@ read-only (see `docs/api-contract.md`).
 
 | Option | Default | Notes |
 |---|---|---|
-| `identity` | table name | URL slug: 1–64 of `a-z 0-9 _ -`, starting with a letter or digit; unique |
+| `identity` | table name | URL slug: 1–64 of `a-z 0-9 _ -`, starting with a letter or digit; unique. The default is the mapped table's name without its schema (`billing.invoice` gives `invoice`), and a single-table subclass gets its parent's table name, so register one of them with an explicit `identity`. A table name with uppercase letters, a leading `_` or more than 64 characters needs an explicit `identity`. The identity is part of every permission codename (`<identity>.view`): changing it later moves the grants, so set it explicitly for schema-qualified tables |
 | `name` / `name_plural` | humanized model class name / simple English plural | display labels, ≤ 100 chars, no control or invisible formatting characters; each a str or a mapping per locale ([Localized text](#localized-text)); `name_plural` is required when `name` has texts for locales other than `"en"` |
 | `icon` | `None` | sidebar icon, one of: `box`, `building-2`, `calendar-days`, `credit-card`, `database`, `file`, `file-text`, `folder`, `globe`, `image`, `key`, `mail`, `map-pin`, `message-square`, `package`, `settings`, `shopping-cart`, `tag`, `user`, `users`. Other names show the default `database` icon |
 | `list_display` | PK + next 4 visible columns | columns shown in the list |
@@ -1442,7 +1445,7 @@ read-only (see `docs/api-contract.md`).
 | `readonly_fields` | `()` | shown, never writable |
 | `exclude` | `()` | never shown, searched, filtered, sorted or writable; cannot appear in any other option; the primary key cannot be excluded; every attribute mapped to an excluded column must be excluded too |
 | `column_labels` | `{}` | `{field: label}` display labels; each label a str or a mapping per locale ([Localized text](#localized-text)) |
-| `help_texts` | `{}` | `{field: text}` help text shown under the form field, replacing the column comment; each text a str or a mapping per locale ([Localized text](#localized-text)), at most 500 characters counted before surrounding whitespace is stripped, no control or invisible formatting characters; column comments are published as they are, without these checks; fields as for `column_labels` (opted-in many-to-many fields included, excluded fields refused); **published to the browser** |
+| `help_texts` | `{}` | `{field: text}` help text shown under the form field, replacing the column comment; each text a str or a mapping per locale ([Localized text](#localized-text)), at most 500 characters counted before surrounding whitespace is stripped, no control or invisible formatting characters; a column comment used instead is cleaned rather than refused (control and invisible formatting characters dropped, line breaks and tabs turned into spaces, cut to 500 characters); fields as for `column_labels` (opted-in many-to-many fields included, excluded fields refused); **published to the browser** |
 | `many_to_many` | `()` | many-to-many relationships shown as editable fields; each must be a plain association table (see [Many-to-many fields](#many-to-many-fields)); unlisted relationships stay invisible |
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
 | `related` | `()` | one-to-many relationships shown as panels of child records on the record page (see [Related panels](#related-panels)) |

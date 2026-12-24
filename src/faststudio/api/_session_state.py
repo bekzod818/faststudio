@@ -12,6 +12,7 @@ need the session (assets, the SPA's HTML) make none.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import secrets
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ from faststudio.auth.session import SESSION_COOKIE, SessionData, token_hash
 from faststudio.sessions import StoreUnavailable
 
 if TYPE_CHECKING:
+    from starlette.requests import Request
     from starlette.types import Scope
 
     from faststudio.api._context import AdminContext
@@ -150,6 +152,43 @@ async def revoke_after_commit(
         logger.error(
             "Session store unavailable after a committed change: the account's sessions "
             "end at their next request instead"
+        )
+
+
+async def auth_version_of(context: AdminContext, request: Request, account_id: str) -> str | None:
+    """Return the account's `auth_version` for the H1 check, or None.
+
+    None when the account may not sign in (there is nothing to compare) or the
+    lookup fails: the check is a diagnostic and never fails the request, which
+    may already be committed. Only the error's type is logged.
+    """
+    try:
+        user = await context.auth_backend.get_user(request, account_id)
+    except Exception as exc:
+        logger.error("Could not load the account to check its auth_version: %s", type(exc).__name__)
+        return None
+    return None if user is None else user.auth_version
+
+
+def check_auth_version_changed(before: str | None, after: str | None, change: str) -> None:
+    """Log a backend whose `auth_version` did not change with a committed change (H1).
+
+    Sessions ended by a password change or "sign out everywhere" are refused
+    at their next request only because `auth_version` changed: that is what
+    ends them when the session store is unreachable, and the only thing that
+    ends them without a store.
+    """
+    if before is None or after is None:
+        return
+    # A diagnostic, not an authentication check; compared in constant time
+    # like every other `auth_version` comparison, so no one "simplifies" one.
+    if hmac.compare_digest(before.encode(), after.encode()):
+        logger.error(
+            "Auth backend contract violation: auth_version did not change after %s. A "
+            "custom backend must change auth_version on a password change and on "
+            "rotate_session_token; otherwise the account's other sessions are not ended "
+            "while the session store is unreachable, nor ever without a store",
+            change,
         )
 
 

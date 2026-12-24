@@ -26,13 +26,19 @@ from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import load_or_404
 from faststudio.api._scope import Scope
-from faststudio.api._session_state import resolved_now, revoke_after_commit
+from faststudio.api._session_state import (
+    auth_version_of,
+    check_auth_version_changed,
+    resolved_now,
+    revoke_after_commit,
+)
 from faststudio.api.auth import (
     CurrentUser,
     check_rate_limits,
     client_address,
     cookie_path,
     current_user,
+    ended_session_cookies,
     get_context,
     issue_session,
     rate_limit_keys,
@@ -45,6 +51,7 @@ from faststudio.auth.cookies import csrf_cookie, session_cookie
 from faststudio.auth.permissions import cached_permissions
 from faststudio.auth.validators import validate_password
 from faststudio.schemas.contract import ChangePasswordRequest, SetPasswordRequest
+from faststudio.sessions import StoreUnavailable
 
 logger = logging.getLogger("faststudio.auth")
 
@@ -117,12 +124,24 @@ async def change_password(
     renewed = await context.auth_backend.get_user(request, user.id)
     if renewed is None:  # deactivated meanwhile
         raise ApiError(401, "not_authenticated")
+    check_auth_version_changed(user.auth_version, renewed.auth_version, "a password change")
     # Other sessions end on the server; this one gets a new token (B8).
     current = resolved_now(request.scope)
     await revoke_after_commit(context, user.id, keep=current.token_hash if current else None)
-    value, session_id = await issue_session(request, renewed)
-    path, secure = cookie_path(request), context.settings.secure_cookies
     response = Response(status_code=204)
+    try:
+        value, session_id = await issue_session(request, renewed)
+    except StoreUnavailable:
+        # The password is committed and the presented session is stale (its
+        # auth_version changed): end it in the browser too (ADR-0030 §2, H3).
+        logger.error(
+            "Session store unavailable after a committed password change: the session "
+            "ended, and the admin signs in again"
+        )
+        for cookie in ended_session_cookies(request):
+            response.headers.append("set-cookie", cookie)
+        return response
+    path, secure = cookie_path(request), context.settings.secure_cookies
     response.headers.append(
         "set-cookie",
         session_cookie(value, path=path, max_age=context.sessions.max_age, secure=secure),
@@ -165,6 +184,8 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
     if account_id == user.id:
         raise ApiError(403, "forbidden", Text("error.set_own"))
     await _check_new(accounts, session, account_id, body.new_password)
+    context = get_context(request)
+    before = await auth_version_of(context, request, account_id)
     async with writing(session, registered.identity, "set password"):
         try:
             await accounts.set_password(session, account_id, body.new_password)
@@ -176,6 +197,8 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
                 request, user, "set_password", model=registered.identity, key=account_id
             )
             await _audit.record_change(session, sink, event)
+    after = await auth_version_of(context, request, account_id)
+    check_auth_version_changed(before, after, "a password change")
     # Its sessions end now, not only at their next request.
-    await revoke_after_commit(get_context(request), account_id)
+    await revoke_after_commit(context, account_id)
     return Response(status_code=204)

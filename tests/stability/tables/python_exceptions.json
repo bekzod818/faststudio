@@ -3,6 +3,7 @@
     "aliases": [],
     "mro": [
       "faststudio.actions.ActionRefused",
+      "faststudio.exceptions.FastStudioError",
       "builtins.Exception",
       "builtins.BaseException"
     ]
@@ -11,6 +12,7 @@
     "aliases": [],
     "mro": [
       "faststudio.auth.guard.WriteRefused",
+      "faststudio.exceptions.FastStudioError",
       "builtins.Exception",
       "builtins.BaseException"
     ]
@@ -54,6 +56,7 @@
     ],
     "mro": [
       "faststudio.security.rate_limit.RateLimiterUnavailable",
+      "faststudio.exceptions.FastStudioError",
       "builtins.Exception",
       "builtins.BaseException"
     ]
@@ -62,6 +65,7 @@
     "aliases": [],
     "mro": [
       "faststudio.sessions.StoreUnavailable",
+      "faststudio.exceptions.FastStudioError",
       "builtins.Exception",
       "builtins.BaseException"
     ]

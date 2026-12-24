@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
-import { useChangePassword, useMeta } from "@/api/hooks";
+import type { UserResponse } from "@/api/contract.gen";
+import { useApi } from "@/api/context";
+import { queryKeys, useChangePassword, useMeta } from "@/api/hooks";
+import { clearPasswordChanged, notePasswordChanged } from "@/app/session";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/locale";
 import { toast } from "@/lib/toast";
@@ -19,6 +23,8 @@ export function ChangePasswordPage() {
   const { t } = useI18n();
   const change = useChangePassword();
   const navigate = useNavigate();
+  const api = useApi();
+  const queryClient = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -47,8 +53,30 @@ export function ChangePasswordPage() {
       { current_password: current, new_password: next },
       {
         onSuccess: () => {
-          toast.success(t("account.passwordChanged"));
-          void navigate("/", { replace: true });
+          // A 204 renewed the session or ended it (ADR-0030 §2). Ask who is
+          // signed in: a 401 runs the unauthorized handler first, which sends
+          // the admin to sign in with a notice that the password was changed.
+          const changed = () => {
+            toast.success(t("account.passwordChanged"));
+            void navigate("/", { replace: true });
+          };
+          notePasswordChanged();
+          void api
+            .get<UserResponse>("/auth/me")
+            .then(
+              (me) => {
+                queryClient.setQueryData(queryKeys.me, me);
+                changed();
+              },
+              (error: unknown) => {
+                // The 401 handler has sent the admin to sign in with the notice.
+                // (If the in-place sign-in dialog was already open, it handles
+                // the 401 instead and the form stays; signing in there works.)
+                if (error instanceof ApiError && error.code === "not_authenticated") return;
+                changed(); // e.g. offline: the password was changed all the same
+              },
+            )
+            .finally(clearPasswordChanged);
         },
         onError: (error) => {
           if (error instanceof ApiError && error.code === "validation_error") {

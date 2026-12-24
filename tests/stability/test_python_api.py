@@ -28,6 +28,7 @@ import pytest
 
 import faststudio
 from faststudio import admin as admin_module
+from faststudio import sessions as sessions_module
 from faststudio.admin import Admin
 from faststudio.auth import validators as validators_module
 from faststudio.auth.capabilities import ALL
@@ -1099,7 +1100,10 @@ def _redefine(monkeypatch: pytest.MonkeyPatch, module: str, cls: type) -> None:
 
 
 def test_exceptions_catch_a_swapped_base(monkeypatch: pytest.MonkeyPatch) -> None:
-    class StoreUnavailable(FastStudioError):  # noqa: N818 - mirrors the real name
+    # Its base is `FastStudioError` since ADR-0030 §2; dropping it is a change.
+    assert issubclass(sessions_module.StoreUnavailable, FastStudioError)
+
+    class StoreUnavailable(Exception):  # noqa: N818 - mirrors the real name
         pass
 
     StoreUnavailable.__qualname__ = "StoreUnavailable"

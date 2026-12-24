@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
 from faststudio._i18n.labels import check_localized
-from faststudio.exceptions import ConfigurationError
+from faststudio.exceptions import ConfigurationError, FastStudioError
 from faststudio.i18n import LocalizedText
 
 __all__ = ["ActionRefused", "action"]
@@ -49,7 +49,7 @@ MAX_LABEL_LENGTH = 80
 MAX_CONFIRM_LENGTH = 500
 
 
-class ActionRefused(Exception):  # noqa: N818 - the name states what happened, like WriteRefused
+class ActionRefused(FastStudioError):  # noqa: N818 - the name states what happened, like WriteRefused
     """Raise from an action to refuse it: nothing is saved, the admin sees `message`.
 
     The answer is ``409 action_refused``. The message is shown as plain text

@@ -33,6 +33,7 @@ from faststudio.auth.passwords import dummy_verify_async
 from faststudio.auth.permissions import remember_admin
 from faststudio.auth.session import SESSION_COOKIE
 from faststudio.schemas.contract import LoginRequest, UserMeta, UserResponse
+from faststudio.security.rate_limit import RateLimiterUnavailable
 from faststudio.sessions import StoreUnavailable
 
 logger = logging.getLogger("faststudio.auth")
@@ -250,9 +251,25 @@ async def check_rate_limits(
 
 
 async def reset_rate_limits(context: AdminContext, keys: list[str]) -> None:
-    """Forget the attempts of `keys` after a success (the per-client budget stays)."""
-    for key in dict.fromkeys(keys):
-        await context.rate_limiter.reset(key)
+    """Forget the attempts of `keys` after a success (the per-client budget stays).
+
+    Best-effort (ADR-0030 §2, H3): it runs after verified credentials or a
+    committed password change, so an unreachable limiter is only logged, and
+    the counters expire on their own. The check that matters, `hit`, ran
+    first and failed closed. Any other exception still fails the request.
+    The first failed reset ends the loop: the limiter is down, so the other
+    keys would fail the same way.
+    """
+    try:
+        for key in dict.fromkeys(keys):
+            await context.rate_limiter.reset(key)
+    except RateLimiterUnavailable:
+        # Neither the keys (client and username) nor the error's text (the
+        # backend's address) are logged.
+        logger.error(
+            "Rate limiter unavailable after a successful sign-in or password change: "
+            "its attempt counters were not reset and expire on their own"
+        )
 
 
 def _user_response(user: AuthenticatedUser) -> UserResponse:
@@ -278,13 +295,14 @@ async def login(body: LoginRequest, request: Request) -> Response:
         raise ApiError(401, "invalid_credentials")
     # Only this account's buckets: the typed spelling, its own username, itself.
     await reset_rate_limits(context, [*keys, *rate_limit_keys(client, user.username, user.id)])
+    # A store outage here answers 503: no session exists, so no sign-in is recorded.
+    value, session_id = await issue_session(request, user)
     await _audit.record_auth_event(
         context,
         _audit.http_event(
             request, user, "login", model=_audit.account_identity(context), key=user.id
         ),
     )
-    value, session_id = await issue_session(request, user)
     secure = context.settings.secure_cookies
     path = cookie_path(request)
     response = JSONResponse(_user_response(user).model_dump(mode="json"))

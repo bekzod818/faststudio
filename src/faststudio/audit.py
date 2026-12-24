@@ -42,6 +42,8 @@ REDACTED = "[redacted]"
 #: Written in place of a value cut to keep an event's changes within the cap.
 TRUNCATED = "[truncated]"
 
+#: An open set (ADR-0030 §2): a sink must accept a value it does not know.
+#: A new value is at most 8 characters, the width of the stored column.
 Source = Literal["http", "cli"]
 Effect = Literal["created", "updated", "deleted"]
 
@@ -57,6 +59,7 @@ class AuditEvent:
     Attributes:
         occurred_at: When it happened (aware, UTC).
         source: ``"http"`` (the admin) or ``"cli"`` (the ``faststudio`` command).
+            An open set: later versions may add values of at most 8 characters.
         actor_id: The admin's id; ``None`` for the CLI and failed sign-ins.
         actor_label: The admin's username, the OS user for the CLI, or
             ``"[anonymous]"`` for failed sign-ins.
@@ -191,6 +194,10 @@ async def visible_events(
     string keys, also as parts of a composite key; events of models with
     other key types are hidden). Events
     without a model, such as failed sign-ins, need every permission.
+
+    `model_column` and `key_column` are the audit model's mapped ``model``
+    and ``key`` attributes (for `contrib.audit`, ``FastStudioAuditEvent.model`` and ``.key``), or
+    column expressions of them.
     """
     from faststudio.api._authz import viewable  # noqa: PLC0415 - avoids an import cycle
     from faststudio.api._scope import Scope  # noqa: PLC0415

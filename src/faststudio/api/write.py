@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio._i18n import Text
+from faststudio._i18n import BUILTIN_LOCALES, Label, Text
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
@@ -30,12 +30,13 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, encode_value, key_of, to_row
 from faststudio.api._uploads import token_key
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError, Issue, validation_issues
+from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.guard import (
     PostWriteCheck,
     WriteIntent,
     WriteRefused,
+    _refusal_code,
 )
 from faststudio.auth.permissions import cached_permissions
 from faststudio.introspection._fields import Relation
@@ -548,6 +549,52 @@ async def _delete_links(
             )
 
 
+def _checked_text(raw: Text) -> Label | None:
+    """Render `raw` once per built-in locale; a frozen copy if every text is clean.
+
+    The copy holds the strings that were checked, so nothing of the host's
+    object (a subclass, a parameter of its own type, a replaced `params`) is
+    read again after the check. None when a text needs cleaning or fails to
+    render.
+    """
+    try:
+        texts = {locale: raw.render(locale) for locale in BUILTIN_LOCALES}
+    except Exception:  # a host render that raises or recurses (a cycle): cleaned English
+        return None
+    if any(plain_message(text) != text for text in texts.values()):
+        return None
+    return Label(texts["en"], texts, texts["en"])
+
+
+def refusal_error(exc: WriteRefused) -> ApiError:
+    """Map a host's `WriteRefused` to its `409` (ADR-0030 §2, H5).
+
+    The code is checked again here: a subclass may skip `WriteRefused.__init__`,
+    and an off-contract code would let host text pass for one of FastStudio's
+    own codes. That is a logged `500`; the caller rolls the write back either
+    way. A host message is cleaned like an action's (`plain_message`).
+    FastStudio's own `Text` is sent as a frozen copy of its texts, checked
+    clean in every built-in locale; otherwise as cleaned English.
+    """
+    code = _refusal_code(getattr(exc, "code", None))
+    if code is None:
+        logger.error(
+            "%s carries a code outside RefusalCode (last_admin, self_lockout); "
+            "the write was refused and rolled back",
+            type(exc).__name__,
+        )
+        return ApiError(500, "internal_error")
+    raw: object = getattr(exc, "message", None)
+    # FastStudio's own guard texts keep their translation, as a frozen copy of
+    # what was checked; anything else is sent as cleaned English.
+    if type(raw) is Text:
+        checked = _checked_text(raw)
+        if checked is not None:
+            return ApiError(409, code, checked)
+        return ApiError(409, code, plain_message(str.__str__(raw)))
+    return ApiError(409, code, plain_message(raw if isinstance(raw, str) else None))
+
+
 @asynccontextmanager
 async def writing(session: AsyncSession, label: str, action: str) -> AsyncIterator[None]:
     """Run a write and commit it, mapping failures to contract errors.
@@ -564,7 +611,7 @@ async def writing(session: AsyncSession, label: str, action: str) -> AsyncIterat
         raise
     except WriteRefused as exc:
         await session.rollback()
-        raise ApiError(409, exc.code, exc.message) from None
+        raise refusal_error(exc) from None
     except StaleDataError:
         # The row was deleted by a concurrent request after it was loaded.
         await session.rollback()

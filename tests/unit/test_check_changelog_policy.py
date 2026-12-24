@@ -138,6 +138,36 @@ def test_an_advisory_id_is_not_borrowed_from_a_later_section(policy: ModuleType)
     assert found[0].endswith(": - **Security** the `md5` hash fallback.")
 
 
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "### Breaking changes",
+        "### 🔥 Removed",
+        "### 1. Removed",
+        "### Fixes",
+        "### ",
+        "#### Removed",
+    ],
+    ids=["breaking-changes", "emoji", "number", "unknown-word", "empty", "sub-heading-alone"],
+)
+def test_an_unknown_heading_is_refused(policy: ModuleType, heading: str) -> None:
+    body = f"{heading}\n\n- `Admin(foo=)`.\n"
+    found = policy.problems(_changelog("1.1.0", body), "1.1.0")
+    assert found == [
+        f"1.1.0: unknown heading {heading.strip()!r}; use one of Added, Changed, Deprecated, "
+        "Removed, Fixed, Security, Documentation, Tests, CI (ADR-0029 §5)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["### Added", "### documentation", "### Tests", "### CI", "### Security", "### Fixed:"],
+)
+def test_the_known_headings_pass(policy: ModuleType, heading: str) -> None:
+    body = f"{heading}\n\n- A thing.\n\n#### Details\n\n- More.\n"
+    assert policy.problems(_changelog("1.1.0", body), "1.1.0") == []
+
+
 def test_a_deprecation_in_a_patch_is_refused(policy: ModuleType) -> None:
     body = "### Deprecated\n\n- `Admin(old=)`; use `new=`.\n"
     assert policy.problems(_changelog("1.2.1", body), "1.2.1") == [
