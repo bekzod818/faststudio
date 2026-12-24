@@ -56,6 +56,10 @@ class SessionStore(Protocol):
 
     `token_hash` is the hex SHA-256 of the cookie's token; the token itself
     never reaches the store.
+
+    Optional member: ``async def clear_expired(self) -> int`` deletes expired
+    and idle sessions and returns how many, for ``faststudio clearsessions``.
+    It is used only when it is a coroutine function.
     """
 
     async def create(

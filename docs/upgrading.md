@@ -49,6 +49,9 @@ database schema and settings, and no new runtime dependency.
   back in every case.
 - **An `ActionRefused` whose message is not a `str`** still shows the
   generic text, and now logs a warning.
+- **`faststudio changepassword`** prints `Password not changed: <reason>`
+  and exits with code 1 when the auth backend refuses the change with
+  `WriteRefused`; before, the exception escaped with a traceback.
 - **`Theme` is declared keyword-only.** Construction does not change, but
   a positional pattern such as `case Theme(primary)` now raises
   `TypeError` ("accepts 0 positional sub-patterns"); use keyword patterns

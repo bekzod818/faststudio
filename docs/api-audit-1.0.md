@@ -10,8 +10,8 @@ says what the stability promise covers.
 
 - **Items.** An item is a stable id built by `tests/stability/_audit.py`
   from the committed tables in `tests/stability/tables/` and from
-  `tests/stability/contract/baseline.schema.json`. There are 1208 of them:
-  the 1198 of the M68 audit and 10 pinned in M69.
+  `tests/stability/contract/baseline.schema.json`. There are 1211 of them:
+  the 1198 of the M68 audit, 10 pinned in M69 and 3 in M70.
   Examples, by kind:
   - Python names: `py:faststudio.admin.Admin(engine)`, and re-export paths
     such as `py:faststudio.Admin`, which are items of their own;
@@ -37,8 +37,8 @@ says what the stability promise covers.
   equally specific best rows for one item, and a row that decides no item,
   are errors.
 - **The frozen list.** `tests/stability/audit_items.txt` holds the 1198
-  items this audit was written against, plus the 10 pinned in M69, each
-  decided by its own row. Wildcards decide only items on that
+  items this audit was written against, plus the 10 pinned in M69 and the
+  3 in M70, each decided by its own row. Wildcards decide only items on that
   list. An item pinned after M68 must be decided by a row of its own,
   without `*`, so a broad `keep` never accepts a new name silently. After
   adding the row, regenerate the list with
@@ -136,7 +136,7 @@ about stability, not about perfect naming (plan §5).
     derivation, the CLI audit `changes` keys, where `WriteRefused` is
     honoured, best-effort session and storage cleanup, and `503` without
     `Retry-After`.
-- **keep (1161 items):** everything else, including the 17 re-export
+- **keep (1164 items):** everything else, including the 17 re-export
   paths and the new `ModelAdmin.help_texts` option (new in 0.8, ADR-0030).
   M69 added 10 items, each with a row of its own: the two paths of
   `FastStudioDeprecationWarning`, the root logger name, the two

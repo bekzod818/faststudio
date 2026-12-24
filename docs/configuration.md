@@ -1156,7 +1156,7 @@ never runs, and the CLI never creates tables: run your migrations first.
 | Command | Does |
 |---|---|
 | `faststudio createadmin --app main:admin [--username U] [--set FIELD=VALUE ...]` | Creates an active account with every permission (`ModelUserBackend`: its active/admin flags; `contrib.auth`: a superuser). Asks for required columns without a default (e.g. `email`); `--set` gives text columns. |
-| `faststudio changepassword USERNAME --app main:admin` | Sets a new password; the account is signed out everywhere. |
+| `faststudio changepassword USERNAME --app main:admin` | Sets a new password; the account is signed out everywhere. When the auth backend refuses the change (`WriteRefused`), it prints `Password not changed: <reason>`, changes nothing and exits with code 1. |
 | `faststudio syncpermissions --app main:admin [--dry-run] [--prune [--yes]]` | Creates a permission for every `<identity>.<action>` and `extra_permissions` entry, updates names, and lists stale codenames (no registered model produces them, e.g. after renaming an `identity`) and orphaned ones (stale but still granted). One transaction; idempotent. Deletes stale permissions and their grants only with `--prune`, after confirmation or `--yes`. |
 | `faststudio checkusers --app main:admin [--fix [--yes]]` | `contrib.auth`: reports usernames whose normalized form drifted and case-insensitive collisions; `--fix` repairs drift that does not collide, after confirmation or `--yes`. |
 | `faststudio pruneaudit --app main:admin --older-than DAYS [--yes]` | deletes audit events older than DAYS days (1 to 36 500) through the sink's `prune()` (`contrib.audit`), after confirmation or `--yes`, and records a `cli:pruneaudit` event. Exit code 2 when the sink has no `prune`. |
