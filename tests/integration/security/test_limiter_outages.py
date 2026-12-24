@@ -83,7 +83,6 @@ async def _login(app: FastAPI) -> tuple[httpx.Response, httpx.AsyncClient]:
     [
         {"rate_limiter": Limiter(hit_down=True)},
         {"client_rate_limiter": Limiter(hit_down=True)},
-        {"rate_limiter": Limiter(reset_down=True)},  # after a successful authentication
     ],
 )
 async def test_login_never_runs_unlimited(
@@ -103,6 +102,19 @@ async def test_login_never_runs_unlimited(
     assert not any(
         c.startswith("faststudio_session=") for c in response.headers.get_list("set-cookie")
     )
+
+
+async def test_a_reset_outage_after_verified_credentials_signs_in(
+    app: FastAPI, engine: AsyncEngine, secret_key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-0030 §2 (H3): `reset` runs after the credentials are verified, so it is
+    best-effort; `hit` ran first and still fails closed (above)."""
+    _mount(app, engine, secret_key, rate_limiter=Limiter(reset_down=True))
+    response, http = await _login(app)
+    await http.aclose()
+    assert response.status_code == 200
+    assert "10.0.0.7" not in caplog.text
+    assert any(c.startswith("faststudio_session=") for c in response.headers.get_list("set-cookie"))
 
 
 async def _stored_hash(engine: AsyncEngine) -> str:

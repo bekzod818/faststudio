@@ -559,6 +559,45 @@ def test_changepassword_when_the_account_vanishes(
     assert "No account named 'fay'" in terminal.text
 
 
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [
+        ("last_admin", "Password not changed: Not for this account.[0m!"),
+        ("forbidden", None),  # a subclass skipping the code check: no host text
+    ],
+)
+def test_changepassword_refused_by_the_backend(
+    terminal: FakeTerminal, db: str, monkeypatch: pytest.MonkeyPatch, code: str, shown: str | None
+) -> None:
+    """H5 (ADR-0030 §2): a `WriteRefused` from `AccountManager.set_password` ends
+    with the documented exit code 1, nothing changed, and no traceback."""
+    from faststudio.auth.guard import WriteRefused  # noqa: PLC0415
+    from faststudio.contrib.auth import DatabaseAuthBackend  # noqa: PLC0415
+
+    class Refusal(WriteRefused):
+        def __init__(self) -> None:
+            Exception.__init__(self, code)
+            self.code = code  # type: ignore[assignment]
+            self.message = "Not for this account.\x1b[0m!"
+
+    terminal.passwords = [GOOD, GOOD]
+    _run(_seed_user(db, "gus"))
+    before = _run(_query(db, select(AUTH.user.password_hash)))
+
+    async def refuse(self: object, session: object, account_id: str, password: str) -> None:
+        raise Refusal
+
+    monkeypatch.setattr(DatabaseAuthBackend, "set_password", refuse)
+    assert cli(terminal, "changepassword", "gus", "--app", f"{APP}:contrib") == 1
+    assert terminal.err[-1].startswith("Password not changed: "), terminal.err
+    assert "\x1b" not in terminal.text
+    if shown is None:
+        assert "Not for this account" not in terminal.text
+    else:
+        assert terminal.err[-1] == shown
+    assert _run(_query(db, select(AUTH.user.password_hash))) == before
+
+
 async def _seed_user(db: str, username: str) -> None:
     engine = create_async_engine(db)
     async with AsyncSession(engine) as session:

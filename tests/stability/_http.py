@@ -749,8 +749,9 @@ def collect_routes() -> dict[str, Any]:
 #: Error-code expressions that are not string literals, and the codes they carry.
 #: An expression not listed here (and not a pass-through) fails the collector.
 _DYNAMIC_CODES: dict[tuple[str, str], tuple[str, ...]] = {
-    # WriteRefused from an AccountGuard (ADR-0009): its code is a RefusalCode.
-    ("api/write.py", "exc.code"): typing.get_args(RefusalCode),
+    # WriteRefused from host code (ADR-0009): `refusal_error` sends only a
+    # RefusalCode, checked by `_refusal_code` (ADR-0030 §2, H5).
+    ("api/write.py", "code"): typing.get_args(RefusalCode),
 }
 #: Re-sent codes: `on_api_error` re-sends an ApiError, `on_http_error` maps statuses.
 _PASS_THROUGH = {("api/errors.py", "error.code"), ("api/errors.py", "code")}
@@ -1317,9 +1318,17 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
         "ActionRefused from an action",
         "ActionRefused from an action, message not a str",
     ),
-    "api/actions.py:_run_host_action: except WriteRefused": ("WriteRefused from an action",),
+    "api/actions.py:_run_host_action: except WriteRefused": (
+        "WriteRefused from an action",
+        "WriteRefused subclass with an off-contract code, from an action",
+    ),
     "api/auth.py:logout: except StoreUnavailable": (
         "StoreUnavailable from SessionStore.revoke, logout",
+    ),
+    # Best-effort after verified credentials or a committed change (ADR-0030 §2, H3).
+    "api/auth.py:reset_rate_limits: except RateLimiterUnavailable": (
+        "RateLimiterUnavailable from RateLimiter.reset, change password",
+        "RateLimiterUnavailable from RateLimiter.reset, login",
     ),
     "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": (
         "RateLimiterUnavailable from RateLimiter.hit, change password",
@@ -1327,17 +1336,19 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
         "RateLimiterUnavailable from RateLimiter.hit, login",
         "RateLimiterUnavailable from RateLimiter.hit, login, account bucket",
         "RateLimiterUnavailable from RateLimiter.hit, login, client budget",
-        "RateLimiterUnavailable from RateLimiter.reset, change password",
-        "RateLimiterUnavailable from RateLimiter.reset, login",
     ),
     "api/errors.py:install_error_handlers: add_exception_handler StoreUnavailable": (
-        "StoreUnavailable from SessionStore.create, change password",
         "StoreUnavailable from SessionStore.create, login",
         "StoreUnavailable from SessionStore.get, safe request",
         "StoreUnavailable from SessionStore.revoke, login with a session",
         "StoreUnavailable from SessionStore.revoke, stale session",
         "StoreUnavailable from SessionStore.touch, safe request",
         "StoreUnavailable from SessionStore.touch, unsafe request",
+    ),
+    # The post-commit `issue_session` of a password change (ADR-0030 §2, H3).
+    "api/passwords.py:change_password: except StoreUnavailable": (
+        "StoreUnavailable from SessionStore.create, change password",
+        "StoreUnavailable from SessionStore.revoke, change password",
     ),
     "api/uploads.py:_store: isinstance StorageUnavailable": (
         "StorageUnavailable from Storage.save, upload",
@@ -1359,7 +1370,7 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
         "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere",
         "WriteRefused from a PostWriteCheck, delete",
         "WriteRefused from a PostWriteCheck, update",
-        "WriteRefused from an action",
+        "WriteRefused subclass with an off-contract code, from AccountGuard.before_write",
     ),
     "security/csrf.py:CsrfMiddleware._store_mode: except StoreUnavailable": (
         "StoreUnavailable from SessionStore.get, logout",
@@ -1471,12 +1482,16 @@ def check_hook_coverage(
 _RAISED: list[str] = []
 
 
-def _raising(exception: BaseException) -> Callable[..., Any]:
-    """A replacement for a hook or host method that raises `exception`."""
+def _raising(exception: BaseException, recorded: str | None = None) -> Callable[..., Any]:
+    """A replacement for a hook or host method that raises `exception`.
+
+    It is recorded under `recorded` (a host subclass counts as its base class),
+    else under its own class name.
+    """
 
     async def raises(*args: object, **kwargs: object) -> Any:
         del args, kwargs
-        _RAISED.append(type(exception).__name__)
+        _RAISED.append(recorded or type(exception).__name__)
         raise exception
 
     return raises
@@ -1635,8 +1650,18 @@ async def _action_refused(hooks: _Hooks) -> None:
             )
 
 
+class _SquattingRefusal(WriteRefused):
+    """A host subclass that skips `WriteRefused.__init__` to send another code (H5)."""
+
+    def __init__(self) -> None:
+        Exception.__init__(self, "conflict")
+        self.code = "conflict"  # type: ignore[assignment]  # off-contract on purpose
+        self.message = HOST_TEXT
+
+
 async def _write_refused(hooks: _Hooks) -> None:
     refused = WriteRefused("last_admin", HOST_TEXT)
+    squatting = _raising(_SquattingRefusal(), "WriteRefused")
     guard = hooks.context.capabilities.account_guard
     accounts = hooks.context.capabilities.accounts
     revocation = hooks.context.capabilities.session_revocation
@@ -1697,6 +1722,25 @@ async def _write_refused(hooks: _Hooks) -> None:
             "POST",
             f"{API}/models/books/actions/publish",
             [patch.object(sys.modules[__name__], "_publish_hook", _raising(refused))],
+            json={"pks": ["1"]},
+            headers=csrf,
+        )
+        # A code outside RefusalCode is a 500 at both mapping sites (ADR-0030 §2).
+        await hooks(
+            "WriteRefused subclass with an off-contract code, from AccountGuard.before_write",
+            http,
+            "PATCH",
+            f"{users}/1",
+            [patch.object(guard, "before_write", squatting)],
+            json={"email": "root@example.com"},
+            headers=csrf,
+        )
+        await hooks(
+            "WriteRefused subclass with an off-contract code, from an action",
+            http,
+            "POST",
+            f"{API}/models/books/actions/publish",
+            [patch.object(sys.modules[__name__], "_publish_hook", squatting)],
             json={"pks": ["1"]},
             headers=csrf,
         )
@@ -1892,6 +1936,7 @@ async def _store_unavailable(hooks: _Hooks) -> None:
             json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
             headers=hooks.csrf(http),
         )
+        # 204 with the session ended (ADR-0030 §2, H3): the next scenario signs in again.
         await hooks(
             "StoreUnavailable from SessionStore.create, change password",
             http,
@@ -1899,6 +1944,17 @@ async def _store_unavailable(hooks: _Hooks) -> None:
             f"{API}/auth/password",
             [failing("create")],
             json={"current_password": _NEW_PASSWORD, "new_password": PASSWORD},
+            headers=hooks.csrf(http),
+        )
+    async with hooks.signed_in() as http:
+        # The presented session, revoked inside `start_store_session`.
+        await hooks(
+            "StoreUnavailable from SessionStore.revoke, change password",
+            http,
+            "POST",
+            f"{API}/auth/password",
+            [failing("revoke")],
+            json={"current_password": PASSWORD, "new_password": _NEW_PASSWORD},
             headers=hooks.csrf(http),
         )
     await _store_touch_unavailable(hooks.scenarios)

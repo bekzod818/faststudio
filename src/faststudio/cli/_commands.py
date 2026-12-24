@@ -14,6 +14,7 @@ from sqlalchemy import Column
 from sqlalchemy.exc import SQLAlchemyError
 
 from faststudio._files import is_key
+from faststudio._i18n import translate
 from faststudio.admin import Admin
 from faststudio.api._audit import AuditFailedError, cli_event, record_cli_event
 from faststudio.api._audit import account_identity_in as _account_identity_in
@@ -23,7 +24,9 @@ from faststudio.api._permission_sync import (
     apply_sync,
     plan_sync,
 )
+from faststudio.api.write import refusal_error
 from faststudio.auth.capabilities import AccountManager, UsernameAudit
+from faststudio.auth.guard import WriteRefused
 from faststudio.auth.validators import validate_password
 from faststudio.cli._io import CliError, CliIO
 from faststudio.query._files import key_stored_statement
@@ -158,6 +161,11 @@ async def change_password(admin: Admin, args: argparse.Namespace, io: CliIO) -> 
             await accounts.set_password(session, account_id, password)
         except LookupError:
             msg = f"No account named {args.username!r}."
+            raise CliError(msg) from None
+        except WriteRefused as exc:  # not committed: the session rolls back
+            # Checked and cleaned as over HTTP (ADR-0030 §2): no terminal escapes.
+            refused = refusal_error(exc)
+            msg = f"Password not changed: {translate(refused.message, 'en')}"
             raise CliError(msg) from None
         await _record(
             admin,

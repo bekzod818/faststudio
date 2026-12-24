@@ -30,12 +30,13 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, encode_value, key_of, to_row
 from faststudio.api._uploads import token_key
 from faststudio.api.auth import CurrentUser, current_user, get_context
-from faststudio.api.errors import ApiError, Issue, validation_issues
+from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.guard import (
     PostWriteCheck,
     WriteIntent,
     WriteRefused,
+    _refusal_code,
 )
 from faststudio.auth.permissions import cached_permissions
 from faststudio.introspection._fields import Relation
@@ -548,6 +549,29 @@ async def _delete_links(
             )
 
 
+def refusal_error(exc: WriteRefused) -> ApiError:
+    """Map a host's `WriteRefused` to its `409` (ADR-0030 §2, H5).
+
+    The code is checked again here: a subclass may skip `WriteRefused.__init__`,
+    and an off-contract code would let host text pass for one of FastStudio's
+    own codes. That is a logged `500`; the caller rolls the write back either
+    way. A host message is cleaned like an action's (`plain_message`); a
+    FastStudio `Text` is kept, to be translated for the request.
+    """
+    code = _refusal_code(getattr(exc, "code", None))
+    if code is None:
+        logger.error(
+            "%s carries a code outside RefusalCode (last_admin, self_lockout); "
+            "the write was refused and rolled back",
+            type(exc).__name__,
+        )
+        return ApiError(500, "internal_error")
+    raw: object = getattr(exc, "message", None)
+    if isinstance(raw, Text):
+        return ApiError(409, code, raw)
+    return ApiError(409, code, plain_message(raw if isinstance(raw, str) else None))
+
+
 @asynccontextmanager
 async def writing(session: AsyncSession, label: str, action: str) -> AsyncIterator[None]:
     """Run a write and commit it, mapping failures to contract errors.
@@ -564,7 +588,7 @@ async def writing(session: AsyncSession, label: str, action: str) -> AsyncIterat
         raise
     except WriteRefused as exc:
         await session.rollback()
-        raise ApiError(409, exc.code, exc.message) from None
+        raise refusal_error(exc) from None
     except StaleDataError:
         # The row was deleted by a concurrent request after it was loaded.
         await session.rollback()

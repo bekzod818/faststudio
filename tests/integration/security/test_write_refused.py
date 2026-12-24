@@ -1,0 +1,244 @@
+"""`WriteRefused` is checked where it is mapped (ADR-0030 §2, H5; M70).
+
+Both mapping sites, `writing` (the account guard, its post-write check, the
+password routes) and `_run_host_action` (actions), answer `409` only for a
+`RefusalCode`, and send the host's message cleaned like an action's message.
+A subclass that skips `WriteRefused.__init__` cannot slip another code
+through: the answer is a logged `500 internal_error`, and the write is
+rolled back.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import create_async_engine as create_engine
+from starlette.requests import Request
+
+from faststudio import Admin, ModelAdmin, ModelUserBackend
+from faststudio.actions import action
+from faststudio.api.errors import MAX_MESSAGE_LENGTH
+from faststudio.auth.guard import WriteRefused
+from tests._guards import guard_of
+from tests.factories.models import AdminUser, Base, Team
+from tests.integration.security._accounts import HASH, ORIGIN, AdminUserAdmin, Client
+
+API = "/admin/api/v1"
+
+
+class SquattingRefusal(WriteRefused):
+    """A host subclass that skips the base `__init__` and its check."""
+
+    def __init__(self, code: str, message: str) -> None:
+        Exception.__init__(self, code)
+        self.code = code  # type: ignore[assignment]  # off-contract on purpose
+        self.message = message
+
+
+class Raised:
+    """What the patched hook raises in the current test."""
+
+    error: Exception = WriteRefused("last_admin", "unset")
+
+
+@action(label="Rename", permission="edit")
+async def rename(request: Request, session: AsyncSession, objects: list[Team]) -> str | None:
+    """Changes the teams, flushes, then raises the test's refusal."""
+    del request
+    for team in objects:
+        team.name = "Renamed"
+    await session.flush()
+    raise Raised.error
+
+
+class TeamAdmin(ModelAdmin, model=Team):
+    list_display = ("id", "name")
+    actions = (rename,)
+
+
+@pytest.fixture
+async def db(tmp_path: Any) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path}/refused.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(
+            Base.metadata.create_all,
+            tables=[Base.metadata.tables["admin_users"], Base.metadata.tables["teams"]],
+        )
+    async with async_sessionmaker(engine)() as session:
+        session.add_all(
+            [
+                AdminUser(id=1, username="alice", password_hash=HASH, is_admin=True),
+                AdminUser(id=2, username="bob", password_hash=HASH, is_admin=True),
+                Team(id=1, name="Core"),
+            ]
+        )
+        await session.commit()
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def backend(
+    app: FastAPI, db: AsyncEngine, secret_key: str, monkeypatch: pytest.MonkeyPatch
+) -> ModelUserBackend:
+    backend = ModelUserBackend(AdminUser)
+    admin = Admin(app, engine=db, auth_backend=backend, secret_key=secret_key)
+    admin.register(AdminUserAdmin)
+    admin.register(TeamAdmin)
+    guard = guard_of(backend)
+
+    async def refuse(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise Raised.error
+
+    monkeypatch.setattr(guard, "before_write", refuse)
+    return backend
+
+
+async def _username(db: AsyncEngine) -> str:
+    async with AsyncSession(db) as session:
+        return str(
+            (await session.execute(select(AdminUser.username).where(AdminUser.id == 2))).scalar()
+        )
+
+
+async def _team(db: AsyncEngine) -> str:
+    async with AsyncSession(db) as session:
+        return str((await session.execute(select(Team.name).where(Team.id == 1))).scalar())
+
+
+async def _write(alice: Client) -> httpx.Response:
+    """The `writing` site: the account guard refuses an update."""
+    return await alice.patch("admin_users", 2, {"username": "renamed"})
+
+
+async def _act(alice: Client) -> httpx.Response:
+    """The `_run_host_action` site: an action raises after changing a team."""
+    return await alice.http.post(
+        f"{API}/models/teams/actions/rename",
+        json={"pks": ["1"]},
+        headers={"x-faststudio-csrf": alice.http.cookies["faststudio_csrftoken"], "origin": ORIGIN},
+    )
+
+
+SITES: dict[str, tuple[Callable[[Client], Awaitable[httpx.Response]], Callable[..., Any]]] = {
+    "writing": (_write, _username),
+    "action": (_act, _team),
+}
+UNCHANGED = {"writing": "bob", "action": "Core"}
+
+SignIn = Callable[[str], Awaitable[Client]]
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize("code", ["last_admin", "self_lockout"])
+async def test_a_refusal_answers_409_with_its_code_and_message(
+    sign_in: SignIn, db: AsyncEngine, site: str, code: Any
+) -> None:
+    Raised.error = WriteRefused(code, "Keep at least one admin, please.")
+    send, read = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == {
+        "code": code,
+        "message": "Keep at least one admin, please.",
+        "details": None,
+    }
+    assert await read(db) == UNCHANGED[site]
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize("code", ["forbidden", "conflict", "internal_error", "Last_Admin", ""])
+async def test_a_subclass_with_an_off_contract_code_is_a_logged_500(
+    sign_in: SignIn, db: AsyncEngine, site: str, code: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    Raised.error = SquattingRefusal(code, "Host text that must not be shown.")
+    send, read = SITES[site]
+    with caplog.at_level(logging.ERROR, logger="faststudio"):
+        response = await send(await sign_in("alice"))
+    assert response.status_code == 500, response.text
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "Host text" not in response.text
+    assert await read(db) == UNCHANGED[site]  # rolled back
+    assert any(
+        "SquattingRefusal" in r.getMessage() and "RefusalCode" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.ERROR
+    ), caplog.text
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+async def test_a_subclass_without_a_code_attribute_is_a_500(
+    sign_in: SignIn, db: AsyncEngine, site: str
+) -> None:
+    class Bare(WriteRefused):
+        def __init__(self) -> None:
+            Exception.__init__(self)
+
+    Raised.error = Bare()
+    send, read = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert (response.status_code, response.json()["error"]["code"]) == (500, "internal_error")
+    assert await read(db) == UNCHANGED[site]
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        ("Line one\nline two\r\x1b[31mred\x00", "Line oneline two[31mred"),  # Cc
+        ("Admin \u202eetirw\u202c kept \u200b", "Admin etirw kept"),  # bidi and Cf
+        ("Lone \ud800 surrogate", "Lone  surrogate"),  # Cs
+        ("x" * (MAX_MESSAGE_LENGTH + 50), "x" * MAX_MESSAGE_LENGTH),  # bounded
+        ("  padded  ", "padded"),
+    ],
+    ids=["control", "format", "surrogate", "too-long", "padded"],
+)
+async def test_the_message_is_cleaned(
+    sign_in: SignIn, db: AsyncEngine, site: str, message: str, shown: str
+) -> None:
+    Raised.error = WriteRefused("last_admin", message)
+    send, read = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == shown
+    assert await read(db) == UNCHANGED[site]
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize(
+    "message", ["\u200b\x00\u202e", 42, None], ids=["only-invisible", "int", "none"]
+)
+async def test_a_message_with_nothing_to_show_gets_the_generic_text(
+    sign_in: SignIn, site: str, message: Any
+) -> None:
+    Raised.error = WriteRefused("last_admin", message)
+    send, _ = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "last_admin"
+    assert error["message"]  # the generic text of the code
+    assert "\u200b" not in error["message"]
+
+
+@pytest.mark.usefixtures("backend")
+@pytest.mark.parametrize("site", sorted(SITES))
+async def test_a_normal_message_passes_unchanged(sign_in: SignIn, site: str) -> None:
+    text = "Ce compte est le dernier administrateur — gardez-le, s'il vous plaît."
+    Raised.error = WriteRefused("self_lockout", text)
+    send, _ = SITES[site]
+    response = await send(await sign_in("alice"))
+    assert response.json()["error"]["message"] == text

@@ -24,7 +24,7 @@ from starlette.requests import Request
 from faststudio import Admin, ConfigurationError, ModelAdmin, ModelUserBackend, hash_password
 from faststudio._i18n import CATALOGS, Label, Text
 from faststudio.actions import action
-from faststudio.api.actions import plain_message
+from faststudio.api.errors import plain_message
 from faststudio.config import resolve_settings
 from faststudio.query._actions import touch_rows_statement
 from faststudio.registry import resolve_model_admin

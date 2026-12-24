@@ -141,6 +141,9 @@ about stability, not about perfect naming (plan §5).
   M69 added 10 items, each with a row of its own: the two paths of
   `FastStudioDeprecationWarning`, the root logger name, the two
   `register()` length caps, and five hook scenarios (H7).
+  M70 added 3 hook scenarios, each with a row of its own: the second
+  failure point of a password change's new session (H3), and an
+  off-contract `WriteRefused` code at each of its two mapping sites (H5).
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -151,7 +154,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -264,6 +267,9 @@ Totals: keep 1161, document 36, fix 11, rename 0, make private 0.
 | `hook:RateLimiterUnavailable from RateLimiter.hit, login, client budget` | keep | New in M69 (H7): the client's budget across all usernames, counted first; `503` before anything is committed. |
 | `hook:StoreUnavailable from SessionStore.touch, safe request` | keep | New in M69 (H7): pinned on a site with `session_idle_timeout`, the only configuration in which the store records activity; `503` before the route runs. |
 | `hook:StoreUnavailable from SessionStore.touch, unsafe request` | keep | New in M69 (H7): as the safe request; the write is not committed (`test_http.py`). |
+| `hook:StoreUnavailable from SessionStore.revoke, change password` | keep | New in M70 (H3): revoking the presented session inside `start_store_session`, after the new password is committed. As for `SessionStore.create`, the answer is `204` with the session cookie cleared and an anonymous CSRF cookie; the presented session is refused at its next request because its `auth_version` changed. |
+| `hook:WriteRefused subclass with an off-contract code, from AccountGuard.before_write` | keep | New in M70 (H5): a subclass that skips `WriteRefused.__init__` to send a code outside `RefusalCode` gets a logged `500 internal_error` from `writing`, never its own text, and the write is rolled back. |
+| `hook:WriteRefused subclass with an off-contract code, from an action` | keep | New in M70 (H5): as from the account guard, checked at `_run_host_action`; the action's changes are rolled back. |
 | `hook:StorageUnavailable while streaming a download` | document | The status is sent before the first chunk, so a mid-stream outage cannot become a `503`; the response is aborted, as an export is. Migration: none; api-contract.md now says a download that fails after it started is cut off, and clients must treat an incomplete body as a failure. |
 
 ## Limits and headers (limit, header)

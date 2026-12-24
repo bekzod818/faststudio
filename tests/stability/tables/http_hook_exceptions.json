@@ -10,28 +10,34 @@
       "ActionRefused from an action, message not a str"
     ],
     "api/actions.py:_run_host_action: except WriteRefused": [
-      "WriteRefused from an action"
+      "WriteRefused from an action",
+      "WriteRefused subclass with an off-contract code, from an action"
     ],
     "api/auth.py:logout: except StoreUnavailable": [
       "StoreUnavailable from SessionStore.revoke, logout"
+    ],
+    "api/auth.py:reset_rate_limits: except RateLimiterUnavailable": [
+      "RateLimiterUnavailable from RateLimiter.reset, change password",
+      "RateLimiterUnavailable from RateLimiter.reset, login"
     ],
     "api/errors.py:install_error_handlers: add_exception_handler RateLimiterUnavailable": [
       "RateLimiterUnavailable from RateLimiter.hit, change password",
       "RateLimiterUnavailable from RateLimiter.hit, change password, client budget",
       "RateLimiterUnavailable from RateLimiter.hit, login",
       "RateLimiterUnavailable from RateLimiter.hit, login, account bucket",
-      "RateLimiterUnavailable from RateLimiter.hit, login, client budget",
-      "RateLimiterUnavailable from RateLimiter.reset, change password",
-      "RateLimiterUnavailable from RateLimiter.reset, login"
+      "RateLimiterUnavailable from RateLimiter.hit, login, client budget"
     ],
     "api/errors.py:install_error_handlers: add_exception_handler StoreUnavailable": [
-      "StoreUnavailable from SessionStore.create, change password",
       "StoreUnavailable from SessionStore.create, login",
       "StoreUnavailable from SessionStore.get, safe request",
       "StoreUnavailable from SessionStore.revoke, login with a session",
       "StoreUnavailable from SessionStore.revoke, stale session",
       "StoreUnavailable from SessionStore.touch, safe request",
       "StoreUnavailable from SessionStore.touch, unsafe request"
+    ],
+    "api/passwords.py:change_password: except StoreUnavailable": [
+      "StoreUnavailable from SessionStore.create, change password",
+      "StoreUnavailable from SessionStore.revoke, change password"
     ],
     "api/uploads.py:_store: isinstance StorageUnavailable": [
       "StorageUnavailable from Storage.save, upload"
@@ -53,7 +59,7 @@
       "WriteRefused from SessionRevocation.rotate_session_token, sign out everywhere",
       "WriteRefused from a PostWriteCheck, delete",
       "WriteRefused from a PostWriteCheck, update",
-      "WriteRefused from an action"
+      "WriteRefused subclass with an off-contract code, from AccountGuard.before_write"
     ],
     "security/csrf.py:CsrfMiddleware._store_mode: except StoreUnavailable": [
       "StoreUnavailable from SessionStore.get, logout",
@@ -106,16 +112,22 @@
       "status": 503
     },
     "RateLimiterUnavailable from RateLimiter.reset, change password": {
-      "code": "service_unavailable",
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session set"
+      ],
       "exception": "RateLimiterUnavailable",
       "request": "POST /api/v1/auth/password",
-      "status": 503
+      "status": 204
     },
     "RateLimiterUnavailable from RateLimiter.reset, login": {
-      "code": "service_unavailable",
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session set"
+      ],
       "exception": "RateLimiterUnavailable",
       "request": "POST /api/v1/auth/login",
-      "status": 503
+      "status": 200
     },
     "StorageUnavailable from Storage.delete, replacing a file": {
       "exception": "StorageUnavailable",
@@ -146,10 +158,13 @@
       "status": 200
     },
     "StoreUnavailable from SessionStore.create, change password": {
-      "code": "service_unavailable",
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session cleared"
+      ],
       "exception": "StoreUnavailable",
       "request": "POST /api/v1/auth/password",
-      "status": 503
+      "status": 204
     },
     "StoreUnavailable from SessionStore.create, login": {
       "code": "service_unavailable",
@@ -178,6 +193,15 @@
       "exception": "StoreUnavailable",
       "request": "PATCH /api/v1/models/books/items/1",
       "status": 503
+    },
+    "StoreUnavailable from SessionStore.revoke, change password": {
+      "cookies": [
+        "faststudio_csrftoken set",
+        "faststudio_session cleared"
+      ],
+      "exception": "StoreUnavailable",
+      "request": "POST /api/v1/auth/password",
+      "status": 204
     },
     "StoreUnavailable from SessionStore.revoke, login with a session": {
       "code": "service_unavailable",
@@ -312,6 +336,20 @@
       "message": "host text",
       "request": "POST /api/v1/models/books/actions/publish",
       "status": 409
+    },
+    "WriteRefused subclass with an off-contract code, from AccountGuard.before_write": {
+      "code": "internal_error",
+      "exception": "WriteRefused",
+      "message": "generic text",
+      "request": "PATCH /api/v1/models/faststudio_user/items/1",
+      "status": 500
+    },
+    "WriteRefused subclass with an off-contract code, from an action": {
+      "code": "internal_error",
+      "exception": "WriteRefused",
+      "message": "generic text",
+      "request": "POST /api/v1/models/books/actions/publish",
+      "status": 500
     }
   }
 }
