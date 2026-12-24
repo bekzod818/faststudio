@@ -361,6 +361,12 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
         "_labels_derived": "FastStudio's own marker on the contrib admin factory classes",
         "column_labels": "ModelAdmin option, set on the factory class or by the host",
     },
+    "faststudio._deprecation": {
+        "<cls, old>": "a deprecated ModelAdmin option on the host's admin class (ADR-0029 §2)",
+        "<klass, old>": "a deprecated ModelAdmin option set on a class of the host's admin MRO",
+        "<klass, rename.new>": "its new name, set on a class of the host's admin MRO",
+        "<importlib.import_module(path), attr>": "the replacement a deprecated alias points at",
+    },
     "faststudio.fields": {
         "<self, name>": "FieldAdapter's own fields, validated",
         "timezone": "SQLAlchemy DateTime attribute",

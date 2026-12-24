@@ -26,6 +26,18 @@
       "builtins.BaseException"
     ]
   },
+  "faststudio.exceptions.FastStudioDeprecationWarning": {
+    "aliases": [
+      "faststudio.FastStudioDeprecationWarning"
+    ],
+    "mro": [
+      "faststudio.exceptions.FastStudioDeprecationWarning",
+      "builtins.DeprecationWarning",
+      "builtins.Warning",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
   "faststudio.exceptions.FastStudioError": {
     "aliases": [
       "faststudio.FastStudioError"

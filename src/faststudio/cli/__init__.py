@@ -22,17 +22,37 @@ from collections.abc import Sequence
 from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from faststudio._deprecation import renamed_cli_flags, warn_cli_flags
 from faststudio.admin import Admin
 from faststudio.cli._app import load_admin
 from faststudio.cli._commands import COMMANDS
 from faststudio.cli._io import CliError, CliIO
+from faststudio.exceptions import ConfigurationError
 
 __all__ = ["CliIO", "main"]
 
 
+class _CommandParser(argparse.ArgumentParser):
+    """A command's parser: renames its deprecated flags before parsing (ADR-0029 §2).
+
+    Messages for the flags it renamed go in the namespace's ``_deprecated_flags``.
+    """
+
+    def parse_known_args(  # type: ignore[override]  # the subparser action passes `args`
+        self, args: Sequence[str] | None = None, namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        command = self.prog.rpartition(" ")[2]
+        renamed, messages = renamed_cli_flags(command, args or ())
+        parsed, extras = super().parse_known_args(renamed, namespace)
+        parsed._deprecated_flags = messages
+        return parsed, extras
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="faststudio", description="FastStudio admin commands.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    commands = parser.add_subparsers(
+        dest="command", required=True, metavar="COMMAND", parser_class=_CommandParser
+    )
 
     def command(name: str, help_text: str) -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help_text, description=help_text)
@@ -94,11 +114,20 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, *, io: CliIO | None = None) -> int:
     """Run the CLI and return its exit code (tests pass `io` instead of a terminal)."""
+    return _main(argv, io, console=False)
+
+
+def _main(argv: Sequence[str] | None, io: CliIO | None, *, console: bool) -> int:
+    """Run the CLI; `console` is set by the console script (see `warn_cli_flags`)."""
     terminal = io or CliIO()
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:  # --help (0) or a usage error (2); argparse printed it
         return int(exc.code or 0)
+    except ConfigurationError as exc:  # a deprecated flag together with its new name
+        terminal.error(str(exc))
+        return 2
+    warn_cli_flags(args._deprecated_flags, terminal.error, emit_warning=not console)
     try:
         admin = load_admin(args.app)
         return asyncio.run(_run(admin, args, terminal))
@@ -138,4 +167,4 @@ async def _run(admin: Admin, args: argparse.Namespace, terminal: CliIO) -> int:
 
 def console_main() -> None:
     """Entry point of the ``faststudio`` console script."""
-    sys.exit(main())
+    sys.exit(_main(None, None, console=True))

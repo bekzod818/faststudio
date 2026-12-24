@@ -3338,7 +3338,20 @@
     "init": null,
     "kind": "exception",
     "members": {},
-    "public": false
+    "public": true
+  },
+  "faststudio.exceptions.FastStudioDeprecationWarning": {
+    "aliases": [
+      "faststudio.FastStudioDeprecationWarning"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.DeprecationWarning"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": true
   },
   "faststudio.exceptions.FastStudioError": {
     "aliases": [
@@ -3351,7 +3364,7 @@
     "init": null,
     "kind": "exception",
     "members": {},
-    "public": false
+    "public": true
   },
   "faststudio.fields.FieldAdapter": {
     "aliases": [],

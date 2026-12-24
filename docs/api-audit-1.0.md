@@ -146,7 +146,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1151, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1153, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -159,6 +159,7 @@ Totals: keep 1151, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.AuthenticatedUser` | keep | The covered path; the defining module is not public. |
 | `py:faststudio.BackendCapabilities` | keep | Re-export of `faststudio.auth.capabilities.BackendCapabilities`. |
 | `py:faststudio.ConfigurationError` | keep | Re-export; also covered at `faststudio.exceptions` from 0.8. |
+| `py:faststudio.FastStudioDeprecationWarning` | keep | New in 0.8 (M69): re-export of `faststudio.exceptions.FastStudioDeprecationWarning` (ADR-0029 §2). |
 | `py:faststudio.FastStudioError` | keep | Re-export; also covered at `faststudio.exceptions` from 0.8. |
 | `py:faststudio.FlagAccountGuard` | keep | Re-export of `faststudio.auth.guard.FlagAccountGuard`. |
 | `py:faststudio.InMemoryRateLimiter` | keep | The covered path; `faststudio.security.rate_limit` is not public. |
@@ -194,6 +195,7 @@ Totals: keep 1151, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.contrib.sessions.*` | keep | |
 | `py:faststudio.dashboard.*` | keep | The private Literal aliases and `_WhereValue` in field annotations are not covered; their values are. |
 | `py:faststudio.exceptions.*` | document | CLAUDE.md points users here but the "Public API" table does not list the module and it has no `__all__`. Migration: none; `faststudio.exceptions` is now a documented public module exporting `FastStudioError` and `ConfigurationError` (and `FastStudioDeprecationWarning` from 0.8). |
+| `py:faststudio.exceptions.FastStudioDeprecationWarning` | keep | New in 0.8 (M69, ADR-0029 §2, ADR-0030 §3): the deprecation warning; subclasses `DeprecationWarning`, not `FastStudioError`. |
 | `py:faststudio.fields.*` | keep | `TIME`'s converter functions are private; its behaviour is covered. |
 | `py:faststudio.i18n.*` | keep | |
 | `py:faststudio.model_admin.ModelAdmin*` | keep | Option names follow the `*_fields`, `has_*_permission` and `can_*` patterns; `exclude` keeps its Django name. |

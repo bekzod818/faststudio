@@ -106,6 +106,7 @@ at 0.6.0).
 |---|---|
 | `faststudio` | the top-level exports (`Admin`, `ModelAdmin`, `AuthBackend`, `ModelUserBackend`, `RateLimiter`, `has_perm`, ...) |
 | `faststudio.admin`, `faststudio.model_admin` | `Admin`, `ModelAdmin` |
+| `faststudio.exceptions` | `FastStudioError`, `ConfigurationError`, `FastStudioDeprecationWarning` (ADR-0030 §3, ADR-0029 §2; listed from 0.8) |
 | `faststudio.auth.capabilities` | `BackendCapabilities` and the capability protocols and types |
 | `faststudio.auth.guard` | `AccountGuard`, `FlagAccountGuard`, `WriteIntent`, `WriteRefused`, ... |
 | `faststudio.auth.validators`, `.passwords`, `.permissions`, `.session` | password validators and helpers, `has_perm`, `current_admin`, `new_session_token` |
