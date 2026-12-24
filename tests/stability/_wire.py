@@ -24,18 +24,21 @@ from __future__ import annotations
 
 import argparse
 import ast
+import asyncio
 import contextlib
 import inspect
 import io
 import re
 import string
-from collections.abc import Callable, Iterator, Mapping
+import types
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast, get_args
 
 from sqlalchemy import Column, ForeignKey, Integer, String, Table
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.schema import CheckConstraint, UniqueConstraint
 from starlette.requests import Request
@@ -126,6 +129,42 @@ def _documented_exit_codes() -> list[int]:
     return sorted({int(code) for code in re.findall(r"(?:^|, )(\d+) ", section.strip())})
 
 
+def _missing_optional_member_exit_codes() -> dict[str, int]:
+    """The commands that need an optional Protocol member exit 2 without it (§1.1).
+
+    Each command checks its member before it opens a session, so a stand-in
+    admin whose sink, store or storage lacks the member reaches the real check.
+    """
+    from faststudio.cli._commands import (  # noqa: PLC0415
+        clear_sessions,
+        prune_audit,
+        prune_uploads,
+    )
+    from faststudio.cli._io import CliError, CliIO  # noqa: PLC0415
+
+    def silent(_: str) -> None:
+        return None
+
+    cases = {
+        "optional_member_missing_pruneaudit": (prune_audit, "_audit_log"),
+        "optional_member_missing_clearsessions": (clear_sessions, "_session_store"),
+        "optional_member_missing_pruneuploads": (prune_uploads, "_storage"),
+    }
+    codes: dict[str, int] = {}
+    for label, (command, attribute) in cases.items():
+        admin = types.SimpleNamespace(**{attribute: object()})  # has none of the members
+        args = argparse.Namespace(older_than=30, dry_run=True)
+        io = CliIO(write=silent, error=silent, is_tty=lambda: False)
+        try:
+            asyncio.run(command(admin, args, io))  # type: ignore[arg-type]  # stand-in admin
+        except CliError as exc:
+            codes[label] = exc.code
+        else:
+            msg = f"{label}: the command ran without the optional member"
+            raise RuntimeError(msg)
+    return codes
+
+
 def _observed_exit_codes() -> JSON:
     """Exit codes produced by the real code paths (no database, no terminal)."""
     from faststudio.cli import _failure  # noqa: PLC0415
@@ -140,6 +179,7 @@ def _observed_exit_codes() -> JSON:
         raise RuntimeError(msg)
 
     return {
+        **_missing_optional_member_exit_codes(),
         "help": _quiet_exit_code(["--help"]),
         "usage_error_unknown_command": _quiet_exit_code(["no-such-command"]),
         "usage_error_missing_app": _quiet_exit_code(["clearsessions"]),
@@ -333,6 +373,11 @@ def _headers() -> JSON:
 
 _TS_CONSTANT = re.compile(r"""export\s+const\s+([A-Z][A-Z0-9_]*)\s*=\s*(["'`])([^"'`$]*)\2""")
 _TS_LITERAL = re.compile(r"""(["'`])(faststudio:[^"'`$]*)\1""")
+#: A template literal starting with ``faststudio:`` that interpolates: a key family.
+_TS_TEMPLATE_KEY = re.compile(r"`faststudio:[^`]*\$\{")
+#: ``<anything>.getItem(``, ``?.setItem(``, ``.removeItem(``: the key is the first argument.
+_STORAGE_CALL = re.compile(r"(?:\?\.|\.)\s*(?:getItem|setItem|removeItem)\s*\(\s*([^,)]*)")
+_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 
 
 def _frontend_files() -> Iterator[tuple[str, str]]:
@@ -345,30 +390,58 @@ def _frontend_files() -> Iterator[tuple[str, str]]:
         yield relative, path.read_text(encoding="utf-8")
 
 
-def spa_wire_names() -> JSON:
-    """Wire names in the SPA's source (it is not importable from Python).
-
-    A source scan of ``frontend/src`` (tests excluded):
+def scan_spa(files: Iterable[tuple[str, str]]) -> JSON:
+    """Scan SPA sources (``(path, text)`` pairs) for storage keys and wire constants.
 
     - ``storage_keys``: every ``"faststudio:..."`` string literal, with the
       exported constant that holds it (``file#NAME``) or ``file`` alone;
     - ``constants``: the exported constants holding a cookie or header name
       (``faststudio_...`` or ``X-FastStudio-...``), to compare with the server.
+
+    Raises `RuntimeError`, so nothing escapes the pin, for a ``faststudio:``
+    template literal that interpolates (``${...}``), and for a
+    ``getItem``/``setItem``/``removeItem`` call whose key is neither a pinned
+    ``faststudio:`` literal nor an exported constant holding one.
     """
+    sources = list(files)
     storage: dict[str, set[str]] = {}
     constants: JSON = {}
-    for relative, text in _frontend_files():
+    key_constants: set[str] = set()
+    for relative, text in sources:
+        if _TS_TEMPLATE_KEY.search(text):
+            msg = f"{relative}: a faststudio: storage key built from a template cannot be pinned"
+            raise RuntimeError(msg)
         named = {value: name for name, _, value in _TS_CONSTANT.findall(text)}
         for _, value in _TS_LITERAL.findall(text):
             source = f"{relative}#{named[value]}" if value in named else relative
             storage.setdefault(value, set()).add(source)
+            if value in named:
+                key_constants.add(named[value])
         for value, name in named.items():
             if value.startswith(("faststudio_", "X-FastStudio-")):
                 constants[f"{relative}#{name}"] = value
+    for relative, text in sources:
+        for argument in _STORAGE_CALL.findall(text):
+            key = argument.strip()
+            literal = _TS_LITERAL.fullmatch(key)
+            pinned = (literal is not None and literal.group(2) in storage) or (
+                _IDENTIFIER.fullmatch(key) is not None and key in key_constants
+            )
+            if not pinned:
+                msg = f"{relative}: browser storage key {key!r} is not a pinned faststudio: key"
+                raise RuntimeError(msg)
     return {
-        "storage_keys": {key: sorted(sources) for key, sources in storage.items()},
+        "storage_keys": {key: sorted(found) for key, found in storage.items()},
         "constants": constants,
     }
+
+
+def spa_wire_names() -> JSON:
+    """Wire names in the SPA's source (it is not importable from Python).
+
+    A source scan of ``frontend/src``, tests excluded; see `scan_spa`.
+    """
+    return scan_spa(_frontend_files())
 
 
 def collect_wire_names() -> JSON:
@@ -824,6 +897,39 @@ def _functions(tree: ast.Module) -> Iterator[ast.FunctionDef | ast.AsyncFunction
             yield node
 
 
+#: Where `AuditEvent` may be constructed: the emitters `audit_actions` scans.
+_EVENT_BUILDERS: frozenset[tuple[str, str]] = frozenset(
+    {("faststudio.api._audit", "http_event"), ("faststudio.api._audit", "cli_event")}
+)
+
+
+def _event_constructions(node: ast.AST, function: str) -> Iterator[str]:
+    """The enclosing function (``<module>`` at top level) of each ``AuditEvent(...)`` call."""
+    for child in ast.iter_child_nodes(node):
+        inside = function
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            inside = child.name
+        elif isinstance(child, ast.Call) and _callee(child) == "AuditEvent":
+            yield function
+        yield from _event_constructions(child, inside)
+
+
+def check_audit_event_constructions(modules: Iterable[tuple[str, ast.Module]]) -> None:
+    """Fail when an `AuditEvent` is built outside the emitters `audit_actions` scans.
+
+    An event built anywhere else would carry an `action` no pin sees.
+    """
+    stray = sorted(
+        f"{module}:{function}"
+        for module, tree in modules
+        for function in _event_constructions(tree, "<module>")
+        if (module, function) not in _EVENT_BUILDERS
+    )
+    if stray:
+        msg = f"AuditEvent built outside the scanned emitters: {', '.join(stray)}"
+        raise RuntimeError(msg)
+
+
 def audit_actions() -> JSON:
     """Every audit ``action`` FastStudio emits, with its source, effects and ``changes`` keys.
 
@@ -835,6 +941,7 @@ def audit_actions() -> JSON:
     """
     from faststudio.api._audit import cli_event  # noqa: PLC0415
 
+    check_audit_event_constructions(_modules())
     found: dict[str, dict[str, set[Any]]] = {}
     for module, tree in _modules():
         for function in _functions(tree):
@@ -889,25 +996,34 @@ def field_changes() -> JSON:
 
     ``internal`` is in ``audit_redact``; ``attachment`` is an upload field whose
     stored key is replaced by one with the same file name (still recorded);
-    ``tags`` is a many-to-many field.
+    ``tags`` is a many-to-many field. Snapshots come from `_audit.snapshot`,
+    the entry point the write routes call; it only runs code inside the
+    session (`run_sync`), so an unbound `AsyncSession` and transient objects do.
     """
     from faststudio.api import _audit  # noqa: PLC0415
     from faststudio.registry import resolve_model_admin  # noqa: PLC0415
 
     registered = resolve_model_admin(_sample_admin(), max_page_size=100)
     request = _audit_request()
-    redact = _audit.redacted_fields(cast("Any", request.app.state.faststudio), registered)
     old_key, new_key = f"{'a' * 32}/report.pdf", f"{'b' * 32}/report.pdf"
-    before = _audit._snapshot_sync(
-        registered,
-        redact,
-        _Note(id=1, title="old", internal=_SAMPLE_VALUE, attachment=old_key),
-    )
-    after = _audit._snapshot_sync(
-        registered,
-        redact,
-        _Note(id=1, title="new", internal=_SAMPLE_VALUE + "2", attachment=new_key),
-    )
+
+    async def snapshots() -> tuple[_audit.Snapshot, _audit.Snapshot]:
+        async with AsyncSession() as session:
+            before = await _audit.snapshot(
+                session,
+                request,
+                registered,
+                _Note(id=1, title="old", internal=_SAMPLE_VALUE, attachment=old_key),
+            )
+            after = await _audit.snapshot(
+                session,
+                request,
+                registered,
+                _Note(id=1, title="new", internal=_SAMPLE_VALUE + "2", attachment=new_key),
+            )
+        return before, after
+
+    before, after = asyncio.run(snapshots())
     return {
         "created": _audit.created(after),
         "diff": _audit.diff(before, after),

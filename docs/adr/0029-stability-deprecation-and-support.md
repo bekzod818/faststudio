@@ -15,7 +15,7 @@
 - **Amends:**
   - ADR-0003 and ADR-0011, on how a breaking HTTP change is shipped
     (§1.2);
-  - CONTRIBUTING.md, on deprecations and pins, in M69.
+  - CONTRIBUTING.md, on pins (M67, done) and on deprecations (M69).
 - **Maintainer decisions (2026-12-24):** the support window, the
   deprecation rule, the path to 1.0 and the scope of the promise (plan
   §1). This ADR turns them into rules and changes no code.
@@ -383,8 +383,9 @@ the versions are locked decisions.
     FastStudio major.
 - **Floors are tested.** The `lowest dependencies` CI job tests the core
   floors, and the Redis job tests redis-py 5.0, the `redis` extra's floor.
-  - No job combines redis 5.0 with the core floors, because the lowest job
-    installs only the `excel` extra. M67 closes that gap.
+  - No job combined redis 5.0 with the core floors, because the lowest job
+    installed only the `excel` extra. M67 closed that gap: the lowest job
+    now installs both extras at their floors and runs against Redis.
 
 ### 5. How the promise is enforced
 

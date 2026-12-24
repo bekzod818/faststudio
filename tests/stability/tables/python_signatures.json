@@ -505,7 +505,10 @@
     "kind": "constant",
     "public": true,
     "type": "AllPermissions",
-    "value": "<AllPermissions instance>"
+    "value": {
+      "instance": "faststudio.auth.capabilities.AllPermissions",
+      "state": {}
+    }
   },
   "faststudio.auth.capabilities.AccountManager": {
     "aliases": [],
@@ -1115,10 +1118,26 @@
         {
           "annotation": "Sequence[PasswordValidator]",
           "default": [
-            "<MinimumLengthValidator instance>",
-            "<UserAttributeSimilarityValidator instance>",
-            "<NumericPasswordValidator instance>",
-            "<CommonPasswordValidator instance>"
+            {
+              "instance": "faststudio.auth.validators.MinimumLengthValidator",
+              "state": {
+                "min_length": 12
+              }
+            },
+            {
+              "instance": "faststudio.auth.validators.UserAttributeSimilarityValidator",
+              "state": {
+                "max_similarity": 0.7
+              }
+            },
+            {
+              "instance": "faststudio.auth.validators.NumericPasswordValidator",
+              "state": {}
+            },
+            {
+              "instance": "faststudio.auth.validators.CommonPasswordValidator",
+              "state": {}
+            }
           ],
           "has_default": true,
           "kind": "keyword-only",
@@ -1410,10 +1429,26 @@
     "public": true,
     "type": "tuple",
     "value": [
-      "<MinimumLengthValidator instance>",
-      "<UserAttributeSimilarityValidator instance>",
-      "<NumericPasswordValidator instance>",
-      "<CommonPasswordValidator instance>"
+      {
+        "instance": "faststudio.auth.validators.MinimumLengthValidator",
+        "state": {
+          "min_length": 12
+        }
+      },
+      {
+        "instance": "faststudio.auth.validators.UserAttributeSimilarityValidator",
+        "state": {
+          "max_similarity": 0.7
+        }
+      },
+      {
+        "instance": "faststudio.auth.validators.NumericPasswordValidator",
+        "state": {}
+      },
+      {
+        "instance": "faststudio.auth.validators.CommonPasswordValidator",
+        "state": {}
+      }
     ]
   },
   "faststudio.auth.validators.MinimumLengthValidator": {
@@ -2017,10 +2052,26 @@
         {
           "annotation": "Sequence[PasswordValidator]",
           "default": [
-            "<MinimumLengthValidator instance>",
-            "<UserAttributeSimilarityValidator instance>",
-            "<NumericPasswordValidator instance>",
-            "<CommonPasswordValidator instance>"
+            {
+              "instance": "faststudio.auth.validators.MinimumLengthValidator",
+              "state": {
+                "min_length": 12
+              }
+            },
+            {
+              "instance": "faststudio.auth.validators.UserAttributeSimilarityValidator",
+              "state": {
+                "max_similarity": 0.7
+              }
+            },
+            {
+              "instance": "faststudio.auth.validators.NumericPasswordValidator",
+              "state": {}
+            },
+            {
+              "instance": "faststudio.auth.validators.CommonPasswordValidator",
+              "state": {}
+            }
           ],
           "has_default": true,
           "kind": "keyword-only",
@@ -3398,20 +3449,23 @@
     "public": true,
     "type": "FieldAdapter",
     "value": {
-      "accepts": "<function faststudio.fields._naive_time_column>",
-      "choices": null,
-      "field_type": "time",
-      "match": "<class sqlalchemy.sql.sqltypes.Time>",
-      "max_length": null,
-      "max_value": null,
-      "min_value": null,
-      "supports": {
-        "frozenset": [
-          "order"
-        ]
-      },
-      "to_python": "<function faststudio.fields.<lambda>>",
-      "to_wire": "<function faststudio.fields._time_to_wire>"
+      "instance": "faststudio.fields.FieldAdapter",
+      "state": {
+        "accepts": "<function faststudio.fields._naive_time_column>",
+        "choices": null,
+        "field_type": "time",
+        "match": "<class sqlalchemy.sql.sqltypes.Time>",
+        "max_length": null,
+        "max_value": null,
+        "min_value": null,
+        "supports": {
+          "frozenset": [
+            "order"
+          ]
+        },
+        "to_python": "<function faststudio.fields.<lambda>>",
+        "to_wire": "<function faststudio.fields._time_to_wire>"
+      }
     }
   },
   "faststudio.i18n.LocalizedText": {

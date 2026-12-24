@@ -6,13 +6,17 @@ Four tables, rebuilt from the code and compared with ``tables/http_*.json``:
   relative to ``base_url``, endpoint name, success status, response and body
   models, the query parameters FastAPI declares with their defaults and
   constraints, the parameters FastStudio parses by hand, and whether a session
-  is needed), the ``/assets`` mount, and how the SPA shell and the other
-  non-route paths answer.
+  is needed; an endpoint that reads the query string any other way than
+  through the parsers of ``query/_params.py`` fails the collector), the
+  ``/assets`` mount, and how the SPA shell and the other non-route paths
+  answer.
 - ``http_errors``: every error ``code`` with the HTTP statuses it is sent
   with, how other HTTP errors map to codes, and the validation issue ``type``
   values FastStudio emits itself (Pydantic's own types are an open set and are
   not pinned). Read from the source with ``ast``, so a code path that is hard
-  to reach in a request is still covered.
+  to reach in a request is still covered. Status and code are read by
+  position or keyword; a call where either cannot be resolved (a variable,
+  ``*args``, ``**kwargs``) fails the collector.
 - ``http_limits``: the documented limits and their defaults, read from the
   constants and the ``Admin``, ``ModelAdmin`` and ``Upload`` defaults.
 - ``http_headers``: real requests over ``https://testserver`` with an
@@ -442,6 +446,79 @@ def _module_functions(module_name: str) -> dict[str, ast.FunctionDef | ast.Async
     }
 
 
+#: Text that means a function reads the query string.
+_QUERY_MARKERS = ("query_params", "query_string", *_PARSERS)
+
+
+def _check_query_access(module: str, function: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+    """Allow only `parser(<request>.query_params.multi_items(), ...)`; raise on any other read.
+
+    Anything else (`.get("q")`, iterating it, keeping the items in a variable,
+    the raw `query_string`, `request.url.query`) would read parameters that
+    `parsed_query` does not list.
+    """
+    parents = {
+        child: parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)
+    }
+    where = f"{module}.{function.name}"
+    for node in ast.walk(function):
+        if isinstance(node, ast.Constant) and node.value == "query_string":
+            msg = f"{where}: reads the raw query string; pin it in parsed_query first"
+            raise RuntimeError(msg)
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "query"
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "url"
+        ):
+            msg = f"{where}: reads url.query; pin it in parsed_query first"
+            raise RuntimeError(msg)
+        if not (isinstance(node, ast.Attribute) and node.attr == "query_params"):
+            continue
+        method = parents.get(node)
+        call = parents.get(method) if method is not None else None
+        parser = parents.get(call) if call is not None else None
+        known = (
+            isinstance(method, ast.Attribute)
+            and method.attr == "multi_items"
+            and isinstance(call, ast.Call)
+            and call.func is method
+            and not call.args
+            and isinstance(parser, ast.Call)
+            and _called(parser) in _PARSERS
+            and parser.args[:1] == [call]
+        )
+        if not known:
+            msg = (
+                f"{where}: reads request.query_params outside the known parsers "
+                f"({', '.join(_PARSERS)}); pin the parameters in parsed_query first"
+            )
+            raise RuntimeError(msg)
+
+
+def _check_foreign_call(module: str, name: str) -> None:
+    """Raise when an endpoint calls a FastStudio function of another module that reads the query.
+
+    One level deep: such a function's reads would not be listed in `parsed_query`.
+    """
+    target = vars(sys.modules[module]).get(name)
+    if not inspect.isfunction(target) or target.__module__ == query_params.__name__:
+        return  # classes, builtins, and the parsers themselves
+    if not target.__module__.startswith("faststudio"):
+        return
+    if any(marker in _source(target) for marker in _QUERY_MARKERS):
+        msg = (
+            f"{module}: calls {target.__module__}.{name}, which reads the query string; "
+            "endpoint_reads only follows functions of the endpoint's module"
+        )
+        raise RuntimeError(msg)
+
+
+@cache
+def _source(function: Callable[..., object]) -> str:
+    return inspect.getsource(function)
+
+
 def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
     """What an endpoint reads by hand, found in it and the module functions it calls.
 
@@ -460,6 +537,7 @@ def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
         if name in seen or name not in functions:
             continue
         seen.add(name)
+        _check_query_access(endpoint.__module__, functions[name])
         for node in ast.walk(functions[name]):
             if isinstance(node, ast.Call):
                 called = _called(node)
@@ -469,6 +547,8 @@ def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
                     if allowlist["filters"]:
                         query.add("filter[<field>]")
                 if isinstance(node.func, ast.Name):
+                    if node.func.id not in functions:
+                        _check_foreign_call(endpoint.__module__, node.func.id)
                     pending.append(node.func.id)
                 func = node.func
                 if (
@@ -745,6 +825,43 @@ def _argument_values(
     return values
 
 
+@cache
+def _error_parameters() -> dict[str, tuple[str, str]]:
+    """The status and code parameter names of `ApiError` and `error_response`."""
+    found: dict[str, tuple[str, str]] = {}
+    for name, function in (
+        ("ApiError", api_errors.ApiError.__init__),
+        ("error_response", api_errors.error_response),
+    ):
+        params = [p for p in inspect.signature(function).parameters if p != "self"]
+        found[name] = (params[0], params[1])
+    return found
+
+
+def _error_arguments(path: str, call: ast.Call) -> tuple[ast.expr, ast.expr]:
+    """The status and code expressions of a call, given by position or by keyword.
+
+    Raises on unpacked arguments (`*args`, `**kwargs`) and on a call missing
+    either one, so no call form escapes the table.
+    """
+    where = f"{path}:{call.lineno}: {ast.unparse(call)}"
+    if any(isinstance(arg, ast.Starred) for arg in call.args) or any(
+        keyword.arg is None for keyword in call.keywords
+    ):
+        msg = f"{where}: cannot pin a call with unpacked arguments"
+        raise RuntimeError(msg)
+    names = _error_parameters()[typing.cast("str", _called(call))]
+    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+    found: list[ast.expr] = []
+    for index, name in enumerate(names):
+        node = call.args[index] if index < len(call.args) else keywords.get(name)
+        if node is None:
+            msg = f"{where}: no {name} argument"
+            raise RuntimeError(msg)
+        found.append(node)
+    return found[0], found[1]
+
+
 def errors_table(sources: Mapping[str, str]) -> dict[str, Any]:
     """Build `http_errors` from module sources (`relative path -> text`)."""
     statuses: dict[str, set[int]] = {code: set() for code in typing.get_args(contract.ErrorCode)}
@@ -756,9 +873,7 @@ def errors_table(sources: Mapping[str, str]) -> dict[str, Any]:
         for call in ast.walk(tree):
             if not (isinstance(call, ast.Call) and _called(call) in {"ApiError", "error_response"}):
                 continue
-            if len(call.args) < 2:
-                continue
-            status_node, code_node = call.args[0], call.args[1]
+            status_node, code_node = _error_arguments(path, call)
             status = _status(status_node, ints)
             if isinstance(code_node, ast.Constant) and isinstance(code_node.value, str):
                 codes: tuple[str, ...] = (code_node.value,)

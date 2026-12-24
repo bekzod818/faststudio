@@ -40,7 +40,8 @@ header below is sent. With more than one, admin responses carry
 `Vary: Accept-Language` (added to any existing `Vary`) and
 `Content-Language: <the locale used>`, except:
 - responses under `/assets/` and `/branding/`;
-- upload downloads;
+- upload downloads that succeed (a download's error response, such as a
+  bad `inline`, carries both headers);
 - exports, which are always in `default_locale`, their error responses
   included (ADR-0025 §6).
 

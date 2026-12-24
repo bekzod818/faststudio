@@ -9,6 +9,9 @@ hashes still verify, and check that the SPA and the server agree on names.
 from __future__ import annotations
 
 import argparse
+import ast
+import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -165,3 +168,69 @@ async def test_a_password_hash_from_0_7_1_still_verifies() -> None:
     assert is_password_hash(HASH_0_7_1)
     assert await verify_password_async(HASH_0_7_1, PASSWORD_0_7_1)
     assert not await verify_password_async(HASH_0_7_1, PASSWORD_0_7_1 + "x")
+
+
+def test_every_observed_exit_code_is_documented() -> None:
+    """A new exit code must reach the `faststudio.cli` docstring too (§1.3)."""
+    codes = json.loads(path_for("cli").read_text(encoding="utf-8"))["exit_codes"]
+    assert set(codes["observed"].values()) <= set(codes["documented"])
+
+
+# ------------------------------------------------------------ scanner guards
+
+
+def test_the_spa_scan_rejects_a_templated_storage_key() -> None:
+    source = "const key = `faststudio:cols:${id}`;\nlocalStorage.getItem(key);\n"
+    with pytest.raises(RuntimeError, match="template"):
+        _wire.scan_spa([("frontend/src/cols.ts", source)])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'localStorage.setItem("theme", value);',
+        "sessionStorage.getItem(SOME_KEY);",
+        "window.localStorage.removeItem(key);",
+        "storage?.getItem(otherKey);",
+        "localStorage.setItem(`faststudio:theme`+suffix, value);",
+    ],
+)
+def test_the_spa_scan_rejects_a_storage_call_with_an_unpinned_key(call: str) -> None:
+    files = [
+        ("frontend/src/keys.ts", 'export const THEME_KEY = "faststudio:theme";\n'),
+        ("frontend/src/use.ts", f"{call}\n"),
+    ]
+    with pytest.raises(RuntimeError, match="storage key"):
+        _wire.scan_spa(files)
+
+
+def test_the_spa_scan_accepts_pinned_storage_keys() -> None:
+    files = [
+        ("frontend/src/keys.ts", 'export const THEME_KEY = "faststudio:theme";\n'),
+        (
+            "frontend/src/use.ts",
+            "localStorage.getItem(THEME_KEY);\n"
+            "storage?.setItem(THEME_KEY, next);\n"
+            'sessionStorage.removeItem("faststudio:theme");\n',
+        ),
+    ]
+    assert _wire.scan_spa(files)["storage_keys"] == {
+        "faststudio:theme": ["frontend/src/keys.ts#THEME_KEY", "frontend/src/use.ts"]
+    }
+
+
+def test_audit_events_built_outside_the_emitters_fail_the_scan() -> None:
+    tree = ast.parse("def sign_in():\n    return AuditEvent(action='sudo')\n")
+    with pytest.raises(RuntimeError, match=re.escape("faststudio.api.sudo:sign_in")):
+        _wire.check_audit_event_constructions([("faststudio.api.sudo", tree)])
+
+
+def test_audit_events_are_built_only_by_the_known_emitters_today() -> None:
+    modules = list(_wire._modules())
+    _wire.check_audit_event_constructions(modules)
+    found = {
+        (module, function)
+        for module, tree in modules
+        for function in _wire._event_constructions(tree, "<module>")
+    }
+    assert found == _wire._EVENT_BUILDERS

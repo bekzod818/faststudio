@@ -10,6 +10,7 @@ release only additions are allowed, outside the §1.7 and §1.8 exceptions.
 
 from __future__ import annotations
 
+import logging
 import sys
 
 from tests.stability._tables import TABLE_DIR, collectors, path_for, render
@@ -21,6 +22,9 @@ def main(argv: list[str]) -> int:
     if (argv and not write) or not only <= set(collectors()):
         print(__doc__, file=sys.stderr)
         return 2
+    # The collectors drive real requests; FastStudio's own log records (a
+    # rate-limit notice, for example) are noise here.
+    logging.disable(logging.CRITICAL)
     expected = {path_for(name) for name in collectors()}
     stale = [] if only else [p for p in TABLE_DIR.glob("*.json") if p not in expected]
     changed: list[str] = []

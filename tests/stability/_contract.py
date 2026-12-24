@@ -9,10 +9,20 @@ so the result is the same on every Pydantic version; ``scripts/export_contract.p
 
 **Requests and responses.** ``scripts/export_contract.py`` exports the
 models of ``REQUESTS`` in validation mode (what the server accepts) and those
-of ``RESPONSES`` in serialization mode (what it sends). Each top-level shape
+of ``RESPONSES`` in serialization mode (what it sends). The role of every
+top-level shape is frozen with the baseline in ``contract/roles.json``, and
+the check walks the baseline's shapes: a shape no longer exported (dropped
+from both lists) or whose role changed is reported, never skipped. Each shape
 is checked in its role, and so is every ``$def`` reached from it: a model
 reached from both roles is checked under both rules. ``SpaConfig`` is not
 covered (ADR-0029 §1.2: the SPA and the server ship together) and is skipped.
+
+**Unknown keywords.** Only the keywords in `KNOWN_KEYWORDS` are compared (or
+ignored as annotations); a schema using any other (``allOf``,
+``prefixItems``, ``multipleOf``, ...) in either document raises
+`UnsupportedSchemaError`, so the checker is extended before such a schema
+can pass unchecked. Keywords next to a ``$ref`` (Pydantic's field
+``default``) are compared like the target's own.
 
 **What is compared.** The wire format, not the file: ``$ref``s are resolved,
 so renaming a nested ``$def`` with the same shape is allowed (``$defs`` names
@@ -70,6 +80,8 @@ from typing import Any, Literal
 REPO = Path(__file__).resolve().parents[2]
 CURRENT = REPO / "src" / "faststudio" / "schemas" / "contract.schema.json"
 BASELINE = Path(__file__).resolve().parent / "contract" / "baseline.schema.json"
+#: The role of each top-level shape when the baseline was accepted (written with it).
+ROLES = BASELINE.parent / "roles.json"
 EXPORT_SCRIPT = REPO / "scripts" / "export_contract.py"
 
 #: Top-level shapes outside the stability promise (ADR-0029 §1.2).
@@ -88,10 +100,52 @@ OPEN_RESPONSE_ENUMS = frozenset(
     }
 )
 
+#: Schema keywords the checker compares, or ignores as annotations (`title`,
+#: `description`). Any other keyword, in either document, raises
+#: `UnsupportedSchemaError`: a keyword nobody compares would let a change pass.
+KNOWN_KEYWORDS = frozenset(
+    {
+        "$ref",
+        "additionalProperties",
+        "anyOf",
+        "const",
+        "default",
+        "description",
+        "discriminator",
+        "enum",
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "format",
+        "items",
+        "maxItems",
+        "maxLength",
+        "maxProperties",
+        "maximum",
+        "minItems",
+        "minLength",
+        "minProperties",
+        "minimum",
+        "oneOf",
+        "pattern",
+        "properties",
+        "required",
+        "title",
+        "type",
+    }
+)
+#: Keys of the document itself (scripts/export_contract.py `build_schema`).
+ROOT_KEYS = frozenset(
+    {"$defs", "$schema", "additionalProperties", "description", "properties", "title", "type"}
+)
+
 Role = Literal["request", "response"]
 Schema = Mapping[str, Any]
 _ANY: Schema = {}
-_IGNORED_KEYS = frozenset({"title", "description", "examples"})
+_MISSING = object()
+
+
+class UnsupportedSchemaError(ValueError):
+    """The schema uses something the checker does not compare; extend the checker first."""
 
 
 @cache
@@ -137,12 +191,60 @@ def _def_name(ref: str) -> str:
 
 
 def _resolve(node: Schema, doc: Schema) -> tuple[Schema, str | None]:
-    """Follow `$ref`s; return the schema and the last `$def` name (None if inline)."""
+    """Follow `$ref`s; return the schema and the last `$def` name (None if inline).
+
+    Keywords next to a `$ref` (Pydantic puts a field's `default` there) apply
+    on top of the target, the outermost first.
+    """
     name = None
+    siblings: dict[str, Any] = {}
     while "$ref" in node:
+        siblings = {**{k: v for k, v in node.items() if k != "$ref"}, **siblings}
         name = _def_name(node["$ref"])
         node = doc["$defs"][name]
-    return node, name
+    return ({**node, **siblings} if siblings else node), name
+
+
+def _validate_node(node: object, path: str) -> None:
+    if not isinstance(node, Mapping):
+        msg = f"{path}: a schema must be an object, got {type(node).__name__}"
+        raise UnsupportedSchemaError(msg)
+    unknown = sorted(set(node) - KNOWN_KEYWORDS)
+    if unknown:
+        msg = f"{path}: keywords the contract checker does not compare: {unknown}"
+        raise UnsupportedSchemaError(msg)
+    for name, sub in node.get("properties", {}).items():
+        _validate_node(sub, f"{path}/properties/{name}")
+    for key in ("items", "additionalProperties"):
+        if isinstance(node.get(key), Mapping):
+            _validate_node(node[key], f"{path}/{key}")
+    for key in ("anyOf", "oneOf"):
+        for index, sub in enumerate(node.get(key, ())):
+            _validate_node(sub, f"{path}/{key}/{index}")
+
+
+def validate(doc: Schema, shape_roles: Mapping[str, Role], label: str) -> None:
+    """Refuse a document the checker cannot judge, or roles that do not name its shapes."""
+    unknown = sorted(set(doc) - ROOT_KEYS)
+    if unknown:
+        msg = f"{label}: keys the contract checker does not compare: {unknown}"
+        raise UnsupportedSchemaError(msg)
+    for name, node in doc.get("$defs", {}).items():
+        _validate_node(node, f"{label} $defs/{name}")
+    for name, node in doc.get("properties", {}).items():
+        _validate_node(node, f"{label} properties/{name}")
+    if "properties" in doc and set(doc["properties"]) != set(shape_roles):
+        differ = sorted(set(doc["properties"]) ^ set(shape_roles))
+        msg = f"{label}: the roles and the exported shapes differ: {differ}"
+        raise UnsupportedSchemaError(msg)
+
+
+def load_roles(path: Path) -> dict[str, Role]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not all(r in {"request", "response"} for r in data.values()):
+        msg = f"{path}: expected an object of shape name -> 'request' or 'response'"
+        raise UnsupportedSchemaError(msg)
+    return data
 
 
 def _alternatives(node: Schema, doc: Schema) -> list[tuple[Schema, str | None]]:
@@ -176,19 +278,41 @@ def _values(node: Schema) -> list[object] | None:
     return list(values) if values is not None else None
 
 
-def check(old: Schema, new: Schema, *, shapes: Mapping[str, Role] | None = None) -> list[str]:
+def check(
+    old: Schema,
+    new: Schema,
+    *,
+    shapes: Mapping[str, Role] | None = None,
+    old_roles: Mapping[str, Role] | None = None,
+    new_roles: Mapping[str, Role] | None = None,
+) -> list[str]:
     """Every incompatible change from `old` to `new`; empty when only additions.
 
-    `shapes` maps each top-level shape to its role; default: `roles()`.
+    The shapes checked are the baseline's own (`old_roles`, default: the
+    committed ``roles.json``), so a shape that is no longer exported, or whose
+    role changed, is reported rather than skipped. `new_roles` defaults to
+    `roles()`; `shapes` sets both (for tests).
+
+    Raises:
+        UnsupportedSchemaError: either document uses a keyword the checker
+            does not compare, or the roles do not name its exported shapes.
+
     """
-    shapes = roles() if shapes is None else shapes
+    if shapes is not None:
+        old_roles = new_roles = shapes
+    old_roles = load_roles(ROLES) if old_roles is None else old_roles
+    new_roles = roles() if new_roles is None else new_roles
+    validate(old, old_roles, "baseline")
+    validate(new, new_roles, "current")
     errors: list[str] = []
-    for name in sorted(old.get("$defs", {})):
-        role = shapes.get(name)
-        if role is None or name in UNCOVERED:
-            continue  # nested $defs are checked through the shapes that use them
-        if name not in new.get("$defs", {}):
-            errors.append(f"{name}: top-level {role} shape removed")
+    for name, role in sorted(old_roles.items()):
+        if name in UNCOVERED or name not in old.get("$defs", {}):
+            continue  # `validate` ties the roles to the exported shapes of a real document
+        if name not in new.get("$defs", {}) or name not in new_roles:
+            errors.append(f"{name}: top-level {role} shape removed or no longer exported")
+            continue
+        if new_roles[name] != role:
+            errors.append(f"{name}: role changed from {role} to {new_roles[name]}")
             continue
         context = _Context(old, new, role, path=name, owner=name)
         ref = {"$ref": f"#/$defs/{name}"}
@@ -204,14 +328,20 @@ def _compare(old: Schema, new: Schema, ctx: _Context) -> list[str]:
         if key in ctx.seen:
             return []  # a cycle: assume compatible, the first visit reports
         ctx = replace(ctx, owner=old_name, prop=None, seen=ctx.seen | {key})
+    errors: list[str] = []
+    if (
+        ctx.role == "request"
+        and "default" in old_resolved
+        and old_resolved["default"] != new_resolved.get("default", _MISSING)
+    ):
+        errors.append(f"{ctx.path}: default changed")
     if "discriminator" in old_resolved and "discriminator" in new_resolved:
-        return _compare_tagged(old_resolved, new_resolved, ctx)
+        return errors + _compare_tagged(old_resolved, new_resolved, ctx)
     old_alts = _alternatives(old_resolved, ctx.old_doc)
     new_alts = _alternatives(new_resolved, ctx.new_doc)
     # Requests: every old alternative must still be accepted. Responses: every
     # new alternative must be one an old client reads.
     wide, narrow = (new_alts, old_alts) if ctx.role == "request" else (old_alts, new_alts)
-    errors: list[str] = []
     for alt, alt_name in narrow:
         candidates = [w for w in wide if _covers(_kind(w[0]), _kind(alt))]
         if not candidates:
@@ -260,8 +390,6 @@ def _compare_single(old: Schema, new: Schema, ctx: _Context) -> list[str]:
     """Two alternatives of compatible JSON types."""
     errors = _compare_values(old, new, ctx)
     errors += _compare_bounds(old, new, ctx)
-    if ctx.role == "request" and "default" in old and old.get("default") != new.get("default"):
-        errors.append(f"{ctx.path}: default changed")
     kind = _kind(old) if _kind(old) != "any" else _kind(new)
     if kind == "object":
         errors += _compare_object(old, new, ctx)

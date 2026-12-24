@@ -7,10 +7,12 @@ committed table, so ``test_pins.py`` would fail on it.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import datetime
 import decimal
 import enum
+import functools
 import getpass
 import inspect
 import json
@@ -27,12 +29,13 @@ import pytest
 import faststudio
 from faststudio.admin import Admin
 from faststudio.auth.capabilities import ALL
-from faststudio.auth.passwords import hash_password
+from faststudio.auth.passwords import hash_password, is_password_hash
+from faststudio.auth.validators import MinimumLengthValidator, NumericPasswordValidator
 from faststudio.dashboard import Chart
 from faststudio.exceptions import FastStudioError
 from faststudio.model_admin import OPTION_NAMES, ModelAdmin
 from faststudio.security.rate_limit import RateLimitDecision, RateLimiter
-from faststudio.storage import Storage
+from faststudio.storage import Storage, Upload
 from tests.stability import _python_api
 from tests.stability._python_api import (
     TABLES,
@@ -67,10 +70,12 @@ def as_json(value: object) -> dict[str, typing.Any]:
 
 @pytest.fixture(autouse=True)
 def fresh_namespaces() -> Iterator[None]:
-    """Annotation namespaces are cached per module; mutations must see a fresh one."""
+    """Namespaces and public constants are cached; mutations must see fresh ones."""
     type_namespace.cache_clear()
+    _python_api._public_constants.cache_clear()
     yield
     type_namespace.cache_clear()
+    _python_api._public_constants.cache_clear()
 
 
 # ---------------------------------------------------------------- coverage of the tables
@@ -293,6 +298,173 @@ def test_an_optional_member_is_documented(protocol: str, name: str, facts: dict[
     assert name in text
 
 
+#: Functions that look an attribute up by name, called bare or as `builtins.x`/`inspect.x`.
+_LOOKUP_FUNCTIONS = frozenset({"getattr", "hasattr", "getattr_static"})
+_LOOKUP_MODULES = frozenset({"builtins", "inspect"})
+
+
+def _lookup_function(func: ast.expr) -> str | None:
+    """`getattr` for `getattr`, `builtins.getattr` and `inspect.getattr_static`; else None."""
+    if isinstance(func, ast.Name) and func.id in _LOOKUP_FUNCTIONS:
+        return func.id
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr in _LOOKUP_FUNCTIONS
+        and isinstance(func.value, ast.Name)
+        and func.value.id in _LOOKUP_MODULES
+    ):
+        return func.attr
+    return None
+
+
+def _namespace_of(node: ast.expr) -> ast.expr | None:
+    """`x` for `x.__dict__` or `vars(x)`: looking a name up in them reads an attribute."""
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vars"
+        and node.args
+    ):
+        return node.args[0]
+    return None
+
+
+def _looked_up(target: ast.expr, name: ast.expr) -> str:
+    if isinstance(name, ast.Constant) and isinstance(name.value, str):
+        return name.value
+    return f"<{ast.unparse(target)}, {ast.unparse(name)}>"
+
+
+def _attribute_lookups(source: str) -> set[str]:
+    """The names a module looks up by name: literals, or `<object, expression>`.
+
+    Covers `getattr`, `hasattr` and `inspect.getattr_static`, called bare or
+    through `builtins`/`inspect`, and the namespace forms `vars(x).get(name)`,
+    `x.__dict__.get(name)` and `name in vars(x)` (or `not in`, or `x.__dict__`).
+    A lookup function used other than by a direct call (bound to another name,
+    imported under another name, put in a container) is `<alias name>`: the
+    scan could not follow it, so it must be explained.
+    """
+    found: set[str] = set()
+    called: set[int] = set()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators, strict=True):
+                target = _namespace_of(right)
+                if isinstance(op, ast.In | ast.NotIn) and target is not None:
+                    found.add(_looked_up(target, node.left))
+            continue
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if _lookup_function(func) is not None and len(node.args) >= 2:  # object and name
+            called.add(id(func))
+            found.add(_looked_up(node.args[0], node.args[1]))
+        elif isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+            target = _namespace_of(func.value)
+            if target is not None:
+                found.add(_looked_up(target, node.args[0]))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in _LOOKUP_MODULES:
+            found.update(
+                f"<alias {alias.name}>"
+                for alias in node.names
+                if alias.name in _LOOKUP_FUNCTIONS and alias.asname not in (None, alias.name)
+            )
+        elif isinstance(node, ast.Name | ast.Attribute) and id(node) not in called:
+            name = _lookup_function(node)
+            if name is not None:
+                found.add(f"<alias {name}>")
+    return found
+
+
+def _module_name(path: Path) -> str:
+    return ".".join(path.relative_to(SRC.parent).with_suffix("").parts).removesuffix(".__init__")
+
+
+def _lookups_in_src() -> dict[str, set[str]]:
+    lookups = {
+        _module_name(path): _attribute_lookups(path.read_text(encoding="utf-8"))
+        for path in sorted(SRC.rglob("*.py"))
+    }
+    return {module: names for module, names in lookups.items() if names}
+
+
+def _unexplained(lookups: dict[str, set[str]]) -> dict[str, list[str]]:
+    optional = {name for members in _python_api._OPTIONAL_MEMBERS.values() for name in members}
+    listed = _python_api._NON_PROTOCOL_LOOKUPS
+    unexplained = {
+        module: sorted(names - optional - set(listed.get(module, {})))
+        for module, names in lookups.items()
+    }
+    return {module: names for module, names in unexplained.items() if names}
+
+
+def test_every_attribute_lookup_in_src_is_explained() -> None:
+    """A ratchet (ADR-0029 §1.1): a new `getattr(obj, "x", default)` may be a new optional
+    Protocol member, which must be reviewed and listed in `_OPTIONAL_MEMBERS`; any other
+    lookup goes in `_NON_PROTOCOL_LOOKUPS` with its reason."""
+    assert _unexplained(_lookups_in_src()) == {}
+
+
+def test_no_listed_lookup_is_stale() -> None:
+    lookups = _lookups_in_src()
+    stale = {
+        module: sorted(set(names) - lookups.get(module, set()))
+        for module, names in _python_api._NON_PROTOCOL_LOOKUPS.items()
+    }
+    assert {module: names for module, names in stale.items() if names} == {}
+
+
+def test_a_new_optional_lookup_is_caught() -> None:
+    """Mutation: a backend probe that nobody listed fails the ratchet."""
+    source = 'def f(backend):\n    return getattr(backend, "describe_user", None)\n'
+    lookups = _lookups_in_src()
+    lookups["faststudio.admin"] = lookups["faststudio.admin"] | _attribute_lookups(source)
+    assert _unexplained(lookups) == {"faststudio.admin": ["describe_user"]}
+
+
+def test_a_computed_lookup_is_caught() -> None:
+    source = "def f(store, name):\n    return hasattr(store, name)\n"
+    assert _unexplained({"faststudio.sessions": _attribute_lookups(source)}) == {
+        "faststudio.sessions": ["<store, name>"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ('import builtins\ndef f(s):\n    return builtins.getattr(s, "x")\n', {"x"}),
+        ('import builtins\ndef f(s):\n    return builtins.hasattr(s, "x")\n', {"x"}),
+        ('import inspect\ndef f(s):\n    return inspect.getattr_static(s, "x", None)\n', {"x"}),
+        (
+            'from inspect import getattr_static\ndef f(s):\n    return getattr_static(s, "x")\n',
+            {"x"},
+        ),
+        ('def f(s):\n    return type(s).__dict__.get("x")\n', {"x"}),
+        ('def f(s):\n    return vars(s).get("x")\n', {"x"}),
+        ("look = getattr\n", {"<alias getattr>"}),
+        ("from builtins import hasattr as has\n", {"<alias hasattr>"}),
+        ("def f(s):\n    return [getattr][0](s, 'x')\n", {"<alias getattr>"}),
+        ('def f(s):\n    return "x" in vars(s)\n', {"x"}),
+        ('def f(s):\n    return "x" not in s.__dict__\n', {"x"}),
+        ("def f(s, n):\n    return n in vars(s)\n", {"<s, n>"}),
+        ("def f(s):\n    return s.get('x')\n", set()),
+        ("def f(s):\n    return 'x' in s\n", set()),
+    ],
+)
+def test_every_form_of_attribute_lookup_is_scanned(source: str, found: set[str]) -> None:
+    assert _attribute_lookups(source) == found
+
+
+def test_the_scan_sees_the_getattr_static_in_src() -> None:
+    assert "_has_events" in _lookups_in_src()["faststudio._sync_engine"]
+    assert "supports_statement_cache" in _lookups_in_src()["faststudio._sync_engine"]
+
+
 def test_auth_backend_lists_the_capabilities_as_optional_fields() -> None:
     optional = committed("python_protocols")["faststudio.auth.backend.AuthBackend"]["optional"]
     capabilities = optional["faststudio_capabilities"]["capabilities"]
@@ -344,6 +516,57 @@ def test_normalise(value: object, expected: object) -> None:
     assert normalise(value) == expected
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            MinimumLengthValidator(10),
+            {
+                "instance": "faststudio.auth.validators.MinimumLengthValidator",
+                "state": {"min_length": 10},
+            },
+        ),
+        (
+            NumericPasswordValidator(),
+            {"instance": "faststudio.auth.validators.NumericPasswordValidator", "state": {}},
+        ),
+        (
+            Upload(kind="image"),
+            {
+                "instance": "faststudio.storage.Upload",
+                "state": {"accept": None, "kind": "image", "max_bytes": 10485760},
+            },
+        ),
+    ],
+)
+def test_normalise_renders_the_public_state_of_faststudio_instances(
+    value: object, expected: object
+) -> None:
+    assert normalise(value) == expected
+
+
+def test_normalise_keeps_private_state_out() -> None:
+    validator = MinimumLengthValidator(10)
+    validator._secret = "x"  # type: ignore[attr-defined]  # private state is not rendered
+    state = typing.cast("dict[str, object]", normalise(validator))["state"]
+    assert state == {"min_length": 10}
+
+
+def test_normalise_survives_a_self_referencing_instance() -> None:
+    validator = MinimumLengthValidator(10)
+    validator.me = validator  # type: ignore[attr-defined]
+    state = typing.cast("dict[str, object]", normalise(validator))["state"]
+    assert state == {"me": "<MinimumLengthValidator instance>", "min_length": 10}
+
+
+def test_default_validators_pin_their_arguments() -> None:
+    entry = committed("python_signatures")["faststudio.auth.validators.DEFAULT_VALIDATORS"]
+    assert entry["value"][0] == {
+        "instance": "faststudio.auth.validators.MinimumLengthValidator",
+        "state": {"min_length": 12},
+    }
+
+
 def test_normalise_names_a_platform_dependent_function_by_its_public_name() -> None:
     assert normalise(getpass.getpass) == "<function getpass.getpass>"
 
@@ -359,7 +582,10 @@ def test_normalise_never_shows_a_memory_address() -> None:
 
 def test_a_constant_that_is_a_public_object_does_not_name_itself() -> None:
     entry = committed("python_signatures")["faststudio.auth.capabilities.ALL"]
-    assert entry["value"] == "<AllPermissions instance>"
+    assert entry["value"] == {
+        "instance": "faststudio.auth.capabilities.AllPermissions",
+        "state": {},
+    }
 
 
 def test_the_version_value_is_not_pinned() -> None:
@@ -570,3 +796,63 @@ def test_literals_catch_an_added_value_of_a_parameter(monkeypatch: pytest.Monkey
     _changed(
         "python_literals", collect_literals, "faststudio.auth.guard.WriteRefused.__init__(code)"
     )
+
+
+def test_signatures_catch_a_changed_default_validator(monkeypatch: pytest.MonkeyPatch) -> None:
+    from faststudio.auth import validators  # noqa: PLC0415
+
+    changed = (MinimumLengthValidator(8), *validators.DEFAULT_VALIDATORS[1:])
+    monkeypatch.setattr(validators, "DEFAULT_VALIDATORS", changed)
+    monkeypatch.setattr("faststudio.contrib.auth.DEFAULT_VALIDATORS", changed)
+    _changed(
+        "python_signatures",
+        collect_signatures,
+        "faststudio.auth.validators.DEFAULT_VALIDATORS",
+    )
+
+
+def _cached(function: Callable[..., object]) -> object:
+    return functools.lru_cache(maxsize=None)(function)
+
+
+def _wrapped_partial(function: Callable[..., object]) -> object:
+    return functools.wraps(function)(functools.partial(function))
+
+
+@pytest.mark.parametrize("wrap", [_cached, _wrapped_partial])
+def test_a_wrapped_public_function_keeps_its_signature(
+    monkeypatch: pytest.MonkeyPatch, wrap: Callable[[Callable[..., object]], object]
+) -> None:
+    original = committed("python_signatures")["faststudio.auth.passwords.is_password_hash"]
+    monkeypatch.setattr("faststudio.auth.passwords.is_password_hash", wrap(is_password_hash))
+    entry = as_json(collect_signatures())["faststudio.auth.passwords.is_password_hash"]
+    assert entry == original
+
+
+def test_a_partial_public_function_gets_a_signature(monkeypatch: pytest.MonkeyPatch) -> None:
+    def hashes(value: str, *, strict: bool = False) -> bool:
+        del strict
+        return is_password_hash(value)
+
+    bound = functools.partial(hashes, strict=True)
+    monkeypatch.setattr("faststudio.auth.passwords.is_password_hash", bound)
+    entry = as_json(collect_signatures())["faststudio.auth.passwords.is_password_hash"]
+    assert entry["kind"] == "function"
+    assert [p["name"] for p in entry["parameters"]] == ["value", "strict"]
+    assert entry["parameters"][1]["default"] is True
+
+
+def test_a_wrapped_method_stays_a_member(monkeypatch: pytest.MonkeyPatch) -> None:
+    def validate(self: object, password: str, user_inputs: object = ()) -> None:
+        del self, password, user_inputs
+
+    validate.__module__ = MinimumLengthValidator.__module__
+    monkeypatch.setattr(MinimumLengthValidator, "validate", functools.lru_cache(validate))
+    members = as_json(collect_signatures())["faststudio.auth.validators.MinimumLengthValidator"][
+        "members"
+    ]
+    assert [p["name"] for p in members["validate"]["parameters"]] == [
+        "self",
+        "password",
+        "user_inputs",
+    ]

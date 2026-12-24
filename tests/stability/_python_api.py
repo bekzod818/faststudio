@@ -55,6 +55,10 @@ Four tables, all built from the public names: every module in
     detected, where it is documented and the signature of FastStudio's own
     implementation. ``test_python_api.py`` checks that every listed member is
     really undeclared, looked up with ``getattr`` in ``src/`` and documented.
+    It also ratchets the list: every attribute lookup by name in ``src/``
+    (``getattr``, ``hasattr``, ``inspect.getattr_static``, ``vars(x).get``,
+    ``name in vars(x)``) must be an optional member or appear, with its reason, in
+    ``_NON_PROTOCOL_LOOKUPS``, so a new optional member fails until reviewed.
 
 ``python_exceptions``
     For each public exception class (a public name subclassing
@@ -80,8 +84,14 @@ Stability across Python 3.11-3.13 and the lowest/current dependencies:
   wrapped (``{"frozenset": [...]}``) so that mutable defaults stay visible;
   enum members, classes and functions become ``"<enum E.NAME>"``,
   ``"<class mod.Name>"``, ``"<function mod.name>"``; an object that is
-  itself a public constant becomes ``"<constant path>"``; anything else
-  becomes ``"<TypeName instance>"``. No ``repr`` with a memory address.
+  itself a public constant becomes ``"<constant path>"``; an instance of a
+  FastStudio class becomes ``{"instance": "mod.Name", "state": {...}}`` with
+  its public dataclass fields or public instance attributes, normalised the
+  same way (so ``MinimumLengthValidator(12)`` in ``DEFAULT_VALIDATORS`` pins
+  the 12); an instance of any other class becomes ``"<TypeName instance>"``.
+  No ``repr`` with a memory address.
+- **Wrapped callables** (``functools.wraps``, ``lru_cache``, ``partial``)
+  are functions: they get the signature ``inspect.signature`` reports.
 - **Annotations** are included only when they are the literal source text,
   i.e. the defining module uses ``from __future__ import annotations``.
   Typing objects are never rendered with ``repr``: their text differs
@@ -181,6 +191,223 @@ _OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
     },
 }
 
+#: Every other attribute lookup by name in ``src/faststudio`` (``getattr``,
+#: ``hasattr``, ``inspect.getattr_static``, ``vars(x).get``/``x.__dict__.get``
+#: and ``name in vars(x)``), by module: the literal name, or ``<object, name expression>``
+#: for a computed name, with why it is not an optional Protocol member. A test
+#: requires the lookups in ``src/`` to be exactly these plus the
+#: ``_OPTIONAL_MEMBERS``, so a new optional member cannot appear unreviewed.
+_NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
+    "faststudio._sync_engine": {
+        "<connection._dbapi.info, name>": "DBAPI connection info proxied by the sync wrapper",
+        "<cursor, method>": "DBAPI cursor methods proxied by the sync wrapper",
+        "<dbapi_connection, name>": "DBAPI connection attributes proxied by the sync wrapper",
+        "<error, name>": "DBAPI exception attributes copied by the sync wrapper",
+        "<self._dbapi, name>": "driver connection methods called by the sync wrapper",
+        "<target(), name>": "proxied attributes of a weakly referenced engine or pool",
+        "OptionEngine": "SQLAlchemy internal, probed (ADR-0027 §4)",
+        "__closure__": "the host pool creator's closure (ADR-0027)",
+        "__code__": "the host pool creator's code object (ADR-0027)",
+        "_creator": "SQLAlchemy pool internal (ADR-0027)",
+        "_has_events": (
+            "SQLAlchemy Engine property, read statically to check that the host's "
+            "event listeners are forwarded (ADR-0027)"
+        ),
+        "_max_overflow": "SQLAlchemy pool internal (ADR-0027)",
+        "_proxied": "SQLAlchemy engine internal (ADR-0027)",
+        "_retrieve_proxy_for_target": "SQLAlchemy AsyncEngine internal (ADR-0027)",
+        "await_": "SQLAlchemy 2.1 name of the concurrency helper (absent on 2.0)",
+        "await_only": "SQLAlchemy 2.0 name of the concurrency helper (removed in 2.2)",
+        "cell_contents": "closure cell of the host pool creator (ADR-0027)",
+        "co_freevars": "the host pool creator's free variables (ADR-0027)",
+        "connection_characteristics": "SQLAlchemy dialect attribute",
+        "in_greenlet": (
+            "SQLAlchemy private concurrency helper, resolved defensively so that a "
+            "release without it cannot break `import faststudio` (ADR-0027 §4)"
+        ),
+        "info": "the driver connection's `info` (psycopg), proxied by the sync wrapper",
+        "lastrowid": "DBAPI cursor attribute, optional in PEP 249",
+        "logging_name": "SQLAlchemy pool attribute",
+        "parent": "SQLAlchemy event dispatch internal",
+        "register_at_fork": "os function, absent on Windows",
+        "supports_statement_cache": (
+            "SQLAlchemy dialect flag, read from the host's dialect class itself "
+            "(SQLAlchemy does not inherit it)"
+        ),
+    },
+    "faststudio.actions": {
+        "<entry, SPEC_ATTRIBUTE>": "the @action marker on a host function",
+        "__name__": "the host function's name",
+    },
+    "faststudio.admin": {
+        "<backend, name>": (
+            "required AuthBackend methods, and the removed 0.1.1 guard methods, "
+            "refused or warned about"
+        ),
+        "<limiter, m>": "required RateLimiter methods (isinstance-checked Protocol)",
+        "<route, _ADMIN_ATTR>": "FastStudio's own marker on its routes",
+        "<storage, name>": "required Storage methods (isinstance-checked Protocol)",
+        "<store, m>": "required SessionStore methods (isinstance-checked Protocol)",
+        "<value, method>": "required members of the capability Protocols",
+        "__module__": "the host class's module, for messages",
+        "__qualname__": "the host class's name, for messages",
+        "app": "Starlette app wrappers while finding the router",
+        "router": "Starlette app wrappers while finding the router",
+        "routes": "Starlette router while finding FastStudio's routes",
+    },
+    "faststudio.api._audit": {"<obj, name>": "host model column values"},
+    "faststudio.api._authz": {"<request.state, _VIEWABLE_KEY>": "FastStudio's request state"},
+    "faststudio.api._db_errors": {
+        "args": "DBAPI exception attribute",
+        "pgcode": "psycopg2 exception attribute",
+        "sqlite_errorcode": "sqlite3 exception attribute (Python 3.11+)",
+        "sqlstate": "psycopg 3 and asyncpg exception attribute",
+    },
+    "faststudio.api._escalation": {
+        "<intent.obj, flag>": "host user model flag columns",
+        "<intent.obj, registered.pk_field>": "host model primary key",
+        "<intent.obj, self.codename_attr>": "host permission model column",
+        "<schema, kind>": "PermissionSchema fields",
+    },
+    "faststudio.api._export": {
+        "<obj, spec.name>": "host model column values",
+        "_writer": "openpyxl write-only sheet internal",
+        "out": "openpyxl writer internal",
+    },
+    "faststudio.api._lifecycle": {"<obj, name>": "host model upload columns"},
+    "faststudio.api._records": {"<obj, registered.pk_field>": "host model primary key"},
+    "faststudio.api._scope": {"<request.state, _STATE_KEY>": "FastStudio's request state"},
+    "faststudio.api._serialize": {
+        "<obj, field>": "host model column values",
+        "<obj, name>": "host model column values",
+        "<row, name>": "host model column values",
+        "name": "SQLAlchemy model or table name",
+        "table": "SQLAlchemy column table",
+    },
+    "faststudio.api.actions": {
+        "<o, registered.pk_field>": "host model primary key",
+        "<obj, registered.pk_field>": "host model primary key",
+    },
+    "faststudio.api.models": {
+        "<obj, parent.pk_field>": "host model primary key",
+        "<obj, registered.pk_field>": "host model primary key",
+    },
+    "faststudio.api.passwords": {"<obj, registered.pk_field>": "host model primary key"},
+    "faststudio.api.uploads": {
+        "<obj, field>": "host model upload column",
+        "aclose": (
+            "closes the async iterator a host `Storage.open()` returned, when it has "
+            "`aclose` (async generators do): AsyncGenerator API, not a Storage member"
+        ),
+    },
+    "faststudio.api.write": {
+        "<obj, name>": "host model column values",
+        "<obj, registered.pk_field>": "host model primary key",
+        "name": "SQLAlchemy table name",
+    },
+    "faststudio.audit": {"table": "SQLAlchemy column table"},
+    "faststudio.auth.backend": {"<self, name>": "AuthenticatedUser's own fields, validated"},
+    "faststudio.auth.guard": {
+        "<obj, flag>": "host user model flag columns",
+        "<obj, self._pk_field>": "host user model primary key",
+        "<self._model, flag>": "host user model flag columns",
+        "<self._model, self._pk_field>": "host user model primary key",
+    },
+    "faststudio.auth.model_backend": {
+        "<row, f>": "host user model columns",
+        "<row, flag>": "host user model flag columns",
+        "<row, name>": "host user model columns",
+        "<row, self._password_field>": "host user model password column",
+        "<row, self._pk_field>": "host user model primary key",
+        "<row, self._token_field>": "host user model session token column",
+        "<row, self._username_field>": "host user model username column",
+        "<rows[0], self._password_field>": "host user model password column",
+        "<rows[0], self._pk_field>": "host user model primary key",
+        "<self._model, self._username_field>": "host user model username column",
+        "faststudio": "FastStudio's app state",
+        "length": "SQLAlchemy column type length",
+        "unique": "SQLAlchemy constraint attribute",
+    },
+    "faststudio.auth.permissions": {
+        "<admin_class, flag>": "ModelAdmin options",
+        "<request.state, _ADMIN_KEY>": "FastStudio's request state",
+        "<request.state, _STATE_KEY>": "FastStudio's request state",
+        "faststudio": "FastStudio's app state",
+    },
+    "faststudio.cli._app": {"<target, part>": "the dotted path of `--app`"},
+    "faststudio.contrib.audit.models": {
+        "metadata": "the host declarative base",
+        "registry": "the host declarative base",
+    },
+    "faststudio.contrib.audit.sink": {"rowcount": "SQLAlchemy result attribute"},
+    "faststudio.contrib.auth.backend": {"faststudio": "FastStudio's app state"},
+    "faststudio.contrib.auth.models": {
+        "metadata": "the host declarative base",
+        "registry": "the host declarative base",
+    },
+    "faststudio.contrib.redis._client": {
+        "RedisCluster": (
+            "redis-py asyncio class, looked up defensively (present in every redis>=5)"
+        ),
+        "execute_command": "redis-py client method",
+    },
+    "faststudio.contrib.sessions.models": {
+        "metadata": "the host declarative base",
+        "registry": "the host declarative base",
+    },
+    "faststudio.contrib.sessions.store": {"rowcount": "SQLAlchemy result attribute"},
+    "faststudio.contrib._labels": {
+        "_contrib_labels": "FastStudio's own marker on the contrib admin factory classes",
+        "_labels_derived": "FastStudio's own marker on the contrib admin factory classes",
+        "column_labels": "ModelAdmin option, set on the factory class or by the host",
+    },
+    "faststudio.fields": {
+        "<self, name>": "FieldAdapter's own fields, validated",
+        "timezone": "SQLAlchemy DateTime attribute",
+    },
+    "faststudio.introspection._columns": {
+        "<base, hook>": "SQLAlchemy type value hooks",
+        "<cls, hook>": "SQLAlchemy type value hooks",
+        "<declared, name>": "SQLAlchemy type attributes",
+        "<loaded, name>": "SQLAlchemy type attributes",
+        "_variant_mapping": "SQLAlchemy type internal",
+        "c": "SQLAlchemy table columns",
+        "driver": "SQLAlchemy dialect attribute",
+        "length": "SQLAlchemy column type length",
+        "name": "SQLAlchemy dialect or class name",
+    },
+    "faststudio.introspection._fields": {
+        "length": "SQLAlchemy column type length",
+        "table": "SQLAlchemy column table",
+    },
+    "faststudio.query._list": {"<registered.model, name>": "host model attributes"},
+    "faststudio.query._params": {"name": "SQLAlchemy table name"},
+    "faststudio.query._write": {
+        "<mapper.class_, relationship.key>": "host model relationships",
+        "<obj, mapper.get_property_by_column(column).key>": "host model column values",
+    },
+    "faststudio.registry": {
+        "<self.cls, hook>": "ModelAdmin permission hooks",
+        "<klass, option>": "ModelAdmin options set on a class of the host's admin MRO",
+        "<self.cls, option>": "ModelAdmin options",
+        "__name__": "the host function's name",
+        "columns": "SQLAlchemy column property",
+        "length": "SQLAlchemy column type length",
+        "model": "ModelAdmin.model",
+        "name": "SQLAlchemy table name",
+    },
+    "faststudio.schemas._dynamic": {"<self, name>": "the submitted fields of a write schema"},
+    "faststudio.storage": {
+        "O_BINARY": "os flag, Windows only",
+        "O_DIRECTORY": "os flag, absent on Windows",
+        "O_NOFOLLOW": "os flag, absent on Windows",
+        "O_NONBLOCK": "os flag, absent on Windows",
+        "set_blocking": "os function, absent on Windows before Python 3.12",
+    },
+    "faststudio.theme": {"<os, flag>": "os flags, platform dependent"},
+}
+
+
 _PARAMETER_KINDS = {
     inspect.Parameter.POSITIONAL_ONLY: "positional-only",
     inspect.Parameter.POSITIONAL_OR_KEYWORD: "positional-or-keyword",
@@ -231,6 +458,15 @@ def _assignment(module_name: str, name: str) -> ast.Assign | ast.AnnAssign | Non
     return None
 
 
+def _defines(module_name: str, name: str) -> bool:
+    """Whether `module_name` assigns `name`, or defines it with ``def`` or ``class``."""
+    definitions = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    return _assignment(module_name, name) is not None or any(
+        isinstance(node, definitions) and node.name == name
+        for node in _module_ast(module_name).body
+    )
+
+
 def _imported_from(module_name: str, name: str) -> tuple[str, str] | None:
     """Where `module_name` imports `name` from: (module, original name)."""
     package = importlib.import_module(module_name).__package__ or module_name
@@ -248,15 +484,19 @@ def _imported_from(module_name: str, name: str) -> tuple[str, str] | None:
 
 def defining_path(module_name: str, name: str, obj: object) -> str:
     """The path where `obj`, public as ``module_name.name``, is defined."""
-    if isinstance(obj, type | types.FunctionType):
-        module: str = obj.__module__
-        qualname: str = getattr(obj, "__qualname__", "")
-        if getattr(sys.modules[module], qualname, None) is obj:
-            return f"{module}.{qualname}"
+    module = getattr(obj, "__module__", None)
+    qualname = getattr(obj, "__qualname__", None)
+    if (
+        isinstance(module, str)
+        and isinstance(qualname, str)
+        and module in sys.modules
+        and getattr(sys.modules[module], qualname, None) is obj
+    ):
+        return f"{module}.{qualname}"
     seen: set[tuple[str, str]] = set()
     while (module_name, name) not in seen:
         seen.add((module_name, name))
-        if _assignment(module_name, name) is not None:
+        if _defines(module_name, name):
             return f"{module_name}.{name}"
         source = _imported_from(module_name, name)
         if source is None:
@@ -354,7 +594,40 @@ def normalise(value: object) -> object:
     if container is not NotImplemented:
         return container
     constant = _public_constants().get(id(value))
-    return f"<constant {constant}>" if constant else f"<{type(value).__qualname__} instance>"
+    if constant is not None:
+        return f"<constant {constant}>"
+    return _instance(value) or _opaque(value)
+
+
+def _opaque(value: object) -> str:
+    return f"<{type(value).__qualname__} instance>"
+
+
+#: Instances being rendered, so that a reference cycle ends in an opaque tag.
+_RENDERING: set[int] = set()
+
+
+def _instance(value: object) -> dict[str, object] | None:
+    """An instance of a FastStudio class with its public state; None for other classes.
+
+    The state is its public dataclass fields, or its public instance attributes
+    (``vars()`` without ``_`` names), each normalised like a default.
+    """
+    cls = type(value)
+    if not cls.__module__.startswith(TOP_LEVEL):
+        return None
+    if id(value) in _RENDERING:
+        return None
+    if dataclasses.is_dataclass(value):
+        items = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+    else:
+        items = dict(getattr(value, "__dict__", {}))
+    _RENDERING.add(id(value))
+    try:
+        state = {name: normalise(item) for name, item in items.items() if not name.startswith("_")}
+    finally:
+        _RENDERING.discard(id(value))
+    return {"instance": f"{cls.__module__}.{cls.__qualname__}", "state": state}
 
 
 # ---------------------------------------------------------------- signatures
@@ -405,13 +678,32 @@ def _is_faststudio_function(value: object) -> bool:
     return getattr(function, "__module__", "").startswith(TOP_LEVEL)
 
 
+def is_function_like(value: object) -> bool:
+    """A function, or a wrapper of one (``functools.wraps``, ``lru_cache``, ``partial``)."""
+    return not isinstance(value, type) and (
+        isinstance(value, types.FunctionType | functools.partial) or hasattr(value, "__wrapped__")
+    )
+
+
+def underlying_function(value: object) -> types.FunctionType | None:
+    """The plain function behind a function-like value, if there is one."""
+    while not isinstance(value, types.FunctionType):
+        if isinstance(value, functools.partial):
+            value = value.func
+        elif hasattr(value, "__wrapped__"):
+            value = value.__wrapped__
+        else:
+            return None
+    return value
+
+
 def member_entry(value: object) -> dict[str, object] | None:
     """A method, classmethod, staticmethod or property; None for other attributes."""
     if isinstance(value, classmethod | staticmethod):
         kind = "classmethod" if isinstance(value, classmethod) else "staticmethod"
         return {"kind": kind, **callable_entry(value.__func__)}
-    if isinstance(value, types.FunctionType):
-        return {"kind": "method", **callable_entry(value)}
+    if is_function_like(value):
+        return {"kind": "method", **callable_entry(typing.cast("Callable[..., object]", value))}
     if isinstance(value, property):
         entry: dict[str, object] = {"kind": "property", "settable": value.fset is not None}
         if value.fget is not None:
@@ -553,20 +845,18 @@ def value_entry(path: str, obj: object) -> dict[str, object]:
     entry: dict[str, object] = {"kind": "constant", "type": type(obj).__qualname__}
     if path in VOLATILE_VALUES:
         return entry
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        entry["value"] = {f.name: normalise(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+    if id(obj) in _public_constants():  # `normalise` would name the constant itself
+        entry["value"] = _instance(obj) or _opaque(obj)
     else:
         entry["value"] = normalise(obj)
-        if id(obj) in _public_constants():  # it would name itself
-            entry["value"] = f"<{type(obj).__qualname__} instance>"
     return entry
 
 
 def object_entry(path: str, obj: object) -> dict[str, object]:
     if isinstance(obj, type):
         return class_entry(obj)
-    if isinstance(obj, types.FunctionType):
-        return {"kind": "function", **callable_entry(obj)}
+    if is_function_like(obj):
+        return {"kind": "function", **callable_entry(typing.cast("Callable[..., object]", obj))}
     return value_entry(path, obj)
 
 
@@ -791,8 +1081,9 @@ def _class_literals(table: dict[str, dict[str, object]], path: str, cls: type) -
             function = value.__func__ if isinstance(value, classmethod | staticmethod) else value
             if isinstance(value, property):
                 function = value.fget
-            if isinstance(function, types.FunctionType) and _is_faststudio_function(function):
-                _function_literals(table, f"{path}.{name}", function)
+            plain = underlying_function(function)
+            if plain is not None and _is_faststudio_function(plain):
+                _function_literals(table, f"{path}.{name}", plain)
 
 
 def collect_literals() -> dict[str, object]:
@@ -800,8 +1091,8 @@ def collect_literals() -> dict[str, object]:
     for path, (obj, _) in canonical_objects().items():
         if isinstance(obj, type):
             _class_literals(table, path, obj)
-        elif isinstance(obj, types.FunctionType):
-            _function_literals(table, path, obj)
+        elif (function := underlying_function(obj)) is not None:
+            _function_literals(table, path, function)
         elif is_literal(obj):
             table[path] = {"values": literal_values(obj), "aliases": [], "exported": True}
     for entry in list(table.values()):

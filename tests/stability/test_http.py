@@ -17,13 +17,16 @@ from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute
 
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api.models import list_items
 from faststudio.query import _params as query_params
+from faststudio.query._params import parse_list_params
 from faststudio.security import headers as security_headers
 from tests.stability import _http
 from tests.stability._http import (
     Site,
     build_site,
     describe_route,
+    endpoint_reads,
     errors_table,
     flat_routes,
     routes_table,
@@ -202,12 +205,49 @@ def test_a_changed_http_exception_mapping_changes_http_errors() -> None:
         "raise ApiError(status, 'conflict')",  # a status from a variable
         "raise ApiError(409, 'gone_away')",  # not an ErrorCode
         "Issue(loc=[], msg='', type=kind_of(x))",  # an issue type from a call
+        "raise ApiError(*args)",  # review M67-3: unpacked arguments
+        "raise ApiError(404, **options)",
+        "raise ApiError(code='not_found')",  # no status at all
+        "return error_response(status_code=404)",  # no code at all
+        "raise ApiError()",
     ],
 )
 def test_an_unpinnable_error_fails_the_collector(line: str) -> None:
     sources = source_files()
     with pytest.raises(RuntimeError):
         errors_table({**sources, "api/extra.py": f"def f():\n    {line}\n"})
+
+
+@pytest.mark.parametrize(
+    "keyword_form",
+    [
+        'raise ApiError(status_code=410, code="not_found")',
+        'raise ApiError(code="not_found", status_code=410)',
+        'raise ApiError(410, code="not_found")',
+    ],
+)
+def test_keyword_arguments_are_read(keyword_form: str) -> None:
+    """Review M67-3: the keyword form of a call used to be skipped."""
+    after = _errors_with("api/dashboard.py", 'raise ApiError(404, "not_found")', keyword_form)
+    assert after["codes"]["not_found"] == [404, 410]
+
+
+def test_the_keyword_form_of_the_same_call_changes_nothing() -> None:
+    same = _errors_with(
+        "api/dashboard.py",
+        'raise ApiError(404, "not_found")',
+        'raise ApiError(status_code=404, code="not_found")',
+    )
+    assert same == errors_table(source_files())
+
+
+def test_error_response_keywords_are_read() -> None:
+    after = _errors_with(
+        "api/errors.py",
+        'return error_response(400, "invalid_query", locale=scope_locale(request.scope))',
+        'return error_response(code="invalid_query", status_code=418, locale="en")',
+    )
+    assert 418 in after["codes"]["invalid_query"]
 
 
 def test_every_error_code_is_emitted() -> None:
@@ -254,3 +294,66 @@ def test_headers_cover_the_documented_behaviour() -> None:
     ]
     assert scenarios["unsafe request without X-FastStudio-CSRF"]["code"] == "csrf_failed"
     assert "strict-transport-security" not in scenarios["SPA shell over plain HTTP"]["headers"]
+
+
+# --------------------------------------------------------------------------- endpoint_reads
+
+
+async def reads_the_list_parser(request: Request, registered: ModelDep) -> None:
+    """The known pattern: `request.query_params.multi_items()` straight into a parser."""
+    parse_list_params(request.query_params.multi_items(), registered, 10, max_list_offset=1)
+
+
+async def reads_one_parameter(request: Request) -> object:
+    return request.query_params["q"]
+
+
+async def reads_with_get(request: Request) -> object:
+    return request.query_params.get("q")
+
+
+async def keeps_the_items(request: Request, registered: ModelDep) -> None:
+    items = request.query_params.multi_items()
+    parse_list_params(items, registered, 10, max_list_offset=1)
+
+
+async def iterates(request: Request) -> object:
+    return dict(request.query_params)
+
+
+async def _helper(request: Request) -> object:
+    return request.query_params.multi_items()
+
+
+async def reads_through_a_helper(request: Request) -> object:
+    return await _helper(request)
+
+
+async def parses_in_another_module(
+    request: Request, registered: ModelDep, session: DbSession
+) -> object:
+    return await list_items(request, registered, session)
+
+
+def test_the_known_parser_pattern_is_read() -> None:
+    assert endpoint_reads(reads_the_list_parser) == {
+        "body": [],
+        "query": ["filter[<field>]", "ordering", "page", "page_size", "parent", "q", "related_to"],
+    }
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        reads_one_parameter,
+        reads_with_get,
+        keeps_the_items,
+        iterates,
+        reads_through_a_helper,
+        parses_in_another_module,
+    ],
+)
+def test_other_query_reads_fail_the_collector(endpoint: Callable[..., object]) -> None:
+    """Review M67-4: a parameter read outside the known parsers would be missed."""
+    with pytest.raises(RuntimeError, match="query"):
+        endpoint_reads(endpoint)

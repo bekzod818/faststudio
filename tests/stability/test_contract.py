@@ -164,7 +164,7 @@ def _swap(
 REJECTED: dict[str, tuple[Mutation, str]] = {
     "removed top-level $def": (
         lambda d: d["$defs"].pop("Req"),
-        "Req: top-level request shape removed",
+        "Req: top-level request shape removed or no longer exported",
     ),
     "removed nested $def": (
         lambda d: _swap(d, "Child", ("Resp", "child", STR)),
@@ -457,34 +457,47 @@ def test_type_lists_are_unions(
 # --------------------------------------------------------------------------- the entry point
 
 
+Files = tuple[Path, Path, Path]
+
+
 @pytest.fixture
-def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
-    baseline, current = tmp_path / "contract" / "baseline.json", tmp_path / "current.json"
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Files:
+    folder = tmp_path / "contract"
+    baseline, roles, current = folder / "baseline.json", folder / "roles.json", tmp_path / "c.json"
     monkeypatch.setattr(contract_baseline, "BASELINE", baseline)
+    monkeypatch.setattr(contract_baseline, "ROLES", roles)
     monkeypatch.setattr(contract_baseline, "CURRENT", current)
-    return baseline, current
+    return baseline, roles, current
 
 
 def _write(path: Path, schema: dict[str, Any]) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(schema, indent=2, sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     return text
 
 
-def test_write_creates_a_missing_baseline(files: tuple[Path, Path]) -> None:
-    baseline, current = files
+def _accepted(files: Files, schema: dict[str, Any]) -> str:
+    """Write `schema` and today's roles as an accepted baseline."""
+    baseline, roles, _ = files
+    _write(roles, dict(_contract.roles()))
+    return _write(baseline, schema)
+
+
+def test_write_creates_a_missing_baseline(files: Files) -> None:
+    baseline, roles, current = files
     text = _write(current, _real())
     assert contract_baseline.main([]) == 1
     assert not baseline.exists()
     assert contract_baseline.main(["--write"]) == 0
     assert baseline.read_text(encoding="utf-8") == text
+    assert json.loads(roles.read_text(encoding="utf-8")) == _contract.roles()
     assert contract_baseline.main([]) == 0
 
 
-def test_write_records_additions(files: tuple[Path, Path]) -> None:
-    baseline, current = files
-    baseline.parent.mkdir()
-    _write(baseline, _real())
+def test_write_records_additions(files: Files) -> None:
+    baseline, _, current = files
+    _accepted(files, _real())
     added = _real()
     added["$defs"]["ListResponse"]["properties"]["next"] = {"type": "integer"}
     text = _write(current, added)
@@ -493,12 +506,9 @@ def test_write_records_additions(files: tuple[Path, Path]) -> None:
     assert baseline.read_text(encoding="utf-8") == text
 
 
-def test_write_refuses_a_breaking_change(
-    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
-) -> None:
-    baseline, current = files
-    baseline.parent.mkdir()
-    before = _write(baseline, _real())
+def test_write_refuses_a_breaking_change(files: Files, capsys: pytest.CaptureFixture[str]) -> None:
+    baseline, _, current = files
+    before = _accepted(files, _real())
     broken = _real()
     del broken["$defs"]["Row"]["properties"]["pk"]
     _write(current, broken)
@@ -508,6 +518,128 @@ def test_write_refuses_a_breaking_change(
     assert contract_baseline.main([]) == 1
 
 
-def test_usage_errors(files: tuple[Path, Path]) -> None:
+def test_write_refuses_a_shape_dropped_from_the_export_lists(
+    files: Files, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review M67-1: a shape removed from `RESPONSES` kept its $def and was skipped."""
+    baseline, roles, current = files
+    before = _accepted(files, _real())
+    roles_before = roles.read_text(encoding="utf-8")
+    dropped = {n: r for n, r in _contract.roles().items() if n != "ActionResponse"}
+    monkeypatch.setattr(_contract, "roles", lambda: dropped)
+    exported = _real()
+    del exported["properties"]["ActionResponse"]
+    _write(current, exported)
+    assert contract_baseline.main(["--write"]) == 1
+    assert baseline.read_text(encoding="utf-8") == before
+    assert roles.read_text(encoding="utf-8") == roles_before
+    assert "ActionResponse: top-level response shape removed or no longer exported" in (
+        capsys.readouterr().err
+    )
+
+
+def test_roles_file_missing_with_a_baseline_is_an_error(files: Files) -> None:
+    baseline, roles, current = files
+    _accepted(files, _real())
+    roles.unlink()
+    _write(current, _real())
+    assert contract_baseline.main([]) == 1
+    assert contract_baseline.main(["--write"]) == 1
+    assert baseline.exists()
+    assert not roles.exists()
+
+
+def test_usage_errors(files: Files) -> None:
     del files
     assert contract_baseline.main(["--force"]) == 2
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+def test_committed_roles_match_the_export_script() -> None:
+    assert _contract.load_roles(_contract.ROLES) == _contract.roles()
+
+
+ROLES_OLD: dict[str, Role] = {"Req": "request", "Resp": "response"}
+
+
+@pytest.mark.parametrize(
+    ("new_roles", "expected"),
+    [
+        ({"Req": "request"}, "Resp: top-level response shape removed or no longer exported"),
+        (
+            {"Req": "request", "Resp": "request"},
+            "Resp: role changed from response to request",
+        ),
+    ],
+)
+def test_shapes_follow_the_baseline_roles(new_roles: dict[str, Role], expected: str) -> None:
+    """The baseline's own roles drive the check, not the current export lists."""
+    errors = check(_base(), _base(), old_roles=ROLES_OLD, new_roles=new_roles)
+    assert errors == [expected]
+
+
+def test_baseline_roles_must_name_the_baseline_shapes() -> None:
+    old = _base()
+    old["properties"] = {"Req": {"$ref": "#/$defs/Req"}, "Resp": {"$ref": "#/$defs/Resp"}}
+    with pytest.raises(_contract.UnsupportedSchemaError, match="Resp"):
+        check(old, _base(), old_roles={"Req": "request"}, new_roles=ROLES_OLD)
+
+
+UNMODELLED = {
+    "prefixItems": [STR],
+    "allOf": [STR],
+    "multipleOf": 2,
+    "uniqueItems": True,
+    "propertyNames": STR,
+    "dependentRequired": {"a": ["b"]},
+    "not": NULL,
+    "exclusiveMinimumX": 1,
+}
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+@pytest.mark.parametrize(("keyword", "value"), UNMODELLED.items(), ids=UNMODELLED.keys())
+def test_unmodelled_keywords_raise(side: str, keyword: str, value: object) -> None:
+    """Review M67-2: a keyword the checker does not compare must never pass silently."""
+    changed = _base()
+    _req(changed)["tags"][keyword] = value
+    old, new = (changed, _base()) if side == "old" else (_base(), changed)
+    with pytest.raises(_contract.UnsupportedSchemaError, match=keyword):
+        check(old, new, shapes=SHAPES)
+
+
+def test_unmodelled_root_keys_raise() -> None:
+    new = _base()
+    new["if"] = {}
+    with pytest.raises(_contract.UnsupportedSchemaError, match="if"):
+        check(_base(), new, shapes=SHAPES)
+
+
+def _ref_default(default: str) -> dict[str, Any]:
+    doc = _base()
+    doc["$defs"]["Mode"] = {"type": "string", "enum": ["fast", "slow"]}
+    _req(doc)["mode"] = {"$ref": "#/$defs/Mode", "default": default}
+    return doc
+
+
+def test_a_changed_default_next_to_a_ref_is_rejected() -> None:
+    """Review M67-2: Pydantic emits `{"$ref": ..., "default": ...}`; the sibling counts."""
+    assert check(_ref_default("fast"), _ref_default("fast"), shapes=SHAPES) == []
+    assert check(_ref_default("fast"), _ref_default("slow"), shapes=SHAPES) == [
+        "Req.mode: default changed"
+    ]
+
+
+def test_a_changed_default_on_a_union_is_rejected() -> None:
+    old, new = _base(), _base()
+    for doc, default in ((old, "a"), (new, None)):
+        _req(doc)["either"]["default"] = default
+    assert check(old, new, shapes=SHAPES) == ["Req.either: default changed"]
+
+
+def test_response_defaults_are_ignored() -> None:
+    old, new = _base(), _base()
+    _resp(new)["label"]["default"] = "x"
+    assert check(old, new, shapes=SHAPES) == []
