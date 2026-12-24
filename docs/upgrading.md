@@ -33,8 +33,9 @@ database schema and settings, and no new runtime dependency.
     successful sign-in in the audit log.
 - **Host messages are sanitized.** The message of a `WriteRefused` is sent
   as plain text, capped in length, with control and invisible formatting
-  characters removed. Column comments shown as help text get the same
-  treatment.
+  characters removed. Column comments shown as help text are cleaned the
+  same way and cut to 500 characters (line breaks become spaces); startup
+  never fails because of a comment.
 
 ### Check these if they apply to you
 
@@ -49,8 +50,9 @@ database schema and settings, and no new runtime dependency.
 - **An `ActionRefused` whose message is not a `str`** still shows the
   generic text, and now logs a warning.
 - **`Theme` is declared keyword-only.** Construction does not change, but
-  a positional `case Theme(...)` pattern no longer matches; use keyword
-  patterns.
+  a positional pattern such as `case Theme(primary)` now raises
+  `TypeError` ("accepts 0 positional sub-patterns"); use keyword patterns
+  (`case Theme(primary=primary)`).
 - **A custom `AuthBackend`** must change `auth_version` when the password
   changes and when `rotate_session_token` runs. This was already required
   for stateless sessions; 0.8 logs an error when it does not happen. See
