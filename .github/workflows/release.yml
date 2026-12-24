@@ -89,7 +89,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           # Tag == v + __version__, and only X.Y.Z or X.Y.Z{a,b,rc}N: a dev,
-          # post or local version (e.g. main's 0.8.0.dev0) never reaches PyPI.
+          # post or local version (e.g. main's X.Y.Z.dev0) never reaches PyPI.
           uv run --no-project python scripts/check_release_tag.py "${GITHUB_REF_NAME}"
       - name: Check the ref of a manual run (main or release/1.N only)
         if: github.event_name == 'workflow_dispatch'
@@ -100,7 +100,7 @@ jobs:
         run: uv run --no-project python scripts/check_release_tag.py --ref "$RELEASE_REF"
       - name: Check __version__ is releasable (manual TestPyPI run, no tag)
         if: github.event_name == 'workflow_dispatch'
-        # A dev, post or local version (main's 0.8.0.dev0) is not published
+        # A dev, post or local version (main's X.Y.Z.dev0) is not published
         # to TestPyPI either.
         run: uv run --no-project python scripts/check_release_tag.py --current
       # Full gate on the exact commit being released: a tag on a red commit
