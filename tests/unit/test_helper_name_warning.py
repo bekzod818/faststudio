@@ -254,6 +254,7 @@ def _rbac(url: str, tmp_path: Path) -> FastAPI:
 
 def _sqlmodel(url: str, tmp_path: Path) -> FastAPI:
     del tmp_path
+    pytest.importorskip("sqlmodel")  # an optional extra (absent at the lowest floors)
     from examples.sqlmodel.app import create_app  # noqa: PLC0415
 
     return create_app(url)
