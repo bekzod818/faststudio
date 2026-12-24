@@ -216,7 +216,7 @@ Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.storage.*` | keep | |
 | `py:faststudio.storage.Storage.keys` | document | Optional members are detected differently: `prune` and `clear_expired` must be coroutine functions, `keys` only callable (it is an async generator). Migration: none; the docs now state how each optional member is detected. |
 | `py:faststudio.theme.*` | keep | |
-| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` no longer matches; use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
+| `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` raises `TypeError` (ADR-0030 erratum); use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
 
 ## Literal types (literal)
 

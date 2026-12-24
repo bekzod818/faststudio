@@ -279,8 +279,10 @@ def test_the_examples_do_not_warn(
     assert _helper_warnings(caplog) == []
 
 
+_ROOT = Path(__file__).resolve().parents[2]
 _COMPAT_APPS = sorted(
-    ".".join(path.with_suffix("").parts) for path in Path("tests/compat").glob("v*/*/app.py")
+    ".".join(path.relative_to(_ROOT).with_suffix("").parts)
+    for path in (_ROOT / "tests" / "compat").glob("v*/*/app.py")
 )
 
 

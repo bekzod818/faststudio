@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
-from faststudio._i18n import Text
+from faststudio._i18n import BUILTIN_LOCALES, Text
 from faststudio.api import _audit, _lifecycle
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
@@ -568,8 +568,11 @@ def refusal_error(exc: WriteRefused) -> ApiError:
         return ApiError(500, "internal_error")
     raw: object = getattr(exc, "message", None)
     # FastStudio's own guard texts keep their translation; anything else (a
-    # `Text` subclass, or a `Text` whose English needs cleaning) is cleaned.
-    if type(raw) is Text and plain_message(raw) == str(raw):
+    # `Text` subclass, or a `Text` that needs cleaning in any built-in locale,
+    # its parameters included) is cleaned.
+    if type(raw) is Text and all(
+        plain_message(raw.render(locale)) == raw.render(locale) for locale in BUILTIN_LOCALES
+    ):
         return ApiError(409, code, raw)
     return ApiError(409, code, plain_message(raw if isinstance(raw, str) else None))
 

@@ -86,11 +86,21 @@ async def db(tmp_path: Any) -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture
+def locales() -> tuple[str, ...]:
+    """The admin's locales; a test parametrizes it to speak uz or ru."""
+    return ("en",)
+
+
+@pytest.fixture
 def backend(
-    app: FastAPI, db: AsyncEngine, secret_key: str, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI,
+    db: AsyncEngine,
+    secret_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    locales: tuple[str, ...],
 ) -> ModelUserBackend:
     backend = ModelUserBackend(AdminUser)
-    admin = Admin(app, engine=db, auth_backend=backend, secret_key=secret_key)
+    admin = Admin(app, engine=db, auth_backend=backend, secret_key=secret_key, locales=locales)
     admin.register(AdminUserAdmin)
     admin.register(TeamAdmin)
     guard = guard_of(backend)
@@ -271,3 +281,44 @@ async def test_only_faststudio_own_clean_text_skips_the_cleaning(
     assert message == plain_message(str(raw))
     assert "\x1b" not in message
     assert "\u202e" not in message
+
+
+_EVERY_LOCALE = pytest.mark.parametrize("locales", [("en", "uz", "ru")])
+
+
+@pytest.mark.usefixtures("backend")
+@_EVERY_LOCALE
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize("locale", ["uz", "ru"])
+async def test_a_text_with_a_dirty_parameter_is_cleaned_in_every_locale(
+    sign_in: SignIn, site: str, locale: str
+) -> None:
+    """Clean English is not enough: the parameter shows up in the uz and ru texts."""
+    raw = Text.english("Clean english", "issue.value_error", error="\x1b[2J\u202eEVIL")
+    Raised.error = WriteRefused("last_admin", raw)
+    send, _ = SITES[site]
+    alice = await sign_in("alice")
+    alice.http.headers["accept-language"] = locale
+    response = await send(alice)
+    assert response.status_code == 409
+    message = response.json()["error"]["message"]
+    assert "\x1b" not in message
+    assert "\u202e" not in message
+
+
+@pytest.mark.usefixtures("backend")
+@_EVERY_LOCALE
+@pytest.mark.parametrize("site", sorted(SITES))
+@pytest.mark.parametrize("locale", ["uz", "ru"])
+async def test_the_guard_texts_keep_their_translation(
+    sign_in: SignIn, site: str, locale: str
+) -> None:
+    raw = Text("error.last_admin")
+    Raised.error = WriteRefused("last_admin", raw)
+    send, _ = SITES[site]
+    alice = await sign_in("alice")
+    alice.http.headers["accept-language"] = locale
+    response = await send(alice)
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == raw.render(locale)
+    assert raw.render(locale) != str(raw)
