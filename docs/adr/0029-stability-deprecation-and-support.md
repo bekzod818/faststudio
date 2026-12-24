@@ -151,6 +151,9 @@ except under the security exception in §1.7 and the hardening rule in
   `/api/v2`, with `schema_version "2"`, and only in a major release.
   - This amends ADR-0003 and ADR-0011, which required only `"2"`.
   - The ADR for 2.0 decides whether 2.0 still serves `/api/v1`.
+  - Security limits may still tighten in a 1.x minor under §1.8. They keep
+    their documented status and error `code` (`400 invalid_query`), so no
+    new status code appears without notice.
 - **Not covered:**
   - the human-readable `message` and `msg` texts, which are localized
     (ADR-0025);
@@ -238,6 +241,10 @@ do.
   warning about an insecure configuration (for example
   `secure_cookies=False`), although §2 otherwise allows new warnings only
   in minor releases.
+  - The warning is a `faststudio` log record, as `admin.py` already
+    reports host misuse with `logger.warning`.
+  - It is never a `warnings.warn`: that would fail every host test suite
+    that runs with `-W error`, which is a break in a patch.
 - **Records.** The CHANGELOG marks it **Security** and says what to change,
   and `SECURITY.md` states the exception.
 
@@ -252,11 +259,13 @@ for defaults that exist to protect the host.
   - cookie attributes;
   - session lifetime and idle timeouts;
   - password-hash cost;
-  - secret-strength checks (`MIN_SECRET_LENGTH`,
-    `MIN_HANDWRITTEN_SECRET_LENGTH`);
+  - the documented secret-strength rule, that is, the minimum length of
+    `FASTSTUDIO_SECRET_KEY`. The constants that implement it stay private.
   - rate limits;
-  - size and length limits (page size, `q` length, the list offset cap,
-    upload and import sizes).
+  - size and length limits: the `q` length, the list offset cap, upload
+    and import sizes, and the built-in ceiling on `max_page_size`. A
+    value the host sets explicitly is Python API under §1.1 and is never
+    lowered behind the host's back.
 - **Conditions:**
   - It ships only in a minor release, never in a patch, except under §1.7.
   - It has a CHANGELOG **Security** entry that names the old and the new
@@ -265,6 +274,13 @@ for defaults that exist to protect the host.
     feasible and safe (an `Admin` argument or a `ModelAdmin` option).
   - It fails loudly when a host's configuration can no longer start, for
     example a secret that is now too short.
+  - **Warning first.** When the tightened value would stop a configuration
+    that starts today, the previous minor release warns first, through the
+    `faststudio` logger at startup. Examples are a secret that becomes too
+    short, or a cookie-attribute option that is removed. §1.7 skips this
+    step.
+  - **Changes that let the app still start** keep only the conditions
+    above. Examples are headers, CSP, session lifetime and hash cost.
 - **What it does not cover.** Renaming or removing a name, a route or a
   wire name. Those still follow §2.
 
@@ -302,7 +318,8 @@ for defaults that exist to protect the host.
   - the old behaviour stays the default and warns when someone relies on
     it;
   - the new behaviour is opt-in;
-  - the default flips only in a major release.
+  - the default flips only in a major release, except a security default
+    under §1.8 or a change under §1.7.
 - **What every deprecation must have:**
   - a CHANGELOG **Deprecated** entry with the migration;
   - a row in `docs/deprecations.md`: what, since, removed in,
@@ -310,7 +327,8 @@ for defaults that exist to protect the host.
   - a test that asserts the exact warning with `pytest.warns`;
   - a test that the old path still works.
 - **No silent breaks.** A change these rules call breaking is not merged
-  into a 1.x branch, whatever the reviewer verdicts are.
+  into a 1.x branch, whatever the reviewer verdicts are. A change under
+  §1.7 or §1.8 that meets its conditions is not breaking for this rule.
 
 ### 3. Support window and branches
 
@@ -408,8 +426,8 @@ today (CONTRIBUTING.md).
   - **At a major release,** the major's ADR names the snapshots it retires
     or rewrites. For 1.0 that is ADR-0030.
 - **The release skill** gains a step: a 1.x minor or patch has no
-  **Removed** entry and no breaking **Changed** entry in the CHANGELOG,
-  except under §1.7.
+  **Removed** entry and no breaking **Changed** entry in the CHANGELOG.
+  The exceptions are **Security**-marked entries under §1.7 or §1.8.
 
 ## Alternatives considered
 
