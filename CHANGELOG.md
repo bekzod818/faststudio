@@ -8,6 +8,8 @@ While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes. From 1.0, the
 stability promise and the deprecation policy in `docs/stability.md` apply.
 
+## [Unreleased]
+
 ## [1.0.0] - 2026-12-25
 
 1.0 freezes the public API reviewed in ADR-0030. It removes nothing:
