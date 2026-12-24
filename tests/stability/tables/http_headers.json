@@ -1,0 +1,443 @@
+{
+  "common_headers": {
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "referrer-policy": "same-origin",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+  },
+  "download_csp": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "locales": [
+    "en",
+    "uz",
+    "ru"
+  ],
+  "request_headers": {
+    "csrf": "x-faststudio-csrf",
+    "filename": "x-faststudio-filename"
+  },
+  "scenarios": {
+    "API JSON, Accept-Language fr": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /api/v1/meta",
+      "status": 200
+    },
+    "API JSON, Accept-Language ru": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "ru",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /api/v1/meta",
+      "status": 200
+    },
+    "API unknown path": {
+      "code": "not_found",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /api/v1/missing",
+      "status": 404
+    },
+    "API without a session, Accept-Language ru": {
+      "code": "not_authenticated",
+      "cookies": [
+        {
+          "cleared": false,
+          "name": "faststudio_csrftoken",
+          "path": "/admin",
+          "samesite": "Lax",
+          "secure": true
+        }
+      ],
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "ru",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /api/v1/auth/me",
+      "status": 401
+    },
+    "API wrong method": {
+      "code": "method_not_allowed",
+      "headers": {
+        "allow": "GET",
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "PUT /api/v1/meta",
+      "status": 405
+    },
+    "SPA asset": {
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "etag": "<present>",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /assets/app.css",
+      "status": 200
+    },
+    "SPA shell over plain HTTP": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "text/html; charset=utf-8",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /",
+      "status": 200
+    },
+    "SPA shell, Accept-Language uz": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "uz",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "text/html; charset=utf-8",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /",
+      "status": 200
+    },
+    "SPA top-level file": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "etag": "<present>",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /favicon.svg",
+      "status": 200
+    },
+    "UI path with another method": {
+      "code": "method_not_allowed",
+      "headers": {
+        "allow": "GET, HEAD",
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "PUT /books/1",
+      "status": 405
+    },
+    "base_url redirect": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "location": "/admin/",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET (base_url)",
+      "status": 307
+    },
+    "branding file": {
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "content-type": "image/png",
+        "etag": "<present>",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /branding/<logo name>",
+      "status": 200
+    },
+    "branding file, If-None-Match": {
+      "headers": {
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "etag": "<present>",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /branding/<logo name>",
+      "status": 304
+    },
+    "download": {
+      "headers": {
+        "cache-control": "private, no-store",
+        "content-disposition": "attachment; filename*=UTF-8''my_cover.png",
+        "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "content-type": "image/png",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /api/v1/models/books/items/1/files/cover",
+      "status": 200
+    },
+    "download inline": {
+      "headers": {
+        "cache-control": "private, no-store",
+        "content-disposition": "inline; filename*=UTF-8''my_cover.png",
+        "content-security-policy": "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "content-type": "image/png",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /api/v1/models/books/items/1/files/cover?inline=1",
+      "status": 200
+    },
+    "download, bad inline": {
+      "code": "validation_error",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "issues": [
+        {
+          "loc": [
+            "query",
+            "inline"
+          ],
+          "type": "inline"
+        }
+      ],
+      "request": "GET /api/v1/models/books/items/1/files/cover?inline=2",
+      "status": 422
+    },
+    "export csv": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=\"books-<UTC date>.csv\"",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "text/csv; charset=utf-8",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /api/v1/models/books/export?format=csv",
+      "status": 200
+    },
+    "export, unknown format": {
+      "code": "invalid_query",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /api/v1/models/books/export?format=pdf",
+      "status": 400
+    },
+    "list past the offset cap": {
+      "code": "invalid_query",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "GET /api/v1/models/books/items?page=999999",
+      "status": 400
+    },
+    "login over the rate limit": {
+      "code": "rate_limited",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "retry-after": "<present>",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/auth/login",
+      "status": 429
+    },
+    "login, Accept-Language uz": {
+      "cookies": [
+        {
+          "cleared": false,
+          "name": "faststudio_csrftoken",
+          "path": "/admin",
+          "samesite": "Lax",
+          "secure": true
+        },
+        {
+          "cleared": false,
+          "httponly": true,
+          "max-age": "28800",
+          "name": "faststudio_session",
+          "path": "/admin",
+          "samesite": "Lax",
+          "secure": true
+        }
+      ],
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "uz",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/auth/login",
+      "status": 200
+    },
+    "logout": {
+      "cookies": [
+        {
+          "cleared": false,
+          "name": "faststudio_csrftoken",
+          "path": "/admin",
+          "samesite": "Lax",
+          "secure": true
+        },
+        {
+          "cleared": true,
+          "httponly": true,
+          "max-age": "0",
+          "name": "faststudio_session",
+          "path": "/admin",
+          "samesite": "Lax",
+          "secure": true
+        }
+      ],
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/auth/logout",
+      "status": 204
+    },
+    "unknown branding name": {
+      "code": "not_found",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000"
+      },
+      "request": "GET /branding/missing.png",
+      "status": 404
+    },
+    "unsafe request from another origin": {
+      "code": "csrf_failed",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/auth/logout",
+      "status": 403
+    },
+    "unsafe request without X-FastStudio-CSRF": {
+      "code": "csrf_failed",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/auth/logout",
+      "status": 403
+    },
+    "upload with X-FastStudio-Filename": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "POST /api/v1/models/books/fields/cover/upload",
+      "status": 201
+    },
+    "upload without X-FastStudio-Filename": {
+      "code": "validation_error",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "issues": [
+        {
+          "loc": [
+            "header",
+            "X-FastStudio-Filename"
+          ],
+          "type": "filename"
+        }
+      ],
+      "request": "POST /api/v1/models/books/fields/cover/upload",
+      "status": 422
+    },
+    "write that is not JSON": {
+      "code": "validation_error",
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "issues": [
+        {
+          "loc": [
+            "body"
+          ],
+          "type": "content_type"
+        }
+      ],
+      "request": "PATCH /api/v1/models/books/items/1",
+      "status": 422
+    },
+    "write with an upload token": {
+      "headers": {
+        "cache-control": "no-store",
+        "content-language": "en",
+        "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        "content-type": "application/json",
+        "strict-transport-security": "max-age=63072000",
+        "vary": "Accept-Language"
+      },
+      "request": "PATCH /api/v1/models/books/items/1",
+      "status": 200
+    }
+  }
+}

@@ -1,0 +1,1410 @@
+{
+  "$defs": {
+    "AccountMeta": {
+      "additionalProperties": false,
+      "description": "The model holds the admins' accounts (ADR-0009).\n\nOn the record of the signed-in admin (`pk == MetaResponse.user.id`), the\n`protected_fields` cannot be changed and the record cannot be deleted; the\nserver refuses with `self_lockout`.",
+      "properties": {
+        "admin_flag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "protected_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set_password": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "protected_fields",
+        "admin_flag",
+        "set_password"
+      ],
+      "type": "object"
+    },
+    "ActionMeta": {
+      "additionalProperties": false,
+      "description": "A bulk or row action the admin may run on the model (ADR-0015).",
+      "properties": {
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "placement": {
+          "enum": [
+            "bulk",
+            "row",
+            "both"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "placement",
+        "confirm",
+        "destructive"
+      ],
+      "type": "object"
+    },
+    "ActionRequest": {
+      "additionalProperties": false,
+      "description": "`POST /models/{identity}/actions/{name}`: the selected primary keys (URL form).",
+      "properties": {
+        "pks": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "pks"
+      ],
+      "type": "object"
+    },
+    "ActionResponse": {
+      "additionalProperties": false,
+      "description": "Result of an action: its plain-text message (or null) and how many records it ran on.",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "message",
+        "count"
+      ],
+      "type": "object"
+    },
+    "CapabilitiesMeta": {
+      "additionalProperties": false,
+      "description": "Optional features the signed-in admin may use (ADR-0011, ADR-0013).",
+      "properties": {
+        "change_password": {
+          "type": "boolean"
+        },
+        "sign_out_everywhere": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "change_password",
+        "sign_out_everywhere"
+      ],
+      "type": "object"
+    },
+    "ChangePasswordRequest": {
+      "additionalProperties": false,
+      "description": "`POST /auth/password` body. Passwords never appear in repr or errors.",
+      "properties": {
+        "current_password": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "new_password": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "current_password",
+        "new_password"
+      ],
+      "type": "object"
+    },
+    "ChartData": {
+      "additionalProperties": false,
+      "description": "A chart's points; `truncated` when categories beyond `limit` were dropped.",
+      "properties": {
+        "kind": {
+          "const": "chart",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/ChartPoint"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "points",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "ChartPoint": {
+      "additionalProperties": false,
+      "description": "One point of a chart.\n\n`key` is the group's wire value (null for the null group, \"(none)\", and for\nthe remainder point, which has `other` set), or the ISO bucket start\n(`YYYY-MM-DD`, or `YYYY-MM` for months). `label` is for display.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "other": {
+          "type": "boolean"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "value",
+        "other"
+      ],
+      "type": "object"
+    },
+    "ChoiceMeta": {
+      "additionalProperties": false,
+      "description": "One allowed value: wire `value` and display `label`.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChoicesResponse": {
+      "additionalProperties": false,
+      "description": "`GET /models/{identity}/fields/{field}/choices`.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ChoiceMeta"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "type": "object"
+    },
+    "ErrorBody": {
+      "additionalProperties": false,
+      "description": "Error details: a list of issues for `validation_error`, otherwise null.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "details": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ValidationIssue"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "enum": [
+        "invalid_query",
+        "not_authenticated",
+        "invalid_credentials",
+        "csrf_failed",
+        "forbidden",
+        "out_of_scope",
+        "action_refused",
+        "not_found",
+        "method_not_allowed",
+        "conflict",
+        "self_lockout",
+        "last_admin",
+        "validation_error",
+        "payload_too_large",
+        "rate_limited",
+        "export_too_large",
+        "internal_error",
+        "service_unavailable"
+      ],
+      "type": "string"
+    },
+    "ErrorResponse": {
+      "additionalProperties": false,
+      "description": "Every non-2xx response body.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "FieldMeta": {
+      "additionalProperties": false,
+      "description": "Description of one visible field (see docs/api-contract.md, \"Field flags\").\n\n`min_value`/`max_value` are only published within ±(2**53 - 1); wider\nranges (BigInteger) are null and enforced by the server.",
+      "properties": {
+        "choices": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ChoiceMeta"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "create_only": {
+          "type": "boolean"
+        },
+        "default": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "has_default": {
+          "type": "boolean"
+        },
+        "help_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "max_items": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_length": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "precision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "primary_key": {
+          "type": "boolean"
+        },
+        "readonly": {
+          "type": "boolean"
+        },
+        "relation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelationMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/FieldType"
+        },
+        "upload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UploadMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "type",
+        "nullable",
+        "required",
+        "readonly",
+        "create_only",
+        "primary_key",
+        "default",
+        "has_default",
+        "max_length",
+        "min_value",
+        "max_value",
+        "choices",
+        "relation",
+        "timezone",
+        "precision",
+        "scale",
+        "help_text",
+        "max_items"
+      ],
+      "type": "object"
+    },
+    "FieldType": {
+      "enum": [
+        "foreign_key",
+        "many_to_many",
+        "string",
+        "text",
+        "integer",
+        "float",
+        "decimal",
+        "boolean",
+        "date",
+        "datetime",
+        "time",
+        "enum",
+        "json",
+        "uuid",
+        "file",
+        "image",
+        "unsupported"
+      ],
+      "type": "string"
+    },
+    "FilterMeta": {
+      "additionalProperties": false,
+      "description": "A list filter. Boolean filters have no choices (true/false/null).",
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ChoiceMeta"
+          },
+          "type": "array"
+        },
+        "field": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "boolean",
+            "choice"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "kind",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "JsonValue": {},
+    "LinkCount": {
+      "additionalProperties": false,
+      "description": "Links of one many-to-many field that deleting a record would remove.",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "field": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "identity",
+        "field",
+        "label",
+        "count"
+      ],
+      "type": "object"
+    },
+    "LinkCountsResponse": {
+      "additionalProperties": false,
+      "description": "`GET /models/{identity}/items/{pk}/links`: every affected opted-in field.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/LinkCount"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ListResponse": {
+      "additionalProperties": false,
+      "description": "`GET /models/{identity}/items`.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "type": "array"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "page_size": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "page",
+        "page_size"
+      ],
+      "type": "object"
+    },
+    "LoginRequest": {
+      "additionalProperties": false,
+      "description": "`POST /auth/login` body. The password never appears in repr or errors.",
+      "properties": {
+        "password": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "username": {
+          "maxLength": 150,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ],
+      "type": "object"
+    },
+    "MetaResponse": {
+      "additionalProperties": false,
+      "description": "`GET /meta`.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/CapabilitiesMeta"
+        },
+        "dashboard": {
+          "items": {
+            "$ref": "#/$defs/WidgetMeta"
+          },
+          "type": "array"
+        },
+        "max_action_keys": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_export_rows": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelMeta"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1",
+          "type": "string"
+        },
+        "show_powered_by": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "user": {
+          "$ref": "#/$defs/UserMeta"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "title",
+        "show_powered_by",
+        "user",
+        "models",
+        "capabilities",
+        "max_action_keys",
+        "max_export_rows"
+      ],
+      "type": "object"
+    },
+    "MetricData": {
+      "additionalProperties": false,
+      "description": "A metric's number (ADR-0024 §5): an int, a float, a decimal string or null.",
+      "properties": {
+        "kind": {
+          "const": "metric",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ModelMeta": {
+      "additionalProperties": false,
+      "description": "Everything the SPA needs to render one registered model.",
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccountMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/ActionMeta"
+          },
+          "type": "array"
+        },
+        "export_formats": {
+          "items": {
+            "enum": [
+              "csv",
+              "xlsx"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FieldMeta"
+          },
+          "type": "array"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "type": "string"
+        },
+        "list_display": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "list_filter": {
+          "items": {
+            "$ref": "#/$defs/FilterMeta"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "name_plural": {
+          "type": "string"
+        },
+        "ordering": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "page_size": {
+          "type": "integer"
+        },
+        "permissions": {
+          "$ref": "#/$defs/PermissionsMeta"
+        },
+        "pk_field": {
+          "type": "string"
+        },
+        "pk_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "related": {
+          "items": {
+            "$ref": "#/$defs/RelatedMeta"
+          },
+          "type": "array"
+        },
+        "search_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sortable_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "identity",
+        "name",
+        "name_plural",
+        "icon",
+        "pk_field",
+        "pk_fields",
+        "list_display",
+        "search_fields",
+        "list_filter",
+        "ordering",
+        "sortable_fields",
+        "page_size",
+        "permissions",
+        "fields",
+        "account",
+        "actions",
+        "related",
+        "export_formats"
+      ],
+      "type": "object"
+    },
+    "PermissionsMeta": {
+      "additionalProperties": false,
+      "description": "Actions the signed-in admin may take on a model (ADR-0011 §5).\n\n`view` is always true in `/meta`, which lists only viewable models.",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "delete": {
+          "type": "boolean"
+        },
+        "edit": {
+          "type": "boolean"
+        },
+        "view": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "view",
+        "create",
+        "edit",
+        "delete"
+      ],
+      "type": "object"
+    },
+    "RecordsData": {
+      "additionalProperties": false,
+      "description": "A recent-records widget's rows, in the list's `Row` shape.",
+      "properties": {
+        "kind": {
+          "const": "records",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "RelatedMeta": {
+      "additionalProperties": false,
+      "description": "A panel of child records on the record page (ADR-0021).\n\nList the children with `GET /models/{target_identity}/items` plus\n`related_to=<identity>.<name>` and `parent=<pk>`; create one with\n`fk_field` set to the parent's key.",
+      "properties": {
+        "fk_field": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "target_identity": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "target_identity",
+        "fk_field"
+      ],
+      "type": "object"
+    },
+    "RelationMeta": {
+      "additionalProperties": false,
+      "description": "Many-to-one target.\n\n`target_identity` and `target_field` are both null when the target model is\nnot registered; otherwise `target_field` is the target's primary key.",
+      "properties": {
+        "target_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value_type": {
+          "$ref": "#/$defs/FieldType"
+        }
+      },
+      "required": [
+        "target_identity",
+        "target_field",
+        "value_type"
+      ],
+      "type": "object"
+    },
+    "Row": {
+      "additionalProperties": false,
+      "description": "One record: primary key as a string, visible field values, relation labels.",
+      "properties": {
+        "data": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "many_labels": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "pk": {
+          "type": "string"
+        },
+        "truncated": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pk",
+        "data",
+        "labels",
+        "many_labels",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "SetPasswordRequest": {
+      "additionalProperties": false,
+      "description": "`POST /models/{identity}/items/{pk}/password` body.",
+      "properties": {
+        "new_password": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "new_password"
+      ],
+      "type": "object"
+    },
+    "SpaConfig": {
+      "additionalProperties": false,
+      "description": "Runtime config injected into index.html as `<script type=\"application/json\" id=\"fs-config\">`.\n\nServed before login, so it holds only what the login page needs (no version).",
+      "properties": {
+        "api_url": {
+          "type": "string"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "locale": {
+          "default": "en",
+          "type": "string"
+        },
+        "locales": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "logo_dark_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "logo_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_list_offset": {
+          "maximum": 10000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "titles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "schema_version",
+        "base_url",
+        "api_url",
+        "title",
+        "max_list_offset"
+      ],
+      "type": "object"
+    },
+    "UploadMeta": {
+      "additionalProperties": false,
+      "description": "Limits of a file or image field (`ModelAdmin.uploads`, ADR-0023 §4).\n\n`accept` lists the accepted media types; null accepts any type (images:\nPNG, JPEG, GIF and WebP).",
+      "properties": {
+        "accept": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_bytes",
+        "accept"
+      ],
+      "type": "object"
+    },
+    "UploadResponse": {
+      "additionalProperties": false,
+      "description": "A stored upload (ADR-0023 §5): send `token` as the field's value within an hour.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "name"
+      ],
+      "type": "object"
+    },
+    "UserMeta": {
+      "additionalProperties": false,
+      "description": "The signed-in admin.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "username"
+      ],
+      "type": "object"
+    },
+    "UserResponse": {
+      "additionalProperties": false,
+      "description": "`POST /auth/login` and `GET /auth/me`.",
+      "properties": {
+        "user": {
+          "$ref": "#/$defs/UserMeta"
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "type": "object"
+    },
+    "ValidationIssue": {
+      "additionalProperties": false,
+      "description": "One invalid input. Never echoes the submitted value.",
+      "properties": {
+        "loc": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "msg": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "loc",
+        "msg",
+        "type"
+      ],
+      "type": "object"
+    },
+    "WidgetData": {
+      "description": "`GET /dashboard/{id}`: one widget's data, tagged by `kind` (ADR-0024 §5).",
+      "discriminator": {
+        "mapping": {
+          "chart": "#/$defs/ChartData",
+          "metric": "#/$defs/MetricData",
+          "records": "#/$defs/RecordsData"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MetricData"
+        },
+        {
+          "$ref": "#/$defs/RecordsData"
+        },
+        {
+          "$ref": "#/$defs/ChartData"
+        }
+      ]
+    },
+    "WidgetMeta": {
+      "additionalProperties": false,
+      "description": "A dashboard widget the admin may see (ADR-0024 §5); its data: `GET /dashboard/{id}`.\n\nListed only when the admin may view the model (`identity`). Kind-specific\nfields are null for the other kinds.",
+      "properties": {
+        "aggregate": {
+          "anyOf": [
+            {
+              "enum": [
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "chart_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "bar",
+                "line"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "group_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "metric",
+            "records",
+            "chart"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "identity"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "FastStudio API contract, schema_version 1. Generated by scripts/export_contract.py - do not edit.",
+  "properties": {
+    "ActionRequest": {
+      "$ref": "#/$defs/ActionRequest"
+    },
+    "ActionResponse": {
+      "$ref": "#/$defs/ActionResponse"
+    },
+    "ChangePasswordRequest": {
+      "$ref": "#/$defs/ChangePasswordRequest"
+    },
+    "ChoicesResponse": {
+      "$ref": "#/$defs/ChoicesResponse"
+    },
+    "ErrorResponse": {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    "LinkCountsResponse": {
+      "$ref": "#/$defs/LinkCountsResponse"
+    },
+    "ListResponse": {
+      "$ref": "#/$defs/ListResponse"
+    },
+    "LoginRequest": {
+      "$ref": "#/$defs/LoginRequest"
+    },
+    "MetaResponse": {
+      "$ref": "#/$defs/MetaResponse"
+    },
+    "Row": {
+      "$ref": "#/$defs/Row"
+    },
+    "SetPasswordRequest": {
+      "$ref": "#/$defs/SetPasswordRequest"
+    },
+    "SpaConfig": {
+      "$ref": "#/$defs/SpaConfig"
+    },
+    "UploadResponse": {
+      "$ref": "#/$defs/UploadResponse"
+    },
+    "UserResponse": {
+      "$ref": "#/$defs/UserResponse"
+    },
+    "WidgetData": {
+      "$ref": "#/$defs/WidgetData"
+    }
+  },
+  "title": "FastStudioContract",
+  "type": "object"
+}

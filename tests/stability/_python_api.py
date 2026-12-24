@@ -1,0 +1,823 @@
+"""Python API pins (ADR-0029 §1.1 and §5, plan v1.0 §2.1, M67).
+
+Four tables, all built from the public names: every module in
+``tests.unit.test_package.FROZEN_MODULES`` plus ``faststudio.__all__``.
+
+``python_signatures``
+    One entry per public object, keyed by where it is **defined**
+    (``__module__`` and ``__qualname__`` for classes and functions; the module
+    that assigns it for constants and aliases, found by following the
+    ``from ... import`` chain in the source). ``aliases`` lists every other
+    public path of the same object; ``public`` says whether the defining path
+    is itself one of them. ``kind`` is one of ``class``, ``dataclass``,
+    ``protocol``, ``exception``, ``function``, ``constant``, ``type_alias``
+    and ``literal_alias``.
+
+    - Functions and methods: each parameter's name, kind and default, whether
+      it is ``async`` (and an async generator).
+    - Classes: ``init`` (the ``__init__`` signature when a FastStudio class
+      in the MRO defines one, else ``null``), ``new`` when FastStudio defines
+      ``__new__``, the public methods, properties, classmethods and
+      staticmethods (``members``) and the public class attributes with their
+      defaults (``attributes``; for ``ModelAdmin`` these are the options).
+      The MRO is walked while classes come from ``faststudio``; anything
+      inherited from ``object``, ``Exception`` or the ``Protocol`` machinery
+      is skipped. Of the dunders only those hosts call are kept (``__call__``,
+      ``__len__``, ``__init_subclass__``, ...).
+    - Dataclasses: their public fields in order, with ``kw_only``, ``init``,
+      ``has_default`` and the default (or ``default_factory``), and
+      ``frozen``/``slots``. A superset of ``V0_5_SIGNATURES``. A dataclass
+      with a hand-written ``__init__`` (``Theme``) also records ``init``.
+    - Protocols: only ``kind`` here; their members are in
+      ``python_protocols``.
+    - Constants: the value, normalised. ``faststudio.__version__`` changes
+      every release, so only its type is pinned.
+    - Type aliases: the right-hand side as written in the source.
+
+``python_protocols``
+    For each public ``Protocol``: whether it is ``runtime_checkable``, and its
+    members split into ``required`` and ``optional``.
+
+    **Optional-member rule.** FastStudio never declares an optional member on
+    the Protocol: a ``runtime_checkable`` ``isinstance`` check, and mypy,
+    would then demand it. So *every member declared in the Protocol body is
+    required*. Optional members are ones FastStudio looks up with
+    ``getattr(obj, "name", default)`` and documents in the Protocol's
+    docstring or the docs (ADR-0011; plan v0.3 "Evolution rule"):
+    ``AuditSink.record_unknown_usernames`` and ``prune``,
+    ``SessionStore.clear_expired``, ``Storage.keys`` and
+    ``AuthBackend.faststudio_capabilities``. The last one opts a backend in
+    to the capability Protocols: each is an optional field of
+    ``BackendCapabilities`` with a ``None``/``False`` default, and FastStudio
+    checks the value with ``isinstance``. Because optional members are not
+    visible on the Protocol, they are listed in ``_OPTIONAL_MEMBERS`` below;
+    the table records each with what happens when it is absent, how it is
+    detected, where it is documented and the signature of FastStudio's own
+    implementation. ``test_python_api.py`` checks that every listed member is
+    really undeclared, looked up with ``getattr`` in ``src/`` and documented.
+
+``python_exceptions``
+    For each public exception class (a public name subclassing
+    ``BaseException``), its MRO up to ``BaseException`` as qualified names.
+
+``python_literals``
+    Every ``Literal`` reachable from the public surface, with its sorted
+    values, keyed by where it appears: the public ``Literal`` aliases
+    (``faststudio.auth.guard.WriteAction``), dataclass fields and class
+    attributes (``faststudio.dashboard.Chart.kind``), parameters
+    (``...WriteRefused.__init__(code)``) and return values
+    (``...f -> return``). Annotations are resolved with
+    ``typing.get_type_hints`` (``TYPE_CHECKING`` imports included), so
+    Literals nested in ``Optional``, unions, ``ClassVar`` and generics are
+    found. ``aliases`` names the Literal aliases the annotation's source text
+    refers to; ``exported`` says whether an alias key is a public name.
+
+Stability across Python 3.11-3.13 and the lowest/current dependencies:
+
+- **Defaults and values** are normalised (``normalise``): ``None``, bools,
+  ints, finite floats and strings stay as they are; tuples become lists;
+  ``list``, ``set``, ``frozenset``, ``dict`` and ``MappingProxyType`` are
+  wrapped (``{"frozenset": [...]}``) so that mutable defaults stay visible;
+  enum members, classes and functions become ``"<enum E.NAME>"``,
+  ``"<class mod.Name>"``, ``"<function mod.name>"``; an object that is
+  itself a public constant becomes ``"<constant path>"``; anything else
+  becomes ``"<TypeName instance>"``. No ``repr`` with a memory address.
+- **Annotations** are included only when they are the literal source text,
+  i.e. the defining module uses ``from __future__ import annotations``.
+  Typing objects are never rendered with ``repr``: their text differs
+  between versions. Types are pinned by ``mypy --strict`` and the compat
+  snapshots, not by this table; it pins names, kinds, order and defaults.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import datetime
+import decimal
+import enum
+import functools
+import importlib
+import importlib.util
+import inspect
+import math
+import sys
+import types
+import typing
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+from typing import Literal, get_args, get_origin
+
+from tests.unit.test_package import FROZEN_MODULES
+
+#: The top-level package: its ``__all__`` is public too.
+TOP_LEVEL = "faststudio"
+
+#: Public values that change every release: only their type is pinned.
+VOLATILE_VALUES = frozenset({"faststudio.__version__"})
+
+#: The dunders hosts use directly; every other dunder is machinery.
+KEPT_DUNDERS = frozenset(
+    {
+        "__call__",
+        "__len__",
+        "__iter__",
+        "__aiter__",
+        "__contains__",
+        "__getitem__",
+        "__bool__",
+        "__enter__",
+        "__exit__",
+        "__aenter__",
+        "__aexit__",
+        "__init_subclass__",
+    }
+)
+
+#: Optional Protocol members (see the module docstring): Protocol -> member ->
+#: what FastStudio does without it, how it detects it, where it is documented
+#: (a Python path whose docstring names it, or a file under docs/), and
+#: FastStudio's own implementation.
+_OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
+    "faststudio.auth.backend.AuthBackend": {
+        "faststudio_capabilities": {
+            "when_absent": "BackendCapabilities(): no capability (v0.1 behaviour)",
+            "detected_by": "getattr(backend, 'faststudio_capabilities', None)",
+            "documented_in": "faststudio.auth.capabilities",
+            "reference": "faststudio.auth.model_backend.ModelUserBackend.faststudio_capabilities",
+        },
+    },
+    "faststudio.audit.AuditSink": {
+        "prune": {
+            "when_absent": "faststudio pruneaudit exits 2",
+            "detected_by": "getattr(sink, 'prune', None), must be async",
+            "documented_in": "faststudio.audit.AuditSink",
+            "reference": "faststudio.contrib.audit.sink.DatabaseAuditSink.prune",
+        },
+        "record_unknown_usernames": {
+            "when_absent": "False: unknown usernames of failed sign-ins are not stored",
+            "detected_by": "getattr(sink, 'record_unknown_usernames', False) is True",
+            "documented_in": "faststudio.audit.AuditSink",
+            "reference": (
+                "faststudio.contrib.audit.sink.DatabaseAuditSink.__init__(record_unknown_usernames)"
+            ),
+        },
+    },
+    "faststudio.sessions.SessionStore": {
+        "clear_expired": {
+            "when_absent": "faststudio clearsessions exits 2",
+            "detected_by": "getattr(store, 'clear_expired', None), must be async",
+            "documented_in": "docs/configuration.md",
+            "reference": "faststudio.contrib.sessions.store.DatabaseSessionStore.clear_expired",
+        },
+    },
+    "faststudio.storage.Storage": {
+        "keys": {
+            "when_absent": "faststudio pruneuploads exits 2",
+            "detected_by": "getattr(storage, 'keys', None), must be callable",
+            "documented_in": "faststudio.storage.Storage",
+            "reference": "faststudio.storage.LocalStorage.keys",
+        },
+    },
+}
+
+_PARAMETER_KINDS = {
+    inspect.Parameter.POSITIONAL_ONLY: "positional-only",
+    inspect.Parameter.POSITIONAL_OR_KEYWORD: "positional-or-keyword",
+    inspect.Parameter.VAR_POSITIONAL: "*args",
+    inspect.Parameter.KEYWORD_ONLY: "keyword-only",
+    inspect.Parameter.VAR_KEYWORD: "**kwargs",
+}
+
+#: Classes whose members are machinery, never FastStudio's API.
+_FOREIGN_BASES = (object, BaseException, typing.Protocol, typing.Generic)
+
+
+# ---------------------------------------------------------------- public names
+
+
+def public_paths() -> dict[str, object]:
+    """Every public path (``module.name``) and its object."""
+    modules: dict[str, list[str]] = {**FROZEN_MODULES}
+    modules[TOP_LEVEL] = list(importlib.import_module(TOP_LEVEL).__all__)
+    paths: dict[str, object] = {}
+    for module_name, names in modules.items():
+        module = importlib.import_module(module_name)
+        for name in names:
+            paths[f"{module_name}.{name}"] = getattr(module, name)
+    return paths
+
+
+@functools.cache
+def _module_ast(module_name: str) -> ast.Module:
+    module = importlib.import_module(module_name)
+    path = Path(str(module.__file__))
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _assignment(module_name: str, name: str) -> ast.Assign | ast.AnnAssign | None:
+    """The top-level statement of `module_name` that assigns `name`, if any."""
+    for node in _module_ast(module_name).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == name for target in node.targets
+        ):
+            return node
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == name
+        ):
+            return node
+    return None
+
+
+def _imported_from(module_name: str, name: str) -> tuple[str, str] | None:
+    """Where `module_name` imports `name` from: (module, original name)."""
+    package = importlib.import_module(module_name).__package__ or module_name
+    for node in ast.walk(_module_ast(module_name)):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            if (alias.asname or alias.name) == name:
+                source = importlib.util.resolve_name(
+                    "." * node.level + (node.module or ""), package
+                )
+                return source, alias.name
+    return None
+
+
+def defining_path(module_name: str, name: str, obj: object) -> str:
+    """The path where `obj`, public as ``module_name.name``, is defined."""
+    if isinstance(obj, type | types.FunctionType):
+        module: str = obj.__module__
+        qualname: str = getattr(obj, "__qualname__", "")
+        if getattr(sys.modules[module], qualname, None) is obj:
+            return f"{module}.{qualname}"
+    seen: set[tuple[str, str]] = set()
+    while (module_name, name) not in seen:
+        seen.add((module_name, name))
+        if _assignment(module_name, name) is not None:
+            return f"{module_name}.{name}"
+        source = _imported_from(module_name, name)
+        if source is None:
+            break
+        module_name, name = source
+    msg = f"cannot find where {module_name}.{name} is defined"
+    raise LookupError(msg)
+
+
+def _split(path: str) -> tuple[str, str]:
+    module_name, _, name = path.rpartition(".")
+    return module_name, name
+
+
+def canonical_objects() -> dict[str, tuple[object, list[str]]]:
+    """Defining path -> (object, every public path of it), each object once."""
+    found: dict[str, tuple[object, list[str]]] = {}
+    for path, obj in public_paths().items():
+        defined = defining_path(*_split(path), obj)
+        found.setdefault(defined, (obj, []))[1].append(path)
+    return found
+
+
+@functools.cache
+def _public_constants() -> dict[int, str]:
+    """id -> defining path of public constants that are objects (not plain values)."""
+    constants: dict[int, str] = {}
+    for path, (obj, _) in canonical_objects().items():
+        if not isinstance(obj, type | types.FunctionType | str | int | float | tuple | type(None)):
+            constants[id(obj)] = path
+    return constants
+
+
+# ---------------------------------------------------------------- normaliser
+
+
+def _sort_key(value: object) -> str:
+    return f"{type(value).__name__}:{value!r}"
+
+
+def _normalise_container(value: object) -> object:
+    """Containers; `NotImplemented` when `value` is not one."""
+    if type(value) is tuple:
+        return [normalise(item) for item in value]
+    if type(value) in (list, set, frozenset):
+        items = [normalise(item) for item in typing.cast("typing.Iterable[object]", value)]
+        if type(value) is not list:
+            items.sort(key=_sort_key)
+        return {type(value).__name__: items}
+    if type(value) in (dict, types.MappingProxyType):
+        mapping = typing.cast("Mapping[object, object]", value)
+        if all(isinstance(key, str) for key in mapping):
+            kind = "mappingproxy" if type(value) is types.MappingProxyType else "dict"
+            return {kind: {str(key): normalise(item) for key, item in mapping.items()}}
+        return f"<{type(value).__name__} of {len(mapping)} items>"
+    return NotImplemented
+
+
+def _tag(value: object) -> str | None:
+    """A stable tag for enum members, classes, functions and bytes; None otherwise."""
+    if isinstance(value, enum.Enum):
+        return f"<enum {type(value).__qualname__}.{value.name}>"
+    if isinstance(value, type):
+        return f"<class {value.__module__}.{value.__qualname__}>"
+    if isinstance(value, types.FunctionType | types.BuiltinFunctionType | types.MethodType):
+        return f"<function {_function_name(value)}>"
+    if isinstance(value, bytes | datetime.timedelta | decimal.Decimal):
+        return f"<{type(value).__name__} {value!s}>"
+    return None
+
+
+def _function_name(function: Callable[..., object]) -> str:
+    """``module.name``; a name from the module's ``__all__`` when it has one.
+
+    ``getpass.getpass`` is ``unix_getpass`` or ``win_getpass`` depending on
+    the platform: the name in ``getpass.__all__`` is the same everywhere.
+    """
+    module_name = getattr(function, "__module__", None) or "builtins"
+    module = sys.modules.get(module_name)
+    exported = sorted(getattr(module, "__all__", ()))
+    names = [name for name in exported if getattr(module, name, None) is function]
+    return f"{module_name}.{names[0] if names else function.__qualname__}"
+
+
+def normalise(value: object) -> object:
+    """Render a default or a constant as JSON data that is stable across versions."""
+    if value is None or type(value) in (bool, int, str):
+        return value
+    if isinstance(value, float) and type(value) is float:
+        return value if math.isfinite(value) else f"<float {value}>"
+    tag = _tag(value)
+    if tag is not None:
+        return tag
+    container = _normalise_container(value)
+    if container is not NotImplemented:
+        return container
+    constant = _public_constants().get(id(value))
+    return f"<constant {constant}>" if constant else f"<{type(value).__qualname__} instance>"
+
+
+# ---------------------------------------------------------------- signatures
+
+
+def _annotation(annotation: object) -> dict[str, object]:
+    """``{"annotation": text}`` when it is the source text, else nothing."""
+    return {"annotation": annotation} if isinstance(annotation, str) else {}
+
+
+def parameter_entry(parameter: inspect.Parameter) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "name": parameter.name,
+        "kind": _PARAMETER_KINDS[parameter.kind],
+        "has_default": parameter.default is not inspect.Parameter.empty,
+    }
+    if parameter.default is not inspect.Parameter.empty:
+        entry["default"] = normalise(parameter.default)
+    entry.update(_annotation(parameter.annotation))
+    return entry
+
+
+def callable_entry(function: Callable[..., object]) -> dict[str, object]:
+    """Parameters, ``async`` and the return annotation of a function or method."""
+    signature = inspect.signature(function)
+    entry: dict[str, object] = {
+        "async": inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function),
+        "parameters": [parameter_entry(p) for p in signature.parameters.values()],
+    }
+    if inspect.isasyncgenfunction(function):
+        entry["generator"] = True
+    if isinstance(signature.return_annotation, str):
+        entry["returns"] = signature.return_annotation
+    return entry
+
+
+def _own_classes(cls: type) -> list[type]:
+    """`cls` and its FastStudio bases, most derived first."""
+    return [
+        klass
+        for klass in cls.__mro__
+        if klass.__module__.startswith(TOP_LEVEL) and klass not in _FOREIGN_BASES
+    ]
+
+
+def _is_faststudio_function(value: object) -> bool:
+    function = value.__func__ if isinstance(value, classmethod | staticmethod) else value
+    return getattr(function, "__module__", "").startswith(TOP_LEVEL)
+
+
+def member_entry(value: object) -> dict[str, object] | None:
+    """A method, classmethod, staticmethod or property; None for other attributes."""
+    if isinstance(value, classmethod | staticmethod):
+        kind = "classmethod" if isinstance(value, classmethod) else "staticmethod"
+        return {"kind": kind, **callable_entry(value.__func__)}
+    if isinstance(value, types.FunctionType):
+        return {"kind": "method", **callable_entry(value)}
+    if isinstance(value, property):
+        entry: dict[str, object] = {"kind": "property", "settable": value.fset is not None}
+        if value.fget is not None:
+            entry.update(_annotation(inspect.signature(value.fget).return_annotation))
+        return entry
+    if isinstance(value, functools.cached_property):
+        entry = {"kind": "cached_property"}
+        entry.update(_annotation(inspect.signature(value.func).return_annotation))
+        return entry
+    return None
+
+
+def _is_public(name: str, value: object) -> bool:
+    if name in KEPT_DUNDERS:
+        return _is_faststudio_function(value)
+    return not name.startswith("_")
+
+
+def _field_names(cls: type) -> set[str]:
+    return {f.name for f in dataclasses.fields(cls)} if dataclasses.is_dataclass(cls) else set()
+
+
+def class_members(cls: type) -> tuple[dict[str, object], dict[str, object]]:
+    """(members, attributes) that `cls` and its FastStudio bases define."""
+    members: dict[str, object] = {}
+    attributes: dict[str, object] = {}
+    fields = _field_names(cls)
+    for klass in reversed(_own_classes(cls)):
+        owner = {} if klass is cls else {"defined_in": f"{klass.__module__}.{klass.__qualname__}"}
+        annotations: dict[str, object] = vars(klass).get("__annotations__", {})
+        for name, value in vars(klass).items():
+            if not _is_public(name, value) or name in fields:
+                continue
+            member = member_entry(value)
+            if member is not None:
+                members[name] = {**member, **owner}
+                attributes.pop(name, None)
+            elif not callable(value) or isinstance(value, type):
+                attributes[name] = {
+                    "has_default": True,
+                    "default": normalise(value),
+                    **_annotation(annotations.get(name)),
+                    **owner,
+                }
+        for name, annotation in annotations.items():
+            if _is_public(name, None) and name not in fields and name not in vars(klass):
+                attributes[name] = {"has_default": False, **_annotation(annotation), **owner}
+    return members, attributes
+
+
+def _own_dunder(cls: type, name: str) -> Callable[..., object] | None:
+    for klass in _own_classes(cls):
+        value = vars(klass).get(name)
+        if value is not None and _is_faststudio_function(value):
+            return typing.cast("Callable[..., object]", value)
+    return None
+
+
+def field_entry(field: dataclasses.Field[object]) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "name": field.name,
+        "kw_only": bool(field.kw_only),
+        "init": field.init,
+        "has_default": field.default is not dataclasses.MISSING
+        or field.default_factory is not dataclasses.MISSING,
+    }
+    if field.default is not dataclasses.MISSING:
+        entry["default"] = normalise(field.default)
+    if field.default_factory is not dataclasses.MISSING:
+        entry["default_factory"] = normalise(field.default_factory)
+    entry.update(_annotation(field.type))
+    return entry
+
+
+def is_protocol(cls: type) -> bool:
+    return bool(getattr(cls, "_is_protocol", False)) and typing.Protocol in cls.__mro__
+
+
+def class_kind(cls: type) -> str:
+    if issubclass(cls, BaseException):
+        return "exception"
+    if is_protocol(cls):
+        return "protocol"
+    return "dataclass" if dataclasses.is_dataclass(cls) else "class"
+
+
+def class_entry(cls: type) -> dict[str, object]:
+    kind = class_kind(cls)
+    entry: dict[str, object] = {"kind": kind}
+    if kind == "protocol":
+        entry["see"] = "python_protocols"
+        return entry
+    entry["bases"] = [f"{base.__module__}.{base.__qualname__}" for base in cls.__bases__]
+    if getattr(cls, "__final__", False):
+        entry["final"] = True
+    members, attributes = class_members(cls)
+    entry["members"] = members
+    entry["attributes"] = attributes
+    if kind == "dataclass":
+        params = vars(cls)["__dataclass_params__"]
+        entry["frozen"] = bool(params.frozen)
+        entry["slots"] = "__slots__" in vars(cls)
+        dataclass_fields = typing.cast(
+            "tuple[dataclasses.Field[object], ...]", dataclasses.fields(cls)
+        )
+        entry["fields"] = [field_entry(f) for f in dataclass_fields if not f.name.startswith("_")]
+        if params.init:  # the generated __init__ takes exactly the fields
+            return entry
+    init = _own_dunder(cls, "__init__")
+    entry["init"] = None if init is None else callable_entry(init)
+    new = _own_dunder(cls, "__new__")
+    if new is not None:
+        entry["new"] = callable_entry(new.__func__ if isinstance(new, staticmethod) else new)
+    return entry
+
+
+def _source_text(path: str) -> str:
+    module_name, name = _split(path)
+    node = _assignment(module_name, name)
+    assert node is not None, path
+    assert node.value is not None, path
+    module = importlib.import_module(module_name)
+    source = Path(str(module.__file__)).read_text(encoding="utf-8")
+    text = ast.get_source_segment(source, node.value)
+    assert text is not None, path
+    return text
+
+
+def is_literal(value: object) -> bool:
+    return get_origin(value) is Literal
+
+
+def value_entry(path: str, obj: object) -> dict[str, object]:
+    """A constant or an alias."""
+    if is_literal(obj):
+        return {"kind": "literal_alias", "values": literal_values(obj)}
+    if get_origin(obj) is not None or isinstance(obj, types.UnionType):
+        return {"kind": "type_alias", "source": _source_text(path)}
+    entry: dict[str, object] = {"kind": "constant", "type": type(obj).__qualname__}
+    if path in VOLATILE_VALUES:
+        return entry
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        entry["value"] = {f.name: normalise(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+    else:
+        entry["value"] = normalise(obj)
+        if id(obj) in _public_constants():  # it would name itself
+            entry["value"] = f"<{type(obj).__qualname__} instance>"
+    return entry
+
+
+def object_entry(path: str, obj: object) -> dict[str, object]:
+    if isinstance(obj, type):
+        return class_entry(obj)
+    if isinstance(obj, types.FunctionType):
+        return {"kind": "function", **callable_entry(obj)}
+    return value_entry(path, obj)
+
+
+def collect_signatures() -> dict[str, object]:
+    table: dict[str, object] = {}
+    for path, (obj, exported) in canonical_objects().items():
+        table[path] = {
+            **object_entry(path, obj),
+            "public": path in exported,
+            "aliases": sorted(p for p in exported if p != path),
+        }
+    return table
+
+
+# ---------------------------------------------------------------- protocols
+
+
+def protocol_members(cls: type) -> dict[str, object]:
+    """Members declared in the Protocol body (and its Protocol bases)."""
+    members: dict[str, object] = {}
+    for klass in reversed(cls.__mro__):
+        if klass in _FOREIGN_BASES or not is_protocol(klass):
+            continue
+        owner = {} if klass is cls else {"defined_in": f"{klass.__module__}.{klass.__qualname__}"}
+        for name, value in vars(klass).items():
+            if _is_public(name, value):
+                member = member_entry(value)
+                if member is None:
+                    member = {"kind": "attribute", "has_default": True, "default": normalise(value)}
+                members[name] = {**member, **owner}
+        annotations: dict[str, object] = vars(klass).get("__annotations__", {})
+        for name, annotation in annotations.items():
+            if not name.startswith("_") and name not in members:
+                members[name] = {"kind": "attribute", **_annotation(annotation), **owner}
+    return members
+
+
+def _resolve(path: str) -> object:
+    """The object at a dotted path below an importable module."""
+    parts = path.split(".")
+    for cut in range(len(parts) - 1, 0, -1):
+        try:
+            value: object = importlib.import_module(".".join(parts[:cut]))
+        except ModuleNotFoundError:
+            continue
+        for part in parts[cut:]:
+            value = inspect.getattr_static(value, part)
+        return value
+    msg = f"cannot resolve {path}"
+    raise LookupError(msg)
+
+
+def reference_entry(reference: str) -> dict[str, object]:
+    """The implementation at ``path`` or, for ``path(name)``, that parameter of it."""
+    path, _, parameter = reference.removesuffix(")").partition("(")
+    value = _resolve(path)
+    if parameter:
+        function = typing.cast("Callable[..., object]", value)
+        return parameter_entry(inspect.signature(function).parameters[parameter])
+    entry = member_entry(value)
+    assert entry is not None, reference
+    return entry
+
+
+def optional_members(path: str) -> dict[str, object]:
+    optional: dict[str, object] = {}
+    for name, facts in _OPTIONAL_MEMBERS.get(path, {}).items():
+        implementation = reference_entry(facts["reference"])
+        optional[name] = {**facts, "implementation": implementation}
+    if path == "faststudio.auth.backend.AuthBackend":
+        from faststudio.auth.capabilities import BackendCapabilities  # noqa: PLC0415
+
+        capabilities = typing.cast(
+            "tuple[dataclasses.Field[object], ...]", dataclasses.fields(BackendCapabilities)
+        )
+        entry = typing.cast("dict[str, object]", optional["faststudio_capabilities"])
+        entry["capabilities"] = {f.name: field_entry(f) for f in capabilities}
+    return optional
+
+
+def collect_protocols() -> dict[str, object]:
+    table: dict[str, object] = {}
+    for path, (obj, exported) in canonical_objects().items():
+        if not (isinstance(obj, type) and is_protocol(obj)):
+            continue
+        table[path] = {
+            "runtime_checkable": bool(getattr(obj, "_is_runtime_protocol", False)),
+            "required": protocol_members(obj),
+            "optional": optional_members(path),
+            "aliases": sorted(p for p in exported if p != path),
+        }
+    return table
+
+
+# ---------------------------------------------------------------- exceptions
+
+
+def exception_mro(cls: type[BaseException]) -> list[str]:
+    return [f"{k.__module__}.{k.__qualname__}" for k in cls.__mro__ if k is not object]
+
+
+def collect_exceptions() -> dict[str, object]:
+    table: dict[str, object] = {}
+    for path, (obj, exported) in canonical_objects().items():
+        if isinstance(obj, type) and issubclass(obj, BaseException):
+            table[path] = {
+                "mro": exception_mro(obj),
+                "aliases": sorted(p for p in exported if p != path),
+            }
+    return table
+
+
+# ---------------------------------------------------------------- literals
+
+
+def literal_values(literal: object) -> list[object]:
+    return sorted((normalise(v) for v in get_args(literal)), key=_sort_key)
+
+
+def nested_literals(hint: object) -> Iterator[object]:
+    """Every ``Literal`` inside a resolved type hint."""
+    if is_literal(hint):
+        yield hint
+        return
+    args: tuple[object, ...] = get_args(hint)
+    for arg in args:
+        if isinstance(arg, list | tuple):
+            for item in typing.cast("list[object]", arg):
+                yield from nested_literals(item)
+        else:
+            yield from nested_literals(arg)
+
+
+@functools.cache
+def type_namespace(module_name: str) -> dict[str, object]:
+    """The module's globals plus its ``if TYPE_CHECKING:`` imports."""
+    module = importlib.import_module(module_name)
+    namespace = dict(vars(module))
+    for node in _module_ast(module_name).body:
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "TYPE_CHECKING"
+        ):
+            code = compile(ast.Module(body=node.body, type_ignores=[]), module_name, "exec")
+            exec(code, namespace)  # the package's own import statements, run unguarded
+    return namespace
+
+
+def _hints(owner: object, module_name: str) -> dict[str, object]:
+    return typing.get_type_hints(owner, globalns=type_namespace(module_name))
+
+
+def _class_hints(klass: type) -> dict[str, object]:
+    """Hints of the annotations `klass` itself declares (not its bases)."""
+    shim = type(
+        klass.__name__,
+        (),
+        {
+            "__annotations__": dict(vars(klass).get("__annotations__", {})),
+            "__module__": klass.__module__,
+        },
+    )
+    return _hints(shim, klass.__module__)
+
+
+def _alias_names(annotation: object, module_name: str) -> list[str]:
+    """Literal aliases the annotation's source text names, as defining paths."""
+    if not isinstance(annotation, str):
+        return []
+    namespace = type_namespace(module_name)
+    aliases: set[str] = set()
+    for node in ast.walk(ast.parse(annotation, mode="eval")):
+        if isinstance(node, ast.Name) and is_literal(namespace.get(node.id)):
+            aliases.add(defining_path(module_name, node.id, namespace[node.id]))
+    return sorted(aliases)
+
+
+def _record(
+    table: dict[str, dict[str, object]],
+    location: str,
+    hint: object,
+    annotation: object,
+    module_name: str,
+) -> None:
+    values: list[object] = []
+    for literal in nested_literals(hint):
+        values.extend(v for v in literal_values(literal) if v not in values)
+    if values:
+        table[location] = {
+            "values": sorted(values, key=_sort_key),
+            "aliases": _alias_names(annotation, module_name),
+        }
+
+
+def _function_literals(
+    table: dict[str, dict[str, object]], location: str, function: Callable[..., object]
+) -> None:
+    module_name = function.__module__
+    hints = _hints(function, module_name)
+    annotations = typing.cast("dict[str, object]", getattr(function, "__annotations__", {}))
+    for name, hint in hints.items():
+        where = f"{location} -> return" if name == "return" else f"{location}({name})"
+        _record(table, where, hint, annotations.get(name), module_name)
+
+
+def _own_init(cls: type) -> bool:
+    """Whether `__init__` is written by hand (a dataclass's generated one has the fields)."""
+    params = vars(cls).get("__dataclass_params__")
+    return params is None or not params.init
+
+
+def _class_literals(table: dict[str, dict[str, object]], path: str, cls: type) -> None:
+    for klass in reversed(_own_classes(cls)):
+        annotations: dict[str, object] = vars(klass).get("__annotations__", {})
+        for name, hint in _class_hints(klass).items():
+            if not name.startswith("_"):
+                _record(table, f"{path}.{name}", hint, annotations.get(name), klass.__module__)
+        for name, value in vars(klass).items():
+            if not _is_public(name, value) and not (name == "__init__" and _own_init(klass)):
+                continue
+            function = value.__func__ if isinstance(value, classmethod | staticmethod) else value
+            if isinstance(value, property):
+                function = value.fget
+            if isinstance(function, types.FunctionType) and _is_faststudio_function(function):
+                _function_literals(table, f"{path}.{name}", function)
+
+
+def collect_literals() -> dict[str, object]:
+    table: dict[str, dict[str, object]] = {}
+    for path, (obj, _) in canonical_objects().items():
+        if isinstance(obj, type):
+            _class_literals(table, path, obj)
+        elif isinstance(obj, types.FunctionType):
+            _function_literals(table, path, obj)
+        elif is_literal(obj):
+            table[path] = {"values": literal_values(obj), "aliases": [], "exported": True}
+    for entry in list(table.values()):
+        for alias in typing.cast("list[str]", entry["aliases"]):
+            if alias not in table:
+                table[alias] = {
+                    "values": literal_values(_resolve(alias)),
+                    "aliases": [],
+                    "exported": False,
+                }
+    return dict(table)
+
+
+TABLES: dict[str, Callable[[], object]] = {
+    "python_signatures": collect_signatures,
+    "python_protocols": collect_protocols,
+    "python_exceptions": collect_exceptions,
+    "python_literals": collect_literals,
+}

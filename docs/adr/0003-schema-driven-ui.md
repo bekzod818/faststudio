@@ -2,6 +2,9 @@
 
 - Status: Accepted
 - Date: 2026-11-23
+- Amended by: ADR-0029 §1.2 (2026-12-24): from 1.0 a breaking change to the
+  HTTP API needs a new path, `/api/v2`, with `schema_version "2"`, and
+  only in a major release.
 
 ## Context
 

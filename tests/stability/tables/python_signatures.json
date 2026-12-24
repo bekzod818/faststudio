@@ -1,0 +1,4421 @@
+{
+  "faststudio.__version__": {
+    "aliases": [],
+    "kind": "constant",
+    "public": true,
+    "type": "str"
+  },
+  "faststudio.actions.ActionRefused": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.Exception"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "str",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "message"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "exception",
+    "members": {},
+    "public": true
+  },
+  "faststudio.actions.action": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "LocalizedText",
+        "has_default": false,
+        "kind": "keyword-only",
+        "name": "label"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "keyword-only",
+        "name": "permission"
+      },
+      {
+        "annotation": "LocalizedText | None",
+        "default": null,
+        "has_default": true,
+        "kind": "keyword-only",
+        "name": "confirm"
+      },
+      {
+        "annotation": "bool",
+        "default": false,
+        "has_default": true,
+        "kind": "keyword-only",
+        "name": "destructive"
+      },
+      {
+        "annotation": "Placement",
+        "default": "both",
+        "has_default": true,
+        "kind": "keyword-only",
+        "name": "placement"
+      }
+    ],
+    "public": true,
+    "returns": "Callable[[_F], _F]"
+  },
+  "faststudio.admin.Admin": {
+    "aliases": [
+      "faststudio.Admin"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "FastAPI",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "app"
+        },
+        {
+          "annotation": "AsyncEngine | Engine | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "engine"
+        },
+        {
+          "annotation": "async_sessionmaker[Any] | sessionmaker[Any] | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "session_maker"
+        },
+        {
+          "annotation": "AuthBackend",
+          "has_default": false,
+          "kind": "keyword-only",
+          "name": "auth_backend"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "secret_key"
+        },
+        {
+          "annotation": "LocalizedText",
+          "default": "FastStudio",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "title"
+        },
+        {
+          "annotation": "str",
+          "default": "/admin",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "base_url"
+        },
+        {
+          "annotation": "int | timedelta",
+          "default": "<timedelta 8:00:00>",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "session_max_age"
+        },
+        {
+          "annotation": "int | timedelta | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "session_idle_timeout"
+        },
+        {
+          "annotation": "bool",
+          "default": true,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "secure_cookies"
+        },
+        {
+          "annotation": "int",
+          "default": 100,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_page_size"
+        },
+        {
+          "annotation": "int",
+          "default": 10000,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_list_offset"
+        },
+        {
+          "annotation": "RateLimiter | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "rate_limiter"
+        },
+        {
+          "annotation": "RateLimiter | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "client_rate_limiter"
+        },
+        {
+          "annotation": "bool",
+          "default": true,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "show_powered_by"
+        },
+        {
+          "annotation": "bool",
+          "default": false,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "sync_permissions_on_startup"
+        },
+        {
+          "annotation": "int | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_action_keys"
+        },
+        {
+          "annotation": "int",
+          "default": 10000,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_export_rows"
+        },
+        {
+          "annotation": "AuditSink | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "audit_log"
+        },
+        {
+          "annotation": "SessionStore | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "session_store"
+        },
+        {
+          "annotation": "Sequence[FieldAdapter]",
+          "default": [],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "field_adapters"
+        },
+        {
+          "annotation": "Storage | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "storage"
+        },
+        {
+          "annotation": "Sequence[Metric | RecentRecords | Chart]",
+          "default": [],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "dashboard"
+        },
+        {
+          "annotation": "Sequence[str]",
+          "default": [
+            "en"
+          ],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "locales"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "default_locale"
+        },
+        {
+          "annotation": "Theme | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "theme"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "base_url": {
+        "annotation": "str",
+        "kind": "property",
+        "settable": false
+      },
+      "register": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "_A",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model_admin"
+          }
+        ],
+        "returns": "_A"
+      },
+      "title": {
+        "annotation": "str",
+        "kind": "property",
+        "settable": false
+      }
+    },
+    "public": true
+  },
+  "faststudio.audit.AuditEvent": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "datetime",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "occurred_at"
+      },
+      {
+        "annotation": "Source",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "source"
+      },
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "actor_id"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "actor_label"
+      },
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "client"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "action"
+      },
+      {
+        "annotation": "Effect | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "effect"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "subject_id"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "subject_label"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "submitted_username"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "model"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "key"
+      },
+      {
+        "annotation": "Mapping[str, object]",
+        "default_factory": "<function faststudio.audit._no_changes>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "changes"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.audit.AuditSink": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.audit.visible_events": {
+    "aliases": [],
+    "async": true,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "Request",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "request"
+      },
+      {
+        "annotation": "Any",
+        "has_default": false,
+        "kind": "keyword-only",
+        "name": "model_column"
+      },
+      {
+        "annotation": "Any",
+        "has_default": false,
+        "kind": "keyword-only",
+        "name": "key_column"
+      }
+    ],
+    "public": true,
+    "returns": "ColumnElement[bool]"
+  },
+  "faststudio.auth.backend.AuthBackend": {
+    "aliases": [
+      "faststudio.AuthBackend"
+    ],
+    "kind": "protocol",
+    "public": false,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.backend.AuthenticatedUser": {
+    "aliases": [
+      "faststudio.AuthenticatedUser"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "id"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "username"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "auth_version"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": false,
+    "slots": true
+  },
+  "faststudio.auth.capabilities.ALL": {
+    "aliases": [
+      "faststudio.ALL"
+    ],
+    "kind": "constant",
+    "public": true,
+    "type": "AllPermissions",
+    "value": "<AllPermissions instance>"
+  },
+  "faststudio.auth.capabilities.AccountManager": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.capabilities.AllPermissions": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "final": true,
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "new": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "cls"
+        }
+      ],
+      "returns": "AllPermissions"
+    },
+    "public": true
+  },
+  "faststudio.auth.capabilities.AuditedAccount": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "account_id"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "username"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "stored"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "expected"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.auth.capabilities.BackendCapabilities": {
+    "aliases": [
+      "faststudio.BackendCapabilities"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "AccountGuard | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "account_guard"
+      },
+      {
+        "annotation": "PermissionBackend | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "permissions"
+      },
+      {
+        "annotation": "PermissionSchema | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "permission_schema"
+      },
+      {
+        "annotation": "AccountManager | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "accounts"
+      },
+      {
+        "annotation": "UsernameAudit | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "username_audit"
+      },
+      {
+        "annotation": "SessionRevocation | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "session_revocation"
+      },
+      {
+        "annotation": "bool",
+        "default": false,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "password_endpoints"
+      },
+      {
+        "annotation": "Callable[[Admin], None] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "register_admins"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.auth.capabilities.PermissionBackend": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.capabilities.PermissionSchema": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "user_model"
+      },
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "permission_model"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "codename_field"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "name_field"
+      },
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "user_permissions"
+      },
+      {
+        "annotation": "type[Any] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "group_model"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "user_groups"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "group_permissions"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "group_users"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "permission_groups"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "permission_users"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.auth.capabilities.Permissions": {
+    "aliases": [],
+    "kind": "type_alias",
+    "public": true,
+    "source": "AllPermissions | frozenset[str]"
+  },
+  "faststudio.auth.capabilities.SessionRevocation": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.capabilities.UsernameAudit": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.guard.AccountGuard": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.guard.FlagAccountGuard": {
+    "aliases": [
+      "faststudio.FlagAccountGuard"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "type[Any]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "model"
+        },
+        {
+          "annotation": "str",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "pk_field"
+        },
+        {
+          "annotation": "Sequence[str]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "flags"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "admin_flag"
+        },
+        {
+          "annotation": "Sequence[str]",
+          "default": [],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "secret_fields"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "admin_flag": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "type[Any]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model"
+          }
+        ],
+        "returns": "str | None"
+      },
+      "before_write": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "AuthenticatedUser",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "user"
+          },
+          {
+            "annotation": "WriteIntent",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "intent"
+          }
+        ],
+        "returns": "PostWriteCheck | None"
+      },
+      "check_model": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "type[Any]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model"
+          }
+        ],
+        "returns": "None"
+      },
+      "guards": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "type[Any]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model"
+          }
+        ],
+        "returns": "bool"
+      },
+      "protected_fields": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "type[Any]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model"
+          }
+        ],
+        "returns": "tuple[str, ...]"
+      },
+      "secret_fields": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "type[Any]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "model"
+          }
+        ],
+        "returns": "tuple[str, ...]"
+      }
+    },
+    "public": true
+  },
+  "faststudio.auth.guard.PostWriteCheck": {
+    "aliases": [],
+    "kind": "type_alias",
+    "public": true,
+    "source": "Callable[[], Awaitable[None]]"
+  },
+  "faststudio.auth.guard.RefusalCode": {
+    "aliases": [],
+    "kind": "literal_alias",
+    "public": true,
+    "values": [
+      "last_admin",
+      "self_lockout"
+    ]
+  },
+  "faststudio.auth.guard.WriteAction": {
+    "aliases": [],
+    "kind": "literal_alias",
+    "public": true,
+    "values": [
+      "create",
+      "delete",
+      "update"
+    ]
+  },
+  "faststudio.auth.guard.WriteIntent": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "model"
+      },
+      {
+        "annotation": "Any",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "obj"
+      },
+      {
+        "annotation": "WriteAction",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "action"
+      },
+      {
+        "annotation": "Mapping[str, object]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "changes"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.auth.guard.WriteRefused": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.Exception"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "RefusalCode",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "code"
+        },
+        {
+          "annotation": "str",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "message"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "exception",
+    "members": {},
+    "public": true
+  },
+  "faststudio.auth.model_backend.ModelUserBackend": {
+    "aliases": [
+      "faststudio.ModelUserBackend"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "type[object]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "model"
+        },
+        {
+          "annotation": "str",
+          "default": "username",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "username_field"
+        },
+        {
+          "annotation": "str",
+          "default": "password_hash",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "password_field"
+        },
+        {
+          "annotation": "str | None",
+          "default": "is_active",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "is_active_field"
+        },
+        {
+          "annotation": "str | None",
+          "default": "is_admin",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "is_admin_field"
+        },
+        {
+          "annotation": "Sequence[PasswordValidator]",
+          "default": [
+            "<MinimumLengthValidator instance>",
+            "<UserAttributeSimilarityValidator instance>",
+            "<NumericPasswordValidator instance>",
+            "<CommonPasswordValidator instance>"
+          ],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "password_validators"
+        },
+        {
+          "annotation": "bool",
+          "default": false,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "password_endpoints"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "session_token_field"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "authenticate": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "username"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          }
+        ],
+        "returns": "AuthenticatedUser | None"
+      },
+      "faststudio_capabilities": {
+        "annotation": "BackendCapabilities",
+        "kind": "property",
+        "settable": false
+      },
+      "get_user": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "user_id"
+          }
+        ],
+        "returns": "AuthenticatedUser | None"
+      }
+    },
+    "public": false
+  },
+  "faststudio.auth.passwords.dummy_verify_async": {
+    "aliases": [],
+    "async": true,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "password"
+      }
+    ],
+    "public": true,
+    "returns": "bool"
+  },
+  "faststudio.auth.passwords.hash_password": {
+    "aliases": [
+      "faststudio.hash_password"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "password"
+      }
+    ],
+    "public": true,
+    "returns": "str"
+  },
+  "faststudio.auth.passwords.hash_password_async": {
+    "aliases": [],
+    "async": true,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "password"
+      }
+    ],
+    "public": true,
+    "returns": "str"
+  },
+  "faststudio.auth.passwords.is_password_hash": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "object",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "value"
+      }
+    ],
+    "public": true,
+    "returns": "bool"
+  },
+  "faststudio.auth.passwords.prepare_dummy_hash": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [],
+    "public": true,
+    "returns": "None"
+  },
+  "faststudio.auth.passwords.verify_password_async": {
+    "aliases": [],
+    "async": true,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "stored_hash"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "password"
+      }
+    ],
+    "public": true,
+    "returns": "bool"
+  },
+  "faststudio.auth.permissions.current_admin": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "Request",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "request"
+      }
+    ],
+    "public": true,
+    "returns": "AuthenticatedUser"
+  },
+  "faststudio.auth.permissions.has_perm": {
+    "aliases": [
+      "faststudio.has_perm"
+    ],
+    "async": true,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "Request",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "request"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "codename"
+      }
+    ],
+    "public": true,
+    "returns": "bool"
+  },
+  "faststudio.auth.session.new_session_token": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [],
+    "public": true,
+    "returns": "str"
+  },
+  "faststudio.auth.validators.CommonPasswordValidator": {
+    "aliases": [
+      "faststudio.contrib.auth.CommonPasswordValidator"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "str | Path | None",
+          "default": null,
+          "has_default": true,
+          "kind": "positional-or-keyword",
+          "name": "path"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "passwords": {
+        "annotation": "frozenset[str]",
+        "kind": "property",
+        "settable": false
+      },
+      "validate": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          },
+          {
+            "annotation": "Sequence[str]",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "user_inputs"
+          }
+        ],
+        "returns": "str | None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.auth.validators.DEFAULT_VALIDATORS": {
+    "aliases": [
+      "faststudio.contrib.auth.DEFAULT_VALIDATORS"
+    ],
+    "kind": "constant",
+    "public": true,
+    "type": "tuple",
+    "value": [
+      "<MinimumLengthValidator instance>",
+      "<UserAttributeSimilarityValidator instance>",
+      "<NumericPasswordValidator instance>",
+      "<CommonPasswordValidator instance>"
+    ]
+  },
+  "faststudio.auth.validators.MinimumLengthValidator": {
+    "aliases": [
+      "faststudio.contrib.auth.MinimumLengthValidator"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "int",
+          "default": 12,
+          "has_default": true,
+          "kind": "positional-or-keyword",
+          "name": "min_length"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "validate": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          },
+          {
+            "annotation": "Sequence[str]",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "user_inputs"
+          }
+        ],
+        "returns": "str | None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.auth.validators.NumericPasswordValidator": {
+    "aliases": [
+      "faststudio.contrib.auth.NumericPasswordValidator"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {
+      "validate": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          },
+          {
+            "annotation": "Sequence[str]",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "user_inputs"
+          }
+        ],
+        "returns": "str | None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.auth.validators.PasswordValidator": {
+    "aliases": [
+      "faststudio.contrib.auth.PasswordValidator"
+    ],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.auth.validators.UserAttributeSimilarityValidator": {
+    "aliases": [
+      "faststudio.contrib.auth.UserAttributeSimilarityValidator"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "float",
+          "default": 0.7,
+          "has_default": true,
+          "kind": "positional-or-keyword",
+          "name": "max_similarity"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "validate": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          },
+          {
+            "annotation": "Sequence[str]",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "user_inputs"
+          }
+        ],
+        "returns": "str | None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.auth.validators.validate_password": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "password"
+      },
+      {
+        "annotation": "Iterable[PasswordValidator]",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "validators"
+      },
+      {
+        "annotation": "Sequence[str]",
+        "has_default": false,
+        "kind": "keyword-only",
+        "name": "user_inputs"
+      }
+    ],
+    "public": true,
+    "returns": "list[str]"
+  },
+  "faststudio.cli._io.CliIO": {
+    "aliases": [
+      "faststudio.cli.CliIO"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "Callable[[str], str]",
+        "default": "<function builtins.input>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "read_line"
+      },
+      {
+        "annotation": "Callable[[str], str]",
+        "default": "<function getpass.getpass>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "read_password"
+      },
+      {
+        "annotation": "Callable[[], bool]",
+        "default": "<function faststudio.cli._io._stdin_is_tty>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "is_tty"
+      },
+      {
+        "annotation": "Callable[[str], None]",
+        "default": "<function faststudio.cli._io._write>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "write"
+      },
+      {
+        "annotation": "Callable[[str], None]",
+        "default": "<function faststudio.cli._io._error>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "error"
+      }
+    ],
+    "frozen": false,
+    "kind": "dataclass",
+    "members": {
+      "confirm": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "question"
+          },
+          {
+            "annotation": "bool",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "yes"
+          }
+        ],
+        "returns": "bool"
+      },
+      "need_terminal": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "what"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": false,
+    "slots": true
+  },
+  "faststudio.cli.main": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "Sequence[str] | None",
+        "default": null,
+        "has_default": true,
+        "kind": "positional-or-keyword",
+        "name": "argv"
+      },
+      {
+        "annotation": "CliIO | None",
+        "default": null,
+        "has_default": true,
+        "kind": "keyword-only",
+        "name": "io"
+      }
+    ],
+    "public": true,
+    "returns": "int"
+  },
+  "faststudio.contrib.audit.admins.audit_admin": {
+    "aliases": [
+      "faststudio.contrib.audit.audit_admin"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "AuditModels",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "models"
+      }
+    ],
+    "public": true,
+    "returns": "type[ModelAdmin]"
+  },
+  "faststudio.contrib.audit.models.AuditEventMixin": {
+    "aliases": [],
+    "attributes": {
+      "action": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "actor_id": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "actor_label": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "changes": {
+        "annotation": "Mapped[Any]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "client": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "effect": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "id": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "key": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "model": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "occurred_at": {
+        "annotation": "Mapped[datetime]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "source": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "subject_id": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "subject_label": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "submitted_username": {
+        "annotation": "Mapped[str | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.audit.models.AuditModels": {
+    "aliases": [
+      "faststudio.contrib.audit.AuditModels"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "type[Any]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "base"
+        },
+        {
+          "annotation": "str",
+          "default": "faststudio_audit_event",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "table_name"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.audit.sink.DatabaseAuditSink": {
+    "aliases": [
+      "faststudio.contrib.audit.DatabaseAuditSink"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "AuditModels",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "models"
+        },
+        {
+          "annotation": "bool",
+          "default": false,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "record_unknown_usernames"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "prune": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "datetime",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "older_than"
+          }
+        ],
+        "returns": "int"
+      },
+      "record": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "AuditEvent",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "event"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.contrib.auth.admins.group_admin": {
+    "aliases": [
+      "faststudio.contrib.auth.group_admin"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "AuthModels",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "models"
+      }
+    ],
+    "public": true,
+    "returns": "type[ModelAdmin]"
+  },
+  "faststudio.contrib.auth.admins.permission_admin": {
+    "aliases": [
+      "faststudio.contrib.auth.permission_admin"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "AuthModels",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "models"
+      }
+    ],
+    "public": true,
+    "returns": "type[ModelAdmin]"
+  },
+  "faststudio.contrib.auth.admins.user_admin": {
+    "aliases": [
+      "faststudio.contrib.auth.user_admin"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "AuthModels",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "models"
+      }
+    ],
+    "public": true,
+    "returns": "type[ModelAdmin]"
+  },
+  "faststudio.contrib.auth.backend.DatabaseAuthBackend": {
+    "aliases": [
+      "faststudio.contrib.auth.DatabaseAuthBackend"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "AuthModels",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "models"
+        },
+        {
+          "annotation": "Sequence[PasswordValidator]",
+          "default": [
+            "<MinimumLengthValidator instance>",
+            "<UserAttributeSimilarityValidator instance>",
+            "<NumericPasswordValidator instance>",
+            "<CommonPasswordValidator instance>"
+          ],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "password_validators"
+        },
+        {
+          "annotation": "bool",
+          "default": true,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "register_admins"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "audit": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          }
+        ],
+        "returns": "Sequence[AuditedAccount]"
+      },
+      "authenticate": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "username"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          }
+        ],
+        "returns": "AuthenticatedUser | None"
+      },
+      "check_password": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          }
+        ],
+        "returns": "bool"
+      },
+      "create_admin": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "username"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "password"
+          },
+          {
+            "annotation": "Mapping[str, str]",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "fields"
+          }
+        ],
+        "returns": "str"
+      },
+      "faststudio_capabilities": {
+        "annotation": "BackendCapabilities",
+        "kind": "property",
+        "settable": false
+      },
+      "find_account": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "username"
+          }
+        ],
+        "returns": "str | None"
+      },
+      "fix": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "Sequence[str]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_ids"
+          }
+        ],
+        "returns": "None"
+      },
+      "get_user": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "user_id"
+          }
+        ],
+        "returns": "AuthenticatedUser | None"
+      },
+      "required_fields": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          }
+        ],
+        "returns": "Sequence[str]"
+      },
+      "resolve": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "AuthenticatedUser",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "user"
+          }
+        ],
+        "returns": "Permissions"
+      },
+      "resolve_accounts": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "Sequence[object]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "keys"
+          }
+        ],
+        "returns": "Mapping[object, Permissions]"
+      },
+      "rotate_session_token": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          }
+        ],
+        "returns": "None"
+      },
+      "set_password": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "password"
+          }
+        ],
+        "returns": "None"
+      },
+      "user_inputs": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          }
+        ],
+        "returns": "Sequence[str]"
+      }
+    },
+    "public": true
+  },
+  "faststudio.contrib.auth.models.AuthModels": {
+    "aliases": [
+      "faststudio.contrib.auth.AuthModels"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "type[Any]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "base"
+        },
+        {
+          "annotation": "str",
+          "default": "faststudio_",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "table_prefix"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.auth.models.GroupMixin": {
+    "aliases": [],
+    "attributes": {
+      "id": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "name": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.auth.models.MAX_USERNAME_LENGTH": {
+    "aliases": [],
+    "kind": "constant",
+    "public": true,
+    "type": "int",
+    "value": 150
+  },
+  "faststudio.contrib.auth.models.PermissionMixin": {
+    "aliases": [],
+    "attributes": {
+      "codename": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "id": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "name": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.auth.models.UserMixin": {
+    "aliases": [],
+    "attributes": {
+      "date_joined": {
+        "annotation": "Mapped[datetime]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "email": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "id": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "is_active": {
+        "annotation": "Mapped[bool]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "is_superuser": {
+        "annotation": "Mapped[bool]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "last_login": {
+        "annotation": "Mapped[datetime | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "password_hash": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "session_token": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "username": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "username_normalized": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.auth.models.normalize_username": {
+    "aliases": [
+      "faststudio.contrib.auth.normalize_username"
+    ],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "username"
+      }
+    ],
+    "public": true,
+    "returns": "str"
+  },
+  "faststudio.contrib.redis._limiter.RedisRateLimiter": {
+    "aliases": [
+      "faststudio.contrib.redis.RedisRateLimiter"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "Any",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "redis"
+        },
+        {
+          "annotation": "int",
+          "has_default": false,
+          "kind": "keyword-only",
+          "name": "max_attempts"
+        },
+        {
+          "annotation": "int",
+          "has_default": false,
+          "kind": "keyword-only",
+          "name": "window_seconds"
+        },
+        {
+          "annotation": "bytes | str",
+          "has_default": false,
+          "kind": "keyword-only",
+          "name": "key_secret"
+        },
+        {
+          "annotation": "str",
+          "default": "faststudio:rl:",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "prefix"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "hit": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "RateLimitDecision"
+      },
+      "reset": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": false
+  },
+  "faststudio.contrib.redis._sessions.RedisSessionStore": {
+    "aliases": [
+      "faststudio.contrib.redis.RedisSessionStore"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "Any",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "redis"
+        },
+        {
+          "annotation": "str",
+          "default": "faststudio:session:",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "prefix"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "create": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "session_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "auth_version"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "created_at"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "expires_at"
+          },
+          {
+            "annotation": "int | None",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "idle_timeout"
+          }
+        ],
+        "returns": "None"
+      },
+      "get": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "StoredSession | None"
+      },
+      "revoke": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "None"
+      },
+      "revoke_account": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str | None",
+            "default": null,
+            "has_default": true,
+            "kind": "keyword-only",
+            "name": "keep"
+          }
+        ],
+        "returns": "None"
+      },
+      "touch": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "seen"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": false
+  },
+  "faststudio.contrib.sessions.models.SessionMixin": {
+    "aliases": [],
+    "attributes": {
+      "account_id": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "auth_version": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "created_at": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "expires_at": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "idle_timeout": {
+        "annotation": "Mapped[int | None]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "seen": {
+        "annotation": "Mapped[int]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "session_id": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      },
+      "token_hash": {
+        "annotation": "Mapped[str]",
+        "default": "<MappedColumn instance>",
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.sessions.models.SessionModels": {
+    "aliases": [
+      "faststudio.contrib.sessions.SessionModels"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "type[Any]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "base"
+        },
+        {
+          "annotation": "str",
+          "default": "faststudio_session",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "table_name"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {},
+    "public": true
+  },
+  "faststudio.contrib.sessions.store.DatabaseSessionStore": {
+    "aliases": [
+      "faststudio.contrib.sessions.DatabaseSessionStore"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "SessionModels",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "models"
+        },
+        {
+          "annotation": "async_sessionmaker[AsyncSession]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "session_maker"
+        },
+        {
+          "annotation": "Callable[[], float]",
+          "default": "<function time.time>",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "clock"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "clear_expired": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          }
+        ],
+        "returns": "int"
+      },
+      "create": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "session_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "auth_version"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "created_at"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "expires_at"
+          },
+          {
+            "annotation": "int | None",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "idle_timeout"
+          }
+        ],
+        "returns": "None"
+      },
+      "get": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "StoredSession | None"
+      },
+      "revoke": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "None"
+      },
+      "revoke_account": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str | None",
+            "default": null,
+            "has_default": true,
+            "kind": "keyword-only",
+            "name": "keep"
+          }
+        ],
+        "returns": "None"
+      },
+      "touch": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "seen"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.dashboard.Chart": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "model"
+      },
+      {
+        "annotation": "LocalizedText",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "title"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "group_by"
+      },
+      {
+        "annotation": "_Bucket | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "bucket"
+      },
+      {
+        "annotation": "_Aggregate",
+        "default": "count",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "aggregate"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "field"
+      },
+      {
+        "annotation": "Mapping[str, _WhereValue] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "where"
+      },
+      {
+        "annotation": "_ChartKind",
+        "default": "bar",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "kind"
+      },
+      {
+        "annotation": "int",
+        "default": 12,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "limit"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.dashboard.Metric": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "model"
+      },
+      {
+        "annotation": "LocalizedText",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "title"
+      },
+      {
+        "annotation": "_Aggregate",
+        "default": "count",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "aggregate"
+      },
+      {
+        "annotation": "str | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "field"
+      },
+      {
+        "annotation": "Mapping[str, _WhereValue] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "where"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.dashboard.RecentRecords": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "model"
+      },
+      {
+        "annotation": "LocalizedText",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "title"
+      },
+      {
+        "annotation": "Sequence[str]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "ordering"
+      },
+      {
+        "annotation": "Sequence[str] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "fields"
+      },
+      {
+        "annotation": "int",
+        "default": 5,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "limit"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.exceptions.ConfigurationError": {
+    "aliases": [
+      "faststudio.ConfigurationError"
+    ],
+    "attributes": {},
+    "bases": [
+      "faststudio.exceptions.FastStudioError"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": false
+  },
+  "faststudio.exceptions.FastStudioError": {
+    "aliases": [
+      "faststudio.FastStudioError"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.Exception"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": false
+  },
+  "faststudio.fields.FieldAdapter": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "type[TypeEngine[Any]]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "match"
+      },
+      {
+        "annotation": "AdaptedType",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "field_type"
+      },
+      {
+        "annotation": "Callable[[Any], Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "to_python"
+      },
+      {
+        "annotation": "Callable[[Any], Any]",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "to_wire"
+      },
+      {
+        "annotation": "int | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "max_length"
+      },
+      {
+        "annotation": "int | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "min_value"
+      },
+      {
+        "annotation": "int | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "max_value"
+      },
+      {
+        "annotation": "tuple[tuple[str, str], ...] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "choices"
+      },
+      {
+        "annotation": "frozenset[Operation]",
+        "default_factory": "<class builtins.frozenset>",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "supports"
+      },
+      {
+        "annotation": "Callable[[TypeEngine[Any]], bool] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "accepts"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.fields.TIME": {
+    "aliases": [],
+    "kind": "constant",
+    "public": true,
+    "type": "FieldAdapter",
+    "value": {
+      "accepts": "<function faststudio.fields._naive_time_column>",
+      "choices": null,
+      "field_type": "time",
+      "match": "<class sqlalchemy.sql.sqltypes.Time>",
+      "max_length": null,
+      "max_value": null,
+      "min_value": null,
+      "supports": {
+        "frozenset": [
+          "order"
+        ]
+      },
+      "to_python": "<function faststudio.fields.<lambda>>",
+      "to_wire": "<function faststudio.fields._time_to_wire>"
+    }
+  },
+  "faststudio.i18n.LocalizedText": {
+    "aliases": [],
+    "kind": "type_alias",
+    "public": true,
+    "source": "str | Mapping[str, str]"
+  },
+  "faststudio.i18n.request_locale": {
+    "aliases": [],
+    "async": false,
+    "kind": "function",
+    "parameters": [
+      {
+        "annotation": "Request",
+        "has_default": false,
+        "kind": "positional-or-keyword",
+        "name": "request"
+      }
+    ],
+    "public": true,
+    "returns": "str"
+  },
+  "faststudio.model_admin.ModelAdmin": {
+    "aliases": [
+      "faststudio.ModelAdmin"
+    ],
+    "attributes": {
+      "actions": {
+        "annotation": "ClassVar[Sequence[object]]",
+        "default": [],
+        "has_default": true
+      },
+      "audit_redact": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "can_create": {
+        "annotation": "ClassVar[bool]",
+        "default": true,
+        "has_default": true
+      },
+      "can_delete": {
+        "annotation": "ClassVar[bool]",
+        "default": true,
+        "has_default": true
+      },
+      "can_edit": {
+        "annotation": "ClassVar[bool]",
+        "default": true,
+        "has_default": true
+      },
+      "can_export": {
+        "annotation": "ClassVar[bool]",
+        "default": false,
+        "has_default": true
+      },
+      "column_labels": {
+        "annotation": "ClassVar[Mapping[str, LocalizedText]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
+      "exclude": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "export_fields": {
+        "annotation": "ClassVar[Sequence[str] | None]",
+        "default": null,
+        "has_default": true
+      },
+      "extra_permissions": {
+        "annotation": "ClassVar[Mapping[str, str]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
+      "icon": {
+        "annotation": "ClassVar[str | None]",
+        "default": null,
+        "has_default": true
+      },
+      "identity": {
+        "annotation": "ClassVar[str | None]",
+        "default": null,
+        "has_default": true
+      },
+      "list_display": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "list_filter": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "many_to_many": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "many_to_many_limits": {
+        "annotation": "ClassVar[Mapping[str, int]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
+      "model": {
+        "annotation": "ClassVar[type[Any]]",
+        "has_default": false
+      },
+      "name": {
+        "annotation": "ClassVar[LocalizedText | None]",
+        "default": null,
+        "has_default": true
+      },
+      "name_plural": {
+        "annotation": "ClassVar[LocalizedText | None]",
+        "default": null,
+        "has_default": true
+      },
+      "ordering": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "page_size": {
+        "annotation": "ClassVar[int]",
+        "default": 25,
+        "has_default": true
+      },
+      "readonly_fields": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "related": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "search_fields": {
+        "annotation": "ClassVar[Sequence[str]]",
+        "default": [],
+        "has_default": true
+      },
+      "uploads": {
+        "annotation": "ClassVar[Mapping[str, Upload]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
+      "widgets": {
+        "annotation": "ClassVar[Mapping[str, str]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      }
+    },
+    "bases": [
+      "builtins.object"
+    ],
+    "init": null,
+    "kind": "class",
+    "members": {
+      "__init_subclass__": {
+        "async": false,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "type[Any] | None",
+            "default": null,
+            "has_default": true,
+            "kind": "keyword-only",
+            "name": "model"
+          },
+          {
+            "annotation": "object",
+            "has_default": false,
+            "kind": "**kwargs",
+            "name": "kwargs"
+          }
+        ],
+        "returns": "None"
+      },
+      "has_create_permission": {
+        "async": true,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          }
+        ],
+        "returns": "bool"
+      },
+      "has_delete_permission": {
+        "async": true,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "object | None",
+            "default": null,
+            "has_default": true,
+            "kind": "positional-or-keyword",
+            "name": "obj"
+          }
+        ],
+        "returns": "bool"
+      },
+      "has_edit_permission": {
+        "async": true,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "object | None",
+            "default": null,
+            "has_default": true,
+            "kind": "positional-or-keyword",
+            "name": "obj"
+          }
+        ],
+        "returns": "bool"
+      },
+      "has_view_permission": {
+        "async": true,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          },
+          {
+            "annotation": "object | None",
+            "default": null,
+            "has_default": true,
+            "kind": "positional-or-keyword",
+            "name": "obj"
+          }
+        ],
+        "returns": "bool"
+      },
+      "visible_rows": {
+        "async": true,
+        "kind": "classmethod",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "cls"
+          },
+          {
+            "annotation": "Request",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "request"
+          }
+        ],
+        "returns": "ColumnElement[bool] | None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.security.rate_limit.InMemoryRateLimiter": {
+    "aliases": [
+      "faststudio.InMemoryRateLimiter"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "int",
+          "default": 5,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_attempts"
+        },
+        {
+          "annotation": "int",
+          "default": 900,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "window_seconds"
+        },
+        {
+          "annotation": "int",
+          "default": 10000,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_keys"
+        },
+        {
+          "annotation": "Callable[[], float]",
+          "default": "<function time.monotonic>",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "clock"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "hit": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "RateLimitDecision"
+      },
+      "reset": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": false
+  },
+  "faststudio.security.rate_limit.RateLimitDecision": {
+    "aliases": [
+      "faststudio.RateLimitDecision"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "bool",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "allowed"
+      },
+      {
+        "annotation": "int",
+        "default": 0,
+        "has_default": true,
+        "init": true,
+        "kw_only": false,
+        "name": "retry_after"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": false,
+    "slots": true
+  },
+  "faststudio.security.rate_limit.RateLimiter": {
+    "aliases": [
+      "faststudio.RateLimiter"
+    ],
+    "kind": "protocol",
+    "public": false,
+    "see": "python_protocols"
+  },
+  "faststudio.security.rate_limit.RateLimiterUnavailable": {
+    "aliases": [
+      "faststudio.RateLimiterUnavailable"
+    ],
+    "attributes": {},
+    "bases": [
+      "builtins.Exception"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": false
+  },
+  "faststudio.sessions.InMemorySessionStore": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "int",
+          "default": 10000,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_sessions"
+        },
+        {
+          "annotation": "int",
+          "default": 20,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "max_sessions_per_account"
+        },
+        {
+          "annotation": "Callable[[], float]",
+          "default": "<function time.time>",
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "clock"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "__len__": {
+        "async": false,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          }
+        ],
+        "returns": "int"
+      },
+      "create": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "session_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "auth_version"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "created_at"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "expires_at"
+          },
+          {
+            "annotation": "int | None",
+            "has_default": false,
+            "kind": "keyword-only",
+            "name": "idle_timeout"
+          }
+        ],
+        "returns": "None"
+      },
+      "get": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "StoredSession | None"
+      },
+      "revoke": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          }
+        ],
+        "returns": "None"
+      },
+      "revoke_account": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_id"
+          },
+          {
+            "annotation": "str | None",
+            "default": null,
+            "has_default": true,
+            "kind": "keyword-only",
+            "name": "keep"
+          }
+        ],
+        "returns": "None"
+      },
+      "touch": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "token_hash"
+          },
+          {
+            "annotation": "int",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "seen"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.sessions.SessionStore": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.sessions.StoreUnavailable": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.Exception"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": true
+  },
+  "faststudio.sessions.StoredSession": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "session_id"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "account_id"
+      },
+      {
+        "annotation": "str",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "auth_version"
+      },
+      {
+        "annotation": "int",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "created_at"
+      },
+      {
+        "annotation": "int",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "seen"
+      },
+      {
+        "annotation": "int",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "expires_at"
+      },
+      {
+        "annotation": "int | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": true,
+        "name": "idle_timeout"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.storage.LocalStorage": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "str | os.PathLike[str]",
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "root"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "class",
+    "members": {
+      "delete": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "None"
+      },
+      "keys": {
+        "async": true,
+        "generator": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          }
+        ],
+        "returns": "AsyncIterator[tuple[str, datetime]]"
+      },
+      "open": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          }
+        ],
+        "returns": "AsyncIterator[bytes]"
+      },
+      "save": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "str",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "key"
+          },
+          {
+            "annotation": "AsyncIterator[bytes]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "chunks"
+          }
+        ],
+        "returns": "None"
+      }
+    },
+    "public": true
+  },
+  "faststudio.storage.Storage": {
+    "aliases": [],
+    "kind": "protocol",
+    "public": true,
+    "see": "python_protocols"
+  },
+  "faststudio.storage.StorageUnavailable": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "faststudio.exceptions.FastStudioError"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": true
+  },
+  "faststudio.storage.Upload": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "_UploadKind",
+        "default": "file",
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "kind"
+      },
+      {
+        "annotation": "int",
+        "default": 10485760,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "max_bytes"
+      },
+      {
+        "annotation": "tuple[str, ...] | None",
+        "default": null,
+        "has_default": true,
+        "init": true,
+        "kw_only": true,
+        "name": "accept"
+      }
+    ],
+    "frozen": true,
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  },
+  "faststudio.theme.Theme": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "builtins.object"
+    ],
+    "fields": [
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "primary"
+      },
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "primary_dark"
+      },
+      {
+        "annotation": "Path | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "logo"
+      },
+      {
+        "annotation": "Path | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "logo_dark"
+      },
+      {
+        "annotation": "Path | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "favicon"
+      },
+      {
+        "annotation": "str | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "font_family"
+      },
+      {
+        "annotation": "Path | None",
+        "has_default": false,
+        "init": true,
+        "kw_only": false,
+        "name": "font_file"
+      }
+    ],
+    "frozen": true,
+    "init": {
+      "async": false,
+      "parameters": [
+        {
+          "has_default": false,
+          "kind": "positional-or-keyword",
+          "name": "self"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "primary"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "primary_dark"
+        },
+        {
+          "annotation": "Path | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "logo"
+        },
+        {
+          "annotation": "Path | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "logo_dark"
+        },
+        {
+          "annotation": "Path | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "favicon"
+        },
+        {
+          "annotation": "str | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "font_family"
+        },
+        {
+          "annotation": "Path | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "font_file"
+        }
+      ],
+      "returns": "None"
+    },
+    "kind": "dataclass",
+    "members": {},
+    "public": true,
+    "slots": true
+  }
+}

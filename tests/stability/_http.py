@@ -1,0 +1,1156 @@
+"""HTTP pins (ADR-0029 §1.2, plan v1.0 §2.1): routes, errors, limits and headers of the API.
+
+Four tables, rebuilt from the code and compared with ``tables/http_*.json``:
+
+- ``http_routes``: every route of the admin sub-application (method, path
+  relative to ``base_url``, endpoint name, success status, response and body
+  models, the query parameters FastAPI declares with their defaults and
+  constraints, the parameters FastStudio parses by hand, and whether a session
+  is needed), the ``/assets`` mount, and how the SPA shell and the other
+  non-route paths answer.
+- ``http_errors``: every error ``code`` with the HTTP statuses it is sent
+  with, how other HTTP errors map to codes, and the validation issue ``type``
+  values FastStudio emits itself (Pydantic's own types are an open set and are
+  not pinned). Read from the source with ``ast``, so a code path that is hard
+  to reach in a request is still covered.
+- ``http_limits``: the documented limits and their defaults, read from the
+  constants and the ``Admin``, ``ModelAdmin`` and ``Upload`` defaults.
+- ``http_headers``: real requests over ``https://testserver`` with an
+  ``Origin`` header: the security headers and CSP of every kind of response,
+  the download CSP of files and branding, ``Content-Disposition``,
+  ``Vary``/``Content-Language`` with several locales, cookie attributes, and
+  the request headers ``X-FastStudio-CSRF`` and ``X-FastStudio-Filename``.
+
+The configuration is fixed and switches on every feature that adds a route
+or changes one:
+
+- ``faststudio.contrib.auth`` (``DatabaseAuthBackend``: accounts, password
+  routes, permissions, account guard, session revocation), with its users,
+  groups and permissions admins; a superuser ``root`` signs in;
+- ``faststudio.contrib.audit`` (``DatabaseAuditSink`` and ``audit_admin``);
+- ``faststudio.contrib.sessions`` (``DatabaseSessionStore``); the routes
+  table also probes a stateless variant (no store), because ``POST
+  /auth/logout`` checks the session itself and answers differently;
+- locales ``("en", "uz", "ru")``;
+- a ``Theme`` with a primary color, a PNG logo, an ICO favicon and a WOFF2
+  font (``tests/_theme_files.py``), so ``/branding/{name}`` exists;
+- ``LocalStorage`` in a temporary directory and an image upload field;
+- dashboard widgets: a ``Metric``, a ``RecentRecords`` and a date ``Chart``;
+- an ``@action`` plus the built-in ``delete_selected``;
+- CSV export (``can_export``);
+- a related panel (``authors`` lists its ``books``);
+- the contrib tables come from ``tests/factories/contrib_models.py``; the
+  ``authors`` and ``books`` models are defined here so that fixture changes
+  elsewhere never move these tables.
+
+FastStudio has no import feature yet, so no import route or import limit is
+pinned. The database is aiosqlite in a temporary directory, removed after
+each collection; a fake SPA build stands in for the real one.
+
+Everything is rendered from plain values (no reprs, no addresses, no
+dates); the export filename's date is replaced by ``<UTC date>``.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import dataclasses
+import inspect
+import re
+import secrets
+import sys
+import tempfile
+import types
+import typing
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import date
+from functools import cache
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import httpx
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from pydantic_core import PydanticUndefined
+from sqlalchemy import Date, ForeignKey, String
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from starlette.requests import Request
+from starlette.routing import BaseRoute, Mount, Route
+
+import faststudio
+from faststudio import Admin, ModelAdmin, config, hash_password, storage
+from faststudio import admin as admin_module
+from faststudio.actions import action
+from faststudio.api import errors as api_errors
+from faststudio.api import uploads as api_uploads
+from faststudio.api import write as api_write
+from faststudio.api._export import XLSX_CELL_LIMIT
+from faststudio.api._serialize import MAX_LABEL_LENGTH, MAX_UNSUPPORTED_LENGTH
+from faststudio.api._uploads import TOKEN_MAX_AGE
+from faststudio.auth.csrf import CSRF_COOKIE, CSRF_HEADER
+from faststudio.auth.guard import RefusalCode
+from faststudio.contrib.audit import DatabaseAuditSink, audit_admin
+from faststudio.contrib.auth import DatabaseAuthBackend
+from faststudio.contrib.sessions import DatabaseSessionStore
+from faststudio.dashboard import Chart, Metric, RecentRecords
+from faststudio.introspection._many import DEFAULT_MAX_RELATED_ITEMS, MAX_RELATED_ITEMS_LIMIT
+from faststudio.query import _params as query_params
+from faststudio.schemas import _dynamic, contract
+from faststudio.security.headers import DOWNLOAD_CSP
+from faststudio.security.rate_limit import (
+    CLIENT_MAX_ATTEMPTS,
+    CLIENT_WINDOW_SECONDS,
+    InMemoryRateLimiter,
+)
+from faststudio.storage import LocalStorage, Upload
+from faststudio.theme import Theme
+from tests import _theme_files
+from tests.factories.contrib_models import AUDIT, AUTH, SESSIONS, ContribBase
+
+ORIGIN = "https://testserver"
+BASE_URL = "/admin"
+API = f"{BASE_URL}{config.API_PREFIX}"
+LOCALES = ("en", "uz", "ru")
+USERNAME = "root"
+PASSWORD = "a long pins passphrase"
+
+# --------------------------------------------------------------------------- the configuration
+
+
+class _PinBase(DeclarativeBase):
+    pass
+
+
+class Author(_PinBase):
+    __tablename__ = "pin_authors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    books: Mapped[list[Book]] = relationship(back_populates="author")
+
+
+class Book(_PinBase):
+    __tablename__ = "pin_books"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    author_id: Mapped[int] = mapped_column(ForeignKey("pin_authors.id"))
+    published_on: Mapped[date | None] = mapped_column(Date)
+    cover: Mapped[str | None] = mapped_column(String(255))
+    author: Mapped[Author] = relationship(back_populates="books")
+
+
+@action(label="Publish", permission="edit")
+async def publish(request: Request, session: AsyncSession, objects: list[Book]) -> str | None:
+    """A no-op action: only its route and metadata matter here."""
+    del request, session, objects
+    return None
+
+
+class AuthorAdmin(ModelAdmin, model=Author):
+    identity = "authors"
+    list_display = ("id", "name")
+    search_fields = ("name",)
+    related = ("books",)
+
+
+class BookAdmin(ModelAdmin, model=Book):
+    identity = "books"
+    list_display = ("id", "title", "author_id", "published_on")
+    search_fields = ("title",)
+    can_export = True
+    uploads = {"cover": Upload(kind="image")}  # noqa: RUF012 - a ModelAdmin option
+    actions = (publish, "delete_selected")
+
+
+_FAKE_INDEX = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- faststudio:head -->
+    <title>FastStudio</title>
+    <script type="module" crossorigin src="./assets/app.js"></script>
+    <link rel="stylesheet" href="./assets/app.css">
+  </head>
+  <body><div id="root"></div></body>
+</html>
+"""
+
+
+def _fake_spa(static: Path) -> Path:
+    """A minimal SPA build: the shell, two hashed assets and a top-level file."""
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text(_FAKE_INDEX, encoding="utf-8")
+    (static / "assets" / "app.js").write_text("console.log('fs');", encoding="utf-8")
+    (static / "assets" / "app.css").write_text("body{}", encoding="utf-8")
+    (static / "favicon.svg").write_text("<svg/>", encoding="utf-8")
+    return static
+
+
+@cache
+def _password_hash() -> str:
+    return hash_password(PASSWORD)
+
+
+@dataclass(frozen=True, slots=True)
+class Site:
+    """One built admin: the host app, the `Admin`, and its branding file names."""
+
+    app: FastAPI
+    admin: Admin
+    branding: tuple[str, ...]
+
+
+async def _seed(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.run_sync(ContribBase.metadata.create_all)
+        await conn.run_sync(_PinBase.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        session.add_all(
+            [
+                AUTH.user(
+                    id=1, username=USERNAME, password_hash=_password_hash(), is_superuser=True
+                ),
+                Author(id=1, name="Ann"),
+                Book(id=1, title="First", author_id=1, published_on=date(2026, 1, 1)),
+            ]
+        )
+        await session.commit()
+
+
+@asynccontextmanager
+async def build_site(*, session_store: bool = True) -> AsyncIterator[Site]:
+    """Build the pinned configuration over a fresh aiosqlite database."""
+    with tempfile.TemporaryDirectory(prefix="faststudio-pins-") as tmp:
+        root = Path(tmp)
+        static = _fake_spa(root / "static")
+        (root / "uploads").mkdir()
+        theme = Theme(
+            primary="#3366ff",
+            logo=_theme_files.write(root, "logo.png", _theme_files.PNG),
+            favicon=_theme_files.write(root, "favicon.ico", _theme_files.ICO),
+            font_family="Pin Sans",
+            font_file=_theme_files.write(root, "font.woff2", _theme_files.STATIC_FONT),
+        )
+        engine = create_async_engine(f"sqlite+aiosqlite:///{root / 'pins.db'}")
+        try:
+            await _seed(engine)
+            app = FastAPI()
+            store = DatabaseSessionStore(SESSIONS, async_sessionmaker(engine))
+            with patch.object(admin_module, "_STATIC_DIR", static):
+                admin = Admin(
+                    app,
+                    engine=engine,
+                    auth_backend=DatabaseAuthBackend(AUTH),
+                    secret_key=secrets.token_urlsafe(48),
+                    base_url=BASE_URL,
+                    locales=LOCALES,
+                    theme=theme,
+                    storage=LocalStorage(root / "uploads"),
+                    audit_log=DatabaseAuditSink(AUDIT),
+                    session_store=store if session_store else None,
+                    dashboard=(
+                        Metric(Book, "Books"),
+                        RecentRecords(Book, "Latest books", ordering=("-id",)),
+                        Chart(Book, "Books per day", group_by="published_on", bucket="day"),
+                    ),
+                )
+            admin.register(AuthorAdmin)
+            admin.register(BookAdmin)
+            admin.register(audit_admin(AUDIT))
+            branding = admin._sub_app.state.faststudio.branding
+            yield Site(app, admin, tuple(sorted(branding.files)) if branding else ())
+        finally:
+            await engine.dispose()
+
+
+def client(app: FastAPI) -> httpx.AsyncClient:
+    """A browser-like client: https, same-origin `Origin` on every request."""
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    return httpx.AsyncClient(transport=transport, base_url=ORIGIN, headers={"origin": ORIGIN})
+
+
+async def anonymous_token(http: httpx.AsyncClient) -> str:
+    """The CSRF token in the cookie jar, fetching an anonymous one first if needed."""
+    token = http.cookies.get(CSRF_COOKIE)
+    if token is None:
+        await http.get(f"{API}/auth/me")
+        token = http.cookies[CSRF_COOKIE]
+    return token
+
+
+async def sign_in(http: httpx.AsyncClient) -> None:
+    token = await anonymous_token(http)
+    response = await http.post(
+        f"{API}/auth/login",
+        json={"username": USERNAME, "password": PASSWORD},
+        headers={CSRF_HEADER: token},
+    )
+    if response.status_code != 200:  # pragma: no cover - the pins cannot be built
+        msg = f"sign-in failed: {response.status_code}"
+        raise RuntimeError(msg)
+
+
+# --------------------------------------------------------------------------- http_routes
+
+
+def flat_routes(routes: Iterable[BaseRoute]) -> list[BaseRoute]:
+    """Flatten included routers (recent FastAPI nests them under `original_router`)."""
+    flat: list[BaseRoute] = []
+    for route in routes:
+        nested = getattr(route, "original_router", None)
+        flat.extend(flat_routes(nested.routes) if nested is not None else [route])
+    return flat
+
+
+def _type_name(annotation: object) -> str:
+    """A version-independent spelling of a parameter annotation."""
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+    if origin is typing.Annotated:
+        return _type_name(args[0])
+    if origin is typing.Union or origin is types.UnionType:
+        names = [_type_name(arg) for arg in args]
+        return " | ".join(sorted(n for n in names if n != "None") + ["None"] * ("None" in names))
+    if origin is typing.Literal:
+        return "Literal[" + ", ".join(repr(arg) for arg in args) + "]"
+    if origin is not None:
+        return f"{_type_name(origin)}[{', '.join(_type_name(arg) for arg in args)}]"
+    if annotation is None or annotation is type(None):
+        return "None"
+    name = getattr(annotation, "__name__", None)
+    if not isinstance(name, str):  # pragma: no cover - a new kind of annotation
+        msg = f"cannot name the annotation {annotation!r}"
+        raise TypeError(msg)
+    return name
+
+
+#: Constraint attributes of `annotated_types` and Pydantic metadata, in output order.
+_CONSTRAINTS = ("gt", "ge", "lt", "le", "multiple_of", "min_length", "max_length", "pattern")
+
+
+def _json_value(value: object) -> object:
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, list | tuple):
+        return [_json_value(item) for item in value]
+    msg = f"cannot pin the default {type(value).__name__}"  # pragma: no cover
+    raise TypeError(msg)  # pragma: no cover
+
+
+def describe_param(field: Any) -> dict[str, object]:
+    """Name, alias, type, required, default and constraints of a FastAPI parameter."""
+    info = field.field_info
+    required = bool(info.is_required())
+    out: dict[str, object] = {
+        "name": field.name,
+        "alias": field.alias,
+        "type": _type_name(info.annotation),
+        "required": required,
+    }
+    if not required:
+        if info.default_factory is not None:
+            out["default"] = "<factory>"
+        elif info.default is not PydanticUndefined:
+            out["default"] = _json_value(info.default)
+    for item in info.metadata:
+        for name in _CONSTRAINTS:
+            value = getattr(item, name, None)
+            if value is not None:
+                out[name] = value
+    return out
+
+
+def _dependant_params(route: APIRoute) -> dict[str, list[Any]]:
+    """Every parameter of the route and its dependencies, first occurrence wins."""
+    kinds = ("query_params", "header_params", "cookie_params", "body_params")
+    found: dict[str, dict[str, Any]] = {kind: {} for kind in kinds}
+
+    def walk(dependant: Any) -> None:
+        for kind in kinds:
+            for field in getattr(dependant, kind):
+                found[kind].setdefault(field.alias, field)
+        for sub in dependant.dependencies:
+            walk(sub)
+
+    walk(route.dependant)
+    return {kind: [found[kind][alias] for alias in sorted(found[kind])] for kind in kinds}
+
+
+def _contract_name(model: object) -> str | None:
+    """The name of a contract model, or of a contract alias such as `WidgetData`."""
+    if model is None:
+        return None
+    for name, value in sorted(vars(contract).items()):
+        if value is model and not name.startswith("_"):
+            return name
+    return _type_name(model)
+
+
+# Hand-parsed query parameters: the parsers and their allowlists (query/_params.py).
+_PARSERS = ("parse_list_params", "parse_export_params", "parse_choices_params")
+
+
+@cache
+def _parser_allowlists() -> dict[str, dict[str, object]]:
+    """Each parser's accepted names and whether it takes `filter[<field>]`, from its source."""
+    tree = ast.parse(inspect.getsource(query_params))
+    found: dict[str, dict[str, object]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name not in _PARSERS:
+            continue
+        for call in ast.walk(node):
+            if isinstance(call, ast.Call) and _called(call) == "_single":
+                names = ast.literal_eval(call.args[1])
+                filters = next(k.value for k in call.keywords if k.arg == "allow_filters")
+                found[node.name] = {
+                    "names": sorted(names),
+                    "filters": ast.literal_eval(filters),
+                }
+    if sorted(found) != sorted(_PARSERS):  # pragma: no cover - parser rewritten
+        msg = f"could not read the allowlists of {sorted(set(_PARSERS) - set(found))}"
+        raise RuntimeError(msg)
+    return found
+
+
+def _called(call: ast.Call) -> str | None:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+@cache
+def _module_functions(module_name: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    tree = ast.parse(inspect.getsource(sys.modules[module_name]))
+    return {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+
+def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
+    """What an endpoint reads by hand, found in it and the module functions it calls.
+
+    `query`: the hand-parsed query parameters (`filter[<field>]` included when
+    the parser accepts filters); `body`: contract models validated by hand,
+    the dynamic write schemas (`create_schema`, `update_schema`) and a raw
+    `request.stream()` body.
+    """
+    functions = _module_functions(endpoint.__module__)
+    contract_names = {name for name in vars(contract) if not name.startswith("_")}
+    pending, seen = [endpoint.__name__], set[str]()
+    query: set[str] = set()
+    bodies: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in functions:
+            continue
+        seen.add(name)
+        for node in ast.walk(functions[name]):
+            if isinstance(node, ast.Call):
+                called = _called(node)
+                if called in _PARSERS:
+                    allowlist = _parser_allowlists()[called]
+                    query.update(typing.cast("list[str]", allowlist["names"]))
+                    if allowlist["filters"]:
+                        query.add("filter[<field>]")
+                if isinstance(node.func, ast.Name):
+                    pending.append(node.func.id)
+                func = node.func
+                if (
+                    isinstance(func, ast.Attribute)
+                    and func.attr in {"model_validate", "model_validate_json"}
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id in contract_names
+                ):
+                    bodies.add(func.value.id)
+                if isinstance(func, ast.Attribute) and func.attr == "stream":
+                    bodies.add("raw bytes")
+            if isinstance(node, ast.Attribute) and node.attr in {"create_schema", "update_schema"}:
+                bodies.add(f"ModelAdmin {node.attr}")
+    if len(bodies) > 1:  # a validated body is also read as bytes first (size cap)
+        bodies.discard("raw bytes")
+    return {"query": sorted(query), "body": sorted(bodies)}
+
+
+def describe_route(route: BaseRoute) -> dict[str, object]:
+    """Everything `http_routes` pins about one route, except the session probe."""
+    if isinstance(route, Mount):
+        return {"kind": "mount", "path": route.path, "name": route.name}
+    if not isinstance(route, Route):  # pragma: no cover - e.g. a websocket route
+        msg = f"unexpected route type {type(route).__name__}"
+        raise TypeError(msg)
+    entry: dict[str, object] = {
+        "kind": "api" if isinstance(route, APIRoute) else "route",
+        "path": route.path,
+        "methods": sorted(route.methods or ()),
+        "name": route.name,
+        "path_params": re.findall(r"\{(\w+)", route.path),
+    }
+    reads = endpoint_reads(route.endpoint)
+    if isinstance(route, APIRoute):
+        params = _dependant_params(route)
+        entry["status"] = route.status_code or 200
+        entry["response_model"] = _contract_name(route.response_model)
+        entry["query"] = [describe_param(f) for f in params["query_params"]]
+        entry["headers"] = [describe_param(f) for f in params["header_params"]]
+        entry["cookies"] = [describe_param(f) for f in params["cookie_params"]]
+        declared = [_contract_name(f.field_info.annotation) for f in params["body_params"]]
+        entry["body"] = sorted(
+            {*(n for n in declared if n), *typing.cast("list[str]", reads["body"])}
+        )
+    else:
+        entry["body"] = reads["body"]
+    entry["parsed_query"] = reads["query"]
+    return entry
+
+
+def _concrete(path: str, samples: Mapping[str, str]) -> str:
+    return re.sub(r"\{(\w+)[^}]*\}", lambda m: samples.get(m.group(1), "x"), path)
+
+
+async def session_probe(site: Site) -> dict[tuple[str, str], int]:
+    """Status of every (method, path) requested without a session, with a valid CSRF token.
+
+    Path parameters are a dummy value except `{name}`, which names a real
+    branding file, so an open route shows its success status.
+    """
+    samples = {"name": site.branding[0]} if site.branding else {}
+    statuses: dict[tuple[str, str], int] = {}
+    async with client(site.app) as http:
+        for route in flat_routes(site.admin._sub_app.routes):
+            if not isinstance(route, Route):
+                continue
+            for method in sorted(route.methods or ()):
+                token = await anonymous_token(http)  # a response may have rotated it
+                url = BASE_URL + _concrete(route.path, samples)
+                response = await http.request(method, url, headers={CSRF_HEADER: token})
+                if response.status_code == 403:
+                    msg = f"session probe refused (CSRF?): {method} {route.path}"
+                    raise RuntimeError(msg)
+                statuses[(method, route.path)] = response.status_code
+    return statuses
+
+
+def _session(with_store: int, stateless: int) -> str:
+    needed = {with_store == 401, stateless == 401}
+    if needed == {True}:
+        return "required"
+    if needed == {False}:
+        return "open"
+    return "required without a session store" if stateless == 401 else "required with a store"
+
+
+#: Paths that are not routes: the SPA shell, its fallback, files and refusals (api-contract.md).
+SERVING_PROBES: tuple[tuple[str, str, str], ...] = (
+    ("GET", BASE_URL, "base_url without the trailing slash"),
+    ("GET", f"{BASE_URL}/", "the SPA shell"),
+    ("GET", f"{BASE_URL}/books/1", "any UI path (history fallback)"),
+    ("HEAD", f"{BASE_URL}/books/1", "any UI path (history fallback)"),
+    ("POST", f"{BASE_URL}/books/1", "a UI path with another method"),
+    ("GET", f"{BASE_URL}/favicon.svg", "a top-level file of the SPA build"),
+    ("GET", f"{BASE_URL}/index.html", "index.html by name"),
+    ("GET", f"{BASE_URL}/assets/app.css", "a hashed SPA asset"),
+    ("GET", f"{BASE_URL}/assets/missing.css", "a missing asset"),
+    ("GET", f"{BASE_URL}/branding/missing.png", "an unknown branding name"),
+    ("GET", f"{API}/missing", "an unknown API path"),
+)
+
+
+async def serving_probe(site: Site) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    async with client(site.app) as http:
+        for method, path, what in SERVING_PROBES:
+            token = await anonymous_token(http)
+            response = await http.request(method, path, headers={CSRF_HEADER: token})
+            row: dict[str, object] = {
+                "request": f"{method} {path.removeprefix(BASE_URL) or '(base_url)'}",
+                "what": what,
+                "status": response.status_code,
+                "session": "open" if response.status_code != 401 else "required",
+            }
+            if response.headers.get("content-type", "").startswith("application/json"):
+                row["code"] = response.json()["error"]["code"]
+            elif "location" in response.headers:
+                row["location"] = response.headers["location"].removeprefix(ORIGIN)
+            rows.append(row)
+    return rows
+
+
+async def _routes() -> dict[str, Any]:
+    async with build_site() as site:
+        with_store = await session_probe(site)
+        serving = await serving_probe(site)
+        described = [describe_route(r) for r in flat_routes(site.admin._sub_app.routes)]
+    async with build_site(session_store=False) as stateless_site:
+        stateless = await session_probe(stateless_site)
+    return routes_table(described, with_store, stateless, serving)
+
+
+def routes_table(
+    described: list[dict[str, object]],
+    with_store: Mapping[tuple[str, str], int],
+    stateless: Mapping[tuple[str, str], int],
+    serving: list[dict[str, object]],
+) -> dict[str, Any]:
+    """Assemble `http_routes` from the route descriptions and both session probes."""
+    routes: list[dict[str, object]] = []
+    mounts: list[dict[str, object]] = []
+    for entry in described:
+        if entry["kind"] == "mount":
+            mounts.append({**entry, "session": "open"})
+            continue
+        path = typing.cast("str", entry["path"])
+        methods = typing.cast("list[str]", entry["methods"])
+        sessions = {_session(with_store[(m, path)], stateless[(m, path)]) for m in methods}
+        if len(sessions) != 1:  # pragma: no cover - e.g. HEAD open but GET not
+            msg = f"methods of {path} disagree on the session: {sorted(sessions)}"
+            raise RuntimeError(msg)
+        row = {**entry, "session": sessions.pop()}
+        if row["kind"] == "route":
+            row["status"] = with_store[(methods[0], path)]  # open routes only
+        routes.append(row)
+    routes.sort(key=lambda r: (r["path"], r["methods"]))
+    return {
+        "base_url": BASE_URL,
+        "api_prefix": config.API_PREFIX,
+        "routes": routes,
+        "mounts": mounts,
+        "serving": serving,
+    }
+
+
+def collect_routes() -> dict[str, Any]:
+    return asyncio.run(_routes())
+
+
+# --------------------------------------------------------------------------- http_errors
+
+#: Error-code expressions that are not string literals, and the codes they carry.
+#: An expression not listed here (and not a pass-through) fails the collector.
+_DYNAMIC_CODES: dict[tuple[str, str], tuple[str, ...]] = {
+    # WriteRefused from an AccountGuard (ADR-0009): its code is a RefusalCode.
+    ("api/write.py", "exc.code"): typing.get_args(RefusalCode),
+}
+#: Re-sent codes: `on_api_error` re-sends an ApiError, `on_http_error` maps statuses.
+_PASS_THROUGH = {("api/errors.py", "error.code"), ("api/errors.py", "code")}
+#: Issue `type` expressions that pass through Pydantic's own types or a stored issue.
+_ISSUE_PASS_THROUGH = {
+    ("api/errors.py", "issue.type"),
+    ("api/errors.py", "str(error.get('type', ''))"),
+}
+
+
+def source_files() -> dict[str, str]:
+    """Every module of the installed package, by path relative to `faststudio/`."""
+    root = Path(faststudio.__file__).resolve().parent
+    return {
+        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(root.rglob("*.py"))
+    }
+
+
+def _module_ints(tree: ast.Module) -> dict[str, int]:
+    """Module-level `NAME = <int>` constants (statuses such as `_NOT_FOUND`)."""
+    found: dict[str, int] = {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and type(node.value.value) is int
+        ):
+            found[node.targets[0].id] = node.value.value
+    return found
+
+
+def _status(node: ast.expr, ints: Mapping[str, int]) -> int | None:
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if isinstance(node, ast.Name) and node.id in ints:
+        return ints[node.id]
+    return None
+
+
+def _issue_types(path: str, tree: ast.Module) -> set[str]:
+    """`type=` of every `Issue(...)`, following a parameter to the calls of its function."""
+    found: set[str] = set()
+    parents = {
+        child: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        for child in ast.walk(node)
+    }
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    for call in ast.walk(tree):
+        if not (isinstance(call, ast.Call) and _called(call) in {"Issue", "ValidationIssue"}):
+            continue
+        kind = next((k.value for k in call.keywords if k.arg == "type"), None)
+        if kind is None:  # pragma: no cover - positional issue
+            msg = f"{path}: an Issue without type= at line {call.lineno}"
+            raise RuntimeError(msg)
+        if isinstance(kind, ast.Constant) and isinstance(kind.value, str):
+            found.add(kind.value)
+            continue
+        if (path, ast.unparse(kind)) in _ISSUE_PASS_THROUGH:
+            continue
+        function = parents.get(call)
+        if not isinstance(kind, ast.Name) or function is None:
+            msg = f"{path}: cannot pin the issue type {ast.unparse(kind)!r}"
+            raise RuntimeError(msg)
+        found |= _argument_values(path, functions, function, kind.id)
+    return found
+
+
+def _argument_values(
+    path: str,
+    functions: Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef],
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    parameter: str,
+) -> set[str]:
+    """String literals passed for `parameter` at every call of `function` in its module."""
+    positional = [a.arg for a in [*function.args.posonlyargs, *function.args.args]]
+    index = positional.index(parameter) if parameter in positional else None
+    values: set[str] = set()
+    for node in ast.walk(ast.Module(body=list(functions.values()), type_ignores=[])):
+        if not (isinstance(node, ast.Call) and _called(node) == function.name):
+            continue
+        arg = next((k.value for k in node.keywords if k.arg == parameter), None)
+        if arg is None and index is not None and index < len(node.args):
+            arg = node.args[index]
+        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+            text = "?" if arg is None else ast.unparse(arg)
+            msg = f"{path}: cannot pin {function.name}({parameter}={text})"
+            raise RuntimeError(msg)
+        values.add(arg.value)
+    return values
+
+
+def errors_table(sources: Mapping[str, str]) -> dict[str, Any]:
+    """Build `http_errors` from module sources (`relative path -> text`)."""
+    statuses: dict[str, set[int]] = {code: set() for code in typing.get_args(contract.ErrorCode)}
+    issue_types: set[str] = set()
+    for path, text in sorted(sources.items()):
+        tree = ast.parse(text)
+        ints = _module_ints(tree)
+        issue_types |= _issue_types(path, tree)
+        for call in ast.walk(tree):
+            if not (isinstance(call, ast.Call) and _called(call) in {"ApiError", "error_response"}):
+                continue
+            if len(call.args) < 2:
+                continue
+            status_node, code_node = call.args[0], call.args[1]
+            status = _status(status_node, ints)
+            if isinstance(code_node, ast.Constant) and isinstance(code_node.value, str):
+                codes: tuple[str, ...] = (code_node.value,)
+            elif (path, ast.unparse(code_node)) in _PASS_THROUGH:
+                continue
+            elif (path, ast.unparse(code_node)) in _DYNAMIC_CODES:
+                codes = _DYNAMIC_CODES[(path, ast.unparse(code_node))]
+            else:
+                msg = f"{path}:{call.lineno}: cannot pin the error code {ast.unparse(code_node)!r}"
+                raise RuntimeError(msg)
+            if status is None:
+                msg = f"{path}:{call.lineno}: cannot pin the status {ast.unparse(status_node)!r}"
+                raise RuntimeError(msg)
+            for code in codes:
+                if code not in statuses:
+                    msg = f"{path}:{call.lineno}: {code!r} is not an ErrorCode"
+                    raise RuntimeError(msg)
+                statuses[code].add(status)
+    mapping, fallback = _http_exception_codes(ast.parse(sources["api/errors.py"]))
+    for status, code in mapping.items():
+        statuses[code].add(status)
+    return {
+        "codes": {code: sorted(found) for code, found in sorted(statuses.items())},
+        "http_exception_codes": {
+            **{str(status): code for status, code in sorted(mapping.items())},
+            **fallback,
+        },
+        "issue_types": sorted(issue_types),
+    }
+
+
+def _resolved(node: ast.expr, ints: Mapping[str, int]) -> str:
+    """`node` as source, with module-level integer constants replaced by their values."""
+
+    class _Inline(ast.NodeTransformer):
+        def visit_Name(self, name: ast.Name) -> ast.expr:
+            return ast.Constant(ints[name.id]) if name.id in ints else name
+
+    return ast.unparse(_Inline().visit(ast.parse(ast.unparse(node), mode="eval")))
+
+
+def _http_exception_codes(tree: ast.Module) -> tuple[dict[int, str], dict[str, str]]:
+    """`_STATUS_CODES` and the fallback of `on_http_error` (errors.py), from the source."""
+    mapping: dict[int, str] | None = None
+    fallback: dict[str, str] | None = None
+    ints = _module_ints(tree)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.AnnAssign | ast.Assign) or node.value is None:
+            continue
+        target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0]
+        if isinstance(target, ast.Name):
+            if target.id == "_STATUS_CODES":
+                mapping = ast.literal_eval(node.value)
+            elif target.id == "default" and isinstance(node.value, ast.IfExp):
+                fallback = {
+                    f"other, {_resolved(node.value.test, ints)}": ast.literal_eval(node.value.body),
+                    "other": ast.literal_eval(node.value.orelse),
+                }
+    if mapping is None or fallback is None:  # pragma: no cover - errors.py rewritten
+        msg = "could not read the HTTP error mapping of api/errors.py"
+        raise RuntimeError(msg)
+    return mapping, fallback
+
+
+def collect_errors() -> object:
+    return errors_table(source_files())
+
+
+# --------------------------------------------------------------------------- http_limits
+
+
+def _default(callable_: Callable[..., object], name: str) -> object:
+    return inspect.signature(callable_).parameters[name].default
+
+
+def _field_default(cls: type[Any], name: str) -> object:
+    return next(f.default for f in dataclasses.fields(cls) if f.name == name)
+
+
+def limits_table() -> dict[str, Any]:
+    """The documented limits and their defaults, read from the code."""
+    login = contract.LoginRequest.model_fields
+    return {
+        "list": {
+            "q_max_length": query_params.MAX_QUERY_LENGTH,
+            "ordering_max_fields": query_params.MAX_ORDERING_FIELDS,
+            "page_default": query_params._page(None, page_size=1, max_list_offset=1),
+            "last_page_with_defaults": query_params.last_reachable_page(
+                typing.cast("int", _default(Admin, "max_list_offset")), ModelAdmin.page_size
+            ),
+            "page_size_default": ModelAdmin.page_size,
+            "max_page_size_default": _default(Admin, "max_page_size"),
+            "max_page_size_ceiling": config.MAX_PAGE_SIZE_LIMIT,
+            "max_list_offset_default": _default(Admin, "max_list_offset"),
+            "max_list_offset_range": [1, config.MAX_LIST_OFFSET_LIMIT],
+            "choices_page_size": query_params.CHOICES_PAGE_SIZE,
+            "label_max_length": MAX_LABEL_LENGTH,
+            "unsupported_value_max_length": MAX_UNSUPPORTED_LENGTH,
+        },
+        "actions": {
+            "max_action_keys_default": config.DEFAULT_MAX_ACTION_KEYS,
+            "max_action_keys_admin_default": _default(Admin, "max_action_keys"),
+        },
+        "export": {
+            "max_export_rows_default": _default(Admin, "max_export_rows"),
+            "max_export_rows_range": [1, config.MAX_EXPORT_ROWS_LIMIT],
+            "formats": list(query_params.EXPORT_FORMATS),
+            "xlsx_cell_max_length": XLSX_CELL_LIMIT,
+        },
+        "uploads": {
+            "max_bytes_default": _field_default(Upload, "max_bytes"),
+            "max_bytes_ceiling": storage._MAX_UPLOAD_BYTES,
+            "filename_header_max_length": api_uploads.MAX_FILENAME_HEADER,
+            "token_max_age_seconds": TOKEN_MAX_AGE,
+            "token_max_length": _dynamic.MAX_TOKEN_LENGTH,
+        },
+        "writes": {
+            "body_max_bytes": api_write.MAX_BODY_BYTES,
+            "string_max_length": _dynamic.MAX_TEXT_LENGTH,
+            "many_to_many_max_items_default": DEFAULT_MAX_RELATED_ITEMS,
+            "many_to_many_max_items_ceiling": MAX_RELATED_ITEMS_LIMIT,
+            "safe_integer": contract.MAX_SAFE_INTEGER,
+        },
+        "auth": {
+            "username_max_length": _max_length(login["username"].metadata),
+            "password_max_length": _max_length(login["password"].metadata),
+            "login_attempts": _default(InMemoryRateLimiter, "max_attempts"),
+            "login_window_seconds": _default(InMemoryRateLimiter, "window_seconds"),
+            "client_attempts": CLIENT_MAX_ATTEMPTS,
+            "client_window_seconds": CLIENT_WINDOW_SECONDS,
+            "session_max_age_default_seconds": int(
+                typing.cast("Any", _default(Admin, "session_max_age")).total_seconds()
+            ),
+            "session_max_age_min_seconds": int(config.MIN_SESSION_MAX_AGE.total_seconds()),
+            "session_idle_timeout_default": _default(Admin, "session_idle_timeout"),
+        },
+        "errors": {
+            "max_issues": api_errors._MAX_ISSUES,
+            "loc_part_max_length": api_errors._MAX_LOC_PART,
+        },
+    }
+
+
+def _max_length(metadata: list[Any]) -> int:
+    return next(int(m.max_length) for m in metadata if getattr(m, "max_length", None) is not None)
+
+
+def collect_limits() -> object:
+    return limits_table()
+
+
+# --------------------------------------------------------------------------- http_headers
+
+#: Headers whose value changes per run, build or platform: recorded as present only.
+_PRESENT_ONLY = frozenset({"etag", "retry-after"})
+#: Headers that are not part of the surface (transport details, file metadata).
+_IGNORED = frozenset({"date", "content-length", "last-modified", "server", "accept-ranges"})
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _cookie(header: str) -> dict[str, object]:
+    """A `Set-Cookie` header without its value and expiry date."""
+    first, *attributes = (part.strip() for part in header.split(";"))
+    name, _, value = first.partition("=")
+    parsed: dict[str, object] = {"name": name, "cleared": value in {"", '""'}}
+    for attribute in attributes:
+        key, _, setting = attribute.partition("=")
+        if key.lower() != "expires":
+            parsed[key.lower()] = setting or True
+    return parsed
+
+
+def describe_response(response: httpx.Response, *, ignore: Iterable[str] = ()) -> dict[str, object]:
+    """Status, error code and issues, headers and cookies of a response, stable across runs."""
+    skipped = _IGNORED | set(ignore)
+    headers: dict[str, object] = {}
+    cookies: list[dict[str, object]] = []
+    for raw_name, value in response.headers.multi_items():
+        name = raw_name.lower()
+        if name == "set-cookie":
+            cookies.append(_cookie(value))
+        elif name in skipped:
+            continue
+        elif name in _PRESENT_ONLY:
+            headers[name] = "<present>"
+        elif name == "content-disposition":
+            headers[name] = _DATE.sub("<UTC date>", value)
+        elif name in headers:
+            headers[name] = f"{headers[name]}, {value}"
+        else:
+            headers[name] = value
+    out: dict[str, object] = {"status": response.status_code, "headers": headers}
+    if cookies:
+        out["cookies"] = sorted(cookies, key=lambda c: str(c["name"]))
+    if headers.get("content-type", "") == "application/json" and response.status_code >= 400:
+        error = response.json()["error"]
+        out["code"] = error["code"]
+        if error["details"] is not None:
+            out["issues"] = [{"loc": i["loc"], "type": i["type"]} for i in error["details"]]
+    return out
+
+
+class _Recorder:
+    """Requests through one client, each described under a scenario name."""
+
+    def __init__(self, http: httpx.AsyncClient, scenarios: dict[str, dict[str, object]]) -> None:
+        self.http = http
+        self.scenarios = scenarios
+        #: Replacements in the recorded request line (content-hashed branding names).
+        self.aliases: dict[str, str] = {}
+
+    async def __call__(
+        self,
+        name: str,
+        method: str,
+        path: str,
+        *,
+        ignore: Iterable[str] = (),
+        **kwargs: Any,
+    ) -> httpx.Response:
+        response = await self.http.request(method, path, **kwargs)
+        shown = path.removeprefix(BASE_URL) or "(base_url)"
+        for value, alias in self.aliases.items():
+            shown = shown.replace(value, alias)
+        if name in self.scenarios:  # pragma: no cover - a typo in this module
+            msg = f"duplicate scenario {name!r}"
+            raise RuntimeError(msg)
+        self.scenarios[name] = {
+            "request": f"{method} {shown}",
+            **describe_response(response, ignore=ignore),
+        }
+        return response
+
+
+async def _public_scenarios(record: _Recorder, site: Site) -> None:
+    """Responses before sign-in: the shell, files, branding and refusals."""
+    await record(
+        "SPA shell, Accept-Language uz", "GET", f"{BASE_URL}/", headers={"accept-language": "uz"}
+    )
+    await record("base_url redirect", "GET", BASE_URL)
+    await record("UI path with another method", "PUT", f"{BASE_URL}/books/1")
+    # The media type of a static file comes from the platform's `mimetypes`.
+    await record("SPA asset", "GET", f"{BASE_URL}/assets/app.css", ignore={"content-type"})
+    await record("SPA top-level file", "GET", f"{BASE_URL}/favicon.svg", ignore={"content-type"})
+    logo = next(n for n in site.branding if n.startswith("logo."))
+    record.aliases[logo] = "<logo name>"
+    etag = site.admin._sub_app.state.faststudio.branding.files[logo].etag
+    await record("branding file", "GET", f"{BASE_URL}/branding/{logo}")
+    await record(
+        "branding file, If-None-Match",
+        "GET",
+        f"{BASE_URL}/branding/{logo}",
+        headers={"if-none-match": etag},
+    )
+    await record("unknown branding name", "GET", f"{BASE_URL}/branding/missing.png")
+    await record(
+        "API without a session, Accept-Language ru",
+        "GET",
+        f"{API}/auth/me",
+        headers={"accept-language": "ru"},
+    )
+    await record("unsafe request without X-FastStudio-CSRF", "POST", f"{API}/auth/logout")
+    token = await anonymous_token(record.http)
+    await record(
+        "unsafe request from another origin",
+        "POST",
+        f"{API}/auth/logout",
+        headers={CSRF_HEADER: token, "origin": "https://evil.example"},
+    )
+    await record(
+        "login, Accept-Language uz",
+        "POST",
+        f"{API}/auth/login",
+        json={"username": USERNAME, "password": PASSWORD},
+        headers={CSRF_HEADER: token, "accept-language": "uz"},
+    )
+
+
+async def _signed_in_scenarios(record: _Recorder) -> None:
+    """Responses of a signed-in admin: JSON, errors, uploads, files and export."""
+    csrf = {CSRF_HEADER: record.http.cookies[CSRF_COOKIE]}
+    for language in ("ru", "fr"):
+        await record(
+            f"API JSON, Accept-Language {language}",
+            "GET",
+            f"{API}/meta",
+            headers={"accept-language": language},
+        )
+    await record("API unknown path", "GET", f"{API}/missing")
+    await record("API wrong method", "PUT", f"{API}/meta", headers=csrf)
+    await record("list past the offset cap", "GET", f"{API}/models/books/items?page=999999")
+    await record(
+        "write that is not JSON",
+        "PATCH",
+        f"{API}/models/books/items/1",
+        content=b"title=x",
+        headers={**csrf, "content-type": "application/x-www-form-urlencoded"},
+    )
+    upload_url = f"{API}/models/books/fields/cover/upload"
+    image = {**csrf, "content-type": "image/png"}
+    await record(
+        "upload without X-FastStudio-Filename",
+        "POST",
+        upload_url,
+        content=_theme_files.PNG,
+        headers=image,
+    )
+    upload = await record(
+        "upload with X-FastStudio-Filename",
+        "POST",
+        upload_url,
+        content=_theme_files.PNG,
+        headers={**image, api_uploads.FILENAME_HEADER: "my%20cover.png"},
+    )
+    await record(
+        "write with an upload token",
+        "PATCH",
+        f"{API}/models/books/items/1",
+        json={"cover": upload.json()["token"]},
+        headers=csrf,
+    )
+    files = f"{API}/models/books/items/1/files/cover"
+    await record("download", "GET", files)
+    await record("download inline", "GET", f"{files}?inline=1")
+    await record("download, bad inline", "GET", f"{files}?inline=2")
+    await record("export csv", "GET", f"{API}/models/books/export?format=csv")
+    await record("export, unknown format", "GET", f"{API}/models/books/export?format=pdf")
+    await record("logout", "POST", f"{API}/auth/logout", headers=csrf)
+
+
+async def _rate_limit_scenario(record: _Recorder) -> None:
+    token = await anonymous_token(record.http)
+    wrong = {"username": USERNAME, "password": "wrong"}
+    for _ in range(typing.cast("int", _default(InMemoryRateLimiter, "max_attempts"))):
+        await record.http.post(f"{API}/auth/login", json=wrong, headers={CSRF_HEADER: token})
+    await record(
+        "login over the rate limit",
+        "POST",
+        f"{API}/auth/login",
+        json=wrong,
+        headers={CSRF_HEADER: token},
+    )
+
+
+def factor_common(scenarios: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
+    """Move the headers every scenario shares to `common_headers`, listed once."""
+    header_sets = [typing.cast("dict[str, object]", s["headers"]) for s in scenarios.values()]
+    common = dict(set.intersection(*(set(h.items()) for h in header_sets)))
+    factored = {
+        name: {
+            **scenario,
+            "headers": {
+                key: value
+                for key, value in typing.cast("dict[str, object]", scenario["headers"]).items()
+                if key not in common
+            },
+        }
+        for name, scenario in sorted(scenarios.items())
+    }
+    return {"common_headers": common, "scenarios": factored}
+
+
+async def _headers() -> dict[str, Any]:
+    scenarios: dict[str, dict[str, object]] = {}
+    async with build_site() as site:
+        async with client(site.app) as http:
+            record = _Recorder(http, scenarios)
+            await _public_scenarios(record, site)
+            await _signed_in_scenarios(record)
+        async with client(site.app) as http:
+            await _rate_limit_scenario(_Recorder(http, scenarios))
+        transport = httpx.ASGITransport(app=site.app, raise_app_exceptions=False)
+        plain = "http://testserver"
+        async with httpx.AsyncClient(
+            transport=transport, base_url=plain, headers={"origin": plain}
+        ) as http:
+            await _Recorder(http, scenarios)("SPA shell over plain HTTP", "GET", f"{BASE_URL}/")
+    return {
+        "request_headers": {"csrf": CSRF_HEADER, "filename": api_uploads.FILENAME_HEADER},
+        "locales": list(LOCALES),
+        "download_csp": DOWNLOAD_CSP,
+        **factor_common(scenarios),
+    }
+
+
+def collect_headers() -> dict[str, Any]:
+    return asyncio.run(_headers())
+
+
+TABLES: dict[str, Callable[[], object]] = {
+    "http_errors": collect_errors,
+    "http_headers": collect_headers,
+    "http_limits": collect_limits,
+    "http_routes": collect_routes,
+}

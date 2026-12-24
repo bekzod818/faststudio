@@ -1,7 +1,7 @@
 # ADR-0029: Stability promise, deprecation policy and support window
 
-- **Status:** Proposed (M66, 2026-12-24), for maintainer approval together
-  with the v1.0 plan.
+- **Status:** Accepted (2026-12-24, maintainer approval of PR #116 with the
+  v1.0 plan). Proposed in M66.
 - **Date:** 2026-12-24.
 - **Builds on:**
   - ADR-0003 (schema-driven UI, `schema_version`);
