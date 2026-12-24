@@ -1,0 +1,500 @@
+{
+  "api_prefix": "/api/v1",
+  "base_url": "/admin",
+  "mounts": [
+    {
+      "kind": "mount",
+      "name": "assets",
+      "path": "/assets",
+      "session": "open"
+    }
+  ],
+  "routes": [
+    {
+      "body": [
+        "LoginRequest"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "login",
+      "parsed_query": [],
+      "path": "/api/v1/auth/login",
+      "path_params": [],
+      "query": [],
+      "response_model": "UserResponse",
+      "session": "open",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "logout",
+      "parsed_query": [],
+      "path": "/api/v1/auth/logout",
+      "path_params": [],
+      "query": [],
+      "response_model": null,
+      "session": "required without a session store",
+      "status": 204
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "me",
+      "parsed_query": [],
+      "path": "/api/v1/auth/me",
+      "path_params": [],
+      "query": [],
+      "response_model": "UserResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "ChangePasswordRequest"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "change_password",
+      "parsed_query": [],
+      "path": "/api/v1/auth/password",
+      "path_params": [],
+      "query": [],
+      "response_model": null,
+      "session": "required",
+      "status": 204
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "sign_out_everywhere",
+      "parsed_query": [],
+      "path": "/api/v1/auth/sign-out-everywhere",
+      "path_params": [],
+      "query": [],
+      "response_model": null,
+      "session": "required",
+      "status": 204
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "widget_data",
+      "parsed_query": [],
+      "path": "/api/v1/dashboard/{id}",
+      "path_params": [
+        "id"
+      ],
+      "query": [],
+      "response_model": "WidgetData",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "meta",
+      "parsed_query": [],
+      "path": "/api/v1/meta",
+      "path_params": [],
+      "query": [],
+      "response_model": "MetaResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "ActionRequest"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "run_action",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/actions/{name}",
+      "path_params": [
+        "identity",
+        "name"
+      ],
+      "query": [],
+      "response_model": "ActionResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "export_items",
+      "parsed_query": [
+        "filter[<field>]",
+        "format",
+        "ordering",
+        "q"
+      ],
+      "path": "/api/v1/models/{identity}/export",
+      "path_params": [
+        "identity"
+      ],
+      "query": [],
+      "response_model": null,
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "choices",
+      "parsed_query": [
+        "page",
+        "q"
+      ],
+      "path": "/api/v1/models/{identity}/fields/{field}/choices",
+      "path_params": [
+        "identity",
+        "field"
+      ],
+      "query": [],
+      "response_model": "ChoicesResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "raw bytes"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "upload_file",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/fields/{field}/upload",
+      "path_params": [
+        "identity",
+        "field"
+      ],
+      "query": [],
+      "response_model": "UploadResponse",
+      "session": "required",
+      "status": 201
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "list_items",
+      "parsed_query": [
+        "filter[<field>]",
+        "ordering",
+        "page",
+        "page_size",
+        "parent",
+        "q",
+        "related_to"
+      ],
+      "path": "/api/v1/models/{identity}/items",
+      "path_params": [
+        "identity"
+      ],
+      "query": [],
+      "response_model": "ListResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "ModelAdmin create_schema"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "create_item",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items",
+      "path_params": [
+        "identity"
+      ],
+      "query": [],
+      "response_model": "Row",
+      "session": "required",
+      "status": 201
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "DELETE"
+      ],
+      "name": "delete_item",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}",
+      "path_params": [
+        "identity",
+        "pk"
+      ],
+      "query": [],
+      "response_model": null,
+      "session": "required",
+      "status": 204
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "retrieve_item",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}",
+      "path_params": [
+        "identity",
+        "pk"
+      ],
+      "query": [],
+      "response_model": "Row",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "ModelAdmin update_schema"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "PATCH"
+      ],
+      "name": "update_item",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}",
+      "path_params": [
+        "identity",
+        "pk"
+      ],
+      "query": [],
+      "response_model": "Row",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "download_file",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}/files/{field}",
+      "path_params": [
+        "identity",
+        "pk",
+        "field"
+      ],
+      "query": [
+        {
+          "alias": "inline",
+          "default": null,
+          "name": "inline",
+          "required": false,
+          "type": "str | None"
+        }
+      ],
+      "response_model": null,
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "name": "item_links",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}/links",
+      "path_params": [
+        "identity",
+        "pk"
+      ],
+      "query": [],
+      "response_model": "LinkCountsResponse",
+      "session": "required",
+      "status": 200
+    },
+    {
+      "body": [
+        "SetPasswordRequest"
+      ],
+      "cookies": [],
+      "headers": [],
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "name": "set_password",
+      "parsed_query": [],
+      "path": "/api/v1/models/{identity}/items/{pk}/password",
+      "path_params": [
+        "identity",
+        "pk"
+      ],
+      "query": [],
+      "response_model": null,
+      "session": "required",
+      "status": 204
+    },
+    {
+      "body": [],
+      "kind": "route",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "name": "branding_file",
+      "parsed_query": [],
+      "path": "/branding/{name}",
+      "path_params": [
+        "name"
+      ],
+      "session": "open",
+      "status": 200
+    }
+  ],
+  "serving": [
+    {
+      "location": "/admin/",
+      "request": "GET (base_url)",
+      "session": "open",
+      "status": 307,
+      "what": "base_url without the trailing slash"
+    },
+    {
+      "request": "GET /",
+      "session": "open",
+      "status": 200,
+      "what": "the SPA shell"
+    },
+    {
+      "request": "GET /books/1",
+      "session": "open",
+      "status": 200,
+      "what": "any UI path (history fallback)"
+    },
+    {
+      "request": "HEAD /books/1",
+      "session": "open",
+      "status": 200,
+      "what": "any UI path (history fallback)"
+    },
+    {
+      "code": "method_not_allowed",
+      "request": "POST /books/1",
+      "session": "open",
+      "status": 405,
+      "what": "a UI path with another method"
+    },
+    {
+      "request": "GET /favicon.svg",
+      "session": "open",
+      "status": 200,
+      "what": "a top-level file of the SPA build"
+    },
+    {
+      "request": "GET /index.html",
+      "session": "open",
+      "status": 200,
+      "what": "index.html by name"
+    },
+    {
+      "request": "GET /assets/app.css",
+      "session": "open",
+      "status": 200,
+      "what": "a hashed SPA asset"
+    },
+    {
+      "code": "not_found",
+      "request": "GET /assets/missing.css",
+      "session": "open",
+      "status": 404,
+      "what": "a missing asset"
+    },
+    {
+      "code": "not_found",
+      "request": "GET /branding/missing.png",
+      "session": "open",
+      "status": 404,
+      "what": "an unknown branding name"
+    },
+    {
+      "code": "not_found",
+      "request": "GET /api/v1/missing",
+      "session": "open",
+      "status": 404,
+      "what": "an unknown API path"
+    }
+  ]
+}

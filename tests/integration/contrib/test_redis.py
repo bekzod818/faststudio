@@ -31,6 +31,15 @@ SECRET = hmac.new(b"x" * 48, b"faststudio.rate-limit", hashlib.sha256).digest()
 LOGIN = "/admin/api/v1/auth/login"
 
 
+async def _close(client: Any) -> None:
+    """Close a client on every supported redis-py: `aclose()` arrived in 5.0.1.
+
+    5.0.0, the extra's floor, has only `close()`; later releases deprecate it.
+    """
+    closer = getattr(client, "aclose", None) or client.close
+    await closer()
+
+
 @pytest.fixture
 async def redis() -> AsyncIterator[Any]:
     from redis.asyncio import Redis  # noqa: PLC0415
@@ -43,7 +52,7 @@ async def redis() -> AsyncIterator[Any]:
         yield client
     finally:
         await client.flushdb()
-        await client.aclose()
+        await _close(client)
 
 
 def _limiter(redis: Any, *, max_attempts: int = 3, **options: Any) -> RedisRateLimiter:
@@ -161,7 +170,7 @@ async def test_an_unreachable_redis_is_unavailable_not_unlimited() -> None:
     for call in calls:
         with pytest.raises(StoreUnavailable):
             await call
-    await down.aclose()
+    await _close(down)
 
 
 # --------------------------------------------------------------------------- two servers

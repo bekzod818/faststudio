@@ -285,8 +285,22 @@ jobs:
 
   test-lowest:
     # The declared minimum versions must work: users may have them installed.
+    # Both extras are installed at their floors (ADR-0029 §4), so redis-py 5.0
+    # runs against the core floors too, on a real Redis server.
     name: Test (lowest dependencies, Python 3.11)
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      FASTSTUDIO_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,14 +311,22 @@ jobs:
       - name: Install faststudio with the lowest allowed direct dependencies
         run: |
           uv venv /tmp/lowest --python 3.11
-          # With the excel extra: its floor (openpyxl 3.1.3) must work too.
-          uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e ".[excel]"
+          # With both extras: their floors (openpyxl 3.1.3, redis 5.0.0) must work too.
+          uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e ".[excel,redis]"
           # aiosqlite range: keep in sync with the dev group (tests/_leaks.py relies on it).
           uv pip install --python /tmp/lowest/bin/python pytest pytest-asyncio httpx "aiosqlite>=0.22.1,<0.23" uvicorn alembic
       # e2e tests need a built wheel; deselect them in both runs, as the sync job does.
       - run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -m "not e2e"
       - name: The same on sync engines (ADR-0027 shims on SQLAlchemy 2.0.30)
         run: /tmp/lowest/bin/python -m pytest -q -p no:cacheprovider -p tests._sync_engines -m "not e2e"
+      - name: Redis tests on the floors (must run, not skip)
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+        run: |
+          /tmp/lowest/bin/python -c "import redis; assert redis.__version__.startswith('5.0.'), redis.__version__"
+          /tmp/lowest/bin/python -m pytest -q -rs -p no:cacheprovider tests/unit/test_redis_extra.py tests/integration/contrib/test_redis.py | tee pytest.log
+          /tmp/lowest/bin/python -m pytest -q -rs -p no:cacheprovider -m redis | tee -a pytest.log
+          # SQLModel is not installed here, so only a Redis skip counts.
+          ! grep -q "FASTSTUDIO_TEST_REDIS_URL" pytest.log
 
   test-sqlalchemy-main:
     # Early warning, allowed to fail (plan v0.7 §10, M65): the sync engine

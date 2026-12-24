@@ -1,0 +1,76 @@
+{
+  "api_prefix": {
+    "faststudio.api._paths.API_PREFIX": "/api/v1",
+    "faststudio.config.API_PREFIX": "/api/v1"
+  },
+  "base_url_default": "/admin",
+  "cookies": {
+    "faststudio_csrftoken": {
+      "set": {
+        "http_only": false,
+        "path": "/admin",
+        "persistent": false,
+        "same_site": "Lax",
+        "secure": true
+      }
+    },
+    "faststudio_session": {
+      "cleared": {
+        "http_only": true,
+        "path": "/admin",
+        "persistent": true,
+        "same_site": "Lax",
+        "secure": true
+      },
+      "set": {
+        "http_only": true,
+        "path": "/admin",
+        "persistent": true,
+        "same_site": "Lax",
+        "secure": true
+      }
+    },
+    "path_rule": {
+      "empty root": "/",
+      "mounted at /admin": "/admin",
+      "mounted at /admin behind a /proxy prefix": "/proxy/admin",
+      "nested route under the admin": "/admin",
+      "no admin root recorded": "/admin"
+    },
+    "secure_default": true
+  },
+  "environment_variables": {
+    "read_by_the_package": {
+      "FASTSTUDIO_SECRET_KEY": [
+        "faststudio.security.secret"
+      ]
+    },
+    "secret_key": "FASTSTUDIO_SECRET_KEY"
+  },
+  "headers": {
+    "csrf": {
+      "name": "x-faststudio-csrf",
+      "source": "faststudio.auth.csrf.CSRF_HEADER"
+    },
+    "upload_filename": {
+      "name": "x-faststudio-filename",
+      "source": "faststudio.api.uploads.FILENAME_HEADER"
+    }
+  },
+  "schema_version": "1",
+  "spa": {
+    "constants": {
+      "frontend/src/api/client.ts#CSRF_COOKIE": "faststudio_csrftoken",
+      "frontend/src/api/client.ts#CSRF_HEADER": "X-FastStudio-CSRF",
+      "frontend/src/api/client.ts#FILENAME_HEADER": "X-FastStudio-Filename"
+    },
+    "storage_keys": {
+      "faststudio:locale": [
+        "frontend/src/i18n/locale.ts#LOCALE_STORAGE_KEY"
+      ],
+      "faststudio:theme": [
+        "frontend/src/app/theme/theme.ts#THEME_STORAGE_KEY"
+      ]
+    }
+  }
+}

@@ -4,6 +4,10 @@
 - Date: 2026-11-24
 - Amends: ADR-0004 (decision 1), ADR-0009 (made public), threat model T2 and new T9.
   Plan: docs/plans/v0.2.md §2, §4
+- Amended by: ADR-0029 §1.2 (2026-12-24): from 1.0 a breaking contract
+  change needs `/api/v2` with `schema_version "2"`, in a major release only;
+  from 1.0, ADR-0029 §1.1 restates and extends this ADR's rules for
+  Protocols and dataclasses.
 
 ## Context
 

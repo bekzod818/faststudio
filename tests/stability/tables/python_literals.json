@@ -1,0 +1,237 @@
+{
+  "faststudio.actions.Placement": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "both",
+      "bulk",
+      "row"
+    ]
+  },
+  "faststudio.actions.action(placement)": {
+    "aliases": [
+      "faststudio.actions.Placement"
+    ],
+    "values": [
+      "both",
+      "bulk",
+      "row"
+    ]
+  },
+  "faststudio.audit.AuditEvent.effect": {
+    "aliases": [
+      "faststudio.audit.Effect"
+    ],
+    "values": [
+      "created",
+      "deleted",
+      "updated"
+    ]
+  },
+  "faststudio.audit.AuditEvent.source": {
+    "aliases": [
+      "faststudio.audit.Source"
+    ],
+    "values": [
+      "cli",
+      "http"
+    ]
+  },
+  "faststudio.audit.Effect": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "created",
+      "deleted",
+      "updated"
+    ]
+  },
+  "faststudio.audit.Source": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "cli",
+      "http"
+    ]
+  },
+  "faststudio.auth.guard.RefusalCode": {
+    "aliases": [],
+    "exported": true,
+    "values": [
+      "last_admin",
+      "self_lockout"
+    ]
+  },
+  "faststudio.auth.guard.WriteAction": {
+    "aliases": [],
+    "exported": true,
+    "values": [
+      "create",
+      "delete",
+      "update"
+    ]
+  },
+  "faststudio.auth.guard.WriteIntent.action": {
+    "aliases": [
+      "faststudio.auth.guard.WriteAction"
+    ],
+    "values": [
+      "create",
+      "delete",
+      "update"
+    ]
+  },
+  "faststudio.auth.guard.WriteRefused.__init__(code)": {
+    "aliases": [
+      "faststudio.auth.guard.RefusalCode"
+    ],
+    "values": [
+      "last_admin",
+      "self_lockout"
+    ]
+  },
+  "faststudio.dashboard.Chart.aggregate": {
+    "aliases": [
+      "faststudio.dashboard._Aggregate"
+    ],
+    "values": [
+      "avg",
+      "count",
+      "max",
+      "min",
+      "sum"
+    ]
+  },
+  "faststudio.dashboard.Chart.bucket": {
+    "aliases": [
+      "faststudio.dashboard._Bucket"
+    ],
+    "values": [
+      "day",
+      "month",
+      "week"
+    ]
+  },
+  "faststudio.dashboard.Chart.kind": {
+    "aliases": [
+      "faststudio.dashboard._ChartKind"
+    ],
+    "values": [
+      "bar",
+      "line"
+    ]
+  },
+  "faststudio.dashboard.Metric.aggregate": {
+    "aliases": [
+      "faststudio.dashboard._Aggregate"
+    ],
+    "values": [
+      "avg",
+      "count",
+      "max",
+      "min",
+      "sum"
+    ]
+  },
+  "faststudio.dashboard._Aggregate": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "avg",
+      "count",
+      "max",
+      "min",
+      "sum"
+    ]
+  },
+  "faststudio.dashboard._Bucket": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "day",
+      "month",
+      "week"
+    ]
+  },
+  "faststudio.dashboard._ChartKind": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "bar",
+      "line"
+    ]
+  },
+  "faststudio.fields.AdaptedType": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "boolean",
+      "date",
+      "datetime",
+      "decimal",
+      "enum",
+      "float",
+      "integer",
+      "json",
+      "string",
+      "text",
+      "time",
+      "uuid"
+    ]
+  },
+  "faststudio.fields.FieldAdapter.field_type": {
+    "aliases": [
+      "faststudio.fields.AdaptedType"
+    ],
+    "values": [
+      "boolean",
+      "date",
+      "datetime",
+      "decimal",
+      "enum",
+      "float",
+      "integer",
+      "json",
+      "string",
+      "text",
+      "time",
+      "uuid"
+    ]
+  },
+  "faststudio.fields.FieldAdapter.supports": {
+    "aliases": [
+      "faststudio.fields.Operation"
+    ],
+    "values": [
+      "filter",
+      "order",
+      "search"
+    ]
+  },
+  "faststudio.fields.Operation": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "filter",
+      "order",
+      "search"
+    ]
+  },
+  "faststudio.storage.Upload.kind": {
+    "aliases": [
+      "faststudio.storage._UploadKind"
+    ],
+    "values": [
+      "file",
+      "image"
+    ]
+  },
+  "faststudio.storage._UploadKind": {
+    "aliases": [],
+    "exported": false,
+    "values": [
+      "file",
+      "image"
+    ]
+  }
+}

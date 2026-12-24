@@ -1,0 +1,17 @@
+{
+  "ActionRequest": "request",
+  "ActionResponse": "response",
+  "ChangePasswordRequest": "request",
+  "ChoicesResponse": "response",
+  "ErrorResponse": "response",
+  "LinkCountsResponse": "response",
+  "ListResponse": "response",
+  "LoginRequest": "request",
+  "MetaResponse": "response",
+  "Row": "response",
+  "SetPasswordRequest": "request",
+  "SpaConfig": "response",
+  "UploadResponse": "response",
+  "UserResponse": "response",
+  "WidgetData": "response"
+}

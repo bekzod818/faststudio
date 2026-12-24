@@ -1,0 +1,839 @@
+{
+  "mapped_classes": {
+    "contrib.audit": {
+      "event": {
+        "attributes": {
+          "action": "action",
+          "actor_id": "actor_id",
+          "actor_label": "actor_label",
+          "changes": "changes",
+          "client": "client",
+          "effect": "effect",
+          "id": "id",
+          "key": "record_key",
+          "model": "model",
+          "occurred_at": "occurred_at",
+          "source": "source",
+          "subject_id": "subject_id",
+          "subject_label": "subject_label",
+          "submitted_username": "submitted_username"
+        },
+        "class": "FastStudioAuditEvent",
+        "table": "faststudio_audit_event"
+      }
+    },
+    "contrib.auth": {
+      "group": {
+        "attributes": {
+          "id": "id",
+          "name": "name"
+        },
+        "class": "FastStudioGroup",
+        "table": "faststudio_group"
+      },
+      "group_permissions": "faststudio_group_permissions",
+      "permission": {
+        "attributes": {
+          "codename": "codename",
+          "id": "id",
+          "name": "name"
+        },
+        "class": "FastStudioPermission",
+        "table": "faststudio_permission"
+      },
+      "user": {
+        "attributes": {
+          "date_joined": "date_joined",
+          "email": "email",
+          "id": "id",
+          "is_active": "is_active",
+          "is_superuser": "is_superuser",
+          "last_login": "last_login",
+          "password_hash": "password_hash",
+          "session_token": "session_token",
+          "username": "username",
+          "username_normalized": "username_normalized"
+        },
+        "class": "FastStudioUser",
+        "table": "faststudio_user"
+      },
+      "user_groups": "faststudio_user_groups",
+      "user_permissions": "faststudio_user_permissions"
+    },
+    "contrib.sessions": {
+      "session": {
+        "attributes": {
+          "account_id": "account_id",
+          "auth_version": "auth_version",
+          "created_at": "created_at",
+          "expires_at": "expires_at",
+          "idle_timeout": "idle_timeout",
+          "seen": "seen",
+          "session_id": "session_id",
+          "token_hash": "token_hash"
+        },
+        "class": "FastStudioSession",
+        "table": "faststudio_session"
+      }
+    }
+  },
+  "tables": {
+    "faststudio_audit_event": {
+      "check_constraints": [],
+      "columns": {
+        "action": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "actor_id": {
+          "default": null,
+          "index": true,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "actor_label": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "changes": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "JSON"
+          },
+          "unique": false
+        },
+        "client": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "effect": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 16
+          },
+          "unique": false
+        },
+        "id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "model": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "occurred_at": {
+          "default": null,
+          "index": true,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "DateTime",
+            "timezone": true
+          },
+          "unique": false
+        },
+        "record_key": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "source": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 8
+          },
+          "unique": false
+        },
+        "subject_id": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "subject_label": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "submitted_username": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "name": "ix_faststudio_audit_event_actor_id",
+          "unique": false
+        },
+        {
+          "columns": [
+            "model",
+            "record_key"
+          ],
+          "name": "ix_faststudio_audit_event_model_key",
+          "unique": false
+        },
+        {
+          "columns": [
+            "occurred_at"
+          ],
+          "name": "ix_faststudio_audit_event_occurred_at",
+          "unique": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": []
+    },
+    "faststudio_group": {
+      "check_constraints": [],
+      "columns": {
+        "id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "name": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 150
+          },
+          "unique": true
+        }
+      },
+      "foreign_keys": [],
+      "indexes": [],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "columns": [
+            "name"
+          ],
+          "name": null
+        }
+      ]
+    },
+    "faststudio_group_permissions": {
+      "check_constraints": [],
+      "columns": {
+        "group_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "permission_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [
+        {
+          "column": "group_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_group.id"
+        },
+        {
+          "column": "permission_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_permission.id"
+        }
+      ],
+      "indexes": [],
+      "primary_key": [
+        "group_id",
+        "permission_id"
+      ],
+      "unique_constraints": []
+    },
+    "faststudio_permission": {
+      "check_constraints": [],
+      "columns": {
+        "codename": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 100
+          },
+          "unique": true
+        },
+        "id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "name": {
+          "default": {
+            "kind": "scalar",
+            "value": ""
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [],
+      "indexes": [],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "columns": [
+            "codename"
+          ],
+          "name": null
+        }
+      ]
+    },
+    "faststudio_session": {
+      "check_constraints": [],
+      "columns": {
+        "account_id": {
+          "default": null,
+          "index": true,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "auth_version": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "created_at": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "BigInteger"
+          },
+          "unique": false
+        },
+        "expires_at": {
+          "default": null,
+          "index": true,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "BigInteger"
+          },
+          "unique": false
+        },
+        "idle_timeout": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "seen": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "BigInteger"
+          },
+          "unique": false
+        },
+        "session_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 64
+          },
+          "unique": false
+        },
+        "token_hash": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 64
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "columns": [
+            "account_id"
+          ],
+          "name": "ix_faststudio_session_account_id",
+          "unique": false
+        },
+        {
+          "columns": [
+            "expires_at"
+          ],
+          "name": "ix_faststudio_session_expires_at",
+          "unique": false
+        }
+      ],
+      "primary_key": [
+        "token_hash"
+      ],
+      "unique_constraints": []
+    },
+    "faststudio_user": {
+      "check_constraints": [],
+      "columns": {
+        "date_joined": {
+          "default": {
+            "kind": "callable"
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "DateTime",
+            "timezone": true
+          },
+          "unique": false
+        },
+        "email": {
+          "default": {
+            "kind": "scalar",
+            "value": ""
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 254
+          },
+          "unique": false
+        },
+        "id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "is_active": {
+          "default": {
+            "kind": "scalar",
+            "value": true
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "Boolean"
+          },
+          "unique": false
+        },
+        "is_superuser": {
+          "default": {
+            "kind": "scalar",
+            "value": false
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "Boolean"
+          },
+          "unique": false
+        },
+        "last_login": {
+          "default": null,
+          "index": false,
+          "nullable": true,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "DateTime",
+            "timezone": true
+          },
+          "unique": false
+        },
+        "password_hash": {
+          "default": {
+            "kind": "callable"
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 255
+          },
+          "unique": false
+        },
+        "session_token": {
+          "default": {
+            "kind": "callable"
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 64
+          },
+          "unique": false
+        },
+        "username": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 150
+          },
+          "unique": true
+        },
+        "username_normalized": {
+          "default": {
+            "kind": "callable"
+          },
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": false,
+          "server_default": null,
+          "type": {
+            "class": "String",
+            "length": 150
+          },
+          "unique": true
+        }
+      },
+      "foreign_keys": [],
+      "indexes": [],
+      "primary_key": [
+        "id"
+      ],
+      "unique_constraints": [
+        {
+          "columns": [
+            "username"
+          ],
+          "name": null
+        },
+        {
+          "columns": [
+            "username_normalized"
+          ],
+          "name": null
+        }
+      ]
+    },
+    "faststudio_user_groups": {
+      "check_constraints": [],
+      "columns": {
+        "group_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "user_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [
+        {
+          "column": "group_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_group.id"
+        },
+        {
+          "column": "user_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_user.id"
+        }
+      ],
+      "indexes": [],
+      "primary_key": [
+        "user_id",
+        "group_id"
+      ],
+      "unique_constraints": []
+    },
+    "faststudio_user_permissions": {
+      "check_constraints": [],
+      "columns": {
+        "permission_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        },
+        "user_id": {
+          "default": null,
+          "index": false,
+          "nullable": false,
+          "onupdate": false,
+          "primary_key": true,
+          "server_default": null,
+          "type": {
+            "class": "Integer"
+          },
+          "unique": false
+        }
+      },
+      "foreign_keys": [
+        {
+          "column": "permission_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_permission.id"
+        },
+        {
+          "column": "user_id",
+          "ondelete": "CASCADE",
+          "onupdate": null,
+          "target": "faststudio_user.id"
+        }
+      ],
+      "indexes": [],
+      "primary_key": [
+        "user_id",
+        "permission_id"
+      ],
+      "unique_constraints": []
+    }
+  }
+}

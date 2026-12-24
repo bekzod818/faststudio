@@ -1,0 +1,64 @@
+{
+  "actions": {
+    "max_action_keys_admin_default": null,
+    "max_action_keys_default": 100
+  },
+  "auth": {
+    "client_attempts": 30,
+    "client_window_seconds": 900,
+    "login_attempts": 5,
+    "login_window_seconds": 900,
+    "password_max_length": 1024,
+    "session_idle_timeout_default": null,
+    "session_max_age_default_seconds": 28800,
+    "session_max_age_min_seconds": 60,
+    "username_max_length": 150
+  },
+  "errors": {
+    "loc_part_max_length": 64,
+    "max_issues": 50
+  },
+  "export": {
+    "formats": [
+      "csv",
+      "xlsx"
+    ],
+    "max_export_rows_default": 10000,
+    "max_export_rows_range": [
+      1,
+      1000000
+    ],
+    "xlsx_cell_max_length": 32767
+  },
+  "list": {
+    "choices_page_size": 20,
+    "label_max_length": 200,
+    "last_page_with_defaults": 400,
+    "max_list_offset_default": 10000,
+    "max_list_offset_range": [
+      1,
+      10000000
+    ],
+    "max_page_size_ceiling": 1000,
+    "max_page_size_default": 100,
+    "ordering_max_fields": 5,
+    "page_default": 1,
+    "page_size_default": 25,
+    "q_max_length": 200,
+    "unsupported_value_max_length": 200
+  },
+  "uploads": {
+    "filename_header_max_length": 1024,
+    "max_bytes_ceiling": 1073741824,
+    "max_bytes_default": 10485760,
+    "token_max_age_seconds": 3600,
+    "token_max_length": 2048
+  },
+  "writes": {
+    "body_max_bytes": 1048576,
+    "many_to_many_max_items_ceiling": 10000,
+    "many_to_many_max_items_default": 500,
+    "safe_integer": 9007199254740991,
+    "string_max_length": 65535
+  }
+}

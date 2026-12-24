@@ -35,6 +35,16 @@ are published as `null` (the server still enforces bounds), and integer
 | `/<file>` | a top-level file of the built SPA (e.g. `favicon.svg`), matched exactly against an allowlist built at startup; never `index.html`, dotfiles or symlinks |
 | anything else (GET/HEAD) | the SPA shell (history fallback); other methods get `405` |
 
+**Locale headers (ADR-0025).** With one locale (the default) neither
+header below is sent. With more than one, admin responses carry
+`Vary: Accept-Language` (added to any existing `Vary`) and
+`Content-Language: <the locale used>`, except:
+- responses under `/assets/` and `/branding/`;
+- upload downloads that succeed (a download's error response, such as a
+  bad `inline`, carries both headers);
+- exports, which are always in `default_locale`, their error responses
+  included (ADR-0025 §6).
+
 The SPA shell is `index.html` with `<base href="{root}/">` and a JSON config
 block, where `{root}` is the browser-visible mount root (any proxy
 `root_path` + `base_url`). It is rendered per mount root and cached
@@ -124,7 +134,7 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 
 | Param | Rules |
 |---|---|
-| `page` | integer 1 … 100 000 (default 1) |
+| `page` | integer ≥ 1 (default 1), up to the last reachable page: `ceil(max_list_offset / page_size)` (offset cap, below) |
 | `page_size` | 1 … `max_page_size` (default `ModelAdmin.page_size`) |
 | `q` | ≤ 200 characters, no control characters, trimmed; case-insensitive *contains* across `search_fields` with bound parameters; `%`, `_` and `\` match literally; ignored if none declared |
 | `ordering` | `field` or `-field`, comma-separated, at most 5, no repeats; each must be in `sortable_fields`; an empty value is `400` (omit the parameter for the default). The primary key is appended as a tie-breaker. Default: `ModelAdmin.ordering`, else primary key |
@@ -133,6 +143,14 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 
 Any other parameter, a repeated parameter or a value outside these rules
 returns `400 invalid_query`; messages name the parameter, never the value.
+
+**Offset cap.** A list never skips `max_list_offset` rows or more (an
+`Admin` argument, default 10 000, at most 10 000 000; see
+[configuration.md, "Deep pagination"](configuration.md#deep-pagination)).
+A page is reachable while `(page - 1) * page_size < max_list_offset`, so
+the last reachable page is `ceil(max_list_offset / page_size)`; a later
+page is `400 invalid_query`. The choices endpoint follows the same rule
+with its page size of 20. The SPA reads the cap from `SpaConfig.max_list_offset`.
 
 Each `ModelMeta.related` entry (`name`, `label`, `target_identity`,
 `fk_field`) is a panel of child records. Panels whose child model is not
@@ -421,7 +439,7 @@ ranking and dialect notes.
 foreign-key and many-to-many fields whose target model is registered
 (otherwise `404`) and that the admin may view (otherwise `403`). It
 returns 20 options per page ordered by label, each `{value: <target pk as
-string>, label}`. `q` searches the target's `search_fields`, or its label field
+string>, label}`. `page` follows the list rules, offset cap included. `q` searches the target's `search_fields`, or its label field
 when it has none (and is ignored if the label is the primary key). Only rows
 of the registered target class are offered (joined and single-table
 inheritance respected).
