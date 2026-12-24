@@ -372,6 +372,10 @@ the versions are locked decisions.
     upstream end of life. Python 3.11 reaches end of life in 2027-10.
   - A new Python version is added in a minor or patch release, once CI
     tests it and the classifiers list it.
+  - **Amendment, 2026-12-24 (maintainer decision, PR #118):** Python 3.14
+    is added to CI and the classifiers. 1.0 keeps Python 3.11; dropping it
+    after its end of life (2027-10) needs a further amendment in a 1.x
+    minor. Python 3.15 is not added yet.
 - **Runtime dependency floors** (FastAPI, Starlette, SQLAlchemy, Pydantic
   and the optional extras):
   - A floor is raised only in a minor release, with a CHANGELOG
