@@ -58,6 +58,44 @@ def test_theme_signature_is_the_adr_one() -> None:
     assert all(p.default is None for p in parameters.values())
 
 
+def test_theme_fields_are_reported_keyword_only() -> None:
+    """ADR-0030 §2 (finding 7): `dataclasses.fields()` agrees with `__init__`."""
+    public = [f for f in dataclasses.fields(Theme) if not f.name.startswith("_")]
+    assert [f.name for f in public] == [
+        "primary",
+        "primary_dark",
+        "logo",
+        "logo_dark",
+        "favicon",
+        "font_family",
+        "font_file",
+    ]
+    assert all(f.kw_only for f in public)
+    assert Theme.__match_args__ == ()
+
+
+def test_theme_match_patterns_are_keyword_only() -> None:
+    theme = Theme(primary="#3366ff")
+    match theme:
+        case Theme(primary="#3366ff", primary_dark=None):
+            matched = True
+        case _:  # pragma: no cover - the keyword pattern above matches
+            matched = False
+    assert matched
+    # A positional sub-pattern no longer binds `primary`: with empty
+    # `__match_args__`, Python refuses the pattern when it is tried.
+    with pytest.raises(TypeError, match="0 positional sub-patterns"):
+        _positional_primary(theme)
+
+
+def _positional_primary(value: object) -> object:
+    match value:
+        case Theme(primary):  # type: ignore[misc]  # the point of the test
+            return primary  # type: ignore[unreachable]  # mypy: no positional fields
+        case _:  # pragma: no cover - never reached
+            return None
+
+
 def test_an_empty_theme_is_allowed() -> None:
     theme = Theme()
     assert theme.primary is None

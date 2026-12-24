@@ -32,8 +32,11 @@ class ModelAdmin:
     any mistake raises :class:`~faststudio.ConfigurationError` at startup.
     Unknown public attributes are rejected (so a misspelled ``exclude`` can
     never silently expose a column); name custom attributes with a leading
-    underscore. Methods are allowed. Intermediate base classes may omit
-    ``model`` to share options.
+    underscore. Methods are allowed; name your helpers with a leading
+    underscore too (``_make_slug``): FastStudio may add public hooks in a 1.x
+    release, so ``register()`` logs a warning for each public method,
+    classmethod, staticmethod, property or nested class that is not one of
+    its hooks. Intermediate base classes may omit ``model`` to share options.
     """
 
     model: ClassVar[type[Any]]

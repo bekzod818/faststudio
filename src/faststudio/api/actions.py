@@ -224,6 +224,14 @@ async def _run_host_action(
             result: object = await function(request, session, objects)
     except ActionRefused as exc:
         raw: object = exc.message  # host code may pass anything
+        if not isinstance(raw, str):  # H6 (ADR-0030 §2): generic text, and the host is told
+            logger.warning(
+                "Action %s on %s raised ActionRefused with a %s message, not a str; "
+                "the admin sees the generic text.",
+                found.name,
+                registered.identity,
+                type(raw).__name__,
+            )
         locale = scope_locale(request.scope)
         message = plain_message(raw if isinstance(raw, str) else None, locale)
         raise ApiError(409, "action_refused", message) from None

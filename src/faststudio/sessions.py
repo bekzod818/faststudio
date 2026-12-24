@@ -24,6 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol, runtime_checkable
 
+from faststudio.exceptions import FastStudioError
+
 __all__ = ["InMemorySessionStore", "SessionStore", "StoreUnavailable", "StoredSession"]
 
 logger = logging.getLogger("faststudio.auth")
@@ -31,7 +33,7 @@ logger = logging.getLogger("faststudio.auth")
 _SWEEP_INTERVAL = 60
 
 
-class StoreUnavailable(Exception):  # noqa: N818 - names the condition, like ActionRefused
+class StoreUnavailable(FastStudioError):  # noqa: N818 - names the condition, like ActionRefused
     """The session store's backend cannot be reached: the admin answers ``503``."""
 
 

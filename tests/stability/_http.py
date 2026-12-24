@@ -1294,6 +1294,9 @@ HOOK_EXCEPTIONS = (
     "StoreUnavailable",
     "RateLimiterUnavailable",
 )
+#: What `hook_exception_sites` looks for: the five, and their common base, since a
+#: handler of `FastStudioError` catches all of them too (ADR-0030 §2).
+_HANDLED_NAMES = frozenset({*HOOK_EXCEPTIONS, "FastStudioError"})
 #: Exceptions that carry the host's text: the table says whether it is shown.
 _HOST_TEXT_EXCEPTIONS = frozenset({"ActionRefused", "WriteRefused"})
 #: The host's text in every refusal (plain ASCII: no sanitizing applies to it).
@@ -1366,14 +1369,14 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
 
 
 def _exception_names(node: ast.expr | None) -> list[str]:
-    """The names of the five classes in an `except` type or `isinstance` class argument."""
+    """The names of the five classes, or their base, in an `except` or `isinstance` argument."""
     parts = node.elts if isinstance(node, ast.Tuple) else [node]
     names = [
         part.id if isinstance(part, ast.Name) else part.attr
         for part in parts
         if isinstance(part, ast.Name | ast.Attribute)
     ]
-    return [name for name in names if name in HOOK_EXCEPTIONS]
+    return [name for name in names if name in _HANDLED_NAMES]
 
 
 class _SiteFinder(ast.NodeVisitor):
@@ -1419,7 +1422,11 @@ class _SiteFinder(ast.NodeVisitor):
 
 
 def hook_exception_sites(sources: Mapping[str, str]) -> list[str]:
-    """Every place in `api/` and `security/` that catches or maps one of the five classes."""
+    """Every place in `api/` and `security/` that catches or maps the five classes or their base.
+
+    `FastStudioError` counts: a handler of it also catches the five (ADR-0030 §2),
+    so it must be pinned like a handler of one of them.
+    """
     found: list[str] = []
     for path, text in sorted(sources.items()):
         if path.startswith(_HANDLER_DIRS):

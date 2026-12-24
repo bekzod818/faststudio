@@ -9,7 +9,7 @@
     "aliases": [],
     "attributes": {},
     "bases": [
-      "builtins.Exception"
+      "faststudio.exceptions.FastStudioError"
     ],
     "init": {
       "async": false,
@@ -1036,7 +1036,7 @@
     "aliases": [],
     "attributes": {},
     "bases": [
-      "builtins.Exception"
+      "faststudio.exceptions.FastStudioError"
     ],
     "init": {
       "async": false,
@@ -3938,7 +3938,7 @@
     ],
     "attributes": {},
     "bases": [
-      "builtins.Exception"
+      "faststudio.exceptions.FastStudioError"
     ],
     "init": null,
     "kind": "exception",
@@ -4149,7 +4149,7 @@
     "aliases": [],
     "attributes": {},
     "bases": [
-      "builtins.Exception"
+      "faststudio.exceptions.FastStudioError"
     ],
     "init": null,
     "kind": "exception",
@@ -4386,49 +4386,49 @@
         "annotation": "str | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "primary"
       },
       {
         "annotation": "str | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "primary_dark"
       },
       {
         "annotation": "Path | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "logo"
       },
       {
         "annotation": "Path | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "logo_dark"
       },
       {
         "annotation": "Path | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "favicon"
       },
       {
         "annotation": "str | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "font_family"
       },
       {
         "annotation": "Path | None",
         "has_default": false,
         "init": true,
-        "kw_only": false,
+        "kw_only": true,
         "name": "font_file"
       }
     ],

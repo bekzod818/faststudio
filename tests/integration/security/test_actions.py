@@ -225,6 +225,13 @@ async def account_flip(request: Request, session: AsyncSession, objects: Sequenc
     account.is_superuser = True  # type: ignore[attr-defined]
 
 
+@action(label="Refuse oddly", permission="edit")
+async def refuse_oddly(request: Request, session: AsyncSession, objects: Sequence[Article]) -> None:
+    del request, session
+    objects[0].title = "half done"
+    raise ActionRefused(["secret", "host data"])  # type: ignore[arg-type]  # host misuse
+
+
 BUSY_CALLS: list[int] = []
 
 
@@ -258,6 +265,7 @@ class ArticleAdmin(ModelAdmin, model=Article):
         grant_reverse,
         link_grant,
         account_flip,
+        refuse_oddly,
         "delete_selected",
     )
 
@@ -442,6 +450,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "grant_reverse",
             "link_grant",
             "account_flip",
+            "refuse_oddly",
             "delete_selected",
         ],
         "publisher": ["publish"],
@@ -463,6 +472,7 @@ async def test_meta_lists_the_actions_each_admin_may_run(sign_in: SignIn) -> Non
             "grant_reverse",
             "link_grant",
             "account_flip",
+            "refuse_oddly",
         ],
         "deleter": ["delete_selected"],
         "viewer": [],
@@ -541,6 +551,40 @@ async def test_action_refused_rolls_back_with_a_plain_message(
     assert (response.status_code, _code(response)) == (409, "action_refused")
     assert response.json()["error"]["message"] == "Empty articlescannot be published."
     assert (await _articles(db))[1][2] is False
+
+
+async def test_a_string_refusal_logs_nothing(
+    sign_in: SignIn, caplog: pytest.LogCaptureFixture
+) -> None:
+    publisher = await sign_in("publisher")
+    with caplog.at_level("WARNING", logger="faststudio"):
+        response = await publisher.run("publish", ["2"])
+    assert (response.status_code, _code(response)) == (409, "action_refused")
+    assert not [r for r in caplog.records if r.name.startswith("faststudio")]
+
+
+async def test_a_refusal_with_a_non_string_message_is_generic_and_logged(
+    sign_in: SignIn, db: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """H6 (ADR-0030 §2): the client keeps the generic text; the host is told why."""
+    editor = await sign_in("editor")
+    before = await _articles(db)
+    with caplog.at_level("WARNING", logger="faststudio"):
+        response = await editor.run("refuse_oddly", ["1"])
+    assert (response.status_code, _code(response)) == (409, "action_refused")
+    assert response.json()["error"]["message"] == "The action was refused."
+    assert "secret" not in response.text
+    assert "host data" not in response.text
+    assert await _articles(db) == before
+    records = [r for r in caplog.records if r.name == "faststudio.api"]
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        (
+            "WARNING",
+            "Action refuse_oddly on articles raised ActionRefused with a list message, "
+            "not a str; the admin sees the generic text.",
+        )
+    ]
+    assert "secret" not in caplog.text
 
 
 async def test_host_errors_roll_back_and_leak_nothing(sign_in: SignIn, db: AsyncEngine) -> None:

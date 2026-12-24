@@ -40,6 +40,7 @@ from faststudio.introspection._columns import (
     mapped_columns,
 )
 from faststudio.introspection._fields import (
+    MAX_HELP_TEXT_LENGTH,
     FieldSpec,
     build_field_spec,
     humanize,
@@ -69,7 +70,8 @@ _ICON = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _MAX_ICON_LENGTH = 64
 _MAX_NAME_LENGTH = 100
 #: `ModelAdmin.help_texts`: a few sentences under a form field, published in `/meta`.
-_MAX_HELP_TEXT_LENGTH = 500
+#: Column comments are cut to the same length (introspection `comment_help_text`).
+_MAX_HELP_TEXT_LENGTH = MAX_HELP_TEXT_LENGTH
 _PERMISSION_KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
 #: Longest permission codename, ``"<identity>.<key>"`` (ADR-0011 §2).
 MAX_CODENAME_LENGTH = 100
@@ -93,6 +95,31 @@ _OPTION_ALIASES: dict[str, str] = {
     "column_export_exclude_list": "exclude",
     "form_excluded_columns": "exclude",
 }
+
+
+def _helper_kind(value: object) -> str | None:
+    """Name the kind of a class attribute that could collide with a future hook, or None."""
+    if isinstance(value, classmethod):
+        return "classmethod"
+    if isinstance(value, staticmethod):  # callable since 3.10: checked before `callable`
+        return "staticmethod"
+    if isinstance(value, property):
+        return "property"
+    if isinstance(value, type):
+        return "nested class"
+    if inspect.isfunction(value):
+        return "method"
+    return "callable" if callable(value) else None
+
+
+#: FastStudio's hooks: the public methods, classmethods, ... `ModelAdmin` itself defines.
+_MODEL_ADMIN_HOOKS: frozenset[str] = frozenset(
+    name
+    for name, value in vars(ModelAdmin).items()
+    if not name.startswith("_") and _helper_kind(value) is not None
+)
+#: Public names on a subclass that never get the helper-name warning (ADR-0030, decision 4).
+_NOT_HELPERS: frozenset[str] = _MODEL_ADMIN_HOOKS | OPTION_NAMES | frozenset(PERMISSION_HOOKS)
 # Options FastStudio deliberately does not support, with the closest alternative.
 _UNSUPPORTED_OPTIONS: dict[str, str] = {
     "fields": "use exclude and readonly_fields to control the form",
@@ -340,7 +367,7 @@ class _Validator:
     def resolve(self) -> RegisteredModel:
         self._check_hooks()
         self.renamed = renamed_options(self.cls, ModelAdmin)  # warns once per registration
-        self._check_unknown_options()
+        self._check_attributes()
         pk_fields = self._pk_fields()
         pk_field = pk_fields[0]
 
@@ -711,6 +738,11 @@ class _Validator:
             result[key] = description
         return MappingProxyType(result)
 
+    def _check_attributes(self) -> None:
+        """Refuse unknown options, then warn about public helpers (once per registration)."""
+        self._check_unknown_options()
+        self._warn_public_helpers()
+
     def _check_unknown_options(self) -> None:
         known = sorted(OPTION_NAMES)
         for klass in self.cls.__mro__:
@@ -722,6 +754,37 @@ class _Validator:
                 if callable(value) or isinstance(value, (classmethod, staticmethod, property)):
                     continue
                 self._reject_unknown(attr, known)
+
+    def _warn_public_helpers(self) -> None:
+        """Log one warning per public helper of the class (ADR-0030, maintainer decision 4).
+
+        FastStudio may add public `ModelAdmin` hooks in a 1.x minor (ADR-0029
+        §1.1), so a public callable, classmethod, staticmethod, property or
+        nested class on the subclass, or on a class between it and
+        `ModelAdmin` in the MRO, could collide with one. Hooks, options and
+        names starting with ``_`` (dunders included) are exempt. A log record,
+        not `warnings.warn`: it is advice to the host, emitted once per call.
+        """
+        mro = self.cls.__mro__
+        seen: set[str] = set()
+        for klass in mro[: mro.index(ModelAdmin)]:
+            for attr, value in vars(klass).items():
+                if attr in seen or attr.startswith("_") or attr in _NOT_HELPERS:
+                    continue
+                seen.add(attr)
+                kind = _helper_kind(value)
+                if kind is None or is_deprecated_option(attr):
+                    continue
+                logger.warning(
+                    "%s: %r is a public %s defined on %s; FastStudio may add a ModelAdmin "
+                    "hook of that name in a 1.x release (ADR-0029 §1.1), so start it with "
+                    "'_' (rename it to %r).",
+                    self.label,
+                    attr,
+                    kind,
+                    klass.__name__,
+                    f"_{attr}",
+                )
 
     def _reject_unknown(self, attr: str, known: list[str]) -> None:
         if attr in _UNSUPPORTED_OPTIONS:

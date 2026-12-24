@@ -425,6 +425,10 @@ _TRY = "try:\n        pass\n    except {}:\n        pass"
         ("api/extra.py", "app.add_exception_handler(RateLimiterUnavailable, on_limiter)"),
         # A second handler in a function that already has one is a new site too.
         ("api/write.py", _TRY.format("WriteRefused")),
+        # ADR-0030 §2: the base of all five also catches them (M70).
+        ("api/extra.py", _TRY.format("FastStudioError")),
+        ("security/extra.py", _TRY.format("(KeyError, exceptions.FastStudioError)")),
+        ("api/extra.py", "return isinstance(exc, FastStudioError)"),
     ],
 )
 def test_an_uncovered_handler_fails_the_collector(
@@ -449,6 +453,20 @@ def test_repeated_handlers_get_their_own_sites() -> None:
         "api/a.py:Mw.f: except WriteRefused",
         "api/a.py:Mw.f: isinstance WriteRefused",
         "api/a.py:Mw.f: isinstance WriteRefused #2",
+    ]
+
+
+def test_an_except_fast_studio_error_is_a_hook_site() -> None:
+    """ADR-0030 §2: a broad `except FastStudioError` could swallow any of the five."""
+    module = (
+        "async def handle(exc):\n"
+        "    try:\n        pass\n    except FastStudioError:\n        pass\n"
+        "    try:\n        pass\n    except ConfigurationError:\n        pass\n"
+    )
+    sources = {"api/a.py": module, "security/b.py": module, "cli/c.py": module}
+    assert hook_exception_sites(sources) == [
+        "api/a.py:handle: except FastStudioError",
+        "security/b.py:handle: except FastStudioError",
     ]
 
 

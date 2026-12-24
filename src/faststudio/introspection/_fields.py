@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import math
 import re
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -49,6 +50,11 @@ _INT_RANGES: tuple[tuple[type[Any], int, int], ...] = (
     (BigInteger, -(2**63), 2**63 - 1),
 )
 _INT_DEFAULT_RANGE = (-(2**31), 2**31 - 1)
+#: Longest help text in `/meta`: a `ModelAdmin.help_texts` entry (refused beyond
+#: it at `register()`) or a column comment (cut to it, see `comment_help_text`).
+MAX_HELP_TEXT_LENGTH = 500
+#: Control, invisible formatting (bidi overrides, zero-width) and lone surrogates.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,9 +191,31 @@ def build_field_spec(
         else None,
         precision=type_.precision if own_type == "decimal" and isinstance(type_, Numeric) else None,
         scale=type_.scale if own_type == "decimal" and isinstance(type_, Numeric) else None,
-        help_text=column.comment or None,
+        help_text=comment_help_text(column.comment),
         column=column,
     )
+
+
+def comment_help_text(comment: str | None) -> str | None:
+    """Return a column comment as help text: cleaned, at most `MAX_HELP_TEXT_LENGTH` chars.
+
+    The comment comes from the host's schema, which may be shared with other
+    tools, so it is cleaned rather than refused at startup (unlike
+    ``help_texts``). Whitespace control characters (line breaks, tabs) become
+    spaces; other control and formatting characters and lone surrogates are
+    dropped, so `/meta` can be encoded and the text cannot reorder what the
+    admin reads. An empty result is ``None``.
+    """
+    if not comment:
+        return None
+    kept: list[str] = []
+    for ch in comment:
+        if unicodedata.category(ch) not in _UNSAFE_CATEGORIES:
+            kept.append(ch)
+        elif ch.isspace():  # a line break or tab: keep the words apart
+            kept.append(" ")
+    text = "".join(kept).strip()[:MAX_HELP_TEXT_LENGTH].rstrip()
+    return text or None
 
 
 def matching_adapter(column: Column[Any], adapters: Sequence[FieldAdapter]) -> FieldAdapter | None:
@@ -259,7 +287,7 @@ def _adapted_spec(
         timezone=False if adapter.field_type == "datetime" else None,
         precision=None,
         scale=None,
-        help_text=column.comment or None,
+        help_text=comment_help_text(column.comment),
         column=column,
         adapter=adapter,
     )

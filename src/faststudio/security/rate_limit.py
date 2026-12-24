@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from faststudio.exceptions import FastStudioError
+
 #: Login attempts allowed per client address across *all* usernames, per window,
 #: on top of the per (client, username) limit of the configured rate limiter.
 #: Stops one address from spraying a password over many usernames.
@@ -16,7 +18,7 @@ CLIENT_MAX_ATTEMPTS = 30
 CLIENT_WINDOW_SECONDS = 900
 
 
-class RateLimiterUnavailable(Exception):  # noqa: N818 - names the condition
+class RateLimiterUnavailable(FastStudioError):  # noqa: N818 - names the condition
     """A shared limiter's backend cannot be reached (ADR-0018).
 
     The admin then answers ``503`` on login and the password routes: they

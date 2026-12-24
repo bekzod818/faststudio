@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapper
 
 from faststudio._i18n import Text
 from faststudio.auth.backend import AuthenticatedUser
-from faststudio.exceptions import ConfigurationError
+from faststudio.exceptions import ConfigurationError, FastStudioError
 
 __all__ = [
     "AccountGuard",
@@ -58,7 +58,7 @@ class WriteIntent:
     changes: Mapping[str, object]
 
 
-class WriteRefused(Exception):  # noqa: N818 - a refusal, not an internal error
+class WriteRefused(FastStudioError):  # noqa: N818 - a refusal, not an internal error
     """The guard refused a write; the API answers 409 with `code`.
 
     `message` is shown to the admin and must not contain stored values.

@@ -11,9 +11,12 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import Column, Integer, String
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from faststudio import Admin, ConfigurationError, ModelAdmin
+from faststudio import Admin, ConfigurationError, ModelAdmin, registry
+from faststudio.fields import FieldAdapter
 from faststudio.introspection._fields import (
+    MAX_HELP_TEXT_LENGTH,
     Choice,
     FieldSpec,
     build_field_spec,
@@ -596,3 +599,72 @@ def test_decimal_default_on_float_field_is_a_number(admin: Admin) -> None:
 )
 def test_json_default_float_fields(value: object, expected: object) -> None:
     assert json_default(value, "float") == expected
+
+
+# --------------------------------------------------------------------------- column comments
+# A comment comes from the host's schema, so it is cleaned rather than refused
+# (M70; the M68/M69 security condition): /meta publishes it as help text.
+
+
+def _comment_help(comment: str | None, *, adapted: bool = False) -> str | None:
+    column: Column[Any] = Column("note", String(50), comment=comment)
+    adapters = (FieldAdapter(match=String, field_type="string", to_python=str, to_wire=str),)
+    spec = build_field_spec(
+        "note", column, label=None, readonly=False, adapters=adapters if adapted else ()
+    )
+    assert (spec.adapter is not None) is adapted
+    return spec.help_text
+
+
+@pytest.mark.parametrize("adapted", [False, True])
+def test_a_normal_comment_is_the_help_text_unchanged(adapted: bool) -> None:
+    text = "Shown on invoices: the legal name, e.g. «Acme\u00a0GmbH» — not a nickname. Ünï"
+    assert _comment_help(text, adapted=adapted) == text
+
+
+@pytest.mark.parametrize("adapted", [False, True])
+@pytest.mark.parametrize(
+    ("comment", "expected"),
+    [
+        ("Legal\x00 name\x07", "Legal name"),  # Cc
+        ("Legal\u202e name\u200b", "Legal name"),  # Cf: a bidi override, a zero-width space
+        ("Legal\ud800 name", "Legal name"),  # Cs: a lone surrogate cannot be sent as UTF-8
+        ("Line one\nline two\r\n\tthree", "Line one line two   three"),  # whitespace: a space
+        ("\x00\u200b\ud800", None),  # nothing left
+        ("  \n ", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_a_comment_loses_control_and_format_characters(
+    comment: str | None, expected: str | None, adapted: bool
+) -> None:
+    assert _comment_help(comment, adapted=adapted) == expected
+
+
+@pytest.mark.parametrize("adapted", [False, True])
+def test_a_long_comment_is_cut_at_the_help_text_maximum(adapted: bool) -> None:
+    assert MAX_HELP_TEXT_LENGTH == 500
+    assert registry._MAX_HELP_TEXT_LENGTH == MAX_HELP_TEXT_LENGTH  # one cap for both sources
+    exact = "x" * MAX_HELP_TEXT_LENGTH
+    assert _comment_help(exact, adapted=adapted) == exact
+    assert _comment_help(exact + "tail", adapted=adapted) == exact
+    # Removed characters do not count, and the cut text keeps no trailing space.
+    assert _comment_help("\u200b" * 10 + exact, adapted=adapted) == exact
+    assert _comment_help("y" * 499 + " " + "z" * 10, adapted=adapted) == "y" * 499
+
+
+class _CommentBase(DeclarativeBase):
+    pass
+
+
+class _Commented(_CommentBase):
+    __tablename__ = "commented"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    note: Mapped[str] = mapped_column(String(50), comment="Legal\u202e name\n" + "x" * 600)
+
+
+def test_register_publishes_the_cleaned_comment(admin: Admin) -> None:
+    spec = _register(admin, _Commented).field_specs["note"]
+    assert spec.help_text == ("Legal name " + "x" * 600)[:MAX_HELP_TEXT_LENGTH]
