@@ -124,7 +124,9 @@ argued below.
   - the sites that map the exception (`writing` and `_run_host_action`)
     also check `exc.code` against `RefusalCode`, so a subclass that
     overrides `__init__` cannot bypass the check. An off-contract code
-    there becomes a logged `500 internal_error`.
+    there becomes a logged `500 internal_error`;
+  - the host's message is sent as plain text, cleaned and capped like an
+    `ActionRefused` message (amended in M70, PR #121).
 
   The write is refused and rolled back in every case, so nothing becomes
   less safe.
@@ -209,7 +211,8 @@ returns a non-string already does. Settled in this ADR.
 §1.1 then treats `Theme` as a keyword-only dataclass.
 - Construction does not change.
 - `Theme.__match_args__` becomes empty, so a positional pattern such as
-  `case Theme(primary)` stops matching; keyword patterns still work.
+  `case Theme(primary)` raises `TypeError` when it is tried against a
+  `Theme` instance; keyword patterns still work.
 - Settled in this ADR; the CHANGELOG states the `match` effect.
 
 **fix: logout in the endpoint table (findings 13, 29).** api-contract.md
@@ -342,9 +345,14 @@ Implemented in PR #119 (commit 6eb325b).
 - **Precedence:** a `help_texts` entry, then the column `comment`, then
   `null`. A many-to-many field has no comment, so its help text comes only
   from `help_texts`.
-- **Column comments are unchanged:** a plain comment is published byte for
-  byte as before, still without length or character checks.
-  configuration.md says so and warns against secrets in comments.
+- **Column comments are cleaned (amended in M70, PR #121):** a column
+  comment published as help text has Unicode Cc, Cf and Cs characters
+  removed (a line break or tab becomes a space), is stripped, and is cut to
+  500 characters; an empty result is `null`. A comment never fails
+  `register()`, because the schema may be shared with other tools. A
+  comment that was plain text of at most 500 characters is published
+  unchanged. configuration.md says so and warns against secrets in
+  comments.
 - **Localization:** values are `LocalizedText`, resolved per request locale
   like `column_labels` (ADR-0025). The fallback is the request locale, then
   `default_locale`, then `en`. A locale mapping must contain text for
@@ -491,7 +499,7 @@ assertion comes back to this ADR.
   `WriteRefused`, `RateLimiterUnavailable` and `StoreUnavailable`.
 - `WriteRefused` accepts only `"last_admin"` and `"self_lockout"`.
 - `Theme` is declared keyword-only: a positional `case Theme(...)` pattern
-  no longer matches.
+  now raises `TypeError` (use keyword patterns).
 - `faststudio.exceptions` is a documented module. Import from it or from
   `faststudio`.
 - A custom `AuthBackend` must change `auth_version` when the password
@@ -577,8 +585,9 @@ assertion comes back to this ADR.
 - **The permission codename width is already enforced** by `register()`
   (`registry.py:691-695`, `MAX_CODENAME_LENGTH = 100`). M70 only cites or
   adds the test.
-- **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so positional
-  `case Theme(...)` patterns stop matching. The CHANGELOG says so (§2).
+- **`Theme(kw_only=True)`:** `__match_args__` becomes empty, so a
+  positional `case Theme(...)` pattern raises `TypeError`. The CHANGELOG
+  says so (§2).
 - **The H6 warning** for a non-string `ActionRefused` message (§2).
 
 No locked decision is affected.
@@ -664,3 +673,14 @@ ADR-0029:
   - new values in the open sets;
   - `Retry-After` on `503`;
   - new `ModelAdmin` hooks (hence the `_` rule and the 0.8 warning).
+
+## Amendments and errata
+
+- **Amendment (M70, PR #121, approved by the maintainer):** column comments
+  published as help text are cleaned (§5), and a `WriteRefused` message is
+  sent as plain text, cleaned and capped (§2, H5). Both are hardening: a
+  lone surrogate in a comment made `/meta` answer `500`, and bidi controls
+  could reorder what the admin reads.
+- **Erratum (M70, PR #121):** the `match` effect of `kw_only=True` was
+  described as "stops matching"; Python raises `TypeError`. No decision
+  changes.
