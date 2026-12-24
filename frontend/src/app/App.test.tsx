@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -63,6 +64,7 @@ describe("App", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     toast.clear();
     window.history.replaceState(null, "", "/");
   });
@@ -191,6 +193,55 @@ describe("App", () => {
     expect(answered).toBeGreaterThan(logout);
     expect(events.slice(logout + 1, answered).filter((e) => !e.startsWith("aborted"))).toEqual([]);
   }, 10_000);
+
+  it.each([
+    ["Sign out", "/auth/logout"],
+    ["Sign out everywhere", "/auth/sign-out-everywhere"],
+  ])("reads nothing more of the ended session after %s", async (button, path) => {
+    // The layout must be gone before the cache is cleared: otherwise its
+    // queries (me, meta) fetch again, with no session, and get 401s.
+    routes["/auth/me"] = () => json(200, ME);
+    routes["/meta"] = metaWith(true);
+    routes[path] = () => {
+      events.push("session ended");
+      return new Response(null, { status: 204 });
+    };
+    window.history.replaceState(null, "", "/admin/");
+    // Whether the signed-in layout was still on screen when the cache was dropped.
+    const layoutAtRemoval: boolean[] = [];
+    // Called below with the client as `this` (apply), so it is never unbound.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = QueryClient.prototype.removeQueries;
+    vi.spyOn(QueryClient.prototype, "removeQueries").mockImplementation(function (
+      this: QueryClient,
+      ...args: Parameters<QueryClient["removeQueries"]>
+    ) {
+      layoutAtRemoval.push(screen.queryByRole("button", { name: "Sign out" }) !== null);
+      original.apply(this, args);
+    });
+    render(<App config={CONFIG} />);
+    await userEvent.click(await screen.findByRole("button", { name: button }));
+    if (button === "Sign out everywhere") {
+      await userEvent.click(
+        within(await screen.findByRole("dialog", { name: "Sign out everywhere?" })).getByRole(
+          "button",
+          { name: "Sign out everywhere" },
+        ),
+      );
+    }
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/admin/login");
+    });
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
+    // Give any refetch a chance to start before checking.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const ended = events.indexOf("session ended");
+    expect(ended).toBeGreaterThan(-1);
+    expect(events.slice(ended + 1).filter((e) => !e.startsWith("aborted"))).toEqual([]);
+    // The cache is dropped once, after the layout is gone (never while its
+    // queries can still render and fetch again).
+    expect(layoutAtRemoval).toEqual([false]);
+  });
 
   it("signs out everywhere after confirmation", async () => {
     routes["/auth/me"] = () => json(200, ME);

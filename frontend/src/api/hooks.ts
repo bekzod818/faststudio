@@ -339,9 +339,10 @@ export function useSetPassword(identity: string, pk: string) {
 }
 
 /**
- * Ends the session. The caller navigates away first and then drops cached
- * data with {@link useForgetSession}; clearing while the layout is still
- * mounted would make its queries refetch (and 401).
+ * Ends the session. The caller navigates away and drops cached data with
+ * {@link forgetSession} only once the signed-in layout has unmounted;
+ * clearing while it is still mounted would make its queries refetch (and
+ * 401).
  */
 export function useLogout() {
   const endSession = useEndSession();
@@ -356,14 +357,6 @@ export function useLogout() {
 export function useSignOutEverywhere() {
   const endSession = useEndSession();
   return useMutation({ mutationFn: () => endSession(SIGN_OUT_EVERYWHERE_PATH) });
-}
-
-/** Cancel and drop every cached query (the previous admin's data). */
-export function useForgetSession(): () => void {
-  const queryClient = useQueryClient();
-  return () => {
-    forgetSession(queryClient);
-  };
 }
 
 /** Cancel and drop every cached query: nothing of the previous session may show. */
