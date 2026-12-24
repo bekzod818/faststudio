@@ -1,9 +1,11 @@
 import { KeyRound, LogOut, MonitorX } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate, useNavigation } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
-import { useForgetSession, useLogout, useMe, useMeta, useSignOutEverywhere } from "@/api/hooks";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { forgetSession, useLogout, useMe, useMeta, useSignOutEverywhere } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
 import { Brand } from "@/app/theme/Brand";
 import { ThemeToggle } from "@/app/theme/ThemeToggle";
@@ -23,20 +25,34 @@ export function Layout() {
   const me = useMe();
   const meta = useMeta();
   const logout = useLogout();
-  const forgetSession = useForgetSession();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const navigation = useNavigation();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const signOutEverywhere = useSignOutEverywhere();
   const [confirmEverywhere, setConfirmEverywhere] = useState(false);
 
+  // The ended session's cache is dropped only once this layout is gone. The
+  // navigation renders in a transition, so it can finish before the layout
+  // unmounts; dropping the cache earlier would make the layout's own queries
+  // (me, meta) render again and fetch with no session (401).
+  const sessionEnded = useRef(false);
+  useEffect(
+    () => () => {
+      if (sessionEnded.current) forgetSession(queryClient);
+    },
+    [queryClient],
+  );
+
   const leave = async () => {
+    sessionEnded.current = true;
     try {
-      // signedOut: the login page must not bounce us back (cache cleared next).
+      // signedOut: the login page must not bounce us back (cache cleared on unmount).
       // SKIP_GUARD: a confirmed sign-out always reaches the login page.
       await navigate("/login", { replace: true, state: { ...SKIP_GUARD, signedOut: true } });
-    } finally {
-      forgetSession();
+    } catch (error) {
+      forgetSession(queryClient); // the layout stays: nothing of the session may show
+      throw error;
     }
   };
 
