@@ -322,3 +322,19 @@ async def test_the_guard_texts_keep_their_translation(
     assert response.status_code == 409
     assert response.json()["error"]["message"] == raw.render(locale)
     assert raw.render(locale) != str(raw)
+
+
+@pytest.mark.usefixtures("backend")
+@_EVERY_LOCALE
+@pytest.mark.parametrize("site", sorted(SITES))
+async def test_a_text_with_a_host_typed_parameter_is_cleaned(sign_in: SignIn, site: str) -> None:
+    """A parameter of a host type (a `Text` subclass) may render differently
+    later than when checked, so the whole message is sent as cleaned English."""
+    raw = Text.english("Clean english", "issue.value_error", error=_LoudText("error.last_admin"))
+    Raised.error = WriteRefused("last_admin", raw)
+    send, _ = SITES[site]
+    alice = await sign_in("alice")
+    alice.http.headers["accept-language"] = "uz"
+    response = await send(alice)
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "Clean english"

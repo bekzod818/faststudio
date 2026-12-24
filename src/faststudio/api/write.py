@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, TypeGuard
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
@@ -549,6 +549,17 @@ async def _delete_links(
             )
 
 
+def _own_text(value: object) -> TypeGuard[Text]:
+    """Tell whether `value` is an exact `Text` with plain `str`, `int` or such `Text` params.
+
+    A host type (a `Text` subclass, a `Label`) could render differently later
+    than when it was checked, so it is never trusted.
+    """
+    if type(value) is not Text:
+        return False
+    return all(type(param) in {str, int} or _own_text(param) for param in value.params.values())
+
+
 def refusal_error(exc: WriteRefused) -> ApiError:
     """Map a host's `WriteRefused` to its `409` (ADR-0030 §2, H5).
 
@@ -568,9 +579,9 @@ def refusal_error(exc: WriteRefused) -> ApiError:
         return ApiError(500, "internal_error")
     raw: object = getattr(exc, "message", None)
     # FastStudio's own guard texts keep their translation; anything else (a
-    # `Text` subclass, or a `Text` that needs cleaning in any built-in locale,
-    # its parameters included) is cleaned.
-    if type(raw) is Text and all(
+    # `Text` subclass, a parameter of a host type, or a `Text` that needs
+    # cleaning in any built-in locale) is cleaned.
+    if _own_text(raw) and all(
         plain_message(raw.render(locale)) == raw.render(locale) for locale in BUILTIN_LOCALES
     ):
         return ApiError(409, code, raw)
