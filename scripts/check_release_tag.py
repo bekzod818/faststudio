@@ -2,6 +2,7 @@
 
 Usage: python scripts/check_release_tag.py v0.6.0
        python scripts/check_release_tag.py --current
+       python scripts/check_release_tag.py --ref refs/heads/main
 
 Used by .github/workflows/release.yml before anything is built or published.
 The tag must be ``v`` + ``__version__``, and the version must be a final
@@ -10,6 +11,10 @@ development, post or local version (such as main's ``0.8.0.dev0``) is
 refused even when the tag matches it. ``--current`` checks ``__version__``
 alone, for a manual TestPyPI run, which has no tag. Prints the version on
 success.
+
+``--ref`` checks the git ref of a manual run: only ``main`` or a
+``release/1.N`` maintenance branch may be released (ADR-0029 §3), so an
+unmerged branch never takes a version number on TestPyPI. Prints the ref.
 """
 
 from __future__ import annotations
@@ -22,6 +27,15 @@ INIT = Path(__file__).resolve().parents[1] / "src" / "faststudio" / "__init__.py
 
 _VERSION_LINE = re.compile(r'^__version__ = "([^"\n]*)"$', re.MULTILINE)
 _RELEASABLE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?")
+_RELEASE_REF = re.compile(r"refs/heads/(?:main|release/1\.(?:0|[1-9][0-9]*))")
+
+
+def check_ref(ref: str) -> str:
+    """Return the ref, or raise ``ValueError`` if a manual run may not release it."""
+    if _RELEASE_REF.fullmatch(ref) is None:
+        msg = f"ref {ref!r} may not be released: only main or release/1.N (ADR-0029 §3)"
+        raise ValueError(msg)
+    return ref
 
 
 def check(init_text: str, tag: str) -> str:
@@ -42,6 +56,16 @@ def check(init_text: str, tag: str) -> str:
 
 def main(argv: list[str]) -> int:
     """CLI entry point."""
+    if argv[:1] == ["--ref"]:
+        if len(argv) != 2:  # noqa: PLR2004 - "--ref" and its value
+            print(__doc__)
+            return 2
+        try:
+            print(check_ref(argv[1]))
+        except ValueError as exc:
+            print(f"::error::{exc}", file=sys.stderr)
+            return 1
+        return 0
     if len(argv) != 1:
         print(__doc__)
         return 2

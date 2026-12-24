@@ -72,7 +72,9 @@ listed under **Changed** or **Removed** with migration notes.
   logged as successful.
 - The message of a `WriteRefused` is sent as plain text: control, format
   and lone-surrogate characters are removed and it is capped at 500
-  characters.
+  characters. FastStudio's own built-in text keeps its translation only as
+  a frozen copy, clean in every built-in locale; anything else, a `Text`
+  subclass included, is sent as cleaned English.
 - An `ActionRefused` whose message is not a `str` now logs a warning (the
   client still gets the generic text).
 - `faststudio changepassword` prints `Password not changed: <reason>` and
@@ -165,6 +167,9 @@ listed under **Changed** or **Removed** with migration notes.
 
 ### CI
 
+- A manual TestPyPI run of the release workflow builds and publishes only
+  from `main` or a `release/1.N` branch (ADR-0029 §3); before, any branch
+  could take a version number on TestPyPI.
 - The 1.x CHANGELOG policy check refuses headings other than Keep a
   Changelog's six and Documentation, Tests and CI.
 - The `lowest dependencies` job installs both extras at their floors
