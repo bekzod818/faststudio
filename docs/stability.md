@@ -92,6 +92,8 @@ arguments warn once, when the admin starts.
   a 1.x release.
 - Setting an old option name and its new name together is an error at
   startup.
+- Type checkers (mypy, pyright) see a deprecated name as deprecated, not
+  as unknown, so type-checked code that uses it keeps passing.
 - A behaviour change keeps the old behaviour as the default, with a
   warning, until the next major release.
 

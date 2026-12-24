@@ -13,7 +13,9 @@ only in a minor release. Major releases and 0.x are not checked.
 
 The parser fails closed: any bullet (``-``, ``*``, ``+``) is an entry, every
 other non-blank line continues the entry above it, a heading is known by its
-first word in any case, and **Breaking** counts wherever it appears.
+first word in any case (``Removals`` and ``Removed:`` are Removed), a
+deeper heading keeps its parent's kind, and **Breaking** counts wherever it
+appears.
 
 Usage: python scripts/check_changelog_policy.py 1.2.0
 """
@@ -26,7 +28,7 @@ from pathlib import Path
 
 CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:(?:a|b|rc)\d+)?")
-_HEADING = re.compile(r"^#{3,}\s+(\S+)")
+_HEADING = re.compile(r"^(#{3,})\s*[*_]*([A-Za-z]*)")
 _BULLET = re.compile(r"^[-*+]\s")
 _LEADING_MARKERS = re.compile(r"^[-*+]\s+((?:\*\*\w+\*\*\s*)+)")
 _ADVISORY = re.compile(r"\b(?:GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})\b", re.IGNORECASE)
@@ -43,17 +45,35 @@ def _section(text: str, version: str) -> str:
     return match.group(1)
 
 
+def _kind(word: str) -> str:
+    """``removed``, ``deprecated`` or the word itself, from a heading's first word."""
+    word = word.casefold()
+    for kind, prefix in (("removed", "remov"), ("deprecated", "deprecat")):
+        if word.startswith(prefix):
+            return kind
+    return word
+
+
 def _entries(section: str) -> list[tuple[str, str]]:
-    """Each entry as ``(heading kind, text)``; the kind is the heading's first word."""
+    """Each entry as ``(heading kind, text)``.
+
+    Only a ``###`` heading sets the kind; a deeper one (``#### Python API``)
+    keeps its parent's. Any heading ends the entry above it, so a later
+    paragraph never continues it.
+    """
     found: list[tuple[str, str]] = []
     kind = ""
+    open_entry = False
     for line in section.splitlines():
         heading = _HEADING.match(line)
         if heading is not None:
-            kind = heading.group(1).strip("*_").casefold()
+            if len(heading.group(1)) == 3:  # noqa: PLR2004 - a `###` heading
+                kind = _kind(heading.group(2))
+            open_entry = False
         elif _BULLET.match(line):
             found.append((kind, line.strip()))
-        elif line.strip() and found:
+            open_entry = True
+        elif line.strip() and open_entry:
             found[-1] = (found[-1][0], f"{found[-1][1]} {line.strip()}")
     return found
 

@@ -82,6 +82,9 @@ def test_security_marked_entries_pass(policy: ModuleType) -> None:
         "### Fixed\n\n- **Breaking** `page` now starts at 0.\n",
         "### Changed\n\n- `page` now starts at 0.\n**Breaking** for clients.\n",
         "### Changed\n\n- `page` now starts at 0.\n\tIt is **Breaking**.\n",
+        "### Removed\n\n#### Python API\n\n- `Admin(foo=)`.\n",
+        "### Removed:\n\n- `Admin(foo=)`.\n",
+        "### Removals\n\n- `Admin(foo=)`.\n",
     ],
     ids=[
         "star-bullet",
@@ -92,6 +95,9 @@ def test_security_marked_entries_pass(policy: ModuleType) -> None:
         "breaking-under-fixed",
         "lazy-continuation",
         "tab-continuation",
+        "sub-heading",
+        "heading-punctuation",
+        "plural-heading",
     ],
 )
 def test_entries_cannot_slip_past_the_check(policy: ModuleType, body: str) -> None:
@@ -113,6 +119,23 @@ def test_a_security_break_in_a_patch_needs_an_advisory(policy: ModuleType) -> No
     )
     assert policy.problems(_changelog("1.2.1", fix), "1.2.1") == []
     assert policy.problems(_changelog("1.3.0", hardening), "1.3.0") == []
+
+
+@pytest.mark.parametrize("heading", ["### Deprecated", "### Deprecations", "### deprecated:"])
+def test_every_deprecated_heading_is_checked_in_a_patch(policy: ModuleType, heading: str) -> None:
+    body = f"{heading}\n\n- `Admin(old=)`.\n"
+    assert len(policy.problems(_changelog("1.2.1", body), "1.2.1")) == 1
+
+
+def test_an_advisory_id_is_not_borrowed_from_a_later_section(policy: ModuleType) -> None:
+    body = (
+        "### Removed\n\n- **Security** the `md5` hash fallback.\n\n"
+        "### Security\n\nSee GHSA-abcd-1234-wxyz for the session fix.\n"
+    )
+    found = policy.problems(_changelog("1.2.1", body), "1.2.1")
+    assert len(found) == 1
+    assert "must cite its GHSA or CVE id" in found[0]
+    assert found[0].endswith(": - **Security** the `md5` hash fallback.")
 
 
 def test_a_deprecation_in_a_patch_is_refused(policy: ModuleType) -> None:

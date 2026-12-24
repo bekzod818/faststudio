@@ -23,8 +23,9 @@
   Pydantic v2 stay locked. §4 says when changing them could be considered.
   Each such change still needs its own ADR, or an amendment to this one,
   and the maintainer's approval.
-- **Amendments:** §4 Python, 2026-12-24 (PR #118). ADR-0030 (Accepted)
-  amends §1.1 and §1.3.
+- **Amendments:** §4 Python, 2026-12-24 (PR #118). §2 type checkers,
+  2026-12-24 (maintainer approval, PR #120). ADR-0030 (Accepted) amends
+  §1.1 and §1.3.
 
 ## Context
 
@@ -308,6 +309,12 @@ for defaults that exist to protect the host.
     warn once, at `register()` or `Admin()`.
   - **Repeated warnings** for other calls are left to Python's warning
     filters.
+  - **Type checkers** (amended 2026-12-24, PR #120). A deprecation keeps
+    type-checked host code passing: type checkers see the old name as
+    deprecated (PEP 702), not as unknown. A renamed keyword keeps the old
+    parameter, or an overload marked `@deprecated`; a deprecated alias has
+    a `TYPE_CHECKING` declaration marked `@deprecated`. A mypy or pyright
+    error in host code that used the old name is a break under §1.1.
 - **When a deprecation lands.** Deprecations land only in minor releases,
   never in patches.
 - **Window.** The warning ships in at least one minor release published

@@ -135,13 +135,18 @@ ADR-0029. When a change touches anything it covers:
   - a test asserting the exact warning with `pytest.warns`;
   - a test that the old path still works.
 
-  The helper has known limits; deal with the one that applies before the
-  first real deprecation of that kind:
+  Type checkers must see the old name as deprecated (PEP 702), not as
+  unknown (§2, amended in PR #120). The helper does not do that yet, and it
+  has other known limits; deal with the one that applies before the first
+  real deprecation of that kind:
   - `renamed_keyword` exposes only the new signature, so a host type
-    checker reports the old keyword as unknown rather than deprecated;
+    checker reports the old keyword as unknown. Keep the old parameter
+    (keyword-only, sentinel default) or add an overload marked
+    `@deprecated`;
   - an `alias_getattr` module `__getattr__` makes type checkers accept any
-    attribute of that module, so never add one to `faststudio/__init__.py`
-    without a `TYPE_CHECKING` stub for each alias;
+    attribute of that module. Declare each alias under `TYPE_CHECKING`,
+    marked `@deprecated`, and define `__getattr__` only when not
+    type checking;
   - `Renamed` is a plain rename: an option whose value also changes needs
     a conversion step;
   - only a plain option may be renamed through `_OPTIONS`; a permission

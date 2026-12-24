@@ -11,7 +11,9 @@ message that names the replacement and the removal version:
 - a `ModelAdmin` option: add a `Renamed` to `_OPTIONS`; ``register()`` warns
   once per registration and validates the value under its new name;
 - a CLI flag: add a `Renamed` to `_CLI_FLAGS[command]`; the CLI renames it
-  before parsing, prints a warning to stderr and emits the warning.
+  before parsing, prints a warning to stderr and, when `main()` is called
+  from Python, emits the warning (the console script only prints; see the
+  limits below).
 
 Using an old name together with its new one raises `ConfigurationError`.
 
@@ -20,16 +22,19 @@ Every warning points at the first frame outside the ``faststudio`` package
 on the user's line however deep inside FastStudio it is raised.
 
 Known limits, to resolve before the first real deprecation of that kind
-(CONTRIBUTING.md, "Stability rules"):
+(CONTRIBUTING.md, "Stability rules"). ADR-0029 §2 requires type checkers to
+see an old name as deprecated (PEP 702), not as unknown, and the first two
+do not meet that yet:
 - `renamed_keyword` keeps only the new signature, so a type checker reports
   the old keyword as unknown, not as deprecated;
 - a module ``__getattr__`` from `alias_getattr` makes type checkers accept
   any attribute of that module; pair each alias with a ``TYPE_CHECKING``
-  stub;
+  declaration marked ``@deprecated``;
 - `Renamed` is a plain rename, with no value conversion, and only a plain
   option may be renamed (permission hooks and ``visible_rows`` are read from
   the class at request time);
-- argparse abbreviations of an old or new CLI flag are not recognised;
+- argparse abbreviations of an old or new CLI flag are not recognised, and
+  the console script's flag warning bypasses the warning filters;
 - a coroutine started with ``create_task`` is attributed to asyncio's frame.
 """
 
