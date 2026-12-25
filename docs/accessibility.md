@@ -73,18 +73,19 @@ The checks that can be automated run in the E2E suite on every pull request
 
 ## Left for a later release
 
-None of these blocks a task; each is a candidate for 1.1.
+None of these blocks a task. Each has an issue, and all are planned for
+1.1 ([v1.1 plan](plans/v1.1.md)).
 
-| Finding | WCAG | Suggestion |
-|---|---|---|
-| Field borders have a contrast of about 1.3:1 against the page. A field is also identified by its label and position, but its boundary is faint. | 1.4.11 Non-text contrast (AA) | A darker input border token in both themes. |
-| The browser tab title is the same on every page. | 2.4.2 Page titled (A) | Set the title from the page heading on each route. |
-| Moving to another page in the admin is not announced, and focus stays where it was. | best practice | Move focus to the new page's heading, or announce it. |
-| There is no "Skip to content" link; landmarks satisfy 2.4.1, but keyboard users tab through the navigation on every page. | 2.4.1 Bypass blocks (A), best practice | A skip link as the first focusable element. |
-| "Save changes" is disabled until the form changes, so keyboard and screen reader users cannot find it first. | best practice | Keep it enabled and report "No changes" on submit. |
-| The dashboard's "Show as table" buttons all have the same name. | best practice | Include the chart's title in each button's name. |
-| A bar chart's "Other" bar (the rows beyond its limit) has a contrast of 2.1:1 in light mode and 2.6:1 in dark mode against the card; its values are also in the chart's table. | 1.4.11 Non-text contrast (AA) | A solid muted color of at least 3:1. |
-| The set-password dialog focuses its Cancel button rather than the first password field. | best practice | Focus the first field in dialogs that hold a form. |
+| Finding | WCAG | Suggestion | Issue |
+|---|---|---|---|
+| Field borders have a contrast of about 1.3:1 against the page. A field is also identified by its label and position, but its boundary is faint. | 1.4.11 Non-text contrast (AA) | A darker input border token in both themes. | [#154](https://github.com/bekzod818/faststudio/issues/154) |
+| The browser tab title is the same on every page. | 2.4.2 Page titled (A) | Set the title from the page heading on each route. | [#155](https://github.com/bekzod818/faststudio/issues/155) |
+| Moving to another page in the admin is not announced, and focus stays where it was. | best practice | Move focus to the new page's heading, or announce it. | [#156](https://github.com/bekzod818/faststudio/issues/156) |
+| There is no "Skip to content" link; landmarks satisfy 2.4.1, but keyboard users tab through the navigation on every page. | 2.4.1 Bypass blocks (A), best practice | A skip link as the first focusable element. | [#157](https://github.com/bekzod818/faststudio/issues/157) |
+| "Save changes" is disabled until the form changes, so keyboard and screen reader users cannot find it first. | best practice | Keep it enabled and report "No changes" on submit. | [#158](https://github.com/bekzod818/faststudio/issues/158) |
+| The dashboard's "Show as table" buttons all have the same name. | best practice | Include the chart's title in each button's name. | [#159](https://github.com/bekzod818/faststudio/issues/159) |
+| A bar chart's "Other" bar (the rows beyond its limit) has a contrast of 2.1:1 in light mode and 2.6:1 in dark mode against the card; its values are also in the chart's table. | 1.4.11 Non-text contrast (AA) | A solid muted color of at least 3:1. | [#160](https://github.com/bekzod818/faststudio/issues/160) |
+| The set-password dialog focuses its Cancel button rather than the first password field. | best practice | Focus the first field in dialogs that hold a form. | [#161](https://github.com/bekzod818/faststudio/issues/161) |
 
 Report accessibility problems as a
 [GitHub issue](https://github.com/bekzod818/faststudio/issues/new/choose).

@@ -129,6 +129,9 @@ nav:
       - "ADR-0028: Tortoise ORM and Beanie evaluation": adr/0028-tortoise-and-beanie-evaluation.md
       - "ADR-0029: Stability, deprecation and support": adr/0029-stability-deprecation-and-support.md
       - "ADR-0030: Public API at 1.0": adr/0030-public-api-at-1-0.md
+      - "ADR-0031: Controls for public deployments": adr/0031-public-deployment-controls.md
+      - "ADR-0032: Relation and range list filters": adr/0032-relation-and-range-filters.md
+      - "ADR-0033: Localized labels for enum choices": adr/0033-choice-labels.md
   - Plans:
       - "v0.2": plans/v0.2.md
       - "v0.3": plans/v0.3.md
@@ -137,3 +140,4 @@ nav:
       - "v0.6": plans/v0.6.md
       - "v0.7": plans/v0.7.md
       - "v1.0": plans/v1.0.md
+      - "v1.1": plans/v1.1.md
