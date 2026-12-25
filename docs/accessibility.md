@@ -16,8 +16,7 @@ in Chromium, in light and dark mode.
     (`examples/basic`);
   - `contrib.auth` users, groups and permissions, the audit log, the
     password page, the open permissions combobox, the set-password dialog
-    and an action's confirmation (`examples/rbac`).
-
+    and an action's confirmation (`examples/rbac`);
   - in Uzbek and Russian, the sign-in page, the dashboard, a list and an
     edit form, with `lang` checked (the three-locale test server).
 
