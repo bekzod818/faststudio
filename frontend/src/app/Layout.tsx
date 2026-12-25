@@ -53,8 +53,9 @@ export function Layout() {
   // queries (me, meta) render again and fetch with no session (401).
   const sessionEnded = useRef(false);
   const [signingOut, setSigningOut] = useState(false);
-  // The location shown when the sign-out navigation settled: a different one
-  // shown after that means another navigation (a back button) replaced it.
+  // The location the sign-out started from, recorded once its navigation
+  // settled: a different one shown after that means another navigation (a
+  // back button) replaced it.
   const [leftFrom, setLeftFrom] = useState<string | null>(null);
   useEffect(
     () => () => {
