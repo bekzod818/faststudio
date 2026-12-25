@@ -11,7 +11,7 @@
 - License: MIT, copyright "2026 Bekzod"
 - Tagline: "A modern, beautiful admin studio for FastAPI."
 - Short description: "Plug-and-play admin panel for FastAPI and SQLAlchemy 2.0 with a modern React UI."
-- Status: Stable (v1.x); the public API is frozen and follows ADR-0029 (SemVer, deprecate before removing, remove only in a major; docs/stability.md)
+- Status: Stable 1.x line. SemVer and ADR-0029 apply: a 1.x release never removes or breaks covered API; deprecate before removing, remove only in 2.0 (security exception: ADR-0029 §1.7). The frozen list is ADR-0030; the user-facing promise is docs/stability.md
 - Default mount path `/admin` (`base_url`); default UI title "FastStudio"
 
 ## Purpose
@@ -91,19 +91,63 @@ uv run pre-commit run --all-files          # all hooks
 - Writes honour `readonly_fields` / `exclude` (`extra="forbid"`).
 - Every protection has tests for allowed and rejected paths.
 
-## Workflow per milestone
+## Workflow per change
 
 tests first → implement → ruff, mypy, pytest (+ frontend checks) →
-`security-reviewer` and `code-reviewer` subagents → fix → docs + CHANGELOG →
-commit → short summary + next step. Use skills in `.claude/skills/`
-(`security-checklist`, `api-contract-sync`, `add-field-type`,
-`add-modeladmin-option`, `release`).
+reviews (below) → fix → docs + CHANGELOG → commit → short summary + next
+step. Use skills in `.claude/skills/` (`security-checklist`,
+`api-contract-sync`, `add-field-type`, `add-modeladmin-option`, `release`).
+
+### Review path (1.x)
+
+- **Light path: `code-reviewer` only.** A bug fix, test, docs or tooling
+  change that touches none of:
+  - public API (names in `faststudio/__init__.py`, the modules frozen by
+    ADR-0030, `ModelAdmin` options, `Admin` arguments, the HTTP/JSON
+    contract, `schema_version`);
+  - security (`auth/`, `security/`, CSRF, headers, CSP, rate limiting,
+    secrets, query building in `query/`, file serving and uploads);
+  - sessions (cookies, login, logout, session stores, the SPA's sign-in and
+    sign-out flows);
+  - permissions (RBAC, `has_*_permission`, `contrib.auth`, action and
+    field allowlists);
+  - stored data (`contrib` table schemas, migrations, stored values, the
+    audit log, files on disk);
+  - dependencies or the build and release pipeline.
+- **Full path: everything else.** `code-reviewer` plus `security-reviewer`
+  (SIGN-OFF on the exact head), plus `architect` for public API, contract,
+  ADR or cross-module changes.
+- **When unsure, take the full path.** Say which path was used, and why,
+  in the PR description.
+
+### Backports (ADR-0029 §3)
+
+- Every fix lands on `main` first, then is cherry-picked to a
+  `release/1.N` branch when one is needed. The release-branch PR uses the
+  same review path as the fix on `main`.
+- **Latest 1.x minor:** gets every bug and security fix as a patch
+  release. While `main` has nothing unreleased beyond the patch, the patch
+  is released from `main`. Otherwise the fix goes to `release/1.N` for
+  the current minor.
+- **Earlier 1.x minors** (until 6 months after their successor ships, see
+  the SECURITY.md table): get **security fixes only**, on `release/1.N`. No
+  bug, docs or performance backports.
+- **Regressions** in the latest minor count as bug fixes. A regression
+  that exists only in an earlier, security-only minor is not backported.
+- `release/1.N` is cut by the maintainer at the latest `v1.N.x` tag. The
+  branch, the TestPyPI run, the tag and the PyPI publish each need the
+  maintainer's confirmation.
+- **Embargoed security fixes** go through the GHSA private fork, never a
+  public PR, and ship on every supported line at once (release skill §7).
+- A bug that affects released users is fixed on `main` first; then tell
+  the maintainer whether it needs a patch release and a `release/1.N`
+  branch.
 
 ## Definition of done (per change)
 
 - [ ] Tests written first and passing; coverage ≥ 90 % (100 % for auth/security/query).
 - [ ] ruff, ruff format, mypy --strict, bandit clean; frontend lint/typecheck/test/build clean if touched.
-- [ ] Security checklist passed; security-reviewer SIGN-OFF for security-relevant changes.
+- [ ] Security checklist passed; security-reviewer SIGN-OFF unless the change qualifies for the light review path.
 - [ ] code-reviewer APPROVE.
 - [ ] Docs and CHANGELOG updated; ADR if architecture/public API changed.
 - [ ] Check results shown before claiming done.
