@@ -237,12 +237,9 @@ async def _quickstart_admin_works(app: FastAPI, engine: AsyncEngine) -> None:
                 ("is_admin", "boolean"),
             ]
             # can_create = False; viewing, editing and deleting stay allowed.
-            assert users["permissions"] == {
-                "view": True,
-                "create": False,
-                "edit": True,
-                "delete": True,
-            }
+            # Response objects may gain fields (ADR-0029 §1.2): compare these keys only.
+            permissions = {k: users["permissions"][k] for k in ("view", "create", "edit", "delete")}
+            assert permissions == {"view": True, "create": False, "edit": True, "delete": True}
             # exclude = ["password_hash"]: never shown ...
             assert "password_hash" not in {f["name"] for f in users["fields"]}
             await _users_list_search_and_filter(s)

@@ -40,7 +40,6 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   what was fixed and what is left for a later release. axe-core checks of
   both color schemes, keyboard focus checks and a reflow check now run in
   the Playwright suite (`frontend/e2e/a11y.spec.ts`).
-
 - [v1.1 plan](docs/plans/v1.1.md) with ADR-0031 (controls for public
   deployments), ADR-0032 (relation and range list filters) and ADR-0033
   (localized labels for enum choices), all Proposed. The accessibility

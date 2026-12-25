@@ -694,3 +694,7 @@ ADR-0029:
   final head `d65c826` changed only CHANGELOG.md, SECURITY.md and
   ADR-0029's wording (none of `src/`, `tests/stability/`,
   docs/architecture.md). v1.0.0 was tagged on the merge commit `8a6fed0`.
+- **Record (M74, docs/plans/v1.1.md):** a v1.0.1 compat snapshot was added
+  (`tests/compat/v1_0_1/`, README only). `git diff v0.8.0 v1.0.1 --
+  examples` is empty, so the examples stay covered by the v0.3.1, v0.6.0
+  and v0.7.1 snapshots.

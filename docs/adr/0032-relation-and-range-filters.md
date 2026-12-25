@@ -37,8 +37,15 @@ Declaring a filter does not change: the column's name goes in
 | `Integer`, `Numeric`, `Float` | `number_range` (new) | `filter[f][gte]=<number>`, `filter[f][lte]=...` |
 
 Notes on the table:
-- A foreign key may be named by its column (`customer_id`) or by its
-  relationship (`customer`). The filter field is the name you give.
+- **Naming.** A foreign key is named by its visible column
+  (`customer_id`), and goes through the same `visible_only` check
+  `list_filter` uses today. So a filter is never an oracle on an excluded
+  foreign key, and the field has a `FieldMeta` the SPA can read. Naming the
+  relationship (`customer`) is not accepted in 1.1; allowing it later is
+  additive.
+- **`FilterMeta.choices`** stays a required list, and is `[]` for
+  `relation` and the range kinds. The SPA finds a relation's target in the
+  field's `FieldMeta.relation`.
 - Any other column still raises `ConfigurationError` at startup.
 - Composite foreign keys are refused (ADR-0020).
 - `FilterMeta.kind` is a set clients must already treat as open: they skip
@@ -56,15 +63,28 @@ Every value is validated like the existing filters and refused with
   - The query is an equality on the foreign-key column, so it shows only
     rows the user may already see, with values they already see. The
     target row needs no permission or scope check.
+- **Parameter keys** are matched by a strict pattern,
+  `filter\[([^\[\]]+)\](?:\[(gte|lte)\])?`. Today's `_FILTER_KEY` is
+  greedy, so the pattern is tightened.
+  - A bound given twice is refused.
+  - The key `filter[f]` with no bound is refused for range kinds.
 - **Ranges:**
   - Either bound may be left out, and both are inclusive.
   - `gte` greater than `lte` is refused.
-  - The key `filter[f]` with no bound is refused for range kinds.
-  - Numbers:
-    - parsed as `Decimal`, so there is no float rounding on the server;
-    - must be finite, at most 40 characters, no exponent;
-    - an integer column refuses fractions;
-  - Dates: ISO `YYYY-MM-DD` only.
+  - **Numbers** are at most 40 characters, with no exponent. They are
+    converted to the column's Python type and range-checked, so a value
+    the driver cannot bind is a `400`, never a `500`:
+    - an integer column takes an `int` within its column type's range (the
+      introspection `_INT_RANGES`: `SmallInteger`, `Integer`,
+      `BigInteger`), and refuses fractions;
+    - a `Numeric` column takes a `Decimal`, with no float rounding;
+    - a `Float` column takes a finite `float`.
+  - **Dates** are ISO `YYYY-MM-DD` only.
+  - **Datetimes** are ISO 8601, at most 40 characters.
+    - A date-only value is refused for a `datetime_range` bound.
+    - The SPA's inputs have minute precision. For "to" it sends the end of
+      the selected minute (`hh:mm:59.999999`), or of the selected day, so
+      an inclusive bound keeps every row in it.
 - **Datetimes follow the write rules** (docs/api-contract.md):
   - **Aware columns** (`DateTime(timezone=True)`): a value with an offset
     is converted to UTC, and a value without one is taken as UTC.
@@ -93,14 +113,33 @@ Every value is validated like the existing filters and refused with
   - For a field in `list_filter`, view permission on the model is now
     enough.
   - View permission on the target is still required.
-  - This is the only permission change in this ADR. It accepts more, so it
-    is additive. It reveals only labels of target rows the user may view
-    anyway.
+  - A user with view permission only, asking about a field that is not in
+    `list_filter`, still gets `403`, as before. That keeps the endpoint
+    from becoming an oracle on field names.
+  - This is the only permission change in this ADR.
+    - Some requests that get `403` today get `200` instead. That accepts
+      more, so it is additive (ADR-0029 §1.2). This case was weighed and
+      accepted.
+    - The endpoint's rule is updated in api-contract.md, auth.md and the
+      threat model (T4, T9). That is security guidance, so it takes the
+      full review path.
+- **What the list reveals.** The list applies `Scope.where(target)`,
+  exactly as the target's own list route does.
+  - It does not apply the object-level view hook (`has_view_permission`
+    with an object), which only `retrieve` applies.
+  - So a view-only user sees the labels the target's list already shows
+    them, and no more. Editors see the same today.
+  - T4 records this.
 - **Selected label.**
   - The endpoint gains an optional `value` parameter, which returns that
-    one choice. It is subject to the same scope, and to `404` when the row
-    is out of scope.
+    one choice.
+  - It applies the scope and the object-level view hook
+    (`allowed(request, target, "view", obj)`).
+  - One `404` covers missing, out-of-scope and hidden rows, so it is no
+    oracle on keys.
   - The SPA uses it to label a selected value after a reload.
+  - Tests cover each case: missing, out of scope, hidden by the hook, and a
+    view-only user asking about a field outside `list_filter`.
 - **Not public.** Each response is capped and paged as before; no new
   public Python name comes with it.
 

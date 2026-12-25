@@ -35,13 +35,23 @@ class ProductAdmin(ModelAdmin, model=Product):
     }
 ```
 
-- **Type:** `ClassVar[Mapping[str, Mapping[Enum | str, str | Mapping[str, str]]]]`.
+- **Type:** `ClassVar[Mapping[str, Mapping[enum.Enum | str, LocalizedText]]]`.
+  `LocalizedText` is the alias that `help_texts` uses (`str | Mapping[str,
+  str]`).
   - The outer key is a field name.
   - The inner key is an enum member, or the choice's wire value: the
     member name, or the string of a `sqlalchemy.Enum` declared with
     strings.
   - The value is a label in the ADR-0025 form: a plain string, or a
     mapping by locale.
+- **Key matching.**
+  - A member key matches that member.
+  - A `str` key matches the choice's wire value: the member **name** for a
+    Python enum, or the string for a string `sqlalchemy.Enum`.
+  - The same choice given twice, once as a member and once as its name, is
+    a `ConfigurationError`.
+  - For a `StrEnum`, a `str` key equal to a member's `.value` but not to
+    its name fails, and the message hints at the member name.
 - **Startup checks** (`ConfigurationError` when they fail, `register()`'s
   usual messages):
   - the field must be an enum column of the model;
