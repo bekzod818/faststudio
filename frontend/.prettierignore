@@ -2,6 +2,7 @@ node_modules
 coverage
 playwright-report
 test-results
+demo-results
 pnpm-lock.yaml
 src/api/contract.gen.ts
 playwright/.auth

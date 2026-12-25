@@ -91,6 +91,7 @@ nav:
       - Getting help: support.md
       - Deprecations: deprecations.md
       - Performance: performance.md
+      - Comparison: comparison.md
   - Reference:
       - Architecture: architecture.md
       - API contract: api-contract.md

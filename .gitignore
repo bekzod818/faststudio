@@ -20,6 +20,7 @@ src/faststudio/static/
 node_modules/
 frontend/coverage/
 frontend/test-results/
+frontend/demo-results/
 frontend/playwright-report/
 **/playwright/.auth/
 frontend/blob-report/

@@ -17,3 +17,5 @@ export const LOCALES_PORT = "4178";
 export const THEME_PORT = "4179";
 /** Port of examples/sync (a sync SQLAlchemy engine shared with the host app, ADR-0027). */
 export const SYNC_PORT = "4180";
+/** Port of examples/rbac for the README demo recording (playwright.demo.config.ts). */
+export const DEMO_PORT = "4181";
