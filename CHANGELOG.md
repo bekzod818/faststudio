@@ -10,6 +10,15 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+### Fixed
+
+- Lists no longer make the whole page scroll sideways on narrow screens
+  (320 CSS pixels, WCAG 1.4.10): visually hidden text in table cells now
+  stays inside the table's scroll box.
+- The sign-in and re-authentication error messages meet the 4.5:1 contrast
+  minimum in light mode (they were 4.09:1, WCAG 1.4.3); they use the
+  bordered error style of the rest of the admin.
+
 ### Documentation
 
 - [Performance](docs/performance.md): a baseline for lists, search, filters,
@@ -26,6 +35,11 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   classes set only real options, keyword arguments to FastStudio's
   callables exist, self-contained examples run, and documented commands
   parse.
+- [Accessibility](docs/accessibility.md): the WCAG 2.2 AA audit of the admin
+  (keyboard, focus in dialogs, labels, contrast in both themes, reflow),
+  what was fixed and what is left for a later release. axe-core checks of
+  both color schemes, keyboard focus checks and a reflow check now run in
+  the Playwright suite (`frontend/e2e/a11y.spec.ts`).
 
 ## [1.0.1] - 2026-12-25
 

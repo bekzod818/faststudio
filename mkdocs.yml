@@ -92,6 +92,7 @@ nav:
       - Deprecations: deprecations.md
       - Performance: performance.md
       - Comparison: comparison.md
+      - Accessibility: accessibility.md
   - Reference:
       - Architecture: architecture.md
       - API contract: api-contract.md

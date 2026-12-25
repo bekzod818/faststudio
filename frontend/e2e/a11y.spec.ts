@@ -1,0 +1,269 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { PASSWORD, USERNAME } from "./credentials";
+import { RBAC_PORT } from "./ports";
+import { expectClean, watch, watchSignedIn } from "./helpers";
+import { SESSION } from "./sessions";
+
+// Accessibility checks (docs/accessibility.md): axe-core against WCAG 2.2
+// A and AA in both color schemes, plus what axe cannot see: keyboard focus
+// in dialogs and the combobox, visible focus, and reflow at 320 CSS pixels.
+const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+const SCHEMES = ["light", "dark"] as const;
+type Scheme = (typeof SCHEMES)[number];
+
+async function expectAccessible(page: Page, what: string): Promise<void> {
+  const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
+  const found = violations.map(
+    (v) =>
+      `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} (${n.failureSummary ?? ""})`).join("; ")}`,
+  );
+  expect(found, `${what}: axe violations`).toEqual([]);
+}
+
+async function setScheme(page: Page, scheme: Scheme): Promise<void> {
+  await page.emulateMedia({ colorScheme: scheme });
+  await expect(page.locator("html")).toHaveClass(
+    scheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/,
+  );
+  await page.evaluate(SETTLED);
+}
+
+// Scripts run in the page (the e2e tsconfig has no DOM types).
+const WITHOUT_FOCUS_INDICATOR = `(() => {
+  const style = (el) => {
+    const s = getComputedStyle(el);
+    return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor].join();
+  };
+  const selector = "a[href],button:not([disabled]),input:not([disabled]),select,textarea";
+  return [...document.querySelectorAll(selector)]
+    .filter((el) => el.getBoundingClientRect().width > 0)
+    .filter((el) => {
+      el.blur();
+      const before = style(el);
+      el.focus({ focusVisible: true });
+      return style(el) === before;
+    })
+    .map((el) => el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") ?? el.textContent ?? "").trim());
+})()`;
+// Color transitions run after a scheme switch; axe must see the end state.
+// Infinite animations (a loading bar's pulse) never finish: skip them.
+const SETTLED = `Promise.all(
+  document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    .map((a) => a.finished),
+).then(() => true)`;
+// The dialog, or the browser's own controls (body), may hold focus.
+const FOCUS_IN_DIALOG = `(() => {
+  const el = document.activeElement;
+  if (el === null || el === document.body) return true;
+  return document.querySelector("dialog[open]")?.contains(el) ?? false;
+})()`;
+const PAGE_WIDTH = "document.documentElement.scrollWidth";
+
+/** Controls whose outline, shadow and border do not change when focused. */
+async function withoutFocusIndicator(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(WITHOUT_FOCUS_INDICATOR);
+}
+
+async function expectFocusReturns(page: Page, trigger: Locator): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(trigger).toBeFocused();
+}
+
+const PAGES = [
+  ["the dashboard", "./"],
+  ["a list", "./models/products"],
+  ["a create form", "./models/products/new"],
+  ["a record with related rows and files", "./models/products/items/1"],
+  ["a list of users", "./models/users"],
+  ["a missing page", "./no-such-page"],
+] as const;
+
+test.describe("examples/basic", () => {
+  test.use({ storageState: SESSION });
+
+  for (const scheme of SCHEMES) {
+    test(`pages pass axe in ${scheme} mode`, async ({ page }) => {
+      const state = await watchSignedIn(page);
+      await page.goto("./");
+      await setScheme(page, scheme);
+      for (const [what, url] of PAGES) {
+        await page.goto(url);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await expectAccessible(page, `${what} (${scheme})`);
+      }
+      await expectClean(page, state);
+    });
+  }
+
+  test("form errors pass axe and move focus to the first invalid field", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    await page.goto("./models/products/new");
+    await page.getByRole("button", { name: "Create product" }).click();
+    await expect(page.getByRole("alert")).toContainText("Please fix the highlighted fields.");
+    await expect(page.getByLabel(/^Name/)).toBeFocused();
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      await expectAccessible(page, `form errors (${scheme})`);
+    }
+    await expectClean(page, state);
+  });
+
+  test("the confirm dialog starts on Cancel, keeps Tab inside and gives focus back", async ({
+    page,
+  }) => {
+    const state = await watchSignedIn(page);
+    await page.goto("./models/products/items/1");
+    const trigger = page.getByRole("button", { name: "Delete" });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Delete" })).toBeFocused();
+    // A native modal dialog: past its last control, focus goes to the
+    // browser's own controls, never to the page behind it.
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate<boolean>(FOCUS_IN_DIALOG)).toBe(true);
+    }
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      await expectAccessible(page, `confirm dialog (${scheme})`);
+    }
+    await expectFocusReturns(page, trigger);
+    await expectClean(page, state);
+  });
+
+  test("every control shows a focus indicator", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    for (const url of [
+      "./",
+      "./models/products",
+      "./models/products/new",
+      "./models/products/items/1",
+    ]) {
+      await page.goto(url);
+      await page.waitForLoadState("networkidle");
+      await page.keyboard.press("Tab"); // keyboard modality, so :focus-visible applies
+      expect(await withoutFocusIndicator(page), url).toEqual([]);
+    }
+    await expectClean(page, state);
+  });
+
+  test("pages reflow at 320 CSS pixels: only tables scroll sideways", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const url of ["./", "./models/products", "./models/users", "./models/products/items/1"]) {
+      await page.goto(url);
+      await page.waitForLoadState("networkidle");
+      const width = await page.evaluate<number>(PAGE_WIDTH);
+      expect(width, url).toBeLessThanOrEqual(320);
+    }
+    await expectClean(page, state);
+  });
+});
+
+test("a sign-in error is readable in both modes", async ({ page }) => {
+  // One failed attempt, as a fresh username: it counts against the server's
+  // per-client login budget, never against the shared test admin's.
+  const state = await watch(page, { allowLogin401: true });
+  await page.goto("./login");
+  await page.getByLabel("Username").fill(`a11y-nobody-${String(Date.now())}`);
+  await page.getByLabel("Password").fill("not the password 4182");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Invalid username or password.");
+  for (const scheme of SCHEMES) {
+    await setScheme(page, scheme);
+    await expectAccessible(page, `sign-in error (${scheme})`);
+  }
+  await expectClean(page, state);
+});
+
+test.describe("examples/rbac", () => {
+  test.use({ baseURL: `http://127.0.0.1:${RBAC_PORT}/admin/` });
+
+  test("contrib.auth pages, the combobox and dialogs", async ({ page }) => {
+    const state = await watch(page);
+    await page.goto("./login");
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      await expectAccessible(page, `sign-in page (${scheme})`);
+    }
+    // One sign-in for the whole test (login budget).
+    await page.getByLabel("Username").fill(USERNAME);
+    await page.getByLabel("Password").fill(PASSWORD);
+    state.signedIn = true;
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      for (const url of [
+        "./models/articles",
+        "./models/faststudio_audit_event",
+        "./models/faststudio_user",
+        "./models/faststudio_group/new",
+        "./account/password",
+      ]) {
+        await page.goto(url);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await expectAccessible(page, `${url} (${scheme})`);
+      }
+    }
+
+    // The permissions combobox: the ARIA combobox pattern, keyboard only.
+    await page.goto("./models/faststudio_group/new");
+    const box = page.getByRole("combobox", { name: "Permissions" });
+    await box.fill("articles.");
+    await expect(box).toHaveAttribute("aria-expanded", "true");
+    // The search runs after typing stops, and starting it resets the
+    // highlighted option; the old list stays until its results arrive. Once
+    // only matching options are listed, the highlight is stable.
+    const listbox = page.getByRole("listbox");
+    await expect(listbox.getByRole("option", { name: /^articles\./ }).first()).toBeVisible();
+    await expect(listbox.getByRole("option", { name: /^(?!articles\.)/ })).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(box).toHaveAttribute("aria-activedescendant", /.+/);
+    const active = await box.getAttribute("aria-activedescendant");
+    // It names an option of the open listbox.
+    await expect(listbox.locator(`[id="${String(active)}"]`)).toHaveRole("option");
+    await expect(box).toBeFocused();
+    await expectAccessible(page, "open combobox");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("list", { name: "Selected Permissions" })).toContainText(
+      "articles.",
+    );
+
+    // Set password: a dialog with a form; Escape gives focus back.
+    await page.goto("./models/faststudio_user/new");
+    await page.getByLabel(/Username/).fill(`a11y-${String(Date.now())}`);
+    await page.getByRole("button", { name: "Create user" }).click();
+    const setPassword = page.getByRole("button", { name: "Set password" });
+    await setPassword.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectAccessible(page, "set-password dialog");
+    await expectFocusReturns(page, setPassword);
+
+    // An action's confirmation.
+    await page.goto("./models/articles");
+    await page
+      .getByRole("checkbox", { name: /^Select article / })
+      .first()
+      .check();
+    await page.getByRole("combobox", { name: "Action" }).selectOption("Publish");
+    const run = page.getByRole("button", { name: "Run" });
+    await run.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("Publish now?");
+    await expectAccessible(page, "action dialog");
+    await expectFocusReturns(page, run);
+    await expectClean(page, state);
+  });
+});

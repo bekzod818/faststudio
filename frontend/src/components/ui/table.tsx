@@ -4,7 +4,9 @@ import { cn } from "@/lib/utils";
 
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full overflow-x-auto rounded-md border border-border">
+    // relative: visually hidden cell text (sr-only, absolutely positioned) must
+    // stay inside this scroll box, or narrow screens scroll the whole page.
+    <div className="relative w-full overflow-x-auto rounded-md border border-border">
       <table className={cn("w-full caption-bottom text-sm", className)} {...props} />
     </div>
   );
