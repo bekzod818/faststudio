@@ -103,7 +103,9 @@ order of `ModelMeta.pk_fields`. Each part has its usual wire form, then `%`,
 `,` and `/` in it become `%25`, `%2C` and `%2F`, and the parts are joined with
 `,`: the key `(7, "admin/ops")` is `7,admin%2Fops`. Only that canonical form
 is accepted (no other escapes, no lowercase, integers without leading zeros);
-anything else is `404`. Single-column keys are never escaped. Clients treat
+anything else is `404`. For compatibility, a decimal part also accepts the
+exponent text 1.0.0 sent for it (`1,1E+4` next to `1,10000`); responses always
+use the plain form. Single-column keys are never escaped. Clients treat
 `pk` as opaque and still URL-encode it as one path segment. Key columns are
 create-only: an update that sends one is refused, including columns the mapper
 declares as keys (`__mapper_args__["primary_key"]`) without the table flagging them.

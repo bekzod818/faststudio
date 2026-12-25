@@ -47,6 +47,16 @@ class Code(WireBase):
     name: Mapped[str] = mapped_column(String(40))
 
 
+class Lot(WireBase):
+    """A composite key with a decimal part (ADR-0020)."""
+
+    __tablename__ = "decimal_wire_lots"
+
+    batch: Mapped[int] = mapped_column(primary_key=True)
+    size: Mapped[Decimal] = mapped_column(Numeric(10, 0), primary_key=True)
+    note: Mapped[str] = mapped_column(String(40))
+
+
 class Ledger(WireBase):
     __tablename__ = "decimal_wire_ledger"
 
@@ -59,6 +69,11 @@ class Ledger(WireBase):
 class CodeAdmin(ModelAdmin, model=Code):
     identity = "codes"
     list_display = ("code", "name")
+
+
+class LotAdmin(ModelAdmin, model=Lot):
+    identity = "lots"
+    list_display = ("batch", "size", "note")
 
 
 class LedgerAdmin(ModelAdmin, model=Ledger):
@@ -97,6 +112,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
             AdminUser(username="admin", password_hash=hash_password(PASSWORD), is_admin=True)
         )
         session.add(Code(code=Decimal(10000), name="Ten thousand"))
+        session.add(Lot(batch=1, size=Decimal(10000), note="first"))
         await session.flush()
         session.add_all(
             [
@@ -133,6 +149,7 @@ async def api(
         audit_log=sink,
     )
     admin.register(CodeAdmin)
+    admin.register(LotAdmin)
     admin.register(LedgerAdmin)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN) as http:
         await http.get(f"{API}/auth/me")
@@ -169,6 +186,23 @@ async def test_decimal_keys_match_the_values_pointing_at_them(api: httpx.AsyncCl
     assert record["labels"]["code_id"] == "Ten thousand"
     choices = (await api.get(f"{API}/models/ledger/fields/code_id/choices")).json()
     assert [c["value"] for c in choices["items"]] == ["10000"]
+
+
+async def test_composite_keys_send_plain_and_accept_the_old_exponent_form(
+    api: httpx.AsyncClient,
+) -> None:
+    rows = (await api.get(f"{API}/models/lots/items")).json()["items"]
+    assert [r["pk"] for r in rows] == ["1,10000"]
+    # 1.0.0 sent "1,1E+4" on asyncpg; such URLs and audit keys still resolve.
+    # Any part that round-trips through str() was canonical there, as before.
+    for key in ("1,10000", "1,1E+4", "1,1.0E+4", "1,10000.0"):
+        response = await api.get(f"{API}/models/lots/items/{key}")
+        assert response.status_code == 200, key
+        assert response.json()["pk"] == "1,10000"
+    # Forms 1.0.0 refused are still refused.
+    for key in ("01,10000", "1,1e+4", "1,+10000", "1,010000", "1,1E4", "1,10000,"):
+        response = await api.get(f"{API}/models/lots/items/{key}")
+        assert response.status_code == 404, key
 
 
 async def test_csv_export_uses_plain_notation(api: httpx.AsyncClient) -> None:

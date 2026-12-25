@@ -21,6 +21,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   relation labels) and column defaults are written the same way, so a
   foreign key's value matches its target's key. Values with more than 1000
   digits on either side of the point keep the short exponent form.
+  Composite keys with a decimal part still accept the exponent text that
+  1.0.0 sent, so earlier URLs and audit keys still resolve; audit entries
+  written before this release keep their old key text.
   ([#144](https://github.com/bekzod818/faststudio/issues/144))
 
 - Signing out (or signing out everywhere) no longer sends `GET /auth/me`
