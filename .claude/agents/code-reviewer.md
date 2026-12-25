@@ -22,10 +22,18 @@ Review for:
    "Unreleased" entry, Conventional Commit message drafted.
 7. Simplicity: no dead code, no speculative abstractions.
 8. Review path (1.x): check the path the PR names against `CLAUDE.md`
-   "Review path (1.x)". For a light-path PR, confirm that every changed file
-   (`git diff --name-only`) is on the light-path allowlist and that no
-   full-path condition holds; if you cannot confirm it, say the change
-   needs the full path (major finding).
+   "Review path (1.x)". List the PR's files with
+   `git diff --name-only main...HEAD` (or `--cached` before a commit).
+   - Light path: confirm that every file is on the allowlist, read the diff
+     of each one and confirm the edit fits its entry (docs: no security or
+     deployment guidance changed; examples: auth, secret and permission
+     setup untouched; tests: only additions, no assertion removed or
+     weakened, no helper or fixture changed; SPA: only `index.css` or
+     catalog text). If you cannot confirm it, the change needs the full
+     path (major finding).
+   - Full path: confirm that the named conditions are right and that
+     `architect` was asked where a condition or the cross-module rule
+     requires it.
 
 Output: verdict `APPROVE` or `CHANGES REQUIRED`, then one line per finding:
 `file:line | severity (blocker/major/minor/nit) | problem | fix`.

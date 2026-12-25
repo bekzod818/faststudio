@@ -105,43 +105,52 @@ only if **every** changed file is in the list below **and** none of the
 full-path conditions holds. Anything else takes the **full path**. When
 unsure, take the full path.
 
-**Light-path files:**
-- user docs: `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, and
-  `docs/*.md` pages other than the policy pages listed below;
-- `examples/` (but not their auth, secrets or permission setup);
-- new or strengthened tests, outside the protected tests listed below;
-- SPA presentation only: styles (`index.css`, class names), i18n catalog
-  text in `frontend/src/i18n/`, and layout or copy in
-  `frontend/src/components/` and `frontend/src/features/`, provided the
-  change adds no new way to render server or user data (no raw HTML, no
-  `href`/`src` built from data).
+**Light-path files** (only additions or edits as described; the
+`code-reviewer` reads the diff of each file):
+- `CHANGELOG.md`; `README.md` and `docs/*.md` pages that are not policy
+  pages (condition 5), as long as the edit changes no security or
+  deployment guidance (secrets, cookies, sessions, CSRF, auth,
+  permissions, proxies, rate limiting, production settings, README's
+  Security section) and no documented behaviour of a covered name;
+- `examples/`, except their auth, secret and permission setup;
+- tests: new test files, test functions or assertions only. Not shared
+  test infrastructure (`conftest.py`, `tests/_*.py`, `tests/factories/`,
+  `frontend/src/test/`), not the gate tests (import boundaries, test
+  hooks, leak guard), and not protected tests (condition 3);
+- SPA: `frontend/src/index.css` and the i18n catalogs
+  `frontend/src/i18n/{en,ru,uz}.ts` (text only).
 
 **Full-path conditions** (any one is enough):
 1. **Covered behaviour changes:** anything docs/stability.md "What is
-   covered" lists, including supported Python and dependency versions. A
+   covered" lists, or its "Python and dependency versions" section
+   (ADR-0029 §1.1–1.5). A
    fix that makes internal behaviour match its documentation is still
    covered if it changes a signature, a default, a wire name, or an HTTP
    status, error code or JSON shape. `architect` reviews.
-2. **Any file under `src/faststudio/`**, `frontend/src/api/`,
-   `frontend/src/app/`, `frontend/src/pages/` or `frontend/src/lib/`.
-   (These hold sessions, CSRF, routes and their dependencies, row scope,
-   escalation rules, serialization, exclude/readonly handling on reads and
-   writes, branding, locale negotiation, sync engines, logging and the
-   CLI: too many controls to list file by file.)
+2. **Any source file under `src/faststudio/` or `frontend/src/`** other
+   than the SPA files on the allowlist. (Security controls are spread
+   across both trees: sessions, CSRF, routes and their dependencies, row
+   scope, escalation rules, serialization and exclude/readonly handling,
+   URL sanitizing, uploads, export, branding, locale negotiation, sync
+   engines, logging and the CLI. No module is clean enough to name.)
 3. **Protected tests:** removing, skipping or loosening any test; any
    change under `tests/integration/security/`, `tests/unit/security/`,
-   `tests/stability/`, `tests/compat/`, `tests/unit/test_package.py`, or
-   to a test cited in docs/threat-model.md. Stability pins and compat
+   `tests/stability/`, `tests/compat/`, `tests/unit/test_package.py`; any
+   change to a file that docs/threat-model.md cites or that lies in a
+   directory it cites (this overrides the "new tests" allowlist entry);
+   shared test infrastructure and the gate tests. Stability pins and compat
    snapshots also need `architect` (ADR-0029 §5).
 4. **Supply chain and gates:** `.github/`, `pyproject.toml` (any part:
    build, dependencies, ruff, mypy, bandit, coverage, pytest settings),
    lockfiles, `frontend/package.json` and the frontend build, lint and test
    config (`vite`, `tsconfig`, eslint, Playwright, `frontend/index.html`),
    `.pre-commit-config.yaml`, anything under `scripts/`.
-5. **Policy:** ADRs, plans, `SECURITY.md`, `docs/threat-model.md`,
-   `docs/stability.md`, `docs/deprecations.md`, `docs/auth.md`,
-   `docs/architecture.md`, `docs/api-contract.md`, `CLAUDE.md`, `.claude/`
-   agents and skills. `architect` reviews.
+5. **Policy:** ADRs, plans, `SECURITY.md`, `CONTRIBUTING.md`,
+   `docs/threat-model.md`, `docs/stability.md`, `docs/deprecations.md`,
+   `docs/api-audit-1.0.md`, `docs/auth.md`, `docs/architecture.md`,
+   `docs/api-contract.md`, `CLAUDE.md`, `.claude/` agents and skills; and
+   security or deployment guidance on any page. `architect` reviews
+   (`security-reviewer` too, as on every full-path change).
 6. **Generated contract files** (JSON Schema, generated TypeScript; use
    `api-contract-sync`). `architect` reviews.
 7. **A backport** to a `release/1.N` branch (release skill §6).
@@ -149,13 +158,14 @@ unsure, take the full path.
 **Reviewers:**
 - Light path: `code-reviewer` APPROVE. The author still runs the
   `security-checklist` skill. If `code-reviewer` cannot confirm that every
-  file is on the allowlist, the change takes the full path.
+  file and every edit fits the allowlist, the change takes the full path.
 - Full path: `code-reviewer` APPROVE and `security-reviewer` SIGN-OFF on the
   exact head; plus `architect` APPROVE where a condition above says so,
   when an ADR'd decision changes, or when the change crosses module
   boundaries.
-- The PR description names the path and the condition numbers (or
-  "light: allowlist only").
+- The PR description names the path and why: "light: allowlist only",
+  "full: conditions N, M", "full: not on the allowlist" or "full: crosses
+  modules".
 
 ### Backports (ADR-0029 §3)
 
@@ -188,7 +198,8 @@ unsure, take the full path.
   - with the maintainer's OK, they are merged, tagged and published to
     PyPI on every supported line in one sitting, skipping TestPyPI, before
     the advisory is published; the advisory's publication also needs the
-    maintainer's OK.
+    maintainer's OK. The fix is public from the merge on, so keep that
+    window as short as possible.
 - A non-embargoed bug that affects released users is fixed on `main`
   first. Then tell the maintainer whether it needs a patch release and a
   `release/1.N` branch. For a suspected vulnerability, tell the maintainer
