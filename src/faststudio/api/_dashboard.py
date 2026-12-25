@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import Literal
 
 from faststudio.api._serialize import encode_value
-from faststudio.introspection._fields import FieldSpec
+from faststudio.introspection._fields import FieldSpec, decimal_text
 
 Aggregate = Literal["count", "sum", "avg", "min", "max"]
 Bucket = Literal["day", "week", "month"]
@@ -79,7 +79,7 @@ def normalize(aggregate: Aggregate, spec: FieldSpec | None, value: object) -> Nu
             )
         elif aggregate == "avg":  # no scale to round to: 28 significant digits, half-even
             exact = _UNSCALED_DIGITS.plus(exact)
-        return str(exact)
+        return decimal_text(exact)
     wire = encode_value(spec.type, value)  # min/max of a date or datetime
     return wire if isinstance(wire, str) else None
 

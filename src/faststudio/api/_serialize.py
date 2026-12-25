@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
-from faststudio.introspection._fields import FieldSpec, JsonValue, is_plain_json
+from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
@@ -59,7 +59,7 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         return float(value) if math.isfinite(value) else None
     if field_type == "decimal" and isinstance(value, Decimal | int | float):
         number = value if isinstance(value, Decimal) else Decimal(str(value))
-        return str(number) if number.is_finite() else None
+        return decimal_text(number) if number.is_finite() else None
     if field_type in {"date", "datetime"} and isinstance(value, date | datetime):
         return value.isoformat()
     if field_type == "enum":
@@ -140,6 +140,8 @@ def encode_pk(value: object) -> str:
     """Primary keys are always strings in URLs and `Row.pk`."""
     if isinstance(value, datetime | date):
         return value.isoformat()
+    if isinstance(value, Decimal) and value.is_finite():
+        return decimal_text(value)  # the same text as the key's value in fields (#144)
     return str(value)
 
 
@@ -235,7 +237,9 @@ def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
     Single-column keys parse as they always have. Composite keys decode each
     part in one pass (only ``%25``, ``%2C`` and ``%2F``), validate it with its
     column's spec, and must be canonical: encoding the result again gives
-    `raw` back, so a row has exactly one key string (ADR-0020 §2).
+    `raw` back, so a row has exactly one key string (ADR-0020 §2). A decimal
+    part also accepts the ``str()`` text that 1.0.0 sent (``1E+4`` next to
+    ``10000``, #144), so earlier URLs and audit keys still resolve.
     """
     fields = registered.pk_fields
     if len(fields) == 1:
@@ -249,11 +253,17 @@ def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
         if not _ESCAPED_PART.fullmatch(part):
             return None
         value = _parse_part(registered, field, _ESCAPE.sub(lambda m: _ESCAPES[m[0]], part))
-        if value is None:
+        if value is None or not _canonical_part(value, part):
             return None
         key.append(value)
-    parsed = tuple(key)
-    return parsed if encode_key(parsed) == raw else None
+    return tuple(key)
+
+
+def _canonical_part(value: object, part: str) -> bool:
+    if _escape_part(encode_pk(value)) == part:
+        return True
+    # Input-only alias for the exponent form 1.0.0 sent for decimal keys (#144).
+    return isinstance(value, Decimal) and _escape_part(str(value)) == part
 
 
 def format_label(pk: object, label: object) -> str:

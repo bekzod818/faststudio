@@ -358,6 +358,30 @@ def humanize(name: str, *, strip_id: bool = False) -> str:
     return " ".join(out)
 
 
+#: Digits on either side of the point that `decimal_text` writes out in full
+#: (PostgreSQL's largest declared numeric precision).
+MAX_PLAIN_DIGITS = 1000
+
+
+def decimal_text(number: Decimal) -> str:
+    """Write a finite decimal in plain positional notation: ``Decimal('1E+4')`` -> ``"10000"``.
+
+    ``str()`` keeps a positive exponent, and asyncpg returns one for
+    PostgreSQL ``numeric`` values that end in zero groups (#144). The digits
+    after the point are kept as given (``"1.10"``, ``"0.00"``). Past
+    `MAX_PLAIN_DIGITS` on either side of the point the short ``str()`` form
+    is kept, so a value like ``1E+999999999`` cannot become a gigabyte of text.
+    """
+    exponent = number.as_tuple().exponent
+    if (
+        not isinstance(exponent, int)  # NaN or infinity; callers send null instead
+        or number.adjusted() >= MAX_PLAIN_DIGITS
+        or exponent < -MAX_PLAIN_DIGITS
+    ):
+        return str(number)  # bounded: positional text grows with the exponent
+    return format(number, "f")
+
+
 def json_default(value: object, field_type: FieldType | None = None) -> JsonValue:
     """Convert a Python default to its wire form, or ``None`` if it has none.
 
@@ -370,7 +394,7 @@ def json_default(value: object, field_type: FieldType | None = None) -> JsonValu
         return number if math.isfinite(number) else None
     if is_number and (field_type == "decimal" or isinstance(value, Decimal)):
         decimal = Decimal(str(value))
-        return str(decimal) if decimal.is_finite() else None
+        return decimal_text(decimal) if decimal.is_finite() else None
     if isinstance(value, enum.Enum):
         return value.name
     if isinstance(value, datetime | date | time | uuid.UUID):

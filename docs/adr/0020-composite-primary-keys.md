@@ -190,6 +190,17 @@ composite side, stay as they are.
   this ADR. Every link the permission backend reads must be declared in the
   `PermissionSchema` (threat model, known limitations).
 
+### Amendment (1.0.1, #144)
+
+- Decimal key parts are sent in plain positional notation (`10000`), as
+  decimal values are. On PostgreSQL with asyncpg, 1.0.0 sent the driver's
+  exponent text (`1E+4`). To keep URLs and audit keys from 1.0.0 working
+  (ADR-0029 §1.1), a decimal part is also accepted when it equals the
+  `str()` text of its parsed value. This alias is input only: one key value
+  still has exactly one key string in every response and new audit entry.
+  Every other part keeps the strict canonical check. Removing the alias
+  would need a deprecation in a minor release and removal in 2.0.
+
 ## Consequences
 
 - Association classes can be registered, listed, edited, deleted and used

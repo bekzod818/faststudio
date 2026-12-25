@@ -20,6 +20,7 @@ from faststudio.introspection._fields import (
     Choice,
     FieldSpec,
     build_field_spec,
+    decimal_text,
     humanize,
     json_default,
     looks_sensitive,
@@ -182,6 +183,25 @@ def test_callable_and_server_defaults_are_flagged_not_exposed(
 
 def test_decimal_default_is_a_string(audited: dict[str, FieldSpec]) -> None:
     assert audited["price"].default == "1.5"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(Decimal("1E+4"), "10000"), (Decimal("2.50"), "2.50"), (Decimal("1E-7"), "0.0000001")],
+)
+def test_decimal_default_uses_plain_notation(value: Decimal, expected: str) -> None:
+    assert json_default(value, "decimal") == expected
+
+
+def test_decimal_text_is_bounded() -> None:
+    # Plain notation up to 1000 digits each side of the point (PostgreSQL's
+    # largest declared numeric precision) ...
+    assert decimal_text(Decimal("1E+999")) == "1" + "0" * 999
+    assert decimal_text(Decimal("1E-1000")) == "0." + "0" * 999 + "1"
+    # ... beyond, the short form: a 12-byte input never becomes megabytes of
+    # text in a response, an export or an audit entry.
+    for text in ("1E+1000", "-1E+1000", "1E-1001", "1E+999999999", "1E-999999999", "NaN"):
+        assert decimal_text(Decimal(text)) == text
 
 
 def test_plain_default_is_published(audited: dict[str, FieldSpec]) -> None:

@@ -33,6 +33,12 @@ class Color(enum.Enum):
         ("decimal", Decimal("1.10"), "1.10"),
         ("decimal", 1.5, "1.5"),
         ("decimal", Decimal("NaN"), None),
+        # Plain notation whatever the driver returns (#144: asyncpg gives 1E+4).
+        ("decimal", Decimal("1E+4"), "10000"),
+        ("decimal", Decimal("1.95E+6"), "1950000"),
+        ("decimal", Decimal("-1.95E+6"), "-1950000"),
+        ("decimal", Decimal("1E-7"), "0.0000001"),
+        ("decimal", Decimal("0E-2"), "0.00"),
         ("date", date(2026, 1, 2), "2026-01-02"),
         ("datetime", datetime(2026, 1, 2, 3, 4), "2026-01-02T03:04:00"),
         ("enum", Color.RED, "RED"),
@@ -140,3 +146,9 @@ def test_label_field_prefers_text_and_falls_back_to_pk(admin: Admin) -> None:
 
 def test_nested_json_integers() -> None:
     assert encode_value("json", {"a": [2**60, True, 1.5]}) == {"a": [str(2**60), True, 1.5]}
+
+
+def test_decimal_keys_use_the_same_plain_text_as_values() -> None:
+    assert encode_pk(Decimal("1E+4")) == "10000" == encode_value("decimal", Decimal("1E+4"))
+    assert encode_pk(Decimal("2.50")) == "2.50"
+    assert encode_pk(Decimal("1E+999999999")) == "1E+999999999"  # bounded
