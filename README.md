@@ -63,6 +63,12 @@ inside the Python wheel.
   logo, favicon and font, under the same strict CSP.
 - Light and dark mode, responsive layout, accessible components.
 
+<p align="center">
+  <img alt="Signing in to the examples/rbac admin, searching the articles, publishing a draft with an action and reading the audit log" src="https://raw.githubusercontent.com/bekzod818/faststudio/main/docs/assets/demo-rbac.gif" width="720">
+  <br><sub><code>examples/rbac</code>: search, a bulk action with confirmation, and the audit log
+  (recorded with <code>scripts/record_demo_gif.py</code>).</sub>
+</p>
+
 ## Quickstart
 
 ```bash
