@@ -10,6 +10,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-25
+
 ### Fixed
 
 - Decimal values are sent in plain positional notation. On PostgreSQL with
@@ -1316,7 +1318,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.1
 [1.0.0]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.0
 [0.8.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.8.0
 [0.7.1]: https://github.com/bekzod818/faststudio/releases/tag/v0.7.1
