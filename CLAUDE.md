@@ -11,7 +11,7 @@
 - License: MIT, copyright "2026 Bekzod"
 - Tagline: "A modern, beautiful admin studio for FastAPI."
 - Short description: "Plug-and-play admin panel for FastAPI and SQLAlchemy 2.0 with a modern React UI."
-- Status: Stable 1.x line. SemVer and ADR-0029 apply: a 1.x release never removes or breaks covered API; deprecate before removing, remove only in 2.0 (exceptions: ADR-0029 §1.7 vulnerability fixes, §1.8 security-default hardening). What is covered: docs/stability.md; the 1.0 review: ADR-0030; the pins: `tests/unit/test_package.py` and `tests/stability`
+- Status: Stable 1.x line. SemVer and ADR-0029 apply: a 1.x release never breaks anything covered (API, wire names, stored data); deprecate before removing, remove only in 2.0 (exceptions: ADR-0029 §1.7 vulnerability fixes, §1.8 security-default hardening). What is covered: docs/stability.md (ADR-0029 §1.1–1.5 as amended by ADR-0030); the 1.0 review: ADR-0030; the pins: `tests/unit/test_package.py`, `tests/stability`, `tests/compat`
 - Default mount path `/admin` (`base_url`); default UI title "FastStudio"
 
 ## Purpose
@@ -100,48 +100,62 @@ step. Use skills in `.claude/skills/` (`security-checklist`,
 
 ### Review path (1.x)
 
-A change takes the **full path** if any of these holds; otherwise the
-**light path**. When unsure, take the full path.
+The **light path** (code review only) is an allowlist. A change takes it
+only if **every** changed file is in the list below **and** none of the
+full-path conditions holds. Anything else takes the **full path**. When
+unsure, take the full path.
 
-1. **It changes covered behaviour:** a public signature or default,
-   documented behaviour, wire output, or anything else docs/stability.md
-   "What is covered" (ADR-0029 §1.1–1.5) lists: Python API, protocols,
-   exceptions and the HTTP mapping of hook exceptions, the HTTP API, CLI
-   commands, flags and exit codes, `FASTSTUDIO_` env vars, cookie, header
-   and storage-key names, the `/admin` default, the `faststudio` logger,
-   `contrib` schemas and stored values, model identities and permission
-   codenames. A fix that restores documented behaviour without changing
-   any of these is not covered by this rule.
-2. **It touches a security-relevant area**, whatever the size:
-   - `auth/`, `security/`, `query/`, `contrib/`, uploads and file serving,
-     `introspection/` and `register()` validation, error responses and
-     exception handlers, exports (CSV);
-   - sessions, CSRF, headers, CSP, rate limiting, secrets;
-   - permissions: RBAC, `has_*_permission`, action allowlists, the
-     search/filter/sort allowlists, `readonly_fields` / `exclude` /
-     `extra="forbid"` on writes;
-   - stored data: migrations, stored values, upload keys, password
-     hashes, the audit log;
-   - the SPA's sign-in and sign-out flows, its rendering of server or user
-     data, and the config block injected into index.html.
-3. **It changes the supply chain or the pipeline:** anything under
-   `.github/`, `pyproject.toml` build or dependency settings, lockfiles,
-   `frontend/package.json`, pre-commit hooks, `scripts/verify_wheel.py`,
-   `release.yml`.
-4. **It changes policy:** ADRs, `SECURITY.md`, `docs/threat-model.md`,
-   `docs/stability.md`, security or deployment guidance, `CLAUDE.md`,
-   `.claude/` agents and skills.
-5. **It regenerates contract files** (JSON Schema or the generated
-   TypeScript; use `api-contract-sync`).
-6. **It is a backport** to a `release/1.N` branch (release skill §6).
+**Light-path files:**
+- user docs: `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, and
+  `docs/*.md` pages other than the policy pages listed below;
+- `examples/` (but not their auth, secrets or permission setup);
+- new or strengthened tests, outside the protected tests listed below;
+- SPA presentation only: styles (`index.css`, class names), i18n catalog
+  text in `frontend/src/i18n/`, and layout or copy in
+  `frontend/src/components/` and `frontend/src/features/`, provided the
+  change adds no new way to render server or user data (no raw HTML, no
+  `href`/`src` built from data).
 
-- **Light path:** `code-reviewer` APPROVE. The author still runs the
-  `security-checklist` skill. `code-reviewer` also confirms the path.
-- **Full path:** `code-reviewer` APPROVE and `security-reviewer` SIGN-OFF
-  on the exact head; plus `architect` APPROVE when rule 1, 4 or 5 applies
-  or an ADR'd decision changes.
-- The PR description names the path and the rule numbers that put it
-  there (or "none: light path").
+**Full-path conditions** (any one is enough):
+1. **Covered behaviour changes:** anything docs/stability.md "What is
+   covered" lists, including supported Python and dependency versions. A
+   fix that makes internal behaviour match its documentation is still
+   covered if it changes a signature, a default, a wire name, or an HTTP
+   status, error code or JSON shape. `architect` reviews.
+2. **Any file under `src/faststudio/`**, `frontend/src/api/`,
+   `frontend/src/app/`, `frontend/src/pages/` or `frontend/src/lib/`.
+   (These hold sessions, CSRF, routes and their dependencies, row scope,
+   escalation rules, serialization, exclude/readonly handling on reads and
+   writes, branding, locale negotiation, sync engines, logging and the
+   CLI: too many controls to list file by file.)
+3. **Protected tests:** removing, skipping or loosening any test; any
+   change under `tests/integration/security/`, `tests/unit/security/`,
+   `tests/stability/`, `tests/compat/`, `tests/unit/test_package.py`, or
+   to a test cited in docs/threat-model.md. Stability pins and compat
+   snapshots also need `architect` (ADR-0029 §5).
+4. **Supply chain and gates:** `.github/`, `pyproject.toml` (any part:
+   build, dependencies, ruff, mypy, bandit, coverage, pytest settings),
+   lockfiles, `frontend/package.json` and the frontend build, lint and test
+   config (`vite`, `tsconfig`, eslint, Playwright, `frontend/index.html`),
+   `.pre-commit-config.yaml`, anything under `scripts/`.
+5. **Policy:** ADRs, plans, `SECURITY.md`, `docs/threat-model.md`,
+   `docs/stability.md`, `docs/deprecations.md`, `docs/auth.md`,
+   `docs/architecture.md`, `docs/api-contract.md`, `CLAUDE.md`, `.claude/`
+   agents and skills. `architect` reviews.
+6. **Generated contract files** (JSON Schema, generated TypeScript; use
+   `api-contract-sync`). `architect` reviews.
+7. **A backport** to a `release/1.N` branch (release skill §6).
+
+**Reviewers:**
+- Light path: `code-reviewer` APPROVE. The author still runs the
+  `security-checklist` skill. If `code-reviewer` cannot confirm that every
+  file is on the allowlist, the change takes the full path.
+- Full path: `code-reviewer` APPROVE and `security-reviewer` SIGN-OFF on the
+  exact head; plus `architect` APPROVE where a condition above says so,
+  when an ADR'd decision changes, or when the change crosses module
+  boundaries.
+- The PR description names the path and the condition numbers (or
+  "light: allowlist only").
 
 ### Backports (ADR-0029 §3)
 
@@ -151,23 +165,34 @@ A change takes the **full path** if any of these holds; otherwise the
   that minor.
 - **Earlier 1.x minors** (until 6 months after their immediate successor
   ships; see the SECURITY.md table): **security fixes only**, on
-  `release/1.N`. No bug, docs or performance backports. A regression that
-  exists only in an earlier minor is not backported.
-- **Order:** a fix lands on `main` first, then is cherry-picked
-  (`git cherry-pick -x`) to `release/1.N`, except for embargoed fixes
-  (below) and bugs that exist only on the release branch.
-- **What a patch may contain** (ADR-0029 §1.8 and §2, release skill §6.3,
+  `release/1.N`. No bug, docs or performance backports. A non-security bug
+  that exists only in an earlier minor is not fixed; a security issue
+  there is fixed on that `release/1.N`.
+- **Order:** a non-embargoed fix lands on `main` first, then is
+  cherry-picked (`git cherry-pick -x`) to `release/1.N`. Exceptions:
+  embargoed fixes (below) and bugs that exist only on the release branch
+  (then forward-port anything `main` lacks, release skill §5).
+- **What a patch may contain** (ADR-0029 §1.8, §2, §4, release skill §6.3,
   `scripts/check_changelog_policy.py`): no new public API, no deprecations,
-  no security-default tightening, and nothing under **Removed** or
-  **Breaking** unless it is a **Security** entry with a GHSA or CVE id.
+  no security-default tightening and no dependency-floor raise (except
+  under §1.7), and nothing under **Removed** or **Breaking** unless it is a
+  **Security** entry with a GHSA or CVE id.
 - **Maintainer confirmation** is needed for cutting `release/1.N` (at the
   latest `v1.N.x` tag), the TestPyPI run, the tag and the PyPI publish.
-- **Embargoed security fixes** go through the GHSA private fork, never a
-  public PR. They ship on every supported line at once and skip TestPyPI
-  (ADR-0029 §3 erratum, release skill §7).
-- A bug that affects released users is fixed on `main` first. Then tell
-  the maintainer whether it needs a patch release and a `release/1.N`
-  branch.
+- **Embargoed security fixes** (ADR-0029 §3 erratum PR #126, release skill
+  §7):
+  - prepared per supported line in the GHSA private fork, never in a
+    public PR or on public `main`;
+  - CI does not run there, so the full local gate (release skill §2) and
+    the security review run on each line's fix before anything merges;
+  - with the maintainer's OK, they are merged, tagged and published to
+    PyPI on every supported line in one sitting, skipping TestPyPI, before
+    the advisory is published; the advisory's publication also needs the
+    maintainer's OK.
+- A non-embargoed bug that affects released users is fixed on `main`
+  first. Then tell the maintainer whether it needs a patch release and a
+  `release/1.N` branch. For a suspected vulnerability, tell the maintainer
+  before writing any public code.
 
 ## Definition of done (per change)
 

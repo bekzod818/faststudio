@@ -21,6 +21,11 @@ Review for:
 6. Docs: docstrings on public API, relevant docs updated, CHANGELOG
    "Unreleased" entry, Conventional Commit message drafted.
 7. Simplicity: no dead code, no speculative abstractions.
+8. Review path (1.x): check the path the PR names against `CLAUDE.md`
+   "Review path (1.x)". For a light-path PR, confirm that every changed file
+   (`git diff --name-only`) is on the light-path allowlist and that no
+   full-path condition holds; if you cannot confirm it, say the change
+   needs the full path (major finding).
 
 Output: verdict `APPROVE` or `CHANGES REQUIRED`, then one line per finding:
 `file:line | severity (blocker/major/minor/nit) | problem | fix`.
