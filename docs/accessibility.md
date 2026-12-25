@@ -75,20 +75,22 @@ The findings the audit left for a later release, each with its issue
 
 | Finding | WCAG | Fix | Issue |
 |---|---|---|---|
-| Field borders had a contrast of about 1.2:1 (light) and 1.3:1 (dark) against the page. | 1.4.11 Non-text contrast (AA) | Fields (inputs, selects, text areas, comboboxes) use a darker border token, `--fs-input`: 3.86:1 against the page and 3.96:1 against the card in light mode, 3.85:1 and 3.65:1 in dark mode. `--fs-border` stays for decorative dividers. A unit test computes the ratios from `index.css`. | [#154](https://github.com/bekzod818/faststudio/issues/154) |
+| Field borders had a contrast of about 1.2:1 (light) and 1.3:1 (dark) against the page. | 1.4.11 Non-text contrast (AA) | Fields (inputs, selects, text areas, comboboxes) use a darker border token, `--fs-input`: 3.86:1 against the page and 3.96:1 against the card in light mode, 3.85:1 and 3.66:1 in dark mode. `--fs-border` stays for decorative dividers. A unit test computes the ratios from `index.css`. | [#154](https://github.com/bekzod818/faststudio/issues/154) |
 | The browser tab title was the same on every page. | 2.4.2 Page titled (A) | Every page is titled `<page> · <admin title>` from its heading (sign-in, dashboard, lists, records, forms, the password page, error and missing pages), in the active locale, also after a language switch. | [#155](https://github.com/bekzod818/faststudio/issues/155) |
 | Moving to another page in the admin was not announced, and focus stayed where it was. | best practice | After an in-app navigation, focus moves to the new page's `h1`. Not on the first load, and not when only a list's search, filters, sorting or page change. | [#156](https://github.com/bekzod818/faststudio/issues/156) |
 | There was no "Skip to content" link. | 2.4.1 Bypass blocks (A), best practice | A "Skip to main content" link (localized) is the first focusable element; it shows when focused and moves focus to `main`. | [#157](https://github.com/bekzod818/faststudio/issues/157) |
 | "Save changes" was disabled until the form changed. | best practice | It is always enabled; saving an unchanged form reports "No changes to save." as a polite status and sends no request. | [#158](https://github.com/bekzod818/faststudio/issues/158) |
 | The dashboard's "Show as table" buttons all had the same name. | best practice | Each button's name adds its chart's title after the visible text ("Show as table: Orders by status"), so the name still starts with what is shown (WCAG 2.5.3). | [#159](https://github.com/bekzod818/faststudio/issues/159) |
-| A bar chart's "Other" bar had a contrast of 2.1:1 (light) and 2.6:1 (dark) against the card. | 1.4.11 Non-text contrast (AA) | A solid muted color, `--fs-chart-other`: 3.56:1 against the page and 3.65:1 against the card in light mode, 4.19:1 and 3.98:1 in dark mode. | [#160](https://github.com/bekzod818/faststudio/issues/160) |
+| A bar chart's "Other" bar had a contrast of 2.1:1 (light) and 2.6:1 (dark) against the card. | 1.4.11 Non-text contrast (AA) | A solid muted color, `--fs-chart-other`: 3.56:1 against the page and 3.65:1 against the card in light mode, 4.20:1 and 3.99:1 in dark mode. | [#160](https://github.com/bekzod818/faststudio/issues/160) |
 | The set-password dialog focused its Cancel button rather than the first password field. | best practice | Dialogs that hold a form focus their first field; confirmations still start on Cancel. | [#161](https://github.com/bekzod818/faststudio/issues/161) |
 | A disabled select looked like an enabled one. | best practice | Selects get the disabled look and cursor of other fields. | [#134](https://github.com/bekzod818/faststudio/issues/134) |
 
-The Playwright suite checks each of these too: a unique title on every
-page, focus on the heading after a navigation, the skip link, the disabled
-select's look, saving an unchanged form without a request, and the
-set-password dialog's first field.
+Tests keep them fixed. The Playwright suite checks a unique title on every
+page (#155), focus on the heading after a navigation (#156), the skip link
+(#157), saving an unchanged form without a request (#158), the set-password
+dialog's first field (#161) and the disabled select's look (#134). Unit
+tests check the contrast of the two tokens, computed from `index.css`
+(#154, #160), and each "Show as table" button's name (#159).
 
 ## Conformance statement
 
@@ -99,7 +101,11 @@ set-password dialog's first field.
 - **How it was tested**:
   - axe-core (`@axe-core/playwright`) with the WCAG 2.0, 2.1 and 2.2 A and
     AA rules, run by Playwright in Chromium (the only browser the E2E suite
-    runs), in light and dark mode, with zero violations of any impact;
+    runs), in light and dark mode, with zero violations of any impact:
+    in English on every page listed under [How it is checked](#how-it-is-checked),
+    and in Uzbek and Russian on the sign-in page, the dashboard, a list and
+    a record's edit form (`tests/e2e/locales_server.py`; that server has no
+    password page, so the password page is checked in English only);
   - keyboard only, as under [How it is checked](#how-it-is-checked);
   - manual screen reader testing is not part of this statement.
 - **Covered**: the admin interface FastStudio ships (the single-page app

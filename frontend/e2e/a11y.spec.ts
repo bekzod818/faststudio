@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./credentials";
-import { RBAC_PORT } from "./ports";
+import { LOCALES_PORT, RBAC_PORT } from "./ports";
 import { expectClean, toastText, watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
 
@@ -285,6 +285,64 @@ test("a sign-in error is readable in both modes", async ({ page }) => {
     await expectAccessible(page, `sign-in error (${scheme})`);
   }
   await expectClean(page, state);
+});
+
+// tests/e2e/locales_server.py (en, uz, ru; the host's labels per locale):
+// the same axe checks on the built-in Uzbek and Russian text. It has no
+// password endpoints, so the password page is checked in English only
+// (examples/rbac, below). One sign-in for the whole test (login budget); the
+// locale is switched through the stored choice (faststudio:locale), as the
+// language switcher keeps it.
+test.describe("tests/e2e/locales_server.py", () => {
+  test.use({ baseURL: `http://127.0.0.1:${LOCALES_PORT}/admin/` });
+
+  const LOCALES = ["uz", "ru"] as const;
+  const ROUTES = [
+    ["the dashboard", "./"],
+    ["a list", "./models/notes"],
+    ["a record", "./models/notes/items/1"],
+  ] as const;
+
+  async function storeLocale(page: Page, locale: string): Promise<void> {
+    await page.evaluate(`localStorage.setItem("faststudio:locale", "${locale}")`);
+  }
+
+  test("Uzbek and Russian pages pass axe in both modes", async ({ page }) => {
+    const state = await watch(page);
+    await page.goto("./login");
+    for (const locale of LOCALES) {
+      await storeLocale(page, locale);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      for (const scheme of SCHEMES) {
+        await setScheme(page, scheme);
+        await expectAccessible(page, `sign-in page (${locale}, ${scheme})`);
+      }
+    }
+    await page.locator("#username").fill(USERNAME);
+    await page.locator("#password").fill(PASSWORD);
+    state.signedIn = true;
+    await page.locator("button[type=submit]").click();
+    await expect(page).not.toHaveURL(/\/login/u);
+    for (const locale of LOCALES) {
+      await storeLocale(page, locale);
+      for (const [what, url] of ROUTES) {
+        await page.goto(url);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        for (const scheme of SCHEMES) {
+          await setScheme(page, scheme);
+          await expectAccessible(page, `${what} (${locale}, ${scheme})`);
+        }
+      }
+    }
+    // The record checked is its edit form (Russian, the last locale), not a missing page.
+    await page.goto("./models/notes/items/1");
+    await expect(page.getByRole("button", { name: "Сохранить изменения" })).toBeVisible();
+    await expectClean(page, state);
+  });
 });
 
 test.describe("examples/rbac", () => {

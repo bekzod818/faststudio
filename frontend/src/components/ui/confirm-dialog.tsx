@@ -4,11 +4,18 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/locale";
 
 /** The fields a person can type in or choose from; hidden and disabled ones are skipped. */
-const FIRST_FIELD = [
+const FIELDS = [
   "input:not([type=hidden]):not([disabled])",
   "select:not([disabled])",
   "textarea:not([disabled])",
 ].join(",");
+
+/** The first field in `dialog` that can be used: not in a disabled fieldset either. */
+function firstField(dialog: HTMLDialogElement): HTMLElement | undefined {
+  return [...dialog.querySelectorAll<HTMLElement>(FIELDS)].find(
+    (field) => field.closest("fieldset[disabled]") === null,
+  );
+}
 
 /**
  * A modal confirmation built on the native <dialog> element: focus trapping,
@@ -50,8 +57,10 @@ export function ConfirmDialog({
       dialog.showModal();
       // A dialog that holds a form starts on its first field (#161); a
       // confirmation starts on the safe choice.
-      const field = dialog.querySelector<HTMLElement>(FIRST_FIELD);
-      (field ?? cancelRef.current)?.focus();
+      const field = firstField(dialog);
+      field?.focus();
+      // No field, or it would not take focus: the safe choice.
+      if (field === undefined || document.activeElement !== field) cancelRef.current?.focus();
     }
     if (!open && dialog.open) dialog.close();
   }, [open]);

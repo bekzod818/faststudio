@@ -199,6 +199,20 @@ describe("Layout focus after navigation (#156)", () => {
     expect(button).toHaveFocus();
   });
 
+  it("does not take focus back when the admin moved on before the heading appeared", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client() });
+    await screen.findByRole("heading", { name: "Home" });
+    await act(() => router.navigate("/late"));
+    expect(screen.getByRole("status")).toHaveTextContent("loading");
+    // Tabbed to the header while the page loads: that is where they are now.
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Late" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(heading).not.toHaveFocus();
+    expect(signOut).toHaveFocus();
+  });
+
   it("focuses a heading that appears once the page has loaded", async () => {
     const { router } = renderRoutes(pageRoutes(), { client: client() });
     await screen.findByRole("heading", { name: "Home" });

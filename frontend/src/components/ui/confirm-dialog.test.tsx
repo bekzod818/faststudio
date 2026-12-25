@@ -50,6 +50,40 @@ describe("ConfirmDialog", () => {
     expect(screen.getByLabelText("New password")).toHaveFocus();
   });
 
+  it("skips fields in a disabled fieldset", () => {
+    renderDialog({
+      description: (
+        <form>
+          <fieldset disabled>
+            <label>
+              Locked <input />
+            </label>
+          </fieldset>
+          <label>
+            Reason <input />
+          </label>
+        </form>
+      ),
+    });
+    expect(screen.getByLabelText("Reason")).toHaveFocus();
+  });
+
+  it("falls back to Cancel when the field does not take focus", () => {
+    renderDialog({
+      description: (
+        <label>
+          Stubborn{" "}
+          <input
+            ref={(element) => {
+              if (element !== null) element.focus = () => undefined;
+            }}
+          />
+        </label>
+      ),
+    });
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
   it("confirms and cancels", async () => {
     const { onConfirm, onCancel } = renderDialog();
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));

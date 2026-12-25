@@ -24,7 +24,8 @@ export function usePageTitle(name: string | null): void {
  * `h1` inside `container`, so screen readers announce it (#156). Not on the
  * first render (the first load, or the first page after signing in), and not
  * when only the query string changes (a list's search, filters, sorting and
- * paging). A page still loading gets focus on its heading once it appears.
+ * paging). A page still loading gets focus on its heading once it appears,
+ * unless the admin has moved focus elsewhere meanwhile (#156 review).
  */
 export function useHeadingFocus(pathname: string, container: RefObject<HTMLElement | null>): void {
   const shown = useRef(pathname);
@@ -33,14 +34,26 @@ export function useHeadingFocus(pathname: string, container: RefObject<HTMLEleme
     shown.current = pathname;
     const root = container.current;
     if (root === null) return;
-    const focusHeading = (): boolean => {
-      const heading = root.querySelector("h1");
-      heading?.focus();
-      return heading !== null;
+    // Focus may be taken only from where it was at the navigation, from
+    // nowhere (body), or from inside the new page itself.
+    const before = document.activeElement;
+    const mayTake = (): boolean => {
+      const active = document.activeElement;
+      return (
+        active === null || active === document.body || active === before || root.contains(active)
+      );
     };
-    if (focusHeading()) return;
+    const heading = (): HTMLElement | null => root.querySelector("h1");
+    const now = heading();
+    if (now !== null) {
+      now.focus();
+      return;
+    }
     const observer = new MutationObserver(() => {
-      if (focusHeading()) observer.disconnect();
+      const late = heading();
+      if (late === null) return;
+      observer.disconnect();
+      if (mayTake()) late.focus();
     });
     observer.observe(root, { childList: true, subtree: true });
     return () => {
