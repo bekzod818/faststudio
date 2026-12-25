@@ -58,6 +58,7 @@ ORIGIN = "https://testserver"
 API = "/admin/api/v1"
 EXTRA_MODELS = 49  # with Order: 50 registered models for /meta
 WARMUP = 3
+MAX_ROWS = 1_000_000  # the export's 1 % stays within max_export_rows
 
 
 class Base(DeclarativeBase):
@@ -184,9 +185,8 @@ class Result:
     bytes: int
 
 
-def scenarios(rows: int, page_size: int, max_offset: int) -> list[Scenario]:
-    """The measured requests of docs/performance.md (the same for any `rows`)."""
-    del rows
+def scenarios(page_size: int, max_offset: int) -> list[Scenario]:
+    """The measured requests of docs/performance.md."""
     items = f"{API}/models/orders/items"
     last = math.ceil(max_offset / page_size)
     return [
@@ -344,7 +344,7 @@ async def run(
             await sign_in(engine, http)
             results = [
                 await measure(http, clock, s, max(2, round(runs * s.runs_factor)))
-                for s in scenarios(rows, OrderAdmin.page_size, 10_000)
+                for s in scenarios(OrderAdmin.page_size, 10_000)
             ]
         return {
             "rows": rows,
@@ -379,7 +379,7 @@ def table(results: dict[str, Any]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default=os.environ.get("FASTSTUDIO_BENCH_URL"), required=False)
-    parser.add_argument("--rows", type=int, default=1_000_000)
+    parser.add_argument("--rows", type=int, default=MAX_ROWS, help=f"1 to {MAX_ROWS:,}")
     parser.add_argument("--runs", type=int, default=50)
     parser.add_argument("--json", type=Path, help="also write the results here")
     parser.add_argument("--keep", action="store_true", help="keep the bench tables afterwards")
@@ -389,6 +389,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.url:
         parser.error("--url (or FASTSTUDIO_BENCH_URL) is required")
+    if not 1 <= args.rows <= MAX_ROWS:
+        # The export takes 1 % of the rows; more than max_export_rows (10,000) is refused.
+        parser.error(f"--rows must be 1 to {MAX_ROWS:,}")
     results = asyncio.run(run(args.url, args.rows, args.runs, keep=args.keep, trigram=args.trigram))
     print(
         f"{results['rows']:,} rows (seeded in {results['seed_seconds']} s"

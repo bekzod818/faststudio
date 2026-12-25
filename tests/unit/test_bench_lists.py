@@ -53,7 +53,7 @@ def test_only_a_throwaway_database_is_used(bench: ModuleType) -> None:
 
 
 def test_scenarios_cover_the_brief(bench: ModuleType) -> None:
-    names = [s.name for s in bench.scenarios(rows=1_000_000, page_size=25, max_offset=10_000)]
+    names = [s.name for s in bench.scenarios(page_size=25, max_offset=10_000)]
     assert names == [
         "list, page 1",
         "list, last reachable page",
@@ -64,8 +64,15 @@ def test_scenarios_cover_the_brief(bench: ModuleType) -> None:
         "meta, 50 models",
         "CSV export (1 % of rows)",
     ]
-    last = next(s for s in bench.scenarios(1_000_000, 25, 10_000) if "last" in s.name)
+    last = next(s for s in bench.scenarios(25, 10_000) if "last" in s.name)
     assert f"page={math.ceil(10_000 / 25)}" in last.path
+
+
+@pytest.mark.parametrize("rows", ["0", "1000001"])
+def test_row_counts_the_export_cannot_hold_are_refused(bench: ModuleType, rows: str) -> None:
+    url = "postgresql+asyncpg://u:p@localhost/faststudio_bench"
+    with pytest.raises(SystemExit):
+        bench.main(["--url", url, "--rows", rows])
 
 
 @pytest.mark.postgres
@@ -81,7 +88,7 @@ def test_a_small_run_reports_every_scenario(
     assert results["rows"] == 4000
     assert results["trigram_indexes"] is trigram
     assert [r["name"] for r in results["scenarios"]] == [
-        s.name for s in bench.scenarios(4000, 25, 10_000)
+        s.name for s in bench.scenarios(25, 10_000)
     ]
     for result in results["scenarios"]:
         assert result["runs"] == 2

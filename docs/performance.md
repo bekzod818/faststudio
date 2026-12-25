@@ -12,7 +12,8 @@ FastStudio 1.1.0.dev0 (the same list, search and export code as 1.0.1),
 PostgreSQL 17.11 in the `postgres:17` Docker image with its default settings,
 asyncpg, Python 3.12, on an Apple M3 Pro (Docker with 11 CPUs and 8 GB).
 Each scenario ran 50 times after 3 warm-up requests (the export 10 times).
-p95 is the nearest-rank 95th percentile; the range is over three runs.
+p95 is the nearest-rank 95th percentile (with 10 export runs, that is the
+slowest one); the range is over three runs.
 
 | Scenario | p50 ms | p95 ms | p95 range, 3 runs | `COUNT(*)` p95 ms | SQL p95 ms |
 |---|---:|---:|---:|---:|---:|
@@ -75,9 +76,10 @@ any change to your `ModelAdmin`. In the baseline this took search from
 
 - A trigram index needs at least three characters. A one- or two-character
   search still reads the whole table (a two-character search took about
-  150 ms for its count alone).
+  150 ms for its count alone, measured with `EXPLAIN ANALYZE` on tables kept
+  with `--keep`).
 - The indexes take space and slow writes a little: here 18 MB and 39 MB next
-  to a 135 MB table.
+  to a 135 MB table (`pg_relation_size`, same tables).
 
 On MySQL no index serves `LIKE '%text%'` (a `FULLTEXT` index answers a
 different query), so search on a large MySQL table reads every row; keep its
@@ -87,7 +89,7 @@ different query), so search on a large MySQL table reads every row; keep its
 
 The table has 1,000,000 orders with an `id` primary key, an index on
 `created_at` (the default ordering, newest first) and no other index:
-`number`, `customer`, `email` (`search_fields`), `status` (an enum with five
+`number`; `customer` and `email` (`search_fields`); `status` (an enum with five
 values, 60/25/12/2/1 %) and `is_gift` (10 % true) as `list_filter`,
 `total` (`Numeric(12, 2)`), and a text note. The admin also registers 49 small
 models, so `/meta` describes 50. A superuser signs in once; requests reuse
@@ -126,7 +128,8 @@ uv run python scripts/bench/lists.py --url ... --trigram   # with trigram indexe
 docker stop faststudio-bench
 ```
 
-Options: `--rows` (default 1,000,000), `--runs` (default 50; exports run a
+Options: `--rows` (1 to 1,000,000, the default; the export takes 1 % of the
+rows and must stay within `max_export_rows`), `--runs` (default 50; exports run a
 fifth as often), `--json` to keep the results, `--keep` to leave the tables
 for `EXPLAIN ANALYZE`, `--trigram` to add the indexes above. Seeding takes
 about 5 seconds and a full run under a minute. Every request must answer 200,
