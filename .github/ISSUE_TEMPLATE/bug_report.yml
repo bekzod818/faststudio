@@ -6,8 +6,10 @@ body:
     attributes:
       value: |
         Thanks for reporting! **Security vulnerabilities must not be filed
-        here**: report them privately (see SECURITY.md). Questions go to
-        GitHub Discussions; see docs/support.md for what is supported.
+        here**: [report them privately](https://github.com/bekzod818/faststudio/security/advisories/new)
+        (see the [security policy](https://github.com/bekzod818/faststudio/security/policy)).
+        Questions go to [GitHub Discussions](https://github.com/bekzod818/faststudio/discussions);
+        [Getting help](https://bekzod818.github.io/faststudio/support/) says what is supported.
 
         Remove secrets (keys, passwords, tokens, database URLs with
         credentials) from everything you paste.
@@ -24,9 +26,8 @@ body:
       label: Minimal reproduction
       description: >-
         The smallest runnable FastAPI app (models, ModelAdmin, Admin setup)
-        plus the steps that show the problem. Issues without one are
-        labelled needs-repro until one is added.
-      render: python
+        in a fenced code block, plus the steps that show the problem.
+        Issues without one are labelled needs-repro until one is added.
     validations:
       required: true
   - type: input
@@ -67,7 +68,7 @@ body:
     id: driver
     attributes:
       label: Database driver and version
-      description: Async or sync driver, e.g. `asyncpg 0.30.0`, `aiosqlite 0.21.0`, `psycopg 3.2.3`, `pymysql 1.1.1`.
+      description: Async or sync driver, e.g. `asyncpg 0.30.0`, `aiosqlite 0.21.0`, `aiomysql 0.3.0`, `psycopg 3.2.3`, `pymysql 1.1.1`.
       placeholder: "asyncpg 0.30.0"
     validations:
       required: true
@@ -86,4 +87,7 @@ body:
     id: logs
     attributes:
       label: Logs / tracebacks
+      description: >-
+        Remove secrets, database URLs with credentials, and session or CSRF
+        cookie values before pasting.
       render: text

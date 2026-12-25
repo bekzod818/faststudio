@@ -19,13 +19,16 @@ apply to vulnerability reports only.
 ## What is supported
 
 - **Releases:** the latest 1.x minor release gets all fixes; each earlier
-  1.x minor gets security fixes for 6 months after the next minor ships;
+  1.x minor gets security fixes only, for 6 months after its immediate
+  successor ships;
   0.x is no longer supported. The
   [security policy](https://github.com/bekzod818/faststudio/security/policy)
   has the table of releases and their dates, and
   [Stability and support](stability.md) says what a 1.x release may and
   may not change.
-- **Python:** 3.11 to 3.14.
+- **Python:** 1.0 supports 3.11 to 3.14. A version is dropped only in a
+  minor release, after its upstream end of life (see
+  [Python and dependency versions](stability.md#python-and-dependency-versions)).
 - **Databases and drivers:** those tested in CI, listed under
   [Databases](configuration.md#databases) (SQLite, PostgreSQL 17,
   MySQL 8.4 LTS, with their async and sync drivers). Other databases that
@@ -34,8 +37,9 @@ apply to vulnerability reports only.
 - **Browsers:** the admin UI is tested end to end in Chromium only. It
   targets current browsers, but there is no formal browser support list.
 
-A bug on an unsupported release is fixed only if it is still present in
-the latest release; please check that first.
+Bug fixes ship only in the latest 1.x minor release, never on an older
+line (earlier minors get security fixes only). Before reporting, check
+that the bug is still present in the latest release.
 
 ## What to include in a bug report
 
