@@ -1,15 +1,19 @@
 # Accessibility
 
 FastStudio's admin aims for WCAG 2.2 level AA. This page records the audit
-of the 1.x interface: how it was checked, what passes, the two problems fixed, and what is left for a later release.
+of the 1.x interface: how it was checked, what passes, the two problems
+fixed, and what is left for a later release.
+
+Until the items under [Left for a later release](#left-for-a-later-release)
+are fixed, the admin does not fully meet WCAG 2.2 AA.
 
 Audited on **2026-12-25** at FastStudio 1.1.0.dev0 (the interface of 1.0.1),
 in Chromium, in light and dark mode.
 
 ## How it is checked
 
-- **axe-core** (`@axe-core/playwright` 4.14) with the WCAG 2.0, 2.1 and 2.2 A and AA rules, in both color
-  schemes, on:
+- **axe-core** (`@axe-core/playwright` 4.14) with the WCAG 2.0, 2.1 and
+  2.2 A and AA rules, in both color schemes, on:
   - the sign-in page, its error, the dashboard, lists, forms with errors,
     records with related rows and file fields, and a missing page
     (`examples/basic`);
@@ -53,8 +57,9 @@ The checks that can be automated run in the E2E suite on every pull request
   `aria-invalid`; summary errors use `role="alert"`.
 - **Status messages**: toasts are announced through a labelled live region
   (errors at once, others politely) and pause while hovered or focused.
-- **Charts**: each chart has a "Show as table" alternative; chart text, axes
-  and bars meet contrast in both themes (the "Other" bar excepted, below).
+- **Charts**: each chart has a "Show as table" alternative; chart text, axis
+  labels and bars meet contrast in both themes (the "Other" bar excepted,
+  below). Grid lines are decorative.
 - **Contrast** (both themes): body text 16:1 or more, secondary text 5.3:1
   or more, primary and destructive buttons 4.6:1 or more, focus ring 4.9:1
   or more against the page.

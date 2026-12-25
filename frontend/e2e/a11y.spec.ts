@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./credentials";
 import { RBAC_PORT } from "./ports";
+import { expectClean, watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
 
 // Accessibility checks (docs/accessibility.md): axe-core against WCAG 2.2
@@ -30,11 +31,6 @@ async function setScheme(page: Page, scheme: Scheme): Promise<void> {
 }
 
 // Scripts run in the page (the e2e tsconfig has no DOM types).
-const FOCUSED = `(() => {
-  const el = document.activeElement;
-  if (el === null || el === document.body) return "body";
-  return el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
-})()`;
 const WITHOUT_FOCUS_INDICATOR = `(() => {
   const style = (el) => {
     const s = getComputedStyle(el);
@@ -52,13 +48,18 @@ const WITHOUT_FOCUS_INDICATOR = `(() => {
     .map((el) => el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") ?? el.textContent ?? "").trim());
 })()`;
 // Color transitions run after a scheme switch; axe must see the end state.
-const SETTLED = "Promise.all(document.getAnimations().map((a) => a.finished)).then(() => true)";
+// Infinite animations (a loading bar's pulse) never finish: skip them.
+const SETTLED = `Promise.all(
+  document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    .map((a) => a.finished),
+).then(() => true)`;
+// The dialog, or the browser's own controls (body), may hold focus.
+const FOCUS_IN_DIALOG = `(() => {
+  const el = document.activeElement;
+  return el === null || el === document.body || document.querySelector("dialog[open]").contains(el);
+})()`;
 const PAGE_WIDTH = "document.documentElement.scrollWidth";
-
-/** The element with keyboard focus, as "<tag> <accessible text>". */
-async function focused(page: Page): Promise<string> {
-  return page.evaluate<string>(FOCUSED);
-}
 
 /** Controls whose outline, shadow and border do not change when focused. */
 async function withoutFocusIndicator(page: Page): Promise<string[]> {
@@ -85,6 +86,7 @@ test.describe("examples/basic", () => {
 
   for (const scheme of SCHEMES) {
     test(`pages pass axe in ${scheme} mode`, async ({ page }) => {
+      const state = await watchSignedIn(page);
       await page.goto("./");
       await setScheme(page, scheme);
       for (const [what, url] of PAGES) {
@@ -93,21 +95,27 @@ test.describe("examples/basic", () => {
         await page.waitForLoadState("networkidle");
         await expectAccessible(page, `${what} (${scheme})`);
       }
+      await expectClean(page, state);
     });
   }
 
   test("form errors pass axe and move focus to the first invalid field", async ({ page }) => {
+    const state = await watchSignedIn(page);
     await page.goto("./models/products/new");
     await page.getByRole("button", { name: "Create product" }).click();
     await expect(page.getByRole("alert")).toContainText("Please fix the highlighted fields.");
-    expect(await focused(page)).toMatch(/^input/);
+    await expect(page.getByLabel(/^Name/)).toBeFocused();
     for (const scheme of SCHEMES) {
       await setScheme(page, scheme);
       await expectAccessible(page, `form errors (${scheme})`);
     }
+    await expectClean(page, state);
   });
 
-  test("the confirm dialog traps focus and gives it back", async ({ page }) => {
+  test("the confirm dialog starts on Cancel, keeps Tab inside and gives focus back", async ({
+    page,
+  }) => {
+    const state = await watchSignedIn(page);
     await page.goto("./models/products/items/1");
     const trigger = page.getByRole("button", { name: "Delete" });
     await trigger.focus();
@@ -116,23 +124,38 @@ test.describe("examples/basic", () => {
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(dialog.getByRole("button", { name: "Delete" })).toBeFocused();
+    // A native modal dialog: past its last control, focus goes to the
+    // browser's own controls, never to the page behind it.
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate<boolean>(FOCUS_IN_DIALOG)).toBe(true);
+    }
     for (const scheme of SCHEMES) {
       await setScheme(page, scheme);
       await expectAccessible(page, `confirm dialog (${scheme})`);
     }
     await expectFocusReturns(page, trigger);
+    await expectClean(page, state);
   });
 
   test("every control shows a focus indicator", async ({ page }) => {
-    for (const url of ["./", "./models/products", "./models/products/items/1"]) {
+    const state = await watchSignedIn(page);
+    for (const url of [
+      "./",
+      "./models/products",
+      "./models/products/new",
+      "./models/products/items/1",
+    ]) {
       await page.goto(url);
       await page.waitForLoadState("networkidle");
       await page.keyboard.press("Tab"); // keyboard modality, so :focus-visible applies
       expect(await withoutFocusIndicator(page), url).toEqual([]);
     }
+    await expectClean(page, state);
   });
 
   test("pages reflow at 320 CSS pixels: only tables scroll sideways", async ({ page }) => {
+    const state = await watchSignedIn(page);
     await page.setViewportSize({ width: 320, height: 640 });
     for (const url of ["./", "./models/products", "./models/users", "./models/products/items/1"]) {
       await page.goto(url);
@@ -140,11 +163,14 @@ test.describe("examples/basic", () => {
       const width = await page.evaluate<number>(PAGE_WIDTH);
       expect(width, url).toBeLessThanOrEqual(320);
     }
+    await expectClean(page, state);
   });
 });
 
 test("a sign-in error is readable in both modes", async ({ page }) => {
-  // One failed attempt: it counts against the server's login budget.
+  // One failed attempt, as a fresh username: it counts against the server's
+  // per-client login budget, never against the shared test admin's.
+  const state = await watch(page, { allowLogin401: true });
   await page.goto("./login");
   await page.getByLabel("Username").fill(`a11y-nobody-${String(Date.now())}`);
   await page.getByLabel("Password").fill("not the password 4182");
@@ -154,12 +180,14 @@ test("a sign-in error is readable in both modes", async ({ page }) => {
     await setScheme(page, scheme);
     await expectAccessible(page, `sign-in error (${scheme})`);
   }
+  await expectClean(page, state);
 });
 
 test.describe("examples/rbac", () => {
   test.use({ baseURL: `http://127.0.0.1:${RBAC_PORT}/admin/` });
 
   test("contrib.auth pages, the combobox and dialogs", async ({ page }) => {
+    const state = await watch(page);
     await page.goto("./login");
     for (const scheme of SCHEMES) {
       await setScheme(page, scheme);
@@ -168,6 +196,7 @@ test.describe("examples/rbac", () => {
     // One sign-in for the whole test (login budget).
     await page.getByLabel("Username").fill(USERNAME);
     await page.getByLabel("Password").fill(PASSWORD);
+    state.signedIn = true;
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
 
@@ -192,9 +221,17 @@ test.describe("examples/rbac", () => {
     const box = page.getByRole("combobox", { name: "Permissions" });
     await box.fill("articles.");
     await expect(box).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("listbox")).toBeVisible();
+    // The search runs after typing stops: wait for its results, or a late
+    // result resets the highlighted option.
+    await expect(page.getByRole("option", { name: "articles.create" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
     await page.keyboard.press("ArrowDown");
-    await expect(box).toHaveAttribute("aria-activedescendant", /.+/);
+    const active = await box.getAttribute("aria-activedescendant");
+    expect(active).toBeTruthy();
+    // It names an option of the open listbox, which looks highlighted.
+    await expect(page.getByRole("listbox").locator(`[id="${String(active)}"]`)).toHaveRole(
+      "option",
+    );
     await expect(box).toBeFocused();
     await expectAccessible(page, "open combobox");
     await page.keyboard.press("Enter");
@@ -226,5 +263,6 @@ test.describe("examples/rbac", () => {
     await expect(page.getByRole("dialog")).toContainText("Publish now?");
     await expectAccessible(page, "action dialog");
     await expectFocusReturns(page, run);
+    await expectClean(page, state);
   });
 });
