@@ -38,8 +38,9 @@ The four options share one design:
   - Each text is 1 to 500 characters.
   - No control characters other than `\n`.
   - No format characters (Unicode category `Cf`): bidi controls,
-    zero-width characters, the BOM and tag characters. These are the same
-    rules as `check_localized`.
+    zero-width characters, the BOM and tag characters.
+  - No surrogates (category `Cs`).
+  - These are the same rules the existing label checks apply.
   - Anything else raises `ConfigurationError` at startup.
 - **Delivery.** It reaches the sign-in page through `SpaConfig.login_notice`,
   a mapping from each enabled locale to its text.
@@ -83,9 +84,10 @@ The four options share one design:
     call per request, never one per row: the list's `account_protected`
     flags and the link checks below each make a single batch call.
   - Without it, no account is protected.
-  - It is detected like `AuditSink.prune` and `SessionStore.clear_expired`:
-    present means a coroutine function. Anything else is refused at
-    startup, in the same guard validation as the required members.
+  - It is detected as a coroutine function. Unlike `AuditSink.prune` and
+    `SessionStore.clear_expired`, which are ignored when they are not one,
+    anything else under this name is refused at startup, in the same guard
+    validation as the required members.
   - `FlagAccountGuard` gains `protected: Callable[[Any], bool] | None =
     None`, a predicate on the account row.
     - Its `protected_accounts` loads the rows with one `WHERE pk IN (...)`
@@ -134,8 +136,10 @@ The four options share one design:
   - **Custom actions** already cannot change account rows (ADR-0015 and the
     M70 rules).
   - **Failure handling.** An id counts as protected only if the call
-    returns it. An exception from `protected_accounts` fails closed: `500`,
-    and nothing is written.
+    returns it. Both of these fail closed, with `500` and nothing written:
+    - an exception from `protected_accounts`;
+    - a result that is not a collection of `str`, which is a host bug and
+      is never read as "nothing protected". A test covers it.
 - **Not refused:**
   - signing in, and signing out of the current session;
   - the CLI (`changepassword` and the rest). The operator on the server is
@@ -235,13 +239,19 @@ The four options share one design:
     uses the same lock and ledger.
 - **Integrity of the ledger and the lock file:**
   - both are opened relative to the root directory handle with
-    `O_NOFOLLOW`, as `_save_by_path` does, so a planted symlink fails;
+    `O_NOFOLLOW`, as `LocalStorage.save` does through `_open_dir`, so a
+    planted symlink fails;
   - the ledger is written atomically: a temporary file, `fsync`, then
     `rename`;
   - a missing, unparseable, negative or non-integer ledger is rebuilt by a
     rescan. It is never read as 0;
   - the rescan uses `lstat`, does not follow symlinks, and skips the two
     control files;
+  - the rescan runs under the lock, and adds the open reservations of its
+    own process. Another process's in-flight upload is counted by its
+    bytes on disk, so during a rescan the usage can be under by at most one
+    chunk (64 KiB) per upload in flight in other processes. That is within
+    the maintainer's "at most one file over", and T15 states it;
   - deleting the ledger forces a rescan.
 - **Limits, documented:**
   - several hosts sharing one network filesystem are not supported,
@@ -253,7 +263,9 @@ The four options share one design:
     temporary files a crash leaves behind;
   - `keys()` and the rescan skip the root-level `.faststudio-*` control
     files;
-  - a slow upload holds its reserved bytes until it ends or times out. A
+  - a slow upload holds its reserved bytes until it ends or times out.
+    With one upload slot per account, one account holds at most its
+    field's `max_bytes` at a time; T15 states this bound. A
     public deployment sets a request body timeout at its proxy, and the
     deployment guide shows how.
 - **In the SPA:** "Storage is full" for `507 storage_full`, instead of the
@@ -276,7 +288,7 @@ All of these are additive and go through the architect review.
 
 **HTTP.** Each new status answers a new failure mode that only a new
 opt-in option enables (ADR-0029 §1.2):
-- `409 protected_account` on update, delete, the actions route, set
+- `409 protected_account` on create, update, delete, the actions route, set
   password, `POST /auth/password` and `POST /auth/sign-out-everywhere`;
 - `429 rate_limited` and `503 service_unavailable` on the write routes and
   the export route;
