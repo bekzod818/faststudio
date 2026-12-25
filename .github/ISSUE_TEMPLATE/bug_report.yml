@@ -5,7 +5,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! **Security issues must not be filed here**; see SECURITY.md.
+        Thanks for reporting! **Security vulnerabilities must not be filed
+        here**: [report them privately](https://github.com/bekzod818/faststudio/security/advisories/new)
+        (see the [security policy](https://github.com/bekzod818/faststudio/security/policy)).
+        Questions go to [GitHub Discussions](https://github.com/bekzod818/faststudio/discussions);
+        [Getting help](https://bekzod818.github.io/faststudio/support/) says what is supported.
+
+        Remove secrets (keys, passwords, tokens, database URLs with
+        credentials) from everything you paste.
   - type: textarea
     id: what-happened
     attributes:
@@ -17,26 +24,70 @@ body:
     id: repro
     attributes:
       label: Minimal reproduction
-      description: Smallest FastAPI app + models + ModelAdmin that shows the problem.
-      render: python
+      description: >-
+        The smallest runnable FastAPI app (models, ModelAdmin, Admin setup)
+        in a fenced code block, plus the steps that show the problem.
+        Issues without one are labelled needs-repro until one is added.
     validations:
       required: true
   - type: input
-    id: version
+    id: faststudio-version
     attributes:
       label: FastStudio version
-      placeholder: "0.1.0"
+      description: Output of `python -c "import faststudio; print(faststudio.__version__)"`.
+      placeholder: "1.0.0"
     validations:
       required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: Output of `python --version`.
+      placeholder: "3.13.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite
+        - PostgreSQL
+        - MySQL
+        - Other (say which in the version field)
+    validations:
+      required: true
+  - type: input
+    id: database-version
+    attributes:
+      label: Database version
+      placeholder: "PostgreSQL 17.2"
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Database driver and version
+      description: Async or sync driver, e.g. `asyncpg 0.30.0`, `aiosqlite 0.21.0`, `aiomysql 0.3.0`, `psycopg 3.2.3`, `pymysql 1.1.1`.
+      placeholder: "asyncpg 0.30.0"
+    validations:
+      required: true
+  - type: checkboxes
+    id: regression
+    attributes:
+      label: Regression
+      options:
+        - label: This worked in an earlier FastStudio version (say which under "What happened?").
   - type: textarea
     id: env
     attributes:
-      label: Environment
-      description: Python, FastAPI, SQLAlchemy, database driver, OS, browser.
-    validations:
-      required: true
+      label: Other environment details
+      description: FastAPI, SQLAlchemy and Pydantic versions, OS, browser (for UI issues).
   - type: textarea
     id: logs
     attributes:
       label: Logs / tracebacks
+      description: >-
+        Remove secrets, database URLs with credentials, and session or CSRF
+        cookie values before pasting.
       render: text

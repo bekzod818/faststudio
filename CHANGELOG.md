@@ -20,6 +20,16 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   shows a loading state, and a navigation that interrupts the sign-out
   (a back button) leads to the login page again.
 
+### Documentation
+
+- New [Getting help](docs/support.md) page: where to ask (GitHub
+  Discussions, issues, private vulnerability reports), what is supported
+  (releases, Python versions, the CI-tested databases and drivers) and what
+  a bug report needs.
+- The bug report form now asks, as required fields, for the FastStudio,
+  Python, database and driver versions and a minimal reproduction, and has
+  a regression checkbox.
+
 ## [1.0.0] - 2026-12-25
 
 1.0 freezes the public API reviewed in ADR-0030. It removes nothing:
