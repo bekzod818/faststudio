@@ -57,7 +57,8 @@ const SETTLED = `Promise.all(
 // The dialog, or the browser's own controls (body), may hold focus.
 const FOCUS_IN_DIALOG = `(() => {
   const el = document.activeElement;
-  return el === null || el === document.body || document.querySelector("dialog[open]").contains(el);
+  if (el === null || el === document.body) return true;
+  return document.querySelector("dialog[open]")?.contains(el) ?? false;
 })()`;
 const PAGE_WIDTH = "document.documentElement.scrollWidth";
 
@@ -221,17 +222,17 @@ test.describe("examples/rbac", () => {
     const box = page.getByRole("combobox", { name: "Permissions" });
     await box.fill("articles.");
     await expect(box).toHaveAttribute("aria-expanded", "true");
-    // The search runs after typing stops: wait for its results, or a late
-    // result resets the highlighted option.
-    await expect(page.getByRole("option", { name: "articles.create" })).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    // The search runs after typing stops, and starting it resets the
+    // highlighted option; the old list stays until its results arrive. Once
+    // only matching options are listed, the highlight is stable.
+    const listbox = page.getByRole("listbox");
+    await expect(listbox.getByRole("option", { name: /^articles\./ }).first()).toBeVisible();
+    await expect(listbox.getByRole("option", { name: /^(?!articles\.)/ })).toHaveCount(0);
     await page.keyboard.press("ArrowDown");
+    await expect(box).toHaveAttribute("aria-activedescendant", /.+/);
     const active = await box.getAttribute("aria-activedescendant");
-    expect(active).toBeTruthy();
-    // It names an option of the open listbox, which looks highlighted.
-    await expect(page.getByRole("listbox").locator(`[id="${String(active)}"]`)).toHaveRole(
-      "option",
-    );
+    // It names an option of the open listbox.
+    await expect(listbox.locator(`[id="${String(active)}"]`)).toHaveRole("option");
     await expect(box).toBeFocused();
     await expectAccessible(page, "open combobox");
     await page.keyboard.press("Enter");
