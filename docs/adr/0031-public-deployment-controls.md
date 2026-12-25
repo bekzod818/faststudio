@@ -226,13 +226,18 @@ The four options share one design:
 
     So a slow or stalled upload never blocks other uploads, and no thread
     waits on `flock` indefinitely.
-  - **Before a chunk is written**, its size is reserved. If the reservation
-    would pass the quota, the save stops, the temporary file is removed and
-    `StorageFull` is raised.
+  - **Before a chunk is written**, its size is reserved.
+    - `LocalStorage.save` first cuts each incoming chunk into pieces of at
+      most 64 KiB (`_CHUNK_SIZE`), whatever size the ASGI server delivers.
+      A test in M78 pins this.
+    - If a reservation would pass the quota, the save stops, the temporary
+      file is removed and `StorageFull` is raised.
   - **Giving reservations back.** On any failure or cancellation, what the
-    save reserved is given back in a shielded `finally`. So concurrent
-    uploads never exceed the quota at all (the maintainer allowed at most
-    one file over).
+    save reserved is given back in a shielded `finally`.
+  - **The bound.** Concurrent uploads never exceed the quota, with one
+    exception: during a rescan (below), by at most one 64 KiB piece per
+    upload in flight in another process. That is well within the
+    maintainer's "at most one file over".
   - **`delete`** lowers the usage by the `lstat` size of a file it actually
     removed, never below 0.
   - **`faststudio pruneuploads`** deletes through `Storage.delete`, so it
@@ -249,9 +254,11 @@ The four options share one design:
     control files;
   - the rescan runs under the lock, and adds the open reservations of its
     own process. Another process's in-flight upload is counted by its
-    bytes on disk, so during a rescan the usage can be under by at most one
-    chunk (64 KiB) per upload in flight in other processes. That is within
-    the maintainer's "at most one file over", and T15 states it;
+    bytes on disk. So after a rescan the usage can be under by at most one
+    64 KiB piece per upload that was in flight in other processes, until
+    the next rescan. T15 states this.
+  - A rescan happens only when the ledger is missing or unusable, so this
+    is rare;
   - deleting the ledger forces a rescan.
 - **Limits, documented:**
   - several hosts sharing one network filesystem are not supported,
@@ -264,8 +271,9 @@ The four options share one design:
   - `keys()` and the rescan skip the root-level `.faststudio-*` control
     files;
   - a slow upload holds its reserved bytes until it ends or times out.
-    With one upload slot per account, one account holds at most its
-    field's `max_bytes` at a time; T15 states this bound. A
+    Upload slots are per worker process (`AccountSlots`), so one account
+    holds at most `max_bytes` per worker at a time. T15 states this bound.
+    A
     public deployment sets a request body timeout at its proxy, and the
     deployment guide shows how.
 - **In the SPA:** "Storage is full" for `507 storage_full`, instead of the
