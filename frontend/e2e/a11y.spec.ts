@@ -7,7 +7,8 @@ import { expectClean, toastText, watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
 
 // Accessibility checks (docs/accessibility.md): axe-core against WCAG 2.2
-// A and AA in both color schemes, plus what axe cannot see: keyboard focus
+// A and AA in both color schemes (English, and Uzbek and Russian on the
+// three-locale server), plus what axe cannot see: keyboard focus
 // in dialogs and the combobox, visible focus, reflow at 320 CSS pixels, page
 // titles, focus after navigation, the skip link, the disabled look of a
 // select and saving an unchanged form.

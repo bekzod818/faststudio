@@ -10,7 +10,11 @@ const FIELDS = [
   "textarea:not([disabled])",
 ].join(",");
 
-/** The first field in `dialog` that can be used: not in a disabled fieldset either. */
+/**
+ * The first field in `dialog` that can be used: not in a disabled fieldset
+ * either. (Fields in such a fieldset's first <legend> stay enabled in the
+ * browser but are skipped here too; no dialog puts fields there.)
+ */
 function firstField(dialog: HTMLDialogElement): HTMLElement | undefined {
   return [...dialog.querySelectorAll<HTMLElement>(FIELDS)].find(
     (field) => field.closest("fieldset[disabled]") === null,

@@ -18,8 +18,11 @@ in Chromium, in light and dark mode.
     password page, the open permissions combobox, the set-password dialog
     and an action's confirmation (`examples/rbac`).
 
-  The same checks ran by hand against the three-locale server (Russian and
-  Uzbek pages, `lang` set) and the custom-theme server, with no violations.
+  - in Uzbek and Russian, the sign-in page, the dashboard, a list and an
+    edit form, with `lang` checked (the three-locale test server).
+
+  The same checks ran by hand against the custom-theme server, with no
+  violations.
 - **Keyboard only**: every page was walked with Tab and Shift+Tab, and the
   dialogs, the combobox and the action bar were operated without a mouse.
 - **Visible focus**: every link, button and field must change its outline,

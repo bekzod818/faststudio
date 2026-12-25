@@ -5,6 +5,10 @@ import { SESSION } from "./sessions";
 
 // Signed in with the saved session (sessions.ts).
 test.use({ storageState: SESSION });
+// One upload per admin account at a time (api/uploads.py, 429 otherwise):
+// these tests share one account, so they run one after another in one
+// worker ("default": in order, and a failure does not skip the rest).
+test.describe.configure({ mode: "default" });
 
 // examples/basic: products have `photo` (image, 2 MB) and `manual` (PDF, 5 MB).
 
