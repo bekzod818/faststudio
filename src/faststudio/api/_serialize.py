@@ -140,6 +140,8 @@ def encode_pk(value: object) -> str:
     """Primary keys are always strings in URLs and `Row.pk`."""
     if isinstance(value, datetime | date):
         return value.isoformat()
+    if isinstance(value, Decimal) and value.is_finite():
+        return decimal_text(value)  # the same text as the key's value in fields (#144)
     return str(value)
 
 

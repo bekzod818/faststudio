@@ -699,7 +699,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Text`, `UnicodeText` | `text` | string | – | textarea | truncated |
 | `Integer`, `SmallInteger`, `BigInteger` | `integer` | number | strict int | number | right-aligned |
 | `Float`, `Double`, `Numeric(asdecimal=False)` | `float` | number | finite float | number | right-aligned |
-| `Numeric` | `decimal` | string in plain positional notation (`"10000"`, never `"1E+4"`) | `Decimal` | decimal text | right-aligned |
+| `Numeric` | `decimal` | string in plain positional notation (`"10000"`, not `"1E+4"`; requests may use either) | `Decimal` | decimal text | right-aligned |
 | `Boolean` | `boolean` | boolean | strict bool | switch | icon |
 | `Date` | `date` | `YYYY-MM-DD` | date | date picker | date |
 | `DateTime` | `datetime` | ISO 8601 | datetime | datetime-local | datetime |
@@ -709,6 +709,12 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `String(n >= 133)`, `Text` listed in `ModelAdmin.uploads` (ADR-0023) | `file` or `image` | `{"name": str}` or `null`; written as an upload token | a token for this admin, model and field | file input | name, linked to the download |
 | `Time` with the opt-in `fields.TIME` adapter (ADR-0019; not `timezone=True`) | `time` | `HH:MM[:SS[.ffffff]]` | time without a timezone | time picker | text |
 | `Time` (without `TIME`), `Interval`, `LargeBinary`, `PickleType`, `ARRAY`, value-converting custom types, dialect-dependent types (`with_variant`, a `TypeDecorator` whose `load_dialect_impl` loads a different type on some dialect; see [configuration](configuration.md#modeladmin-options)), anything else | `unsupported` | `str(value)` | read-only | read-only text | text |
+
+A `decimal` value, and a `decimal` primary key in `pk` and in URLs, is written
+in plain positional notation whatever the database driver returns (asyncpg
+gives `Decimal('1E+4')` for `10000`). A value with more than 1000 digits
+before or after the point, which only an unconstrained `Numeric` on SQLite can
+hold, keeps the short exponent form so a response stays small.
 
 Custom `TypeDecorator`s (and direct subclasses of built-in types) are
 classified by their base type **only if they do not convert values**: no
