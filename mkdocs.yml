@@ -90,6 +90,7 @@ nav:
       - Stability and support: stability.md
       - Getting help: support.md
       - Deprecations: deprecations.md
+      - Performance: performance.md
   - Reference:
       - Architecture: architecture.md
       - API contract: api-contract.md
