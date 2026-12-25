@@ -1,0 +1,136 @@
+# Performance
+
+This page records a baseline: how long FastStudio's list, search, filter,
+`/meta` and CSV export requests take on a 1,000,000-row PostgreSQL table, and
+how to measure it again. It is a baseline for spotting regressions and slow
+paths, not a guarantee: your hardware, database settings, indexes and network
+change the numbers.
+
+## Results
+
+FastStudio 1.1.0.dev0 (the same list, search and export code as 1.0.1),
+PostgreSQL 17.11 in the `postgres:17` Docker image with its default settings,
+asyncpg, Python 3.12, on an Apple M3 Pro (Docker with 11 CPUs and 8 GB).
+Each scenario ran 50 times after 3 warm-up requests (the export 10 times).
+p95 is the nearest-rank 95th percentile (with 10 export runs, that is the
+slowest one); the range is over three runs.
+
+| Scenario | p50 ms | p95 ms | p95 range, 3 runs | `COUNT(*)` p95 ms | SQL p95 ms |
+|---|---:|---:|---:|---:|---:|
+| List, page 1 | 31.0 | 35.5 | 33.7–36.6 | 28.3 | 29.7 |
+| List, last reachable page (page 400) | 32.1 | 37.7 | 34.9–54.2 | 27.8 | 31.8 |
+| List, sorted by an unindexed column | 92.5 | 98.3 | 95.7–111.2 | 23.4 | 91.2 |
+| **Search** | **472.9** | **503.6** | **503.6–524.9** | 220.7 | 494.6 |
+| Filter, enum (12 % of rows) | 35.4 | 37.1 | 37.1–39.1 | 27.8 | 29.5 |
+| Filter, boolean (10 % of rows) | 33.6 | 36.0 | 35.4–37.1 | 26.3 | 28.0 |
+| `/meta`, 50 registered models | 3.8 | 5.8 | 4.3–5.8 | – | 0.8 |
+| CSV export, 10,000 rows (1 MB) | 281.7 | 301.8 | 300.5–304.7 | 28.4 | 29.6 |
+
+Search is the only scenario over 500 ms at p95
+([#150](https://github.com/bekzod818/faststudio/issues/150)). With trigram
+indexes on the search fields (below) it is **31.9 ms at p50 and 32.8 ms at
+p95**, and the other scenarios do not change.
+
+What the numbers show:
+
+- **Lists and filters cost one `COUNT(*)`.** Every list answers `total`, so
+  PostgreSQL counts the matching rows on each request. On 1,000,000 rows that
+  is about 25–30 ms of the ~33 ms. Fetching the page itself is a few
+  milliseconds when the ordering has an index (`created_at` here), on page 1
+  and on the last reachable page alike: the [offset cap](configuration.md#deep-pagination)
+  keeps `OFFSET` at most 10,000 rows.
+- **Sorting by a column without an index** makes PostgreSQL read and sort
+  every row for the page: about 95 ms. Index the columns your admins sort
+  large tables by, or leave them out of `list_display` there.
+- **Search scans the table twice.** Search is a case-insensitive
+  contains-match (`ILIKE '%text%'`) on every search field. No ordinary index
+  can serve a leading wildcard, so the count and the page each read all
+  rows. See [Search on large tables](#search-on-large-tables).
+- **`/meta` is cheap**: under 6 ms with 50 models, of which under 1 ms in
+  the database.
+- **CSV export** of 10,000 rows takes about 280 ms, almost all of it
+  formatting rows in Python (about 25 µs a row). The export streams its rows
+  in batches; batches after the first are fetched outside the timed execute
+  call, so "SQL" undercounts it slightly. The
+  default `max_export_rows` of 10,000 keeps one export near this size.
+
+The columns: **p50/p95 ms** is the whole request, measured in the client
+through the ASGI app; **`COUNT(*)` p95** is the list's count statement alone;
+**SQL p95** is every statement of the request (the count, the page, and
+loading the signed-in account), timed around the driver's execute call.
+
+## Search on large tables
+
+On PostgreSQL, add a trigram index for each field in `search_fields` of a
+large table, in a migration:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX orders_customer_trgm ON orders USING gin (customer gin_trgm_ops);
+CREATE INDEX orders_email_trgm ON orders USING gin (email gin_trgm_ops);
+```
+
+PostgreSQL then uses them for FastStudio's `ILIKE '%text%'` searches without
+any change to your `ModelAdmin`. In the baseline this took search from
+503.6 ms to 32.8 ms at p95. Keep in mind:
+
+- A trigram index needs at least three characters. A one- or two-character
+  search still reads the whole table (a two-character search took about
+  150 ms for its count alone, measured with `EXPLAIN ANALYZE` on tables kept
+  with `--keep`).
+- The indexes take space and slow writes a little: here 18 MB and 39 MB next
+  to a 135 MB table (`pg_relation_size`, same tables).
+
+On MySQL no index serves `LIKE '%text%'` (a `FULLTEXT` index answers a
+different query), so search on a large MySQL table reads every row; keep its
+`search_fields` few.
+
+## Setup
+
+The table has 1,000,000 orders with an `id` primary key, an index on
+`created_at` (the default ordering, newest first) and no other index:
+`number`; `customer` and `email` (`search_fields`); `status` (an enum with five
+values, 60/25/12/2/1 %) and `is_gift` (10 % true) as `list_filter`,
+`total` (`Numeric(12, 2)`), and a text note. The admin also registers 49 small
+models, so `/meta` describes 50. A superuser signs in once; requests reuse
+its session, as the admin page does.
+
+The measurements run in one process: an `httpx` client calls the FastAPI app
+through ASGI, with no network, proxy or browser. A real deployment adds
+network time, TLS and your proxy; the database share stays the same.
+
+The scenarios:
+
+| Scenario | Request |
+|---|---|
+| List, page 1 | `GET /models/orders/items` |
+| List, last reachable page | `GET /models/orders/items?page=400` (25 rows a page, 10,000-row offset cap) |
+| List, sorted by an unindexed column | `GET /models/orders/items?ordering=-total` |
+| Search | `GET /models/orders/items?q=customer4242@` (20 matches) |
+| Filter, enum | `GET /models/orders/items?filter[status]=pending` |
+| Filter, boolean | `GET /models/orders/items?filter[is_gift]=true` |
+| `/meta` | `GET /meta` |
+| CSV export | `GET /models/orders/export?format=csv&filter[status]=refunded` |
+
+## Running it
+
+The script is `scripts/bench/lists.py` in the repository; it is not part of
+the package. It needs a PostgreSQL database whose name ends in `_bench` or
+`_test`, because it drops and creates its tables there:
+
+```bash
+docker run --rm -d --name faststudio-bench -p 127.0.0.1:55433:5432 \
+  -e POSTGRES_PASSWORD=bench -e POSTGRES_DB=faststudio_bench postgres:17
+uv run python scripts/bench/lists.py \
+  --url postgresql+asyncpg://postgres:bench@127.0.0.1:55433/faststudio_bench \
+  --json results.json
+uv run python scripts/bench/lists.py --url ... --trigram   # with trigram indexes
+docker stop faststudio-bench
+```
+
+Options: `--rows` (1 to 1,000,000, the default; the export takes 1 % of the
+rows and must stay within `max_export_rows`), `--runs` (default 50; exports run a
+fifth as often), `--json` to keep the results, `--keep` to leave the tables
+for `EXPLAIN ANALYZE`, `--trigram` to add the indexes above. Seeding takes
+about 5 seconds and a full run under a minute. Every request must answer 200,
+or the script stops.

@@ -10,6 +10,14 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+### Documentation
+
+- [Performance](docs/performance.md): a baseline for lists, search, filters,
+  `/meta` and CSV export on a 1,000,000-row PostgreSQL table, how to run it
+  again (`scripts/bench/lists.py`, not part of the package), and trigram
+  indexes for search on large PostgreSQL tables, which took search from
+  ~504 ms to ~33 ms at p95 ([#150](https://github.com/bekzod818/faststudio/issues/150)).
+
 ## [1.0.1] - 2026-12-25
 
 ### Fixed
