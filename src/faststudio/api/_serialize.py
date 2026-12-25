@@ -59,7 +59,7 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         return float(value) if math.isfinite(value) else None
     if field_type == "decimal" and isinstance(value, Decimal | int | float):
         number = value if isinstance(value, Decimal) else Decimal(str(value))
-        return str(number) if number.is_finite() else None
+        return format(number, "f") if number.is_finite() else None
     if field_type in {"date", "datetime"} and isinstance(value, date | datetime):
         return value.isoformat()
     if field_type == "enum":

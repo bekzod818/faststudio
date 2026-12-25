@@ -12,6 +12,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ### Fixed
 
+- Decimal values are serialized in plain positional notation, so drivers that
+  return exponents such as `Decimal("1.95E+6")` no longer reach the UI as
+  `1.95E+6`.
 - Signing out (or signing out everywhere) no longer sends `GET /auth/me`
   and `GET /meta` again with the ended session, answered `401`. The
   navigation to the login page renders in a transition, so it could finish
