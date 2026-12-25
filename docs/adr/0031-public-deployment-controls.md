@@ -1,6 +1,7 @@
 # ADR-0031: Controls for public deployments
 
-- Status: Proposed (docs/plans/v1.1.md, M74)
+- Status: Accepted (2026-12-25, maintainer approval of PR #162 at
+  `e528723`, after the M74 architect review, docs/plans/v1.1.md)
 - Date: 2026-12-25
 - Issues: #135, #136, #137, #138
 
@@ -273,8 +274,7 @@ The four options share one design:
   - a slow upload holds its reserved bytes until it ends or times out.
     Upload slots are per worker process (`AccountSlots`), so one account
     holds at most `max_bytes` per worker at a time. T15 states this bound.
-    A
-    public deployment sets a request body timeout at its proxy, and the
+    A public deployment sets a request body timeout at its proxy, and the
     deployment guide shows how.
 - **In the SPA:** "Storage is full" for `507 storage_full`, instead of the
   generic "unavailable" message.

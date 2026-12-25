@@ -1,6 +1,7 @@
 # ADR-0033: Localized labels for enum choices
 
-- Status: Proposed (docs/plans/v1.1.md, M74)
+- Status: Accepted (2026-12-25, maintainer approval of PR #162 at
+  `e528723`, after the M74 architect review, docs/plans/v1.1.md)
 - Date: 2026-12-25
 - Issue: #143
 
