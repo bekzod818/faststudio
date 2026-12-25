@@ -18,12 +18,14 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   indexes for search on large PostgreSQL tables, which took search from
   ~504 ms to ~33 ms at p95 ([#150](https://github.com/bekzod818/faststudio/issues/150)).
 - [Comparison](docs/comparison.md) with SQLAdmin 0.34.0 and Starlette-Admin
-  1.0.5, every statement about them linked to their own docs or source.
+  1.0.5; every feature of theirs it lists links to their docs or source.
 - A demo GIF of `examples/rbac` in the README, recorded with Playwright by
   `scripts/record_demo_gif.py`.
 - Every Python and `faststudio` command snippet in the README and docs is
-  now tested: it parses, imports only names that exist, uses only real
-  `ModelAdmin` options and arguments, and self-contained examples run.
+  now tested: it parses and imports only names that exist, `ModelAdmin`
+  classes set only real options, keyword arguments to FastStudio's
+  callables exist, self-contained examples run, and documented commands
+  parse.
 
 ## [1.0.1] - 2026-12-25
 

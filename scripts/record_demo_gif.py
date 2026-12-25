@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
 RESULTS = FRONTEND / "demo-results"
 DEFAULT_OUT = ROOT / "docs" / "assets" / "demo-rbac.gif"
+#: Seconds cut from the start of the video (the page loading, a blank frame).
+START = 0.4
 FPS = 6
 WIDTH = 800
 COLORS = 96
@@ -33,9 +35,10 @@ def ffmpeg_commands(ffmpeg: str, video: Path, palette: Path, out: Path) -> list[
     """The two ffmpeg passes: a palette for the clip, then the GIF that uses it."""
     scale = f"fps={FPS},scale={WIDTH}:-1:flags=lanczos"
     return [
-        [ffmpeg, "-y", "-loglevel", "error", "-i", str(video),
+        [ffmpeg, "-y", "-loglevel", "error", "-ss", str(START), "-i", str(video),
          "-vf", f"{scale},palettegen=max_colors={COLORS}:stats_mode=diff", str(palette)],
-        [ffmpeg, "-y", "-loglevel", "error", "-i", str(video), "-i", str(palette),
+        [ffmpeg, "-y", "-loglevel", "error", "-ss", str(START), "-i", str(video),
+         "-i", str(palette),
          "-lavfi", f"{scale}[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle",
          "-loop", "0", str(out)],
     ]  # fmt: skip

@@ -26,6 +26,9 @@ def test_two_ffmpeg_passes_build_and_use_one_palette(recorder: ModuleType) -> No
     first, second = recorder.ffmpeg_commands("/bin/ffmpeg", video, palette, out)
     assert first[0] == second[0] == "/bin/ffmpeg"
     assert first[-1] == "p.png"
+    for command in (first, second):
+        assert command[command.index("-ss") + 1] == str(recorder.START)
+        assert command.index("-ss") < command.index("-i")
     assert "palettegen" in first[first.index("-vf") + 1]
     assert second[second.index("-i", second.index("-i") + 1) + 1] == "p.png"
     assert "paletteuse" in second[second.index("-lavfi") + 1]

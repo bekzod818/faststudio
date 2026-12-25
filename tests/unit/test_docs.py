@@ -16,8 +16,10 @@ import secrets
 import shlex
 import subprocess
 import sys
+import textwrap
 import types
 from pathlib import Path
+from types import ModuleType
 
 import httpx
 import pytest
@@ -25,7 +27,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import faststudio
-from faststudio import Admin
+from faststudio import Admin, ModelAdmin
 from faststudio.model_admin import OPTION_NAMES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -278,9 +280,14 @@ def test_getting_started_without_the_cli(
 # `faststudio` command exists, and full invocations parse.
 
 DOC_FILES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
-_FENCE = re.compile(r"^```(\w*)[^\n]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
+# A fence at any indentation (inside a list item or an admonition) and its body.
+_FENCE = re.compile(r"^([ \t]*)```(\w*)[^\n]*\n(.*?)^\1```", re.DOTALL | re.MULTILINE)
 # The reader's own modules, written earlier on the same page.
 _USER_MODULES = {"main", "myapp"}
+# Optional packages (extras, or not installed in the lowest-versions CI job):
+# a snippet that needs one is skipped where it is missing. Everything else,
+# faststudio included, must import.
+_OPTIONAL_MODULES = {"redis", "sqlmodel"}
 
 
 def _blocks(language: str) -> list[tuple[str, str]]:
@@ -288,9 +295,10 @@ def _blocks(language: str) -> list[tuple[str, str]]:
     for path in DOC_FILES:
         text = path.read_text(encoding="utf-8")
         for match in _FENCE.finditer(text):
-            if match.group(1) == language:
+            if match.group(2) == language:
                 line = text[: match.start()].count("\n") + 1
-                found.append((f"{path.relative_to(ROOT)}:{line}", match.group(2)))
+                code = textwrap.dedent(match.group(3)) if match.group(1) else match.group(3)
+                found.append((f"{path.relative_to(ROOT)}:{line}", code))
     return found
 
 
@@ -298,8 +306,26 @@ PYTHON_BLOCKS = _blocks("python")
 
 
 def test_snippets_are_found() -> None:
-    assert len(PYTHON_BLOCKS) >= 40
+    assert len(PYTHON_BLOCKS) >= 45
     assert any(where.startswith("README.md:") for where, _ in PYTHON_BLOCKS)
+    # Indented fences (in list items) are found too.
+    assert "docs/sqlmodel.md:94" in {where for where, _ in PYTHON_BLOCKS}
+
+
+def _import(name: str) -> ModuleType:
+    if name.split(".", maxsplit=1)[0] in _OPTIONAL_MODULES:
+        pytest.importorskip(name.split(".", maxsplit=1)[0])
+    return importlib.import_module(name)
+
+
+def _top_modules(code: str) -> set[str]:
+    tops: set[str] = set()
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            tops.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Import):
+            tops |= {alias.name.split(".")[0] for alias in node.names}
+    return tops
 
 
 @pytest.mark.parametrize(("where", "code"), PYTHON_BLOCKS, ids=[w for w, _ in PYTHON_BLOCKS])
@@ -309,7 +335,7 @@ def test_python_snippet_parses_and_its_imports_exist(where: str, code: str) -> N
         if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             if node.module.split(".")[0] in _USER_MODULES:
                 continue
-            module = importlib.import_module(node.module)
+            module = _import(node.module)
             for alias in node.names:
                 assert (
                     alias.name == "*"
@@ -319,7 +345,7 @@ def test_python_snippet_parses_and_its_imports_exist(where: str, code: str) -> N
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] not in _USER_MODULES:
-                    importlib.import_module(alias.name)
+                    _import(alias.name)
 
 
 def _faststudio_names(page: str) -> dict[str, object]:
@@ -330,20 +356,40 @@ def _faststudio_names(page: str) -> dict[str, object]:
             continue
         for node in ast.walk(ast.parse(code)):
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("faststudio"):
-                module = importlib.import_module(node.module or "")
+                module = _import(node.module or "")
                 for alias in node.names:
                     names[alias.asname or alias.name] = getattr(module, alias.name, None)
     return names
 
 
+def _callee(node: ast.expr, names: dict[str, object]) -> object:
+    """What `Name` or `faststudio.Name` refers to, if the page imports it."""
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "faststudio"
+    ):
+        return getattr(faststudio, node.attr, None)
+    return None
+
+
+def _is_admin(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, ModelAdmin)
+
+
 @pytest.mark.parametrize(("where", "code"), PYTHON_BLOCKS, ids=[w for w, _ in PYTHON_BLOCKS])
 def test_python_snippet_uses_real_options_and_arguments(where: str, code: str) -> None:
     names = _faststudio_names(where.rsplit(":", 1)[0])
-    for node in ast.walk(ast.parse(code)):
+    admins: set[str] = set()  # ModelAdmin subclasses the block itself defines
+    tree = ast.parse(code)
+    for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and any(
-            (base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)) == "ModelAdmin"
+            (isinstance(base, ast.Name) and base.id in admins) or _is_admin(_callee(base, names))
             for base in node.bases
         ):
+            admins.add(node.name)
             for statement in node.body:
                 targets = (
                     [statement.target]
@@ -355,8 +401,8 @@ def test_python_snippet_uses_real_options_and_arguments(where: str, code: str) -
                 for target in targets:
                     if isinstance(target, ast.Name) and not target.id.startswith("_"):
                         assert target.id in OPTION_NAMES, f"{where}: {node.name}.{target.id}"
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            func = names.get(node.func.id)
+        if isinstance(node, ast.Call):
+            func = _callee(node.func, names)
             if not callable(func):
                 continue
             try:
@@ -367,7 +413,7 @@ def test_python_snippet_uses_real_options_and_arguments(where: str, code: str) -
                 continue
             for keyword in node.keywords:
                 assert keyword.arg is None or keyword.arg in parameters, (
-                    f"{where}: {node.func.id}({keyword.arg}=...)"
+                    f"{where}: {ast.unparse(node.func)}({keyword.arg}=...)"
                 )
 
 
@@ -414,6 +460,8 @@ def test_self_contained_snippets_are_found() -> None:
 
 @pytest.mark.parametrize(("where", "code"), SELF_CONTAINED, ids=[w for w, _ in SELF_CONTAINED])
 def test_self_contained_snippet_runs(where: str, code: str, tmp_path: Path) -> None:
+    for top in _top_modules(code) & _OPTIONAL_MODULES:
+        pytest.importorskip(top)
     script = tmp_path / "snippet.py"
     script.write_text(code, encoding="utf-8")
     env = {**os.environ, "FASTSTUDIO_SECRET_KEY": secrets.token_urlsafe(48)}
@@ -430,6 +478,9 @@ def test_self_contained_snippet_runs(where: str, code: str, tmp_path: Path) -> N
 
 
 _COMMAND = re.compile(r"\bfaststudio ([a-z]+)\b([^`|#\n]*)")
+# Words that follow "faststudio " in the docs without being a command:
+# "from faststudio import ...", "pip install faststudio aiosqlite".
+_NOT_COMMANDS = {"import", "aiosqlite"}
 
 
 def test_documented_commands_exist_and_full_invocations_parse() -> None:
@@ -442,8 +493,8 @@ def test_documented_commands_exist_and_full_invocations_parse() -> None:
     for path in DOC_FILES:
         for line in path.read_text(encoding="utf-8").splitlines():
             for name, rest in _COMMAND.findall(line):
-                if name in {"import"} or (name not in commands and not rest.startswith(" --")):
-                    continue  # prose ("faststudio import ...") or a package name
+                if name in _NOT_COMMANDS:
+                    continue
                 assert name in commands, f"{path.name}: faststudio {name}"
                 if "--app" not in rest:
                     continue  # a command named in prose, not an invocation
@@ -454,7 +505,6 @@ def test_documented_commands_exist_and_full_invocations_parse() -> None:
                     invocation.replace("FIELD=VALUE ...", "email=a@example.test")
                     .replace("DAYS", "7")
                     .replace("USERNAME", "admin")
-                    .replace(" U ", " u ")
                 )
                 parser.parse_args([name, *shlex.split(invocation)])
                 checked += 1

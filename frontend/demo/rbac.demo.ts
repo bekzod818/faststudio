@@ -8,6 +8,10 @@ const pause = (page: Page, ms = 900) => page.waitForTimeout(ms);
 
 test("README demo of examples/rbac", async ({ page }) => {
   await page.goto("./");
+  // The recording starts with the page; the GIF skips its first moments
+  // (START in scripts/record_demo_gif.py), so the form shows before typing.
+  await expect(page.getByLabel("Username")).toBeVisible();
+  await pause(page, 700);
   await page.getByLabel("Username").pressSequentially(DEMO_USERNAME, { delay: 70 });
   await page.getByLabel("Password").fill(DEMO_PASSWORD);
   await pause(page, 400);
