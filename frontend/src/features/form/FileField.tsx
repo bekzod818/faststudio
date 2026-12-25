@@ -204,7 +204,7 @@ export function FileField(props: FileFieldProps) {
             aria-invalid={props.invalid}
             aria-required={field.required}
             aria-describedby={props.describedBy}
-            className="max-w-xs text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-1 file:text-sm"
+            className="max-w-xs text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1 file:text-sm"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file !== undefined) void choose(file);

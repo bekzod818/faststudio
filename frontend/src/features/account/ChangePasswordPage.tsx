@@ -6,6 +6,7 @@ import { ApiError } from "@/api/client";
 import type { UserResponse } from "@/api/contract.gen";
 import { useApi } from "@/api/context";
 import { queryKeys, useChangePassword, useMeta } from "@/api/hooks";
+import { PageHeading } from "@/app/PageHeading";
 import { clearPasswordChanged, notePasswordChanged } from "@/app/session";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/locale";
@@ -93,7 +94,7 @@ export function ChangePasswordPage() {
 
   return (
     <section className="flex max-w-md flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{t("account.changePassword")}</h1>
+      <PageHeading>{t("account.changePassword")}</PageHeading>
       <form noValidate onSubmit={submit} className="flex flex-col gap-4">
         {errors.form !== undefined && (
           <p

@@ -1,5 +1,6 @@
 import { isRouteErrorResponse, useRouteError } from "react-router-dom";
 
+import { PageHeading } from "@/app/PageHeading";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/locale";
 
@@ -14,9 +15,7 @@ export function RouteError() {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   return (
     <section role="alert" className="flex flex-col items-start gap-3">
-      <h1 className="text-2xl font-semibold">
-        {notFound ? t("app.notFound") : t("app.loadFailed")}
-      </h1>
+      <PageHeading>{notFound ? t("app.notFound") : t("app.loadFailed")}</PageHeading>
       {!notFound && (
         <>
           <p className="text-muted-foreground">{t("app.loadFailedHint")}</p>

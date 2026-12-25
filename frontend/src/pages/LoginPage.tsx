@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { ApiError } from "@/api/client";
 import { queryKeys, useLogin } from "@/api/hooks";
+import { usePageTitle } from "@/app/page";
 import { Brand } from "@/app/theme/Brand";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,6 +40,7 @@ export function LoginPage() {
   const i18n = useI18n();
   const { t } = i18n;
   const title = useTitle(config);
+  usePageTitle(t("login.signIn"));
   const schema = useMemo(() => loginSchema(i18n), [i18n]);
   const navigate = useNavigate();
   const [params] = useSearchParams();

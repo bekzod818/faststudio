@@ -77,6 +77,23 @@ afterEach(() => {
   toast.clear();
 });
 
+describe("page titles (#155)", () => {
+  // TEST_CONFIG's admin title.
+  const ADMIN = "FastStudio (dev)";
+
+  it.each([
+    ["/models/users", "Users"],
+    ["/models/users/new", "Add user"],
+    ["/models/users/items/7", "User 7"],
+    ["/models/users/items/404", "Page not found"],
+    ["/models/nothing", "Not found or no access"],
+  ])("%s is titled %s", async (path, page) => {
+    setup(path);
+    expect(await screen.findByRole("heading", { level: 1, name: page })).toBeVisible();
+    expect(document.title).toBe(`${page} · ${ADMIN}`);
+  });
+});
+
 describe("create", () => {
   it("shows only writable fields and validates before sending", async () => {
     const post = vi.fn();
@@ -146,7 +163,7 @@ describe("edit", () => {
     expect(screen.getByLabelText("ID")).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("Core");
     const save = screen.getByRole("button", { name: "Save changes" });
-    expect(save).toBeDisabled();
+    expect(save).toBeEnabled(); // always reachable (#158)
     await userEvent.clear(email);
     await userEvent.type(email, "bob@example.com");
     await userEvent.click(save);
@@ -154,9 +171,33 @@ describe("edit", () => {
       expect(patch).toHaveBeenCalledWith("/models/users/items/7", { email: "bob@example.com" });
     });
     expect(getToasts().map((t) => t.message)).toContain("Changes saved.");
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    });
+    // Saved: the form starts again from the saved record, so nothing is left to send.
+    toast.clear();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(getToasts().map((t) => t.message)).toEqual(["No changes to save."]);
+    expect(patch).toHaveBeenCalledOnce();
+  });
+
+  it("reports an unchanged form without a request (#158)", async () => {
+    const patch = vi.fn();
+    setup("/models/users/items/7", { client: { patch } });
+    const email = await screen.findByLabelText(/Email/);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    expect(getToasts()).toEqual([
+      expect.objectContaining({ variant: "info", message: "No changes to save." }),
+    ]);
+    // A change typed and undone is no change either.
+    await userEvent.type(email, "x");
+    await userEvent.type(email, "{Backspace}");
+    await userEvent.click(save);
+    expect(getToasts().map((t) => t.message)).toEqual([
+      "No changes to save.",
+      "No changes to save.",
+    ]);
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("is read-only when editing is disabled", async () => {

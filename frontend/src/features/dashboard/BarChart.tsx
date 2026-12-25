@@ -4,7 +4,7 @@ import { useI18n } from "@/i18n/locale";
 import { barGeometry, displayPointValue, pointHint } from "./chart";
 import { ChartFrame } from "./ChartFrame";
 
-/** One bar per point; no bar for a missing value; "Other" in a muted colour. */
+/** One bar per point; no bar for a missing value; "Other" in a solid muted colour (3:1). */
 export function BarChart({
   widget,
   points,
@@ -31,7 +31,7 @@ export function BarChart({
             width={bar.width}
             height={bar.height}
             rx={2}
-            className={bar.other ? "fill-muted-foreground/50" : "fill-primary"}
+            className={bar.other ? "fill-chart-other" : "fill-primary"}
           >
             <title>{pointHint(point, widget, displayPointValue(point.value, i18n), i18n)}</title>
           </rect>

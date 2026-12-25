@@ -36,6 +36,8 @@ export function ChartWidget({ widget, data }: { widget: WidgetMeta; data: ChartD
           variant="outline"
           size="sm"
           aria-pressed={asTable}
+          // Each toggle names its chart (#159); the visible text comes first (WCAG 2.5.3).
+          aria-label={t("dashboard.showTableFor", { title: widget.title })}
           onClick={() => {
             setAsTable((shown) => !shown);
           }}

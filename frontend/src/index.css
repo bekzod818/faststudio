@@ -8,7 +8,12 @@
   --fs-primary-foreground: oklch(0.99 0 0);
   --fs-muted: oklch(0.96 0.005 265);
   --fs-muted-foreground: oklch(0.5 0.02 265);
+  /* Decorative dividers; field outlines use --fs-input. */
   --fs-border: oklch(0.92 0.005 265);
+  /* Field borders: at least 3:1 against the page and the card (WCAG 1.4.11). */
+  --fs-input: oklch(0.6 0.02 265);
+  /* A bar chart's "Other" bar: at least 3:1 against the card (WCAG 1.4.11). */
+  --fs-chart-other: oklch(0.62 0.02 265);
   --fs-card: oklch(1 0 0);
   --fs-card-foreground: oklch(0.21 0.02 265);
   --fs-destructive: oklch(0.58 0.22 27);
@@ -29,6 +34,8 @@
   --fs-muted: oklch(0.22 0.015 265);
   --fs-muted-foreground: oklch(0.7 0.015 265);
   --fs-border: oklch(0.28 0.015 265);
+  --fs-input: oklch(0.54 0.02 265);
+  --fs-chart-other: oklch(0.56 0.02 265);
   --fs-card: oklch(0.19 0.015 265);
   --fs-card-foreground: oklch(0.96 0.005 265);
   --fs-destructive: oklch(0.65 0.2 27);
@@ -46,6 +53,8 @@
   --color-muted: var(--fs-muted);
   --color-muted-foreground: var(--fs-muted-foreground);
   --color-border: var(--fs-border);
+  --color-input: var(--fs-input);
+  --color-chart-other: var(--fs-chart-other);
   --color-card: var(--fs-card);
   --color-card-foreground: var(--fs-card-foreground);
   --color-destructive: var(--fs-destructive);

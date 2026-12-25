@@ -15,6 +15,7 @@ import {
   useMeta,
   useUpdateItem,
 } from "@/api/hooks";
+import { PageHeading } from "@/app/PageHeading";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SetPasswordButton } from "@/features/account/SetPasswordDialog";
@@ -134,9 +135,7 @@ function CreateLayout({
   return (
     <section className="flex flex-col gap-4">
       {back}
-      <h1 className="text-2xl font-semibold">
-        {t("common.add", { name: inSentence(model.name) })}
-      </h1>
+      <PageHeading>{t("common.add", { name: inSentence(model.name) })}</PageHeading>
       {model.permissions.create ? (
         children
       ) : (
@@ -319,7 +318,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   return (
     <section className="flex flex-col gap-4">
       <BackToList model={model} />
-      <h1 className="text-2xl font-semibold">{title}</h1>
+      <PageHeading>{title}</PageHeading>
       {!model.permissions.edit && (
         <p className="text-sm text-muted-foreground">
           {t("record.editingDisabled", { name: inSentence(model.name_plural) })}

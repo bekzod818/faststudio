@@ -49,6 +49,7 @@ export const en = {
   app: {
     models: "Models",
     loadingPage: "Loading page",
+    skipToContent: "Skip to main content",
     poweredBy: "Powered by FastStudio",
     language: "Language",
     sessionEnded: "Your session has ended. Please sign in again.",
@@ -127,6 +128,7 @@ export const en = {
     noRecords: "No records yet.",
     topOnly: "Only the top categories are shown.",
     showTable: "Show as table",
+    showTableFor: "Show as table: {title}",
     group: "Group",
     count: "Count",
     remainder: "Other",
@@ -191,6 +193,7 @@ export const en = {
     leave: "Leave this page?",
     leaveText: "You have unsaved changes. They will be lost if you leave.",
     saveFailed: "Saving failed. Try again.",
+    noChanges: "No changes to save.",
     manyCapped:
       "This record has more than {max} {field}, so only the first {max} are shown and the field cannot be edited here.",
     openLink: "Open link",

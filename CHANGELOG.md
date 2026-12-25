@@ -18,6 +18,31 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 - The sign-in and re-authentication error messages meet the 4.5:1 contrast
   minimum in light mode (they were 4.09:1, WCAG 1.4.3); they use the
   bordered error style of the rest of the admin.
+- Accessibility to WCAG 2.2 AA ([conformance statement](docs/accessibility.md#conformance-statement)):
+  - field borders (inputs, selects, text areas, comboboxes) have at least
+    3:1 contrast against the page and the card in both themes, with a new
+    `--fs-input` token; `--fs-border` stays for dividers
+    ([#154](https://github.com/bekzod818/faststudio/issues/154));
+  - every page has its own document title, `<page> · <admin title>`, in
+    the active locale ([#155](https://github.com/bekzod818/faststudio/issues/155));
+  - after an in-app navigation, focus moves to the new page's heading;
+    not on the first load, and not when only a list's search, filters,
+    sorting or page change ([#156](https://github.com/bekzod818/faststudio/issues/156));
+  - a localized "Skip to main content" link is the first focusable
+    element ([#157](https://github.com/bekzod818/faststudio/issues/157));
+  - "Save changes" is always enabled; saving an unchanged form shows "No
+    changes to save." and sends no request
+    ([#158](https://github.com/bekzod818/faststudio/issues/158));
+  - each dashboard "Show as table" button's name includes its chart's
+    title ([#159](https://github.com/bekzod818/faststudio/issues/159));
+  - a bar chart's "Other" bar has at least 3:1 contrast against the card
+    in both themes, with a new `--fs-chart-other` token
+    ([#160](https://github.com/bekzod818/faststudio/issues/160));
+  - dialogs that hold a form, such as "Set password", focus their first
+    field; confirmations still start on Cancel
+    ([#161](https://github.com/bekzod818/faststudio/issues/161));
+  - a disabled select looks disabled, like other fields
+    ([#134](https://github.com/bekzod818/faststudio/issues/134)).
 
 ### Documentation
 

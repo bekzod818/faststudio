@@ -193,6 +193,8 @@ describe("SetPasswordButton", () => {
     setup("/models/users/items/7", meta(true, [users(true)]), { post });
     await userEvent.click(await screen.findByRole("button", { name: "Set password" }));
     const dialog = screen.getByRole("dialog", { name: "Set password for User 7" });
+    // A dialog with a form starts on its first field (#161).
+    expect(within(dialog).getByLabelText("New password")).toHaveFocus();
     await userEvent.type(within(dialog).getByLabelText("New password"), "a new passphrase");
     await userEvent.type(within(dialog).getByLabelText("Confirm new password"), "a new passphrase");
     await userEvent.click(within(dialog).getByRole("button", { name: "Set password" }));

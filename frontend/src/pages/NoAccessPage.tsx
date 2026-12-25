@@ -1,3 +1,4 @@
+import { PageHeading } from "@/app/PageHeading";
 import { useI18n } from "@/i18n/locale";
 
 /**
@@ -9,7 +10,7 @@ export function NoAccessPage() {
   const { t } = useI18n();
   return (
     <section>
-      <h1 className="text-2xl font-semibold">{t("app.noAccess")}</h1>
+      <PageHeading>{t("app.noAccess")}</PageHeading>
       <p className="mt-2 text-muted-foreground">{t("app.noAccessText")}</p>
     </section>
   );

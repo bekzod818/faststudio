@@ -15,7 +15,7 @@ test("the first visit follows the browser's language", async ({ browser }) => {
   const state = await watch(page);
   await page.goto(`http://127.0.0.1:${LOCALES_PORT}/admin/login`);
   await expect(page.locator("html")).toHaveAttribute("lang", "uz");
-  await expect(page).toHaveTitle("Daftar");
+  await expect(page).toHaveTitle("Kirish · Daftar"); // <page> · <admin title> (#155)
   await expect(page.getByRole("heading", { level: 1, name: "Daftar" })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveValue("uz");
   await expect(page.getByRole("button", { name: "Kirish" })).toBeVisible();
@@ -81,7 +81,7 @@ test("the switcher changes the language, and the choice survives a reload", asyn
   expect((await meta).headers()["content-language"]).toBe("ru");
 
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
-  await expect(page).toHaveTitle("Блокнот");
+  await expect(page).toHaveTitle("Панель · Блокнот"); // the page and the admin, both in Russian
   await expect(page.getByRole("link", { name: "Заметки" }).first()).toBeVisible();
 
   // A list in the new language: the column label comes from the host.
@@ -90,7 +90,7 @@ test("the switcher changes the language, and the choice survives a reload", asyn
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
-  await expect(page).toHaveTitle("Блокнот");
+  await expect(page).toHaveTitle("Заметки · Блокнот");
   await expect(page.getByRole("columnheader", { name: "Текст" })).toBeVisible();
   await expect(page.getByRole("banner").getByRole("combobox")).toHaveValue("ru");
   await expectClean(page, state);

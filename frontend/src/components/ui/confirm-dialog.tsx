@@ -3,6 +3,13 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/locale";
 
+/** The fields a person can type in or choose from; hidden and disabled ones are skipped. */
+const FIRST_FIELD = [
+  "input:not([type=hidden]):not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+].join(",");
+
 /**
  * A modal confirmation built on the native <dialog> element: focus trapping,
  * Escape and the top layer come from the browser. Unlike portal/scroll-lock
@@ -41,7 +48,10 @@ export function ConfirmDialog({
     if (dialog === null) return;
     if (open && !dialog.open) {
       dialog.showModal();
-      cancelRef.current?.focus(); // the safe choice starts focused
+      // A dialog that holds a form starts on its first field (#161); a
+      // confirmation starts on the safe choice.
+      const field = dialog.querySelector<HTMLElement>(FIRST_FIELD);
+      (field ?? cancelRef.current)?.focus();
     }
     if (!open && dialog.open) dialog.close();
   }, [open]);

@@ -80,7 +80,7 @@ describe("App", () => {
     );
     expect(await screen.findByRole("heading", { name: "Админка" })).toBeVisible();
     expect(document.documentElement.lang).toBe("ru");
-    expect(document.title).toBe("Админка");
+    expect(document.title).toBe("Войти · Админка"); // the sign-in page of the admin (#155)
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/admin/api/v1/auth/me");
     const [, init] = fetchMock.mock.calls[0] ?? [];
     expect(new Headers(init?.headers).get("accept-language")).toBe("ru");

@@ -13,6 +13,7 @@ import {
 import { ApiError } from "@/api/client";
 import { forgetSession, useLogout, useMe, useMeta, useSignOutEverywhere } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
+import { useHeadingFocus } from "@/app/page";
 import { PageLoading } from "@/app/RouteError";
 import { Brand } from "@/app/theme/Brand";
 import { ThemeToggle } from "@/app/theme/ThemeToggle";
@@ -31,6 +32,9 @@ import { cn } from "@/lib/utils";
  */
 const SIGNED_OUT = { ...SKIP_GUARD, signedOut: true } as const;
 
+/** The skip link's target. */
+const MAIN_ID = "fs-main";
+
 export function Layout() {
   const config = useConfig();
   const { t } = useI18n();
@@ -46,6 +50,8 @@ export function Layout() {
   const [confirmEverywhere, setConfirmEverywhere] = useState(false);
 
   const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  useHeadingFocus(location.pathname, mainRef);
   // Once the session has ended, nothing of it is shown (the layout renders a
   // loading state) and its cache is dropped only once this layout is gone.
   // The navigation renders in a transition, so it can finish before the
@@ -122,6 +128,18 @@ export function Layout() {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
+      {/* First in the tab order (#157). Focus is moved by script: a hash change
+          would go through the router and add a history entry. */}
+      <a
+        href={`#${MAIN_ID}`}
+        onClick={(event) => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        {t("app.skipToContent")}
+      </a>
       <aside className="border-b border-border bg-muted/40 md:w-60 md:border-r md:border-b-0">
         <div className="p-4 text-lg font-semibold">
           <NavLink to="/">
@@ -191,7 +209,13 @@ export function Layout() {
             className="h-0.5 w-full animate-pulse bg-primary"
           />
         )}
-        <main className="flex-1 p-6" aria-busy={navigation.state === "loading"}>
+        <main
+          id={MAIN_ID}
+          ref={mainRef}
+          tabIndex={-1}
+          className="flex-1 p-6 focus:outline-none"
+          aria-busy={navigation.state === "loading"}
+        >
           <Outlet />
         </main>
         <ConfirmDialog

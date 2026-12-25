@@ -279,7 +279,7 @@ function renderWidget(
         <input
           type="color"
           aria-label={t("form.colour", { field: field.label })}
-          className="h-9 w-12 rounded-md border border-border bg-background"
+          className="h-9 w-12 rounded-md border border-input bg-background"
           disabled={common.disabled}
           value={color ?? "#000000"}
           onChange={(event) => {
