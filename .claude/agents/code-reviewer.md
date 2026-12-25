@@ -23,10 +23,12 @@ Review for:
 7. Simplicity: no dead code, no speculative abstractions.
 8. Review path (1.x): check the path the PR names against `CLAUDE.md`
    "Review path (1.x)". List the PR's files with
-   `git diff --name-only main...HEAD` (or `--cached` before a commit).
+   `git diff --name-only <base>...HEAD`, where `<base>` is the PR's base
+   branch (`main` or `release/1.N`); before a commit, add
+   `git diff --name-only --cached`.
    - Light path: confirm that every file is on the allowlist, read the diff
      of each one and confirm the edit fits its entry (docs: no security or
-     deployment guidance changed; examples: auth, secret and permission
+     deployment guidance and no support or backport statement changed; examples: auth, secret and permission
      setup untouched; tests: only additions, no assertion removed or
      weakened, no helper or fixture changed; SPA: only `index.css` or
      catalog text). If you cannot confirm it, the change needs the full

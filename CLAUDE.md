@@ -109,26 +109,35 @@ unsure, take the full path.
 `code-reviewer` reads the diff of each file):
 - `CHANGELOG.md`; `README.md` and `docs/*.md` pages that are not policy
   pages (condition 5), as long as the edit changes no security or
-  deployment guidance (secrets, cookies, sessions, CSRF, auth,
-  permissions, proxies, rate limiting, production settings, README's
-  Security section) and no documented behaviour of a covered name;
-- `examples/`, except their auth, secret and permission setup;
-- tests: new test files, test functions or assertions only. Not shared
-  test infrastructure (`conftest.py`, `tests/_*.py`, `tests/factories/`,
-  `frontend/src/test/`), not the gate tests (import boundaries, test
-  hooks, leak guard), and not protected tests (condition 3);
+  deployment guidance, no support window or backport statement, and no
+  documented behaviour of a covered name. Security or deployment guidance
+  means anything that docs/threat-model.md T1–T14 touches, for example
+  secrets, cookies, sessions, CSRF, auth, permissions and row scope,
+  proxies, rate limiting, headers and CSP, uploads and downloads, export,
+  audit, branding, locale negotiation, sync engines, production settings,
+  and README's Security section;
+- `examples/`, except any security or deployment setup (as for docs);
+- Python tests: new test files, test functions or assertions only. Not
+  shared test infrastructure (`conftest.py`, `tests/**/_*.py`,
+  `tests/factories/`), not the gate tests (`tests/_gate.py`,
+  `tests/unit/test_import_boundaries.py`,
+  `tests/unit/test_no_test_hooks.py`, `tests/unit/test_leak_guard.py`),
+  and not protected tests (condition 3). Frontend tests
+  (`frontend/src/**/*.test.ts(x)`, `frontend/src/test/`, and every file
+  under `frontend/e2e/`) take the full path through condition 2;
 - SPA: `frontend/src/index.css` and the i18n catalogs
   `frontend/src/i18n/{en,ru,uz}.ts` (text only).
 
 **Full-path conditions** (any one is enough):
 1. **Covered behaviour changes:** anything docs/stability.md "What is
    covered" lists, or its "Python and dependency versions" section
-   (ADR-0029 §1.1–1.5). A
+   (ADR-0029 §1.1–1.5, §4). A
    fix that makes internal behaviour match its documentation is still
    covered if it changes a signature, a default, a wire name, or an HTTP
    status, error code or JSON shape. `architect` reviews.
-2. **Any source file under `src/faststudio/` or `frontend/src/`** other
-   than the SPA files on the allowlist. (Security controls are spread
+2. **Any file under `src/faststudio/`, `frontend/src/` or
+   `frontend/e2e/`**, test files included, other than the SPA files on the
+   allowlist. (Security controls are spread
    across both trees: sessions, CSRF, routes and their dependencies, row
    scope, escalation rules, serialization and exclude/readonly handling,
    URL sanitizing, uploads, export, branding, locale negotiation, sync
@@ -188,7 +197,9 @@ unsure, take the full path.
   under §1.7), and nothing under **Removed** or **Breaking** unless it is a
   **Security** entry with a GHSA or CVE id.
 - **Maintainer confirmation** is needed for cutting `release/1.N` (at the
-  latest `v1.N.x` tag), the TestPyPI run, the tag and the PyPI publish.
+  latest `v1.N.x` tag), the TestPyPI run, the tag and the PyPI publish. No
+  release is made from a `release/*` branch until `release/*` is protected
+  (ADR-0029 §3, release skill §0).
 - **Embargoed security fixes** (ADR-0029 §3 erratum PR #126, release skill
   §7):
   - prepared per supported line in the GHSA private fork, never in a
