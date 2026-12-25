@@ -94,6 +94,7 @@ describe("Layout sign-out", () => {
     // ...and a navigation that replaces it (a back button, a stale link) is
     // followed by another sign-out navigation, not by the session's pages.
     await act(() => router.navigate("/other"));
+    expect(router.state.location.pathname).toBe("/other"); // the sign-out was interrupted
     expect(screen.queryByText("other page")).toBeNull();
     login.open();
     expect(await screen.findByText("login page")).toBeVisible();

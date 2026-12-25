@@ -1,5 +1,5 @@
-import { KeyRound, LogOut, MonitorX } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { KeyRound, LogOut, MonitorX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   Navigate,
@@ -25,6 +25,12 @@ import { toast } from "@/lib/toast";
 import { SKIP_GUARD, hasUnsavedChanges } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
+/**
+ * Navigation state of a confirmed sign-out. One object, so `<Navigate>` (whose
+ * effect depends on it) does not navigate again on every render.
+ */
+const SIGNED_OUT = { ...SKIP_GUARD, signedOut: true } as const;
+
 export function Layout() {
   const config = useConfig();
   const { t } = useI18n();
@@ -47,10 +53,9 @@ export function Layout() {
   // queries (me, meta) render again and fetch with no session (401).
   const sessionEnded = useRef(false);
   const [signingOut, setSigningOut] = useState(false);
-  // The location shown when the sign-out navigation started and whether it
-  // has settled: a different location shown after that means another
-  // navigation (a back button) replaced it.
-  const [leftFrom, setLeftFrom] = useState<{ key: string; settled: boolean } | null>(null);
+  // The location shown when the sign-out navigation settled: a different one
+  // shown after that means another navigation (a back button) replaced it.
+  const [leftFrom, setLeftFrom] = useState<string | null>(null);
   useEffect(
     () => () => {
       if (sessionEnded.current) forgetSession(queryClient);
@@ -61,20 +66,18 @@ export function Layout() {
   const leave = async () => {
     sessionEnded.current = true;
     setSigningOut(true);
-    setLeftFrom({ key: location.key, settled: false });
     try {
       // signedOut: the login page must not bounce us back (cache cleared on unmount).
       // SKIP_GUARD: a confirmed sign-out always reaches the login page.
-      await navigate("/login", { replace: true, state: { ...SKIP_GUARD, signedOut: true } });
+      await navigate("/login", { replace: true, state: SIGNED_OUT });
     } catch {
       forgetSession(queryClient); // the layout stays: nothing of the session may remain
     }
-    setLeftFrom({ key: location.key, settled: true });
+    setLeftFrom(location.key);
   };
 
   // Another navigation replaced the sign-out one: go to login again.
-  const interrupted =
-    leftFrom?.settled === true && navigation.state === "idle" && location.key !== leftFrom.key;
+  const interrupted = leftFrom !== null && navigation.state === "idle" && location.key !== leftFrom;
 
   const signOut = () => {
     if (hasUnsavedChanges() && !confirmSignOut) {
@@ -110,7 +113,7 @@ export function Layout() {
   if (signingOut) {
     return (
       <>
-        {interrupted && <Navigate to="/login" replace state={{ ...SKIP_GUARD, signedOut: true }} />}
+        {interrupted && <Navigate to="/login" replace state={SIGNED_OUT} />}
         <PageLoading />
       </>
     );
