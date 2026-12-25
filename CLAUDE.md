@@ -118,7 +118,8 @@ unsure, take the full path.
   and README's Security section;
 - `examples/`, except any security or deployment setup (as for docs);
 - Python tests: new test files, test functions or assertions only. Not
-  shared test infrastructure (`conftest.py`, `tests/**/_*.py`,
+  shared test infrastructure (`conftest.py`, any `_`-prefixed module
+  under `tests/` other than an empty `__init__.py`,
   `tests/factories/`), not the gate tests (`tests/_gate.py`,
   `tests/unit/test_import_boundaries.py`,
   `tests/unit/test_no_test_hooks.py`, `tests/unit/test_leak_guard.py`),
@@ -137,8 +138,8 @@ unsure, take the full path.
    status, error code or JSON shape. `architect` reviews.
 2. **Any file under `src/faststudio/`, `frontend/src/` or
    `frontend/e2e/`**, test files included, other than the SPA files on the
-   allowlist. (Security controls are spread
-   across both trees: sessions, CSRF, routes and their dependencies, row
+   allowlist. (Security controls are spread across `src/faststudio/` and
+   `frontend/src/`: sessions, CSRF, routes and their dependencies, row
    scope, escalation rules, serialization and exclude/readonly handling,
    URL sanitizing, uploads, export, branding, locale negotiation, sync
    engines, logging and the CLI. No module is clean enough to name.)
@@ -157,8 +158,9 @@ unsure, take the full path.
 5. **Policy:** ADRs, plans, `SECURITY.md`, `CONTRIBUTING.md`,
    `docs/threat-model.md`, `docs/stability.md`, `docs/deprecations.md`,
    `docs/api-audit-1.0.md`, `docs/auth.md`, `docs/architecture.md`,
-   `docs/api-contract.md`, `CLAUDE.md`, `.claude/` agents and skills; and
-   security or deployment guidance on any page. `architect` reviews
+   `docs/api-contract.md`, `docs/support.md` (once it exists),
+   `CLAUDE.md`, `.claude/` agents and skills; and security or deployment
+   guidance on any page. `architect` reviews
    (`security-reviewer` too, as on every full-path change).
 6. **Generated contract files** (JSON Schema, generated TypeScript; use
    `api-contract-sync`). `architect` reviews.

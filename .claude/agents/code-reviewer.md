@@ -27,12 +27,16 @@ Review for:
    branch (`main` or `release/1.N`); before a commit, add
    `git diff --name-only --cached`.
    - Light path: confirm that every file is on the allowlist, read the diff
-     of each one and confirm the edit fits its entry (docs: no security or
-     deployment guidance and no support or backport statement changed; examples: auth, secret and permission
-     setup untouched; tests: only additions, no assertion removed or
-     weakened, no helper or fixture changed; SPA: only `index.css` or
-     catalog text). If you cannot confirm it, the change needs the full
-     path (major finding).
+     of each one and confirm the edit fits its entry:
+     - docs: no security or deployment guidance (T1-T14 scope) and no
+       support or backport statement changed;
+     - examples: no security or deployment setup changed (T1-T14 scope, as
+       for docs);
+     - tests: only additions, no assertion removed or weakened, no helper
+       or fixture changed;
+     - SPA: only `index.css` or catalog text.
+     If you cannot confirm it, the change needs the full path (major
+     finding).
    - Full path: confirm that the named conditions are right and that
      `architect` was asked where a condition or the cross-module rule
      requires it.
