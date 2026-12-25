@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
-from faststudio.introspection._fields import FieldSpec, JsonValue, is_plain_json
+from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
@@ -59,7 +59,7 @@ def encode_value(field_type: FieldType, value: object) -> JsonValue:  # noqa: PL
         return float(value) if math.isfinite(value) else None
     if field_type == "decimal" and isinstance(value, Decimal | int | float):
         number = value if isinstance(value, Decimal) else Decimal(str(value))
-        return str(number) if number.is_finite() else None
+        return decimal_text(number) if number.is_finite() else None
     if field_type in {"date", "datetime"} and isinstance(value, date | datetime):
         return value.isoformat()
     if field_type == "enum":

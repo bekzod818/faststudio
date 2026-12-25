@@ -184,6 +184,14 @@ def test_decimal_default_is_a_string(audited: dict[str, FieldSpec]) -> None:
     assert audited["price"].default == "1.5"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(Decimal("1E+4"), "10000"), (Decimal("2.50"), "2.50"), (Decimal("1E-7"), "0.0000001")],
+)
+def test_decimal_default_uses_plain_notation(value: Decimal, expected: str) -> None:
+    assert json_default(value, "decimal") == expected
+
+
 def test_plain_default_is_published(audited: dict[str, FieldSpec]) -> None:
     assert audited["plain_note"].default == "hello"
 

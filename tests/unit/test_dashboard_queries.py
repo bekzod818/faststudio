@@ -105,6 +105,7 @@ def test_a_numeric_without_scale_keeps_the_database_digits(orders: RegisteredMod
     spec = dataclasses.replace(orders.field_specs["price"], scale=None)
     assert normalize("avg", spec, Decimal("2.50")) == "2.50"
     assert normalize("sum", spec, None) == "0"
+    assert normalize("sum", spec, Decimal("2E+4")) == "20000"  # asyncpg, #144
     # An average that does not divide evenly keeps 28 significant digits.
     assert normalize("avg", spec, mean(spec, Decimal(4), 3)) == "1.333333333333333333333333333"
     assert normalize("avg", spec, mean(spec, Decimal(5), 2)) == "2.5"

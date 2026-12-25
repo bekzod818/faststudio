@@ -12,6 +12,14 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ### Fixed
 
+- Decimal values are sent in plain positional notation. On PostgreSQL with
+  asyncpg, a `Numeric` value that ends in zero groups (for example
+  `1950000` in a `Numeric(14, 0)` column) came back from the driver as
+  `Decimal('1.95E+6')`. Records, lists, related panels, exports, audit
+  changes and dashboard sums then showed `1.95E+6`, and the form reported
+  such a field as invalid. Column defaults are encoded the same way.
+  ([#144](https://github.com/bekzod818/faststudio/issues/144))
+
 - Signing out (or signing out everywhere) no longer sends `GET /auth/me`
   and `GET /meta` again with the ended session, answered `401`. The
   navigation to the login page renders in a transition, so it could finish

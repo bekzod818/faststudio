@@ -699,7 +699,7 @@ column type (`TypeDecorator.impl` unwrapped), most specific first.
 | `Text`, `UnicodeText` | `text` | string | – | textarea | truncated |
 | `Integer`, `SmallInteger`, `BigInteger` | `integer` | number | strict int | number | right-aligned |
 | `Float`, `Double`, `Numeric(asdecimal=False)` | `float` | number | finite float | number | right-aligned |
-| `Numeric` | `decimal` | string | `Decimal` | decimal text | right-aligned |
+| `Numeric` | `decimal` | string in plain positional notation (`"10000"`, never `"1E+4"`) | `Decimal` | decimal text | right-aligned |
 | `Boolean` | `boolean` | boolean | strict bool | switch | icon |
 | `Date` | `date` | `YYYY-MM-DD` | date | date picker | date |
 | `DateTime` | `datetime` | ISO 8601 | datetime | datetime-local | datetime |
