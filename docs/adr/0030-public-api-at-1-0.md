@@ -689,3 +689,8 @@ ADR-0029:
   re-confirmed against the 1.0.0rc1 head (`FROZEN_MODULES`, the top-level
   `__all__`, docs/architecture.md "Public API"); it is re-confirmed again
   on the M73 1.0.0 head before the tag.
+- **Record (M73, PR #126):** the frozen list was re-confirmed against the
+  1.0.0 commit `c4372d6` before the tag, and found unchanged. The PR's
+  final head `d65c826` changed only CHANGELOG.md, SECURITY.md and
+  ADR-0029's wording (none of `src/`, `tests/stability/`,
+  docs/architecture.md). v1.0.0 was tagged on the merge commit `8a6fed0`.
