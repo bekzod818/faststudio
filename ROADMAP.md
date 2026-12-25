@@ -85,7 +85,7 @@ Follow-up after 0.7.0, *done in 0.7.1*: disposing the host engine stops the
 sync engine wrapper's idle worker threads (no public API change; ADR-0027
 amendment).
 
-## v1.0 — Stable public API (planned: [docs/plans/v1.0.md](docs/plans/v1.0.md))
+## v1.0 — Stable public API (released; [docs/plans/v1.0.md](docs/plans/v1.0.md))
 
 - Public API audit: every public name, `Admin` argument, `ModelAdmin`
   option, HTTP route, CLI command and wire name gets a verdict *(ADR-0030)*
@@ -97,6 +97,19 @@ amendment).
   promise
 - Path: 0.8.0 (released) ships the audit's fixes, `help_texts` and the
   deprecation machinery, with no deprecations; then 1.0.0rc1 and 1.0.0
+
+## v1.1 — Accessible, and safe to run in public (planned: [docs/plans/v1.1.md](docs/plans/v1.1.md))
+
+- Accessibility to WCAG 2.2 AA: contrast tokens, page titles, focus on
+  navigation, skip link, disabled selects, a conformance statement
+- Controls for public deployments, each off by default: a sign-in notice,
+  protected accounts, rate limits for writes and exports, an upload quota
+  *(ADR-0031)*
+- Relation, date, datetime and number range list filters *(ADR-0032)*
+- Localized labels for enum choices *(ADR-0033)*
+- Deferred to v1.2: actions with parameters (#139), galleries (#140),
+  dashboard widgets over adapted and related fields (#142), large-table
+  search (#150)
 
 ## Post-1.0 (not planned)
 
