@@ -78,6 +78,8 @@ describe("ChartWidget", () => {
     const other = present(svg.querySelector('[data-bar][data-other="true"]'));
     const plain = present(svg.querySelector('[data-bar][data-other="false"]'));
     expect(other.getAttribute("class")).not.toBe(plain.getAttribute("class"));
+    // A solid token with 3:1 against the card (#160; contrast.test.ts checks it).
+    expect(other.getAttribute("class")).toBe("fill-chart-other");
     expect(within(svg as unknown as HTMLElement).getByText("Other")).toBeInTheDocument();
     expect(within(svg as unknown as HTMLElement).getByText("(none)")).toBeInTheDocument();
   });
@@ -115,7 +117,7 @@ describe("ChartWidget", () => {
   it("shows the same data as a table with the toggle", async () => {
     const user = userEvent.setup();
     renderChart(BAR, CATEGORIES);
-    const toggle = screen.getByRole("button", { name: "Show as table" });
+    const toggle = screen.getByRole("button", { name: "Show as table: Orders by status" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("table")).toBeNull();
     await user.click(toggle);
@@ -146,11 +148,27 @@ describe("ChartWidget", () => {
     expect(screen.getByRole("img")).toBeVisible();
   });
 
+  it("names each toggle after its chart, starting with the visible text (#159)", () => {
+    render(
+      <>
+        <ChartWidget widget={BAR} data={CATEGORIES} />
+        <ChartWidget widget={LINE} data={DAYS} />
+      </>,
+    );
+    const toggles = screen.getAllByRole("button");
+    // WCAG 2.5.3: the name contains the visible label, so speech input finds it.
+    expect(toggles.map((toggle) => toggle.textContent)).toEqual(["Show as table", "Show as table"]);
+    expect(toggles.map((toggle) => toggle.getAttribute("aria-label"))).toEqual([
+      "Show as table: Orders by status",
+      "Show as table: Orders per day",
+    ]);
+  });
+
   it("toggles from the keyboard", async () => {
     const user = userEvent.setup();
     renderChart(BAR, CATEGORIES);
     await user.tab();
-    const toggle = screen.getByRole("button", { name: "Show as table" });
+    const toggle = screen.getByRole("button", { name: "Show as table: Orders by status" });
     expect(toggle).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("table")).toBeVisible();
@@ -175,7 +193,7 @@ describe("ChartWidget", () => {
         points: [{ key: "PAID", label: "Paid", value: "12345678901234567.89", other: false }],
       },
     );
-    await user.click(screen.getByRole("button", { name: "Show as table" }));
+    await user.click(screen.getByRole("button", { name: "Show as table: Orders by status" }));
     expect(
       screen.getByRole("cell", { name: formatNumber("12345678901234567.89", "en") }),
     ).toBeVisible();
@@ -190,7 +208,7 @@ describe("ChartWidget", () => {
     expect(screen.getByRole("img")).toHaveAccessibleName(
       /^Line chart of Count by Created, 4 points/u,
     );
-    await user.click(screen.getByRole("button", { name: "Show as table" }));
+    await user.click(screen.getByRole("button", { name: "Show as table: Orders per day" }));
     const table = screen.getByRole("table", { name: "Orders per day" });
     const firstCell = present(within(table).getAllByRole("cell")[0]);
     expect(firstCell.textContent).toBe(

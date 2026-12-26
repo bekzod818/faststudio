@@ -16,6 +16,17 @@ const routes = [
 ];
 
 describe("LoginPage", () => {
+  it("is titled as the sign-in page of the admin (#155)", async () => {
+    renderRoutes(routes, {
+      client: fakeClient(),
+      path: "/login",
+      config: { ...DEV_CONFIG, locales: ["en", "ru"], titles: { en: "Shop", ru: "Магазин" } },
+    });
+    expect(document.title).toBe("Sign in · Shop");
+    await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+    expect(document.title).toBe("Войти · Магазин");
+  });
+
   it("validates before submitting", async () => {
     const post = vi.fn();
     renderRoutes(routes, { client: fakeClient({ post }), path: "/login" });

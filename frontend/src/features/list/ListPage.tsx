@@ -7,6 +7,7 @@ import { ApiError } from "@/api/client";
 import { isForbidden } from "@/api/errors";
 import type { FieldMeta, ModelMeta, Row } from "@/api/contract.gen";
 import { useList, useMeta } from "@/api/hooks";
+import { PageHeading } from "@/app/PageHeading";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -153,7 +154,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
     <section className="flex flex-col gap-4">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-2xl font-semibold">{model.name_plural}</h1>
+          <PageHeading>{model.name_plural}</PageHeading>
           {list.data !== undefined && (
             <p className="text-sm text-muted-foreground">
               {pluralText("common.records", list.data.total)}

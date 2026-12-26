@@ -10,8 +10,10 @@ export const NativeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttributes<H
       <select
         ref={ref}
         className={cn(
-          "h-9 rounded-md border border-border bg-background px-2 text-sm",
+          "h-9 rounded-md border border-input bg-background px-2 text-sm",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          // As Input and Textarea: a read-only field must not look editable (#134).
+          "disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
         {...props}

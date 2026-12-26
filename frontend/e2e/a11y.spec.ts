@@ -2,13 +2,16 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./credentials";
-import { RBAC_PORT } from "./ports";
-import { expectClean, watch, watchSignedIn } from "./helpers";
+import { LOCALES_PORT, RBAC_PORT } from "./ports";
+import { expectClean, toastText, watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
 
 // Accessibility checks (docs/accessibility.md): axe-core against WCAG 2.2
-// A and AA in both color schemes, plus what axe cannot see: keyboard focus
-// in dialogs and the combobox, visible focus, and reflow at 320 CSS pixels.
+// A and AA in both color schemes (English, and Uzbek and Russian on the
+// three-locale server), plus what axe cannot see: keyboard focus
+// in dialogs and the combobox, visible focus, reflow at 320 CSS pixels, page
+// titles, focus after navigation, the skip link, the disabled look of a
+// select and saving an unchanged form.
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SCHEMES = ["light", "dark"] as const;
 type Scheme = (typeof SCHEMES)[number];
@@ -61,6 +64,20 @@ const FOCUS_IN_DIALOG = `(() => {
   return document.querySelector("dialog[open]")?.contains(el) ?? false;
 })()`;
 const PAGE_WIDTH = "document.documentElement.scrollWidth";
+const FOCUS_IN_MAIN = `document.querySelector("main")?.contains(document.activeElement) ?? false`;
+// A list filter disabled in place: no page of examples/basic has a read-only
+// select, and the look comes from the shared NativeSelect either way.
+const DISABLED_SELECT_LOOK = `(() => {
+  const select = document.querySelector("main select");
+  select.disabled = true;
+  const style = getComputedStyle(select);
+  return { opacity: style.opacity, cursor: style.cursor };
+})()`;
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+/** examples/basic keeps the default `Admin(title=)`. */
+const ADMIN_TITLE = "FastStudio";
 
 /** Controls whose outline, shadow and border do not change when focused. */
 async function withoutFocusIndicator(page: Page): Promise<string[]> {
@@ -168,6 +185,93 @@ test.describe("examples/basic", () => {
   });
 });
 
+test.describe("examples/basic: keyboard and screen reader aids", () => {
+  test.use({ storageState: SESSION });
+
+  test("every page has its own title, led by its heading (#155)", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    const titles: string[] = [];
+    for (const [what, url] of PAGES) {
+      await page.goto(url);
+      const heading = page.getByRole("heading", { level: 1 });
+      await expect(heading).toBeVisible();
+      const name = ((await heading.textContent()) ?? "").trim();
+      await expect(page, what).toHaveTitle(`${name} · ${ADMIN_TITLE}`);
+      titles.push(await page.title());
+    }
+    expect(new Set(titles).size, titles.join(" | ")).toBe(PAGES.length);
+    await expectClean(page, state);
+  });
+
+  test("in-app navigation moves focus to the new page's heading (#156)", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    await page.goto("./");
+    const dashboard = page.getByRole("heading", { level: 1, name: "Dashboard" });
+    await expect(dashboard).toBeVisible();
+    await expect(dashboard).not.toBeFocused(); // not on the first load
+    await page
+      .getByRole("navigation", { name: "Models" })
+      .getByRole("link", { name: "Products" })
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "Products" })).toBeFocused();
+    // A search changes only the query string: focus stays where the admin is typing.
+    const search = page.getByRole("searchbox", { name: "Search products" });
+    await search.fill("a");
+    await expect(page).toHaveURL(/[?&]q=a/);
+    await page.waitForLoadState("networkidle");
+    await expect(search).toBeFocused();
+    // Into a form: its heading, announced as the new page.
+    await page.getByRole("link", { name: "Add product" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Add product" })).toBeFocused();
+    await expectClean(page, state);
+  });
+
+  test("the skip link is the first stop and moves focus to main (#157)", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    await page.goto("./models/products");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const skip = page.getByRole("link", { name: "Skip to main content" });
+    expect((await skip.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1); // hidden until focused
+    await page.keyboard.press("Tab");
+    await expect(skip).toBeFocused();
+    expect((await skip.boundingBox())?.width ?? 0).toBeGreaterThan(20); // shown while focused
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("main")).toBeFocused();
+    await expect(page).toHaveURL(/\/models\/products$/); // no hash, no new history entry
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate<boolean>(FOCUS_IN_MAIN)).toBe(true);
+    await expectClean(page, state);
+  });
+
+  test("a disabled select looks disabled, like the other fields (#134)", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    await page.goto("./models/products");
+    await expect(page.locator("main select").first()).toBeVisible();
+    expect(await page.evaluate(DISABLED_SELECT_LOOK)).toEqual({
+      opacity: "0.5",
+      cursor: "not-allowed",
+    });
+    await expectClean(page, state);
+  });
+
+  test("saving an unchanged form says so and sends nothing (#158)", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET") writes.push(`${request.method()} ${request.url()}`);
+    });
+    await page.goto("./models/products/items/1");
+    const save = page.getByRole("button", { name: "Save changes" });
+    await expect(save).toBeEnabled();
+    await save.focus();
+    await page.keyboard.press("Enter");
+    await expect(toastText(page, "No changes to save.")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(writes).toEqual([]);
+    await expectClean(page, state);
+  });
+});
+
 test("a sign-in error is readable in both modes", async ({ page }) => {
   // One failed attempt, as a fresh username: it counts against the server's
   // per-client login budget, never against the shared test admin's.
@@ -184,12 +288,71 @@ test("a sign-in error is readable in both modes", async ({ page }) => {
   await expectClean(page, state);
 });
 
+// tests/e2e/locales_server.py (en, uz, ru; the host's labels per locale):
+// the same axe checks on the built-in Uzbek and Russian text. It has no
+// password endpoints, so the password page is checked in English only
+// (examples/rbac, below). One sign-in for the whole test (login budget); the
+// locale is switched through the stored choice (faststudio:locale), as the
+// language switcher keeps it.
+test.describe("tests/e2e/locales_server.py", () => {
+  test.use({ baseURL: `http://127.0.0.1:${LOCALES_PORT}/admin/` });
+
+  const LOCALES = ["uz", "ru"] as const;
+  const ROUTES = [
+    ["the dashboard", "./"],
+    ["a list", "./models/notes"],
+    ["a record", "./models/notes/items/1"],
+  ] as const;
+
+  async function storeLocale(page: Page, locale: string): Promise<void> {
+    await page.evaluate(`localStorage.setItem("faststudio:locale", "${locale}")`);
+  }
+
+  test("Uzbek and Russian pages pass axe in both modes", async ({ page }) => {
+    const state = await watch(page);
+    await page.goto("./login");
+    for (const locale of LOCALES) {
+      await storeLocale(page, locale);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      for (const scheme of SCHEMES) {
+        await setScheme(page, scheme);
+        await expectAccessible(page, `sign-in page (${locale}, ${scheme})`);
+      }
+    }
+    await page.locator("#username").fill(USERNAME);
+    await page.locator("#password").fill(PASSWORD);
+    state.signedIn = true;
+    await page.locator("button[type=submit]").click();
+    await expect(page).not.toHaveURL(/\/login/u);
+    for (const locale of LOCALES) {
+      await storeLocale(page, locale);
+      for (const [what, url] of ROUTES) {
+        await page.goto(url);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        for (const scheme of SCHEMES) {
+          await setScheme(page, scheme);
+          await expectAccessible(page, `${what} (${locale}, ${scheme})`);
+        }
+      }
+    }
+    // The record checked is its edit form (Russian, the last locale), not a missing page.
+    await page.goto("./models/notes/items/1");
+    await expect(page.getByRole("button", { name: "Сохранить изменения" })).toBeVisible();
+    await expectClean(page, state);
+  });
+});
+
 test.describe("examples/rbac", () => {
   test.use({ baseURL: `http://127.0.0.1:${RBAC_PORT}/admin/` });
 
   test("contrib.auth pages, the combobox and dialogs", async ({ page }) => {
     const state = await watch(page);
     await page.goto("./login");
+    await expect(page).toHaveTitle(/^Sign in · ./u);
     for (const scheme of SCHEMES) {
       await setScheme(page, scheme);
       await expectAccessible(page, `sign-in page (${scheme})`);
@@ -211,7 +374,10 @@ test.describe("examples/rbac", () => {
         "./account/password",
       ]) {
         await page.goto(url);
-        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        const heading = page.getByRole("heading", { level: 1 });
+        await expect(heading).toBeVisible();
+        const name = ((await heading.textContent()) ?? "").trim();
+        await expect(page, url).toHaveTitle(new RegExp(`^${escapeRegExp(name)} · .`, "u"));
         await page.waitForLoadState("networkidle");
         await expectAccessible(page, `${url} (${scheme})`);
       }
@@ -248,6 +414,10 @@ test.describe("examples/rbac", () => {
     await setPassword.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog")).toBeVisible();
+    // A dialog that holds a form starts on its first field (#161).
+    await expect(
+      page.getByRole("dialog").getByLabel("New password", { exact: true }),
+    ).toBeFocused();
     await expectAccessible(page, "set-password dialog");
     await expectFocusReturns(page, setPassword);
 

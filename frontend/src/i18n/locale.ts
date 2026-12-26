@@ -72,10 +72,28 @@ export function useTitle(config: AppConfig): string {
   return titleFor(config, useI18n().locale);
 }
 
-/** `<html lang>` and the page title of `locale`. */
+/** The heading of the page on screen, if one is shown: the document title starts with it. */
+let pageName: string | null = null;
+
+/** `<page> · <admin title>` (WCAG 2.4.2), or the admin title alone without a page. */
+export function documentTitle(page: string | null, adminTitle: string): string {
+  return page === null || page === "" ? adminTitle : `${page} · ${adminTitle}`;
+}
+
+/** `<html lang>` and the document title of `locale`, keeping the page on screen. */
 export function applyDocument(locale: Locale, config: AppConfig, doc: Document = document): void {
   doc.documentElement.lang = locale;
-  doc.title = titleFor(config, locale);
+  doc.title = documentTitle(pageName, titleFor(config, locale));
+}
+
+/** Name the page on screen (null: none) and update the title in the active locale. */
+export function setPageName(
+  name: string | null,
+  config: AppConfig,
+  doc: Document = document,
+): void {
+  pageName = name;
+  doc.title = documentTitle(name, titleFor(config, active));
 }
 
 /** Remember `locale` for the next visit; storage errors are ignored. */

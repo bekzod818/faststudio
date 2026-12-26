@@ -50,6 +50,7 @@ export const uz = {
   app: {
     models: "Modellar",
     loadingPage: "Sahifa yuklanmoqda",
+    skipToContent: "Asosiy kontentga oʻtish",
     poweredBy: "FastStudio asosida",
     language: "Til",
     sessionEnded: "Seansingiz tugadi. Qaytadan kiring.",
@@ -128,6 +129,7 @@ export const uz = {
     noRecords: "Hali yozuvlar yoʻq.",
     topOnly: "Faqat eng katta toifalar koʻrsatilgan.",
     showTable: "Jadval koʻrinishida",
+    showTableFor: "Jadval koʻrinishida: {title}",
     group: "Guruh",
     count: "Soni",
     remainder: "Boshqalar",
@@ -193,6 +195,7 @@ export const uz = {
     leave: "Sahifadan chiqasizmi?",
     leaveText: "Saqlanmagan oʻzgarishlar bor. Chiqib ketsangiz, ular yoʻqoladi.",
     saveFailed: "Saqlab boʻlmadi. Qayta urining.",
+    noChanges: "Saqlash uchun oʻzgarishlar yoʻq.",
     manyCapped:
       "Bu yozuvda {max} tadan koʻp bogʻlanish bor ({field}), shuning uchun faqat dastlabki {max} tasi koʻrsatilgan va maydonni bu yerda tahrirlab boʻlmaydi.",
     openLink: "Havolani ochish",

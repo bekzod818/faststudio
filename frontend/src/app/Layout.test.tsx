@@ -1,10 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect, useState } from "react";
 import type { RouteObject } from "react-router-dom";
 
 import { queryKeys } from "@/api/hooks";
 import { Layout } from "@/app/Layout";
+import { PageHeading } from "@/app/PageHeading";
 import { fakeClient, renderRoutes } from "@/test/render";
 
 /** Makes the layout's `navigate()` reject, to drive the sign-out failure path. */
@@ -114,5 +116,110 @@ describe("Layout sign-out", () => {
     });
     expect(screen.queryByText("home page")).toBeNull();
     expect(screen.getByRole("status")).toBeVisible();
+  });
+});
+
+/** A page whose heading appears a moment after it renders (a page still loading). */
+function LatePage() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShown(true);
+    }, 20);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return shown ? <PageHeading>Late</PageHeading> : <p role="status">loading</p>;
+}
+
+function pageRoutes(): RouteObject[] {
+  return [
+    {
+      element: <Layout />,
+      children: [
+        { index: true, element: <PageHeading>Home</PageHeading> },
+        {
+          path: "other",
+          element: (
+            <>
+              <PageHeading>Other</PageHeading>
+              <button type="button">in page</button>
+            </>
+          ),
+        },
+        { path: "late", element: <LatePage /> },
+      ],
+    },
+  ];
+}
+
+describe("Layout skip link (#157)", () => {
+  it("is the first focusable element and moves focus to main", async () => {
+    renderRoutes(pageRoutes(), { client: client() });
+    await screen.findByRole("heading", { name: "Home" });
+    await userEvent.tab();
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveFocus();
+    expect(skip).toHaveAttribute("href", "#fs-main");
+    await userEvent.keyboard("{Enter}");
+    const main = screen.getByRole("main");
+    expect(main).toHaveFocus();
+    expect(main).toHaveAttribute("id", "fs-main");
+    expect(main).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("does not change the route", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client(), path: "/other" });
+    await userEvent.click(await screen.findByRole("link", { name: "Skip to main content" }));
+    expect(router.state.location.pathname).toBe("/other");
+    expect(router.state.location.hash).toBe("");
+  });
+});
+
+describe("Layout focus after navigation (#156)", () => {
+  it("leaves focus alone on the first page", async () => {
+    renderRoutes(pageRoutes(), { client: client() });
+    expect(await screen.findByRole("heading", { name: "Home" })).not.toHaveFocus();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("moves focus to the new page's h1", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client() });
+    await screen.findByRole("heading", { name: "Home" });
+    await act(() => router.navigate("/other"));
+    expect(screen.getByRole("heading", { level: 1, name: "Other" })).toHaveFocus();
+  });
+
+  it("keeps focus when only the query string changes", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client(), path: "/other" });
+    const button = await screen.findByRole("button", { name: "in page" });
+    button.focus();
+    await act(() => router.navigate("/other?q=x&page=2"));
+    expect(button).toHaveFocus();
+  });
+
+  it("does not take focus back when the admin moved on before the heading appeared", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client() });
+    await screen.findByRole("heading", { name: "Home" });
+    await act(() => router.navigate("/late"));
+    expect(screen.getByRole("status")).toHaveTextContent("loading");
+    // Tabbed to the header while the page loads: that is where they are now.
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    const heading = await screen.findByRole("heading", { level: 1, name: "Late" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(heading).not.toHaveFocus();
+    expect(signOut).toHaveFocus();
+  });
+
+  it("focuses a heading that appears once the page has loaded", async () => {
+    const { router } = renderRoutes(pageRoutes(), { client: client() });
+    await screen.findByRole("heading", { name: "Home" });
+    await act(() => router.navigate("/late"));
+    expect(screen.getByRole("status")).toHaveTextContent("loading");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Late" })).toHaveFocus();
+    });
   });
 });

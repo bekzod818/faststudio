@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { MetaResponse } from "@/api/contract.gen";
 import { useMeta } from "@/api/hooks";
 import { modelIcon } from "@/app/icons";
+import { PageHeading } from "@/app/PageHeading";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { DashboardWidgets } from "@/features/dashboard/DashboardWidgets";
 import { useI18n } from "@/i18n/locale";
@@ -11,7 +12,7 @@ export function DashboardPage() {
   const { t } = useI18n();
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">{t("dashboard.title")}</h1>
+      <PageHeading className="mb-4">{t("dashboard.title")}</PageHeading>
       <DashboardBody />
     </section>
   );

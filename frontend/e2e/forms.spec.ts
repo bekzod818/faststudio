@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import { expectClean, signIn, toastText, watch, type Watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
@@ -79,7 +79,7 @@ test("edits only what changed and shows it in the list", async ({ page }) => {
   const title = uniqueTitle();
   await createTask(page, title);
   const save = page.getByRole("button", { name: "Save changes" });
-  await expect(save).toBeDisabled();
+  await expect(save).toBeEnabled(); // always reachable (#158)
   const patch = page.waitForRequest(
     (request) => request.method() === "PATCH" && request.url().includes("/models/tasks/items/"),
   );
@@ -87,7 +87,17 @@ test("edits only what changed and shows it in the list", async ({ page }) => {
   await save.click();
   expect((await patch).postDataJSON()).toEqual({ priority: 9 });
   await expect(toastText(page, "Changes saved.")).toBeVisible();
-  await expect(save).toBeDisabled();
+  // Saved: nothing is left to send, and Save says so without a request.
+  const writes: string[] = [];
+  const recordWrite = (request: Request) => {
+    if (request.method() !== "GET") writes.push(`${request.method()} ${request.url()}`);
+  };
+  page.on("request", recordWrite);
+  await save.click();
+  await expect(toastText(page, "No changes to save.")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  page.off("request", recordWrite);
+  expect(writes).toEqual([]);
   await page.getByRole("main").getByRole("link", { name: "Tasks" }).click();
   await page.getByRole("searchbox", { name: "Search tasks" }).fill(title);
   const row = page.getByRole("row", { name: new RegExp(title) });

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { translate, useI18n } from "@/i18n/locale";
+import { toast } from "@/lib/toast";
 import { setUnsavedChanges, skipsGuard } from "@/lib/unsaved";
 
 import {
@@ -121,6 +122,12 @@ export function RecordForm(props: RecordFormProps) {
     // dirtyFields, whose shape for list values is per item.
     const start = form.formState.defaultValues as FormValues | undefined;
     const changed = mode === "edit" ? changedNames(values, start ?? {}) : undefined;
+    // Save stays enabled so everyone can find it (#158); with nothing to
+    // send it says so (a polite status) and makes no request.
+    if (changed?.size === 0) {
+      toast.info(t("form.noChanges"));
+      return;
+    }
     const { body, errors } = buildBody(fields, values, mode, changed, truncated);
     const invalid = Object.entries(errors);
     if (invalid.length > 0) {
@@ -188,10 +195,7 @@ export function RecordForm(props: RecordFormProps) {
       {(!readOnly || props.actions !== undefined) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
           {!readOnly && (
-            <Button
-              type="submit"
-              disabled={isSubmitting || uploading.size > 0 || (mode === "edit" && !isDirty)}
-            >
+            <Button type="submit" disabled={isSubmitting || uploading.size > 0}>
               {isSubmitting
                 ? t("common.saving")
                 : uploading.size > 0
