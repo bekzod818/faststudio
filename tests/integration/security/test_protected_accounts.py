@@ -12,7 +12,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import httpx
 import pytest
@@ -27,6 +27,7 @@ from sqlalchemy import (
     Table,
     Uuid,
     delete,
+    event,
     insert,
     select,
     update,
@@ -49,6 +50,7 @@ from sqlalchemy.orm import (
 from faststudio import Admin, FlagAccountGuard, ModelAdmin, ModelUserBackend, hash_password
 from faststudio.actions import action
 from faststudio.api import _action_links
+from faststudio.api import actions as actions_module
 from faststudio.auth.backend import AuthBackend, AuthenticatedUser
 
 ORIGIN = "https://testserver"
@@ -135,6 +137,16 @@ project_badges = Table(
 )
 
 
+watchers = Table(
+    "p_watchers",
+    PBase.metadata,
+    Column("project_id", ForeignKey("p_projects.id", ondelete="CASCADE"), primary_key=True),
+    Column("member_id", ForeignKey("p_members.id"), primary_key=True),
+)
+
+#: The project watched by KIOSK, and the one watched by STAFF (their rows cascade).
+WATCHED = {KIOSK: ALPHA, STAFF: GAMMA}
+
 assignments = Table(
     "p_assignments",
     PBase.metadata,
@@ -153,6 +165,8 @@ class Project(PBase):
     name: Mapped[str] = mapped_column(String(50))
     members: Mapped[list[Member]] = relationship(secondary=project_members)
     badges: Mapped[list[Badge]] = relationship(secondary=project_badges)
+    #: Link rows the database removes with the project (`ON DELETE CASCADE`).
+    watchers: Mapped[list[Member]] = relationship(secondary=watchers, viewonly=True)
     #: A link table with a surrogate key; also written through `Assignment`.
     assignees: Mapped[list[Member]] = relationship(secondary=assignments, viewonly=True)
     assignment_rows: Mapped[list[Assignment]] = relationship(
@@ -221,6 +235,8 @@ def _membership_action(
     return action(label=name, permission="edit")(run)
 
 
+projects_table = cast("Table", Project.__table__)
+
 #: The assignment row of (ALPHA, KIOSK), (ALPHA, STAFF) and (GAMMA, TEMP).
 ASSIGNED = {KIOSK: 1, STAFF: 2, TEMP: 3}
 
@@ -246,7 +262,9 @@ async def _rel_add(session: AsyncSession, member: int) -> None:
 
 
 async def _rel_repoint(session: AsyncSession, member: int) -> None:
-    (await _assignment(session, TEMP)).member = await session.get(Member, member)  # type: ignore[assignment]
+    account = await session.get(Member, member)
+    assert account is not None
+    (await _assignment(session, TEMP)).member = account
 
 
 async def _other_side_id(session: AsyncSession, member: int) -> None:
@@ -254,7 +272,9 @@ async def _other_side_id(session: AsyncSession, member: int) -> None:
 
 
 async def _other_side_rel(session: AsyncSession, member: int) -> None:
-    (await _assignment(session, member)).project = await session.get(Project, BETA)  # type: ignore[assignment]
+    project = await session.get(Project, BETA)
+    assert project is not None
+    (await _assignment(session, member)).project = project
 
 
 async def _orphan(session: AsyncSession, member: int) -> None:
@@ -262,6 +282,15 @@ async def _orphan(session: AsyncSession, member: int) -> None:
     assert project is not None
     await session.refresh(project, ["assignment_rows"])
     project.assignment_rows.remove(await _assignment(session, member))
+
+
+async def _nested(session: AsyncSession, member: int) -> None:
+    """Link inside savepoints: releasing one is refused as a commit (as on 1.0)."""
+    async with session.begin_nested():
+        project = await session.get(Project, BETA)
+        assert project is not None
+    async with session.begin_nested():
+        session.add(ProjectMembership(project_id=BETA, member_id=member))
 
 
 async def _foreign_registry(session: AsyncSession, member: int) -> None:
@@ -299,6 +328,12 @@ LINK_WRITES: dict[str, LinkWrite] = {
     "other_side_rel": _other_side_rel,
     "orphan": _orphan,
     "foreign_registry": _foreign_registry,
+    "cascade_core": lambda session, member: session.execute(
+        delete(projects_table).where(projects_table.c.id == WATCHED[member])
+    ),
+    "cascade_bulk": lambda session, member: session.execute(
+        delete(Project).where(Project.id == WATCHED[member])
+    ),
     "bulk_insert": lambda session, member: session.execute(
         insert(ProjectMembership), [{"project_id": BETA, "member_id": member}]
     ),
@@ -474,6 +509,7 @@ class ProjectAdmin(ModelAdmin, model=Project):
         award_row,
         recruit,
         *_link_writes(),
+        _link_write("nested_kiosk", _nested, KIOSK),
     )
 
 
@@ -554,6 +590,10 @@ async def db(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
         session.add_all(
             Assignment(id=ASSIGNED[member], project_id=project, member_id=member)
             for member, project in ((KIOSK, ALPHA), (STAFF, ALPHA), (TEMP, GAMMA))
+        )
+        await session.execute(
+            insert(watchers),
+            [{"project_id": project, "member_id": member} for member, project in WATCHED.items()],
         )
         await session.commit()
     yield engine
@@ -1264,12 +1304,14 @@ async def _rows(db: AsyncEngine) -> tuple[object, ...]:
         projects = (await session.execute(select(Project.__table__))).all()
         badges = (await session.execute(select(project_badges))).all()
         assigned = (await session.execute(select(assignments))).all()
+        watching = (await session.execute(select(watchers))).all()
     return (
         await _state(db),
         await _links(db),
         sorted(map(tuple, projects)),
         sorted(badges),
         sorted(assigned),
+        sorted(watching),
     )
 
 
@@ -1505,3 +1547,56 @@ async def test_link_writes_are_watched_on_every_engine_of_the_session(
             rows = (await conn.execute(select(project_members))).all()
         # KIOSK's link stayed, no new one was added; STAFF's insert went through.
         assert sorted(map(tuple, rows)) == [(ALPHA, KIOSK), (BETA, STAFF)]
+
+
+async def test_a_connection_begun_again_is_watched_once_and_detached(db: AsyncEngine) -> None:
+    """Savepoints begin the session's connection again (`after_begin`): one listener, removed."""
+    watch = _action_links.LinkWatch(_action_links.Found({}, frozenset()))
+    async with AsyncSession(db) as session:
+        conn = (await session.connection()).sync_connection
+        assert conn is not None
+        with actions_module._watching(session, watch, [conn]):
+            for _ in range(2):
+                async with session.begin_nested():
+                    await session.execute(select(1))
+            assert event.contains(conn, "before_execute", watch.before_execute)
+        assert not event.contains(conn, "before_execute", watch.before_execute)
+        assert not event.contains(session.sync_session, "after_begin", watch.before_execute)
+
+
+class _SpyWatch(_action_links.LinkWatch):
+    """A `LinkWatch` remembering the connections it saw (to check they are detached)."""
+
+    seen: ClassVar[list[tuple[Any, Any]]] = []
+
+    def before_execute(self, conn: Any, *args: Any) -> None:
+        type(self).seen.append((conn, self))
+        super().before_execute(conn, *args)
+
+
+@pytest.mark.parametrize(
+    ("backend", "watched"),
+    [(_backend(), True), (_backend(protected_usernames=()), False)],
+    ids=["protection", "none"],
+)
+async def test_savepoints_in_custom_actions_stay_refused(
+    sign_in: SignIn,
+    db: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    watched: bool,
+) -> None:
+    """`begin_nested()` is a commit to the action check (500), with or without the watch."""
+    _SpyWatch.seen.clear()
+    monkeypatch.setattr(_action_links, "LinkWatch", _SpyWatch)
+    root = await sign_in("root")
+    before = await _rows(db)
+    response = await root.send("POST", "/models/projects/actions/nested_kiosk", {"pks": ["1"]})
+    assert response.status_code == 500, response.text
+    assert _code(response) == "internal_error"
+    assert "failed: HostCommitError" in caplog.text  # the original error, not a listener's
+    assert "InvalidRequestError" not in caplog.text
+    assert await _rows(db) == before
+    assert bool(_SpyWatch.seen) is watched
+    for conn, watch in _SpyWatch.seen:
+        assert not event.contains(conn, "before_execute", watch.before_execute)

@@ -340,7 +340,7 @@ async def _link_watch(
     mappers = {sa_inspect(registered.model), *found.mappers}
     begun = [await session.connection(bind_arguments={"mapper": m}) for m in mappers]
     connections = {c.sync_connection for c in begun if c.sync_connection is not None}
-    return _action_links.LinkWatch(found.tables), list(connections)
+    return _action_links.LinkWatch(found), list(connections)
 
 
 @contextmanager
@@ -350,19 +350,24 @@ def _watching(
     """Pass every statement on the session's connections to `watch` while the action runs.
 
     A connection the session begins meanwhile (another engine) is watched
-    too, from its first statement.
+    too, from its first statement; one begun again (a savepoint) is watched
+    once. Every listener is removed, whatever the action raised.
     """
     if watch is None:
         yield
         return
-    watched = list(connections)
+    watched: set[Connection] = set()
+
+    def attach(connection: Connection) -> None:
+        if connection not in watched:
+            event.listen(connection, "before_execute", watch.before_execute)
+            watched.add(connection)
 
     def begun(_session: Session, _transaction: object, connection: Connection) -> None:
-        event.listen(connection, "before_execute", watch.before_execute)
-        watched.append(connection)
+        attach(connection)
 
-    for connection in watched:
-        event.listen(connection, "before_execute", watch.before_execute)
+    for connection in connections:
+        attach(connection)
     sync = session.sync_session
     event.listen(sync, "after_begin", begun)
     try:

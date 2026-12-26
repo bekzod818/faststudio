@@ -34,6 +34,7 @@ UNSCOPED_BUILDERS: dict[str, str] = {
     "link_targets_statement": "protected-account check of a delete (association keys)",
     "link_sources_statement": "protected-account check of a delete (association keys)",
     "matched_links_statement": "protected-account check of a custom action (association keys)",
+    "cascaded_links_statement": "protected-account check of a cascading delete (association keys)",
 }
 
 

@@ -35,8 +35,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     linked or unlinked from another model (deleting a group it belongs to
     included, and a custom action issuing any `INSERT`, `UPDATE` or
     `DELETE` on such a link table through its session: ORM flushes, bulk
-    operations and Core statements, watched per statement and rolled back;
-    a statement it cannot analyse fails closed with `500`), or have its
+    operations, Core statements and deletes the database cascades to the
+    link rows, watched per statement and rolled back; a statement it cannot
+    analyse fails closed with `500`, such as DML inside a CTE, a prefix such
+    as `OR REPLACE` or an account value left to a default), or have its
     password set;
     signed in as it, changing its own password and "sign out everywhere"
     are refused. Each answers

@@ -538,7 +538,7 @@ the server whatever the UI shows:
 | update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
 | delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
 | create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
-| a custom action (`@action`) on another model | any `INSERT`, `UPDATE` or `DELETE` it issues through its session's connections on a link table (the association table of a many-to-many relationship to the account model, from either side) adds, removes or repoints a row of a protected account: relationship collections with or without a backref (for example `project.members.remove(viewer)`), deleting a linked record, delete-orphan, association-class rows (whatever class or registry maps them, many-to-one relationships included), ORM-enabled and legacy bulk operations, and Core `insert()`, `update()` and `delete()`. The whole action is rolled back. A statement on a link table it cannot analyse (`INSERT ... FROM SELECT`, an upsert, a SQL expression as a value, an account with a composite key) fails closed with `500` |
+| a custom action (`@action`) on another model | any `INSERT`, `UPDATE` or `DELETE` it issues through its session's connections on a link table (the association table of a many-to-many relationship to the account model, from either side) adds, removes or repoints a row of a protected account: relationship collections with or without a backref (for example `project.members.remove(viewer)`), deleting a linked record (also when the database removes the link rows: `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT` on the link table's foreign key), delete-orphan, association-class rows (whatever class or registry maps them, many-to-one relationships included), ORM-enabled and legacy bulk operations, and Core `insert()`, `update()` and `delete()`. The whole action is rolled back. A statement on a link table it cannot analyse (`INSERT ... FROM SELECT`, an upsert, a prefix such as `OR REPLACE`, DML inside a CTE, a multi-table `UPDATE` setting a link column, a SQL expression as a value, an account value left to a default or an `onupdate`, an account with a composite key) fails closed with `500` |
 | `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
 | `POST /auth/password` | the signed-in account is protected |
 | `POST /auth/sign-out-everywhere` | the signed-in account is protected |
@@ -553,9 +553,10 @@ in a mixed deployment.
 
 **What is not followed:** in custom actions, textual SQL (`text()`,
 `exec_driver_sql()`), statements run on another connection or engine than
-the action's session, and what the database does on its own
-(`ON DELETE CASCADE`, triggers). Keep link writes on the action's session,
-as SQLAlchemy statements.
+the action's session, and what the database does beyond a link table's own
+`ON DELETE` foreign keys (triggers, `ON UPDATE CASCADE`, cascades through
+another table). Keep link writes on the action's session, as SQLAlchemy
+statements.
 
 **What the SPA shows:** rows of protected accounts carry
 `account_protected: true`, and the UI hides edit, delete, set-password and

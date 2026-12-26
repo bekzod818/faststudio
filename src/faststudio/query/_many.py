@@ -9,9 +9,12 @@ from sqlalchemy import (
     Column,
     ColumnElement,
     Delete,
+    ForeignKeyConstraint,
     Insert,
     Select,
+    Table,
     Update,
+    and_,
     delete,
     func,
     insert,
@@ -136,6 +139,26 @@ def matched_links_statement(
     """
     table = statement.table
     query = select(*(table.c[column.key] for column in columns)).select_from(table)
+    if statement.whereclause is not None:
+        query = query.where(statement.whereclause)
+    return query.with_for_update()
+
+
+def cascaded_links_statement(
+    statement: Delete,
+    link: Table,
+    constraint: ForeignKeyConstraint,
+    columns: Sequence[Column[Any]],
+) -> Select[Any]:
+    """Select `columns` of the `link` rows the database removes with `statement`'s rows.
+
+    `constraint` is `link`'s foreign key to the deleted table with an
+    ``ON DELETE`` action (ADR-0031 §2). Run before `statement`, with its
+    parameters.
+    """
+    target = statement.table
+    on = and_(*(link.c[e.parent.key] == target.c[e.column.key] for e in constraint.elements))
+    query = select(*(link.c[column.key] for column in columns)).select_from(link.join(target, on))
     if statement.whereclause is not None:
         query = query.where(statement.whereclause)
     return query.with_for_update()

@@ -54,6 +54,15 @@ pairs = Table(
 )
 
 
+flex = Table(
+    "w_flex",
+    _Base.metadata,
+    Column("id", Integer, primary_key=True),
+    Column("team_id", ForeignKey("w_teams.id", ondelete="CASCADE")),
+    Column("account_id", ForeignKey("w_accounts.id"), nullable=True, onupdate=lambda: None),
+)
+
+
 class Account(_Base):
     __tablename__ = "w_accounts"
 
@@ -74,6 +83,8 @@ class Team(_Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     accounts: Mapped[list[Account]] = relationship(secondary=links)
     ranks: Mapped[list[Rank]] = relationship(secondary=pairs)
+    #: A surrogate-key link whose owner rows cascade and whose account column has `onupdate`.
+    flexible: Mapped[list[Account]] = relationship(secondary=flex, viewonly=True)
 
 
 class Link(_Base):
@@ -100,6 +111,7 @@ def conn() -> Iterator[Connection]:
         connection.execute(insert(Account), [{"id": n} for n in range(1, 6)])
         connection.execute(insert(Team), [{"id": 1}, {"id": 2}])
         connection.execute(insert(links), [{"team_id": 1, "account_id": n} for n in (1, 2, 3)])
+        connection.execute(insert(flex).values(id=1, team_id=1, account_id=4))
         yield connection
     engine.dispose()
 
@@ -107,9 +119,9 @@ def conn() -> Iterator[Connection]:
 @pytest.fixture
 def watch(conn: Connection) -> Iterator[LinkWatch]:
     found = LinkTables().of(_Guard(Account, "id", ("active",)), [Team])
-    assert set(found.tables) == {links, pairs}
+    assert set(found.tables) == {links, pairs, flex}
     assert found.tables[pairs] == frozenset({None})
-    watched = LinkWatch(found.tables)
+    watched = LinkWatch(found)
     event.listen(conn, "before_execute", watched.before_execute)
     yield watched
     event.remove(conn, "before_execute", watched.before_execute)
@@ -211,4 +223,85 @@ def test_other_statements_are_ignored(conn: Connection, watch: LinkWatch) -> Non
     conn.execute(select(links))
     conn.execute(update(Account).where(Account.id == 1).values(active=False))
     conn.execute(text("SELECT 1"))  # textual SQL is not analysed (documented)
+    watch.before_execute(conn, object(), [], {}, {})
+    other = update(Account).values(active=False).cte("other")
+    watch.before_execute(conn, select(links).add_cte(other), [], {}, {})
     assert (watch.ids, watch.unnamed) == (set(), False)
+
+
+# ------------------------------------------------------------- ADR-0031 §2 review (M76)
+
+
+def test_the_sqlalchemy_internals_it_reads_keep_their_shape() -> None:
+    """Pin each private DML attribute the watch reads, on the installed SQLAlchemy."""
+    multi = insert(links).values([{"team_id": 1, "account_id": 2}])
+    assert multi._multi_values
+    assert list(multi._multi_values[0][0]) == ["team_id", "account_id"]
+    single = insert(links).values({"team_id": 1, links.c.account_id: 2})
+    assert {key if isinstance(key, str) else key.key for key in single._values or {}} == {
+        "team_id",
+        "account_id",
+    }
+    ordered = update(links).ordered_values((links.c.account_id, 2))
+    pairs_found = vars(ordered).get("_ordered_values") or list((ordered._values or {}).items())
+    assert [key.key for key, _ in pairs_found] == ["account_id"]
+    upsert = sqlite.insert(links).values(team_id=1, account_id=2)
+    assert upsert.on_conflict_do_update(set_={"account_id": 3})._post_values_clause is not None
+    assert upsert._post_values_clause is None
+    assert insert(links).prefix_with("OR REPLACE")._prefixes
+    assert not insert(links)._prefixes
+
+
+@pytest.mark.parametrize(
+    ("statement", "params"),
+    [
+        (insert(links), [{"team_id": 2}]),  # no value: a default or the database decides
+        (insert(links), [{"team_id": 2, "who": 4}]),  # keyed by attribute, not column
+        (insert(flex).values(team_id=2), None),
+        (update(flex).where(flex.c.id == 1).values(team_id=2), None),  # `onupdate` sets it
+        (update(links).where(links.c.account_id == 1), {}),  # nothing it can read is set
+    ],
+)
+def test_missing_account_values_fail_closed(
+    conn: Connection, watch: LinkWatch, statement: Any, params: Any
+) -> None:
+    watch.before_execute(conn, statement, params or [], {}, {})
+    assert watch.unnamed
+
+
+def test_an_explicit_null_account_is_allowed(conn: Connection, watch: LinkWatch) -> None:
+    conn.execute(insert(flex).values(team_id=2, account_id=None))
+    conn.execute(update(flex).where(flex.c.id == 1).values(team_id=2, account_id=None))
+    assert (watch.ids, watch.unnamed) == ({"4"}, False)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        select(links).add_cte(delete(links).where(links.c.account_id == 1).cte("gone")),
+        update(Team)
+        .values(id=3)
+        .add_cte(insert(links).values(team_id=1, account_id=4).cte("added")),
+        insert(links).prefix_with("OR REPLACE").values(team_id=1, account_id=4),
+        update(links).prefix_with("OR IGNORE").where(links.c.account_id == 1).values(team_id=2),
+        update(Team).where(Team.id == links.c.team_id).values({links.c.account_id: 5}),
+    ],
+    ids=["dml-cte-in-select", "dml-cte-in-dml", "insert-prefix", "update-prefix", "multi-table"],
+)
+def test_statements_hiding_link_writes_fail_closed(
+    conn: Connection, watch: LinkWatch, statement: Any
+) -> None:
+    watch.before_execute(conn, statement, [], {}, {})
+    assert watch.unnamed
+
+
+def test_a_delete_cascading_to_a_link_table_names_its_accounts(
+    conn: Connection, watch: LinkWatch
+) -> None:
+    conn.execute(delete(Team).where(Team.id == 2))
+    assert (watch.ids, watch.unnamed) == (set(), False)
+    watch.before_execute(conn, delete(Team).where(Team.id == 1), [], {}, {})
+    assert (watch.ids, watch.unnamed) == ({"4"}, False)
+    watch.ids.clear()
+    watch.before_execute(conn, delete(Team), [], {}, {})  # no WHERE: every row
+    assert (watch.ids, watch.unnamed) == ({"4"}, False)
