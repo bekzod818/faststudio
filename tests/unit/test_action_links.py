@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator
 from typing import Any, cast
 
@@ -35,10 +36,14 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects import sqlite
+from sqlalchemy.engine.events import ConnectionEvents
+from sqlalchemy.event.base import _JoinedDispatcher
+from sqlalchemy.event.registry import _EventKey
 from sqlalchemy.exc import CompileError, IntegrityError, InvalidRequestError, SAWarning
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from faststudio import FlagAccountGuard
+from faststudio.api import _action_links
 from faststudio.api._action_links import (
     LinkTables,
     LinkWatch,
@@ -767,10 +772,6 @@ def test_any_other_refusal_fails_closed(
 
 def test_the_sqlalchemy_event_internals_of_the_fallback_keep_their_shape() -> None:
     """Pin the private names the SQLAlchemy < 2.0.38 fallback uses, on the installed version."""
-    from sqlalchemy.engine.events import ConnectionEvents  # noqa: PLC0415
-    from sqlalchemy.event.base import _JoinedDispatcher  # noqa: PLC0415
-    from sqlalchemy.event.registry import _EventKey  # noqa: PLC0415
-
     engine = create_engine("sqlite://").execution_options(faststudio_probe=True)
     with engine.connect() as connection:
         dispatch = connection.dispatch
@@ -808,3 +809,46 @@ def test_a_refused_after_execute_leaves_no_before_execute_listener(
     assert not event.contains(conn, "after_execute", watched.after_execute)
     conn.execute(insert(links).values(team_id=2, account_id=1))
     assert (watched.ids, watched.unnamed) == (set(), False)
+
+
+#: The private SQLAlchemy names of the fallback (imported only when SQLAlchemy refuses).
+_FALLBACK_NAMES = frozenset({"_Dispatch", "_JoinedDispatcher", "_EventKey"})
+
+
+def test_importing_the_module_does_not_need_the_private_event_names() -> None:
+    """A SQLAlchemy that renamed them still imports FastStudio (the fallback is for < 2.0.38)."""
+    assert not _FALLBACK_NAMES & vars(_action_links).keys()
+
+
+def _attached(conn: Connection, watched: LinkWatch) -> set[str]:
+    return {
+        name
+        for name in ("before_execute", "after_execute")
+        if _EventKey(conn, name, getattr(watched, name), conn).contains()
+    }
+
+
+@pytest.mark.parametrize("name", ["listen", "remove"])
+@pytest.mark.parametrize("missing", ["sqlalchemy.event.registry", "sqlalchemy.event.base", "key"])
+def test_missing_event_internals_fail_closed_with_the_refusal(
+    option_conn: Connection, monkeypatch: pytest.MonkeyPatch, name: str, missing: str
+) -> None:
+    """SQLAlchemy's own refusal is raised, and the watch stays as it was."""
+    watched = _watch()
+    if name == "remove":
+        watched.listen(option_conn)
+    before = _attached(option_conn, watched)
+    monkeypatch.setattr(event, name, _refuse)
+    if missing == "key":  # `_EventKey.listen` or `.remove` renamed
+        monkeypatch.delattr(_EventKey, name)
+    else:
+        monkeypatch.setitem(sys.modules, missing, None)
+    with pytest.raises(InvalidRequestError, match="No such event") as raised:
+        getattr(watched, name)(option_conn)
+    if raised.value.__cause__ is not None:
+        assert isinstance(raised.value.__cause__, ImportError | AttributeError)
+    monkeypatch.undo()
+    assert _attached(option_conn, watched) == before
+    if name == "remove":
+        watched.remove(option_conn)
+    assert _attached(option_conn, watched) == set()

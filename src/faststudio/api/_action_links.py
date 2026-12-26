@@ -71,8 +71,6 @@ from sqlalchemy import (
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.engine.events import ConnectionEvents
-from sqlalchemy.event.base import _Dispatch, _JoinedDispatcher
-from sqlalchemy.event.registry import _EventKey
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Mapper, QueryableAttribute, RelationshipProperty, registry
 from sqlalchemy.sql.base import DialectKWArgs
@@ -200,8 +198,12 @@ def _joined_twice(conn: Connection) -> bool:
     So does a connection of an option engine: ``Engine.execution_options()``
     and FastStudio's sync-engine wrapper (ADR-0027). SQLAlchemy < 2.0.38 then
     refuses per-connection listeners, as its check looks one join up only;
-    later versions follow the joins to the root, as this does.
+    later versions follow the joins to the root, as this does. The private
+    names are imported here, so a SQLAlchemy without them still imports
+    FastStudio (`ImportError`, or `AttributeError` for another shape).
     """
+    from sqlalchemy.event.base import _Dispatch, _JoinedDispatcher  # noqa: PLC0415
+
     dispatch = conn.dispatch
     if not isinstance(dispatch, _JoinedDispatcher) or not isinstance(
         dispatch.parent, _JoinedDispatcher
@@ -213,28 +215,48 @@ def _joined_twice(conn: Connection) -> bool:
     return isinstance(parent, _Dispatch) and parent._events is ConnectionEvents
 
 
-def _listen(conn: Connection, identifier: str, fn: Callable[..., None]) -> None:
-    """``event.listen(conn, ...)``, also where SQLAlchemy < 2.0.38 refuses `conn`.
+def _past_refusal(
+    conn: Connection,
+    identifier: str,
+    fn: Callable[..., None],
+    refused: InvalidRequestError,
+    *,
+    remove: bool,
+) -> None:
+    """Add (or remove) the listener SQLAlchemy < 2.0.38 refused, as later versions add it.
 
-    Then the listener is added as later versions add it (`_joined_twice`);
-    any other refusal propagates, so the action does not run unwatched.
+    Only for a connection `_joined_twice`; otherwise, or when SQLAlchemy's
+    private event names are missing or shaped otherwise, `refused` is raised:
+    the action does not run unwatched.
     """
     try:
-        event.listen(conn, identifier, fn)
-    except InvalidRequestError:
+        from sqlalchemy.event.registry import _EventKey  # noqa: PLC0415
+
         if not _joined_twice(conn):
-            raise
-        _EventKey(conn, identifier, fn, conn).listen()
+            raise refused
+        key = _EventKey(conn, identifier, fn, conn)
+        if remove:
+            key.remove()
+        else:
+            key.listen()
+    except (ImportError, AttributeError) as error:
+        raise refused from error
+
+
+def _listen(conn: Connection, identifier: str, fn: Callable[..., None]) -> None:
+    """``event.listen(conn, ...)``, also where SQLAlchemy < 2.0.38 refuses `conn`."""
+    try:
+        event.listen(conn, identifier, fn)
+    except InvalidRequestError as refused:
+        _past_refusal(conn, identifier, fn, refused, remove=False)
 
 
 def _remove(conn: Connection, identifier: str, fn: Callable[..., None]) -> None:
     """``event.remove(conn, ...)``, for a listener `_listen` added."""
     try:
         event.remove(conn, identifier, fn)
-    except InvalidRequestError:
-        if not _joined_twice(conn):
-            raise
-        _EventKey(conn, identifier, fn, conn).remove()
+    except InvalidRequestError as refused:
+        _past_refusal(conn, identifier, fn, refused, remove=True)
 
 
 @dataclass

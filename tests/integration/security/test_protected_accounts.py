@@ -1598,6 +1598,8 @@ def _listens(conn: Connection, identifier: str, fn: Callable[..., None]) -> bool
     try:
         return event.contains(conn, identifier, fn)
     except InvalidRequestError:
+        if not _action_links._joined_twice(conn):
+            raise
         return _EventKey(conn, identifier, fn, conn).contains()
 
 
