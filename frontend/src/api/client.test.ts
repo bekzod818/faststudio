@@ -75,6 +75,42 @@ describe("api client", () => {
     });
   });
 
+  it("exposes Retry-After (seconds) on rate-limit errors", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: "rate_limited", message: "Too many.", details: null } }),
+        { status: 429, headers: { "content-type": "application/json", "retry-after": "7" } },
+      ),
+    );
+    await expect(client.post("/x", {})).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      message: "Too many.",
+      retryAfter: 7,
+    });
+  });
+
+  it.each([
+    ["no header", undefined],
+    ["an HTTP date", "Wed, 21 Oct 2026 07:28:00 GMT"],
+    ["a negative number", "-3"],
+    ["a fraction", "1.5"],
+    ["garbage", "soon"],
+    ["an empty value", ""],
+  ])("leaves retryAfter null for %s", async (_label, value) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (value !== undefined) headers["retry-after"] = value;
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: "rate_limited", message: "Too many.", details: null } }),
+        { status: 429, headers },
+      ),
+    );
+    const error = await client.post("/x", {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).retryAfter).toBeNull();
+  });
+
   it("maps non-contract failures to internal_error", async () => {
     fetchMock.mockResolvedValueOnce(new Response("<html>bad gateway</html>", { status: 502 }));
     await expect(client.get("/x")).rejects.toMatchObject({ status: 502, code: "internal_error" });
@@ -355,6 +391,7 @@ class FakeXhr {
   body: unknown = null;
   status = 0;
   responseText = "";
+  responseHeaders: Record<string, string> = {};
   aborted = false;
   upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null };
   onload: (() => void) | null = null;
@@ -378,7 +415,11 @@ class FakeXhr {
   progress(loaded: number, total: number, lengthComputable = true) {
     this.upload.onprogress?.({ loaded, total, lengthComputable } as ProgressEvent);
   }
-  answer(status: number, body: unknown) {
+  getResponseHeader(name: string): string | null {
+    return this.responseHeaders[name.toLowerCase()] ?? null;
+  }
+  answer(status: number, body: unknown, headers: Record<string, string> = {}) {
+    this.responseHeaders = headers;
     this.status = status;
     this.responseText = typeof body === "string" ? body : JSON.stringify(body);
     this.onload?.();
@@ -441,6 +482,24 @@ describe("api client uploads", () => {
     });
     await expect(pending).rejects.toMatchObject({ status: 413, code: "payload_too_large" });
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("exposes Retry-After on a rate-limited upload, and null without one", async () => {
+    const body = { error: { code: "rate_limited", message: "Too many.", details: null } };
+    const limited = client.upload("/u", file, "a.txt");
+    last().answer(429, body, { "retry-after": "12" });
+    await expect(limited).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      message: "Too many.",
+      retryAfter: 12,
+    });
+    const busy = client.upload("/u", file, "a.txt");
+    last().answer(429, body);
+    await expect(busy).rejects.toMatchObject({ status: 429, retryAfter: null });
+    const malformed = client.upload("/u", file, "a.txt");
+    last().answer(429, body, { "retry-after": "later" });
+    await expect(malformed).rejects.toMatchObject({ status: 429, retryAfter: null });
   });
 
   it("signs out on 401 when it cannot sign in again in place", async () => {
