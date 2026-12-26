@@ -23,6 +23,7 @@ from faststudio._i18n import Text
 from faststudio.api import _audit
 from faststudio.api._authz import allowed, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api._limits import write_limit
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._protected import refuse_protected
 from faststudio.api._records import load_or_404
@@ -58,9 +59,11 @@ logger = logging.getLogger("faststudio.auth")
 
 #: Session only: the account is the signed-in user's own.
 own_router = APIRouter(prefix=API_PREFIX, dependencies=[Depends(current_user)])
-#: A model route: permissions are resolved like every other (route test).
+#: A model route: permissions are resolved like every other (route test), right after
+#: counting the write (ADR-0031 §3).
 router = APIRouter(
-    prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
+    prefix=API_PREFIX,
+    dependencies=[Depends(current_user), Depends(write_limit), Depends(resolve_permissions)],
 )
 
 

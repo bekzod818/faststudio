@@ -143,6 +143,8 @@ class Admin:
         default_locale: str | None = None,
         theme: Theme | None = None,
         login_notice: LocalizedText | None = None,
+        write_rate_limiter: RateLimiter | None = None,
+        export_rate_limiter: RateLimiter | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -247,6 +249,22 @@ class Admin:
                 characters are refused. It is public (anyone who can load the
                 sign-in page reads it): never put secrets in it. ``None`` (the
                 default) shows nothing.
+            write_rate_limiter: Counts writes per client (ADR-0031 §3): create,
+                update, delete, actions (``delete_selected`` included),
+                uploads and setting another account's password, all under one
+                key ``write:<client>``. Any `RateLimiter`, e.g.
+                ``InMemoryRateLimiter(max_attempts=60, window_seconds=60)``
+                (per process) or a shared
+                ``faststudio.contrib.redis.RedisRateLimiter``. The client is
+                ``request.client.host`` (configure your proxy headers as for
+                sign-in): IPv4 per address, IPv6 per /64, so clients behind one
+                NAT share a budget, and requests without a client share one
+                ``unknown`` bucket. Over the limit: ``429 rate_limited`` with
+                ``Retry-After``; a limiter that cannot be reached: ``503``.
+                Only signed-in requests that pass the CSRF check count.
+                ``None`` (the default) limits nothing.
+            export_rate_limiter: Counts exports per client the same way, under
+                ``export:<client>``. ``None`` (the default) limits nothing.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -311,6 +329,8 @@ class Admin:
                 if client_rate_limiter is None
                 else _validate_rate_limiter(client_rate_limiter, "client_rate_limiter")
             ),
+            write_rate_limiter=_optional_rate_limiter(write_rate_limiter, "write_rate_limiter"),
+            export_rate_limiter=_optional_rate_limiter(export_rate_limiter, "export_rate_limiter"),
             audit_log=_validate_audit_log(audit_log),
             session_store=(store := _validate_session_store(session_store)),
             store_tokens=None if store is None else StoreTokens(self._settings.secret_key),
@@ -659,6 +679,11 @@ def _validate_rate_limiter(limiter: RateLimiter | None, name: str) -> RateLimite
         msg = f"{name} must implement RateLimiter (async hit() and reset())."
         raise ConfigurationError(msg)
     return limiter
+
+
+def _optional_rate_limiter(limiter: RateLimiter | None, name: str) -> RateLimiter | None:
+    """Validate an opt-in limiter like `rate_limiter`; None keeps the limit off (ADR-0031 §3)."""
+    return None if limiter is None else _validate_rate_limiter(limiter, name)
 
 
 def _validate_field_adapters(adapters: Sequence[FieldAdapter]) -> tuple[FieldAdapter, ...]:

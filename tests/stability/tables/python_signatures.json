@@ -278,6 +278,20 @@
           "has_default": true,
           "kind": "keyword-only",
           "name": "login_notice"
+        },
+        {
+          "annotation": "RateLimiter | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "write_rate_limiter"
+        },
+        {
+          "annotation": "RateLimiter | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "export_rate_limiter"
         }
       ],
       "returns": "None"

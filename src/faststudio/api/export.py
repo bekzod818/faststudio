@@ -25,6 +25,7 @@ from faststudio.api._export import (
     plan_export,
     xlsx_file,
 )
+from faststudio.api._limits import export_limit
 from faststudio.api._paths import API_PREFIX
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue
@@ -34,7 +35,8 @@ from faststudio.query._params import parse_export_params
 from faststudio.registry import EXPORT_PERMISSION, RegisteredModel
 
 router = APIRouter(
-    prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
+    prefix=API_PREFIX,
+    dependencies=[Depends(current_user), Depends(export_limit), Depends(resolve_permissions)],
 )
 
 
