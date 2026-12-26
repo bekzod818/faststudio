@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, event
+from sqlalchemy import ColumnElement, Connection, event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,8 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio._i18n import Text, scope_locale
 from faststudio.actions import ActionRefused
-from faststudio.api import _audit, _lifecycle, _protected
-from faststudio.api._action_links import LinkedAccounts
+from faststudio.api import _action_links, _audit, _lifecycle, _protected
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -290,8 +289,6 @@ def _tracking(
     seen: dict[InstanceState[Any], object],
     forbidden_tables: frozenset[Any],
     refused: list[str],
-    *,
-    accounts: LinkedAccounts | None = None,
 ) -> Iterator[None]:
     """Collect every object flushed as new, changed or deleted (autoflushes included).
 
@@ -302,21 +299,15 @@ def _tracking(
     backref (e.g. `user.articles` after `article.author = user`) writes no
     row of its own and does not count. A link through a table in
     `forbidden_tables` (the permission association tables) is recorded in
-    `refused`, whichever side made it. With `accounts` (a guard that can
-    protect anyone), the accounts whose links change are recorded in it.
+    `refused`, whichever side made it.
     """
 
     def track(flushing: Session, _context: object, _instances: object) -> None:
         dirty = set(map(id, flushing.dirty))
-        new, deleted = set(map(id, flushing.new)), set(map(id, flushing.deleted))
         for obj in [*flushing.new, *flushing.deleted, *flushing.dirty]:
             state = sa_inspect(obj)
             links = _changed_links(state)
             refused.extend(p.key for p in links if p.secondary in forbidden_tables)
-            if accounts is not None:
-                accounts.collect(
-                    flushing, state, links, deleted=id(obj) in deleted, new=id(obj) in new
-                )
             if (
                 id(obj) in dirty
                 and not links
@@ -331,6 +322,55 @@ def _tracking(
         yield
     finally:
         event.remove(sync, "before_flush", track)
+
+
+async def _link_watch(
+    request: Request, session: AsyncSession, registered: RegisteredModel
+) -> tuple[_action_links.LinkWatch | None, list[Connection]]:
+    """Watch the link tables when the guard can protect anyone (ADR-0031 §2).
+
+    Returns the watch and the session's connections to the link tables'
+    databases (each begun if needed); none without protection.
+    """
+    context = get_context(request)
+    guard = context.capabilities.account_guard
+    if guard is None or _protected.probe_of(request) is None:
+        return None, []
+    found = context.action_links.of(guard, [r.model for r in context.registry])
+    mappers = {sa_inspect(registered.model), *found.mappers}
+    begun = [await session.connection(bind_arguments={"mapper": m}) for m in mappers]
+    connections = {c.sync_connection for c in begun if c.sync_connection is not None}
+    return _action_links.LinkWatch(found.tables), list(connections)
+
+
+@contextmanager
+def _watching(
+    session: AsyncSession, watch: _action_links.LinkWatch | None, connections: list[Connection]
+) -> Iterator[None]:
+    """Pass every statement on the session's connections to `watch` while the action runs.
+
+    A connection the session begins meanwhile (another engine) is watched
+    too, from its first statement.
+    """
+    if watch is None:
+        yield
+        return
+    watched = list(connections)
+
+    def begun(_session: Session, _transaction: object, connection: Connection) -> None:
+        event.listen(connection, "before_execute", watch.before_execute)
+        watched.append(connection)
+
+    for connection in watched:
+        event.listen(connection, "before_execute", watch.before_execute)
+    sync = session.sync_session
+    event.listen(sync, "after_begin", begun)
+    try:
+        yield
+    finally:
+        event.remove(sync, "after_begin", begun)
+        for connection in watched:
+            event.remove(connection, "before_execute", watch.before_execute)
 
 
 def _registered_for(registry: Registry, obj: object) -> RegisteredModel | None:
@@ -376,7 +416,7 @@ async def _check_affected(
     *,
     affected: dict[InstanceState[Any], object],
     refused: list[str],
-    linked: LinkedAccounts | None,
+    linked: _action_links.LinkWatch | None,
     scope: Scope,
 ) -> None:
     """Re-check every row the action added or changed (B1); refuse account rows.
@@ -472,15 +512,13 @@ async def run_action(
         else:
             affected: dict[InstanceState[Any], object] = {sa_inspect(o): o for o in objects}
             refused: list[str] = []
-            context = get_context(request)
-            rules, guard = context.escalation, context.capabilities.account_guard
+            rules = get_context(request).escalation
             tables = rules.tables if rules is not None else frozenset()
-            linked = (
-                None
-                if guard is None or _protected.probe_of(request) is None
-                else LinkedAccounts(guard)
-            )
-            with _tracking(session, affected, tables, refused, accounts=linked):
+            linked, connections = await _link_watch(request, session, registered)
+            with (
+                _tracking(session, affected, tables, refused),
+                _watching(session, linked, connections),
+            ):
                 message = await _run_host_action(request, session, registered, found, objects)
                 await session.flush()
             await _check_affected(

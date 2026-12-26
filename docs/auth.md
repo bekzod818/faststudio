@@ -266,9 +266,11 @@ class ArticleAdmin(ModelAdmin, model=Article):
   association table (granting a permission or a group membership, from either
   side), are refused (`500`): those go through the account guard and the
   escalation rules only.
-  This covers deletes too, also ORM `cascade="delete"`. Core statements
-  (`session.execute(update(...))`, `delete(...)`) and database-side
-  `ON DELETE CASCADE` are not tracked; prefer the ORM inside actions.
+  This covers deletes too, also ORM `cascade="delete"`. These row checks
+  follow ORM writes only: Core statements (`session.execute(update(...))`,
+  `delete(...)`) and database-side `ON DELETE CASCADE` are not tracked by
+  them. Links to protected accounts are watched per statement instead (see
+  [Protected accounts](#protected-accounts)).
 - Lost lock races are retried before your function runs (at most 5 attempts
   in about 2 seconds). Each wait is still bounded by the database:
   `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on
@@ -536,7 +538,7 @@ the server whatever the UI shows:
 | update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
 | delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
 | create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
-| a custom action (`@action`) on another model | its ORM writes add or remove a many-to-many link to a protected account: a relationship collection (for example `project.members.remove(viewer)`), from either side, with or without a backref; `session.delete()` of a record linked to it; or a row of a class mapped onto the association table (added, deleted or repointed). The whole action is rolled back. A link to an account that no single id names (a composite key) fails closed with `500` |
+| a custom action (`@action`) on another model | any `INSERT`, `UPDATE` or `DELETE` it issues through its session's connections on a link table (the association table of a many-to-many relationship to the account model, from either side) adds, removes or repoints a row of a protected account: relationship collections with or without a backref (for example `project.members.remove(viewer)`), deleting a linked record, delete-orphan, association-class rows (whatever class or registry maps them, many-to-one relationships included), ORM-enabled and legacy bulk operations, and Core `insert()`, `update()` and `delete()`. The whole action is rolled back. A statement on a link table it cannot analyse (`INSERT ... FROM SELECT`, an upsert, a SQL expression as a value, an account with a composite key) fails closed with `500` |
 | `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
 | `POST /auth/password` | the signed-in account is protected |
 | `POST /auth/sign-out-everywhere` | the signed-in account is protected |
@@ -549,10 +551,11 @@ protected account belongs to. What a group grants is a permission question
 Refusing those edits would lock real administrators out of their own groups
 in a mixed deployment.
 
-**What is not followed:** Core SQL statements in custom actions
-(`session.execute(insert(...))`, `delete(...)`) and database-side
-`ON DELETE CASCADE`, as for every other action check; use the ORM inside
-actions.
+**What is not followed:** in custom actions, textual SQL (`text()`,
+`exec_driver_sql()`), statements run on another connection or engine than
+the action's session, and what the database does on its own
+(`ON DELETE CASCADE`, triggers). Keep link writes on the action's session,
+as SQLAlchemy statements.
 
 **What the SPA shows:** rows of protected accounts carry
 `account_protected: true`, and the UI hides edit, delete, set-password and

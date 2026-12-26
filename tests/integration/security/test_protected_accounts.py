@@ -26,13 +26,29 @@ from sqlalchemy import (
     String,
     Table,
     Uuid,
+    delete,
+    insert,
     select,
+    update,
 )
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    load_only,
+    mapped_column,
+    registry,
+    relationship,
+)
 
 from faststudio import Admin, FlagAccountGuard, ModelAdmin, ModelUserBackend, hash_password
 from faststudio.actions import action
+from faststudio.api import _action_links
 from faststudio.auth.backend import AuthBackend, AuthenticatedUser
 
 ORIGIN = "https://testserver"
@@ -119,6 +135,15 @@ project_badges = Table(
 )
 
 
+assignments = Table(
+    "p_assignments",
+    PBase.metadata,
+    Column("id", Integer, primary_key=True),
+    Column("project_id", ForeignKey("p_projects.id")),
+    Column("member_id", ForeignKey("p_members.id")),
+)
+
+
 class Project(PBase):
     """A host model linked to the accounts without a backref."""
 
@@ -128,6 +153,33 @@ class Project(PBase):
     name: Mapped[str] = mapped_column(String(50))
     members: Mapped[list[Member]] = relationship(secondary=project_members)
     badges: Mapped[list[Badge]] = relationship(secondary=project_badges)
+    #: A link table with a surrogate key; also written through `Assignment`.
+    assignees: Mapped[list[Member]] = relationship(secondary=assignments, viewonly=True)
+    assignment_rows: Mapped[list[Assignment]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+
+
+class Assignment(PBase):
+    """An association class with many-to-one relationships on both sides."""
+
+    __table__ = assignments
+
+    id: Mapped[int]
+    project_id: Mapped[int]
+    member_id: Mapped[int]
+    member: Mapped[Member] = relationship()
+    project: Mapped[Project] = relationship(back_populates="assignment_rows")
+
+
+class ForeignMembership:
+    """A class mapped onto `Project.members`' link table in another registry."""
+
+    project_id: int
+    member_id: int
+
+
+registry().map_imperatively(ForeignMembership, project_members)
 
 
 class ProjectMembership(PBase):
@@ -167,6 +219,144 @@ def _membership_action(
 
     run.__name__ = run.__qualname__ = name
     return action(label=name, permission="edit")(run)
+
+
+#: The assignment row of (ALPHA, KIOSK), (ALPHA, STAFF) and (GAMMA, TEMP).
+ASSIGNED = {KIOSK: 1, STAFF: 2, TEMP: 3}
+
+LinkWrite = Callable[[AsyncSession, int], Awaitable[object]]
+
+
+async def _assignment(session: AsyncSession, member: int) -> Assignment:
+    row = await session.get(Assignment, ASSIGNED[member])
+    assert row is not None
+    return row
+
+
+async def _expired_repoint(session: AsyncSession, member: int) -> None:
+    """Repoint a row whose old value was never loaded (no attribute history)."""
+    query = select(Assignment).options(load_only(Assignment.id))
+    row = (await session.scalars(query.where(Assignment.id == ASSIGNED[member]))).one()
+    row.member_id = TEMP
+
+
+async def _rel_add(session: AsyncSession, member: int) -> None:
+    project, account = await session.get(Project, BETA), await session.get(Member, member)
+    session.add(Assignment(project=project, member=account))
+
+
+async def _rel_repoint(session: AsyncSession, member: int) -> None:
+    (await _assignment(session, TEMP)).member = await session.get(Member, member)  # type: ignore[assignment]
+
+
+async def _other_side_id(session: AsyncSession, member: int) -> None:
+    (await _assignment(session, member)).project_id = BETA
+
+
+async def _other_side_rel(session: AsyncSession, member: int) -> None:
+    (await _assignment(session, member)).project = await session.get(Project, BETA)  # type: ignore[assignment]
+
+
+async def _orphan(session: AsyncSession, member: int) -> None:
+    project = await session.get(Project, ALPHA)
+    assert project is not None
+    await session.refresh(project, ["assignment_rows"])
+    project.assignment_rows.remove(await _assignment(session, member))
+
+
+async def _foreign_registry(session: AsyncSession, member: int) -> None:
+    row = ForeignMembership()
+    row.project_id, row.member_id = BETA, member
+    session.add(row)
+
+
+def _bulk_update(sync: object) -> LinkWrite:
+    async def run(session: AsyncSession, member: int) -> object:
+        statement = (
+            update(Assignment)
+            .where(Assignment.id == ASSIGNED[member])
+            .values(member_id=TEMP)
+            .execution_options(synchronize_session=sync)
+        )
+        return await session.execute(statement)
+
+    return run
+
+
+def _legacy(method: str, mapper: type[Any], rows: Callable[[int], list[Any]]) -> LinkWrite:
+    async def run(session: AsyncSession, member: int) -> object:
+        return await session.run_sync(lambda sync: getattr(sync, method)(mapper, rows(member)))
+
+    return run
+
+
+#: Writes to link tables a custom action can make; each runs for KIOSK and STAFF.
+LINK_WRITES: dict[str, LinkWrite] = {
+    "expired_repoint": _expired_repoint,
+    "rel_add": _rel_add,
+    "rel_repoint": _rel_repoint,
+    "other_side_id": _other_side_id,
+    "other_side_rel": _other_side_rel,
+    "orphan": _orphan,
+    "foreign_registry": _foreign_registry,
+    "bulk_insert": lambda session, member: session.execute(
+        insert(ProjectMembership), [{"project_id": BETA, "member_id": member}]
+    ),
+    "bulk_delete": lambda session, member: session.execute(
+        delete(ProjectMembership).where(
+            ProjectMembership.project_id == ALPHA, ProjectMembership.member_id == member
+        )
+    ),
+    "bulk_update_auto": _bulk_update("auto"),
+    "bulk_update_fetch": _bulk_update("fetch"),
+    "bulk_update_none": _bulk_update(False),
+    "legacy_save": lambda session, member: session.run_sync(
+        lambda sync: sync.bulk_save_objects([ProjectMembership(project_id=BETA, member_id=member)])
+    ),
+    "legacy_insert": _legacy(
+        "bulk_insert_mappings",
+        ProjectMembership,
+        lambda member: [{"project_id": BETA, "member_id": member}],
+    ),
+    "legacy_update": _legacy(
+        "bulk_update_mappings",
+        Assignment,
+        lambda member: [{"id": ASSIGNED[member], "member_id": TEMP}],
+    ),
+    "core_insert": lambda session, member: session.execute(
+        insert(project_members).values(project_id=BETA, member_id=member)
+    ),
+    "core_insert_many": lambda session, member: session.execute(
+        insert(project_members), [{"project_id": BETA, "member_id": member}]
+    ),
+    "core_delete": lambda session, member: session.execute(
+        delete(project_members).where(
+            project_members.c.project_id == ALPHA, project_members.c.member_id == member
+        )
+    ),
+    "core_update": lambda session, member: session.execute(
+        update(project_members)
+        .where(project_members.c.project_id == ALPHA, project_members.c.member_id == member)
+        .values(project_id=BETA)
+    ),
+}
+
+
+def _link_write(name: str, write: LinkWrite, member: int) -> Callable[..., Awaitable[None]]:
+    async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request, objects
+        await write(session, member)
+
+    run.__name__ = run.__qualname__ = name
+    return action(label=name, permission="edit")(run)
+
+
+def _link_writes() -> tuple[Callable[..., Awaitable[None]], ...]:
+    return tuple(
+        _link_write(f"{name}_{who}", write, member)
+        for name, write in LINK_WRITES.items()
+        for who, member in (("kiosk", KIOSK), ("staff", STAFF))
+    )
 
 
 class SquadMembership(PBase):
@@ -283,6 +473,7 @@ class ProjectAdmin(ModelAdmin, model=Project):
         award_badge,
         award_row,
         recruit,
+        *_link_writes(),
     )
 
 
@@ -358,6 +549,11 @@ async def db(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
                 Project(id=GAMMA, name="gamma", members=[members[STAFF]]),
                 Badge(code="gold", level=1),
             ]
+        )
+        await session.flush()
+        session.add_all(
+            Assignment(id=ASSIGNED[member], project_id=project, member_id=member)
+            for member, project in ((KIOSK, ALPHA), (STAFF, ALPHA), (TEMP, GAMMA))
         )
         await session.commit()
     yield engine
@@ -1067,7 +1263,14 @@ async def _rows(db: AsyncEngine) -> tuple[object, ...]:
     async with AsyncSession(db) as session:
         projects = (await session.execute(select(Project.__table__))).all()
         badges = (await session.execute(select(project_badges))).all()
-    return await _state(db), await _links(db), sorted(map(tuple, projects)), sorted(badges)
+        assigned = (await session.execute(select(assignments))).all()
+    return (
+        await _state(db),
+        await _links(db),
+        sorted(map(tuple, projects)),
+        sorted(badges),
+        sorted(assigned),
+    )
 
 
 @pytest.mark.parametrize("identity", ["projects", "squads"])  # without and with a backref
@@ -1208,4 +1411,97 @@ async def test_custom_actions_ask_the_guard_once_and_only_about_linked_accounts(
     assert counted.calls == []  # no account link changed: no call
     keys = {"pks": [str(ALPHA), str(GAMMA)]}
     _refused(await root.send("POST", "/models/projects/actions/drop", keys))
-    assert counted.calls == [{str(KIOSK), str(STAFF)}]
+    # Every account whose link row goes: members and assignments of both.
+    assert counted.calls == [{str(KIOSK), str(STAFF), str(TEMP)}]
+
+
+@pytest.mark.parametrize("name", list(LINK_WRITES))
+async def test_every_write_to_a_link_table_is_checked(
+    sign_in: SignIn, db: AsyncEngine, name: str
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    path = f"/models/projects/actions/{name}_{{}}"
+    _refused(await root.send("POST", path.format("kiosk"), {"pks": [str(ALPHA)]}))
+    assert await _rows(db) == before
+    response = await root.send("POST", path.format("staff"), {"pks": [str(ALPHA)]})
+    assert response.status_code == 200, response.text
+    assert await _rows(db) != before
+
+
+@pytest.mark.parametrize("backend", [_backend(protected_usernames=())])
+@pytest.mark.parametrize("name", ["core_delete", "orphan", "bulk_insert"])
+async def test_link_writes_are_not_watched_without_protection(
+    sign_in: SignIn, db: AsyncEngine, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unused(*args: object) -> None:
+        raise AssertionError(args)
+
+    monkeypatch.setattr(_action_links, "LinkWatch", unused)
+    root = await sign_in("root")
+    path = f"/models/projects/actions/{name}_kiosk"
+    response = await root.send("POST", path, {"pks": [str(ALPHA)]})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("backend", [_guarded(COUNTED)])
+async def test_link_writes_ask_the_guard_once(sign_in: SignIn, counted: RuleGuard) -> None:
+    root = await sign_in("root")
+    counted.calls.clear()
+    path = "/models/projects/actions/core_update_staff"
+    assert (await root.send("POST", path, {"pks": [str(ALPHA)]})).status_code == 200
+    assert counted.calls == [{str(STAFF)}]
+
+
+@pytest.fixture
+async def other(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+    """A second database holding `Project.members`' link table (ALPHA linked to KIOSK)."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/other.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(project_members.create)
+        await conn.execute(insert(project_members).values(project_id=ALPHA, member_id=KIOSK))
+    yield engine
+    await engine.dispose()
+
+
+@pytest.mark.parametrize("where", ["binds_only", "another_engine"])
+async def test_link_writes_are_watched_on_every_engine_of_the_session(
+    app: FastAPI,
+    db: AsyncEngine,
+    other: AsyncEngine,
+    secret_key: str,
+    where: str,
+) -> None:
+    """A factory routing only through `binds=`, and a link table on another engine."""
+    binds: dict[Any, AsyncEngine] = {PBase: db}
+    if where == "another_engine":
+        binds[project_members] = other  # Core statements on it go there (a new connection)
+    maker = async_sessionmaker(binds=binds, expire_on_commit=False)
+    instance = Admin(app, session_maker=maker, auth_backend=_backend(), secret_key=secret_key)
+    for model_admin in (*SIDES["both"], ProjectAdmin):
+        instance.register(model_admin)
+    async with AsyncExitStack() as stack:
+        http = await stack.enter_async_context(
+            httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN)
+        )
+        await http.get(f"{API}/auth/me")
+        login = await http.post(
+            f"{API}/auth/login",
+            json={"username": "root", "password": PASSWORD},
+            headers={"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": ORIGIN},
+        )
+        assert login.status_code == 200, login.text
+        root = Client(http)
+        # Without a default bind, Core statements on a bare table cannot run at all.
+        orm = ("bulk_insert", "bulk_delete", "orphan")
+        names = ("core_insert", "core_delete") if where == "another_engine" else orm
+        for name in names:
+            path = f"/models/projects/actions/{name}_{{}}"
+            _refused(await root.send("POST", path.format("kiosk"), {"pks": [str(ALPHA)]}))
+            response = await root.send("POST", path.format("staff"), {"pks": [str(ALPHA)]})
+            assert response.status_code == 200, response.text
+    if where == "another_engine":
+        async with other.connect() as conn:
+            rows = (await conn.execute(select(project_members))).all()
+        # KIOSK's link stayed, no new one was added; STAFF's insert went through.
+        assert sorted(map(tuple, rows)) == [(ALPHA, KIOSK), (BETA, STAFF)]

@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any, TypeVar
 
 from sqlalchemy import (
+    Column,
     ColumnElement,
     Delete,
     Insert,
@@ -18,7 +19,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.orm import InstrumentedAttribute, RelationshipProperty, with_parent
+from sqlalchemy.orm import InstrumentedAttribute
 
 from faststudio.introspection._many import ManyToManyLink
 
@@ -125,13 +126,19 @@ def link_sources_statement(link: ManyToManyLink, target_pk: object) -> Select[An
     return select(link.local_fk).where(link.remote_fk == target_pk).distinct()
 
 
-def related_keys_statement(relation: RelationshipProperty[Any], parent: object) -> Select[Any]:
-    """Select the keys of every row `parent` is linked to through `relation` (ADR-0031 §2).
+def matched_links_statement(
+    statement: Update | Delete, columns: Sequence[Column[Any]]
+) -> Select[Any]:
+    """Select `columns` of the association rows `statement` would change (ADR-0031 §2).
 
-    Read for a custom action's delete of `parent`, whose link rows the unit
-    of work removes without loading an unloaded collection first.
+    Run before `statement`, with its parameters, so a custom action's
+    ``UPDATE`` or ``DELETE`` on a link table names the accounts it unlinks.
     """
-    return select(*relation.mapper.primary_key).where(with_parent(parent, relation.class_attribute))
+    table = statement.table
+    query = select(*(table.c[column.key] for column in columns)).select_from(table)
+    if statement.whereclause is not None:
+        query = query.where(statement.whereclause)
+    return query.with_for_update()
 
 
 def count_links_statement(

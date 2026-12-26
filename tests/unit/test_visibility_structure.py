@@ -33,7 +33,7 @@ UNSCOPED_BUILDERS: dict[str, str] = {
     # guard's protected_accounts, never to the client (documented residual, T15)
     "link_targets_statement": "protected-account check of a delete (association keys)",
     "link_sources_statement": "protected-account check of a delete (association keys)",
-    "related_keys_statement": "protected-account check of a custom action's delete (keys)",
+    "matched_links_statement": "protected-account check of a custom action (association keys)",
 }
 
 

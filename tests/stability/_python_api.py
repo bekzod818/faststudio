@@ -227,6 +227,12 @@ _OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
 #: requires the lookups in ``src/`` to be exactly these plus the
 #: ``_OPTIONAL_MEMBERS``, so a new optional member cannot appear unreviewed.
 _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
+    "faststudio.api._action_links": {
+        "_ordered_values": (
+            "SQLAlchemy 2.0 DML internal: `ordered_values()` SET pairs (2.1 keeps them in "
+            "`_values`), read by the custom-action link watch (ADR-0031 §2)"
+        ),
+    },
     "faststudio._sync_engine": {
         "<connection._dbapi.info, name>": "DBAPI connection info proxied by the sync wrapper",
         "<cursor, method>": "DBAPI cursor methods proxied by the sync wrapper",

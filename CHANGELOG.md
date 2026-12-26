@@ -33,9 +33,11 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - a protected account cannot be edited (fields, flags, groups,
     permissions), deleted (`delete_selected` refuses the whole request),
     linked or unlinked from another model (deleting a group it belongs to
-    included, and a custom action whose ORM writes change such a link: a
-    relationship collection, deleting a linked record, or a row of an
-    association class; it is rolled back), or have its password set;
+    included, and a custom action issuing any `INSERT`, `UPDATE` or
+    `DELETE` on such a link table through its session: ORM flushes, bulk
+    operations and Core statements, watched per statement and rolled back;
+    a statement it cannot analyse fails closed with `500`), or have its
+    password set;
     signed in as it, changing its own password and "sign out everywhere"
     are refused. Each answers
     `409 protected_account`, a new error code raised by FastStudio
