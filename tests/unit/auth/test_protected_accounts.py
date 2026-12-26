@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import event
+from sqlalchemy import Boolean, String, event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio import (
     Admin,
@@ -167,6 +168,40 @@ async def test_an_id_that_is_not_a_key_raises(db: AsyncEngine, raw: str) -> None
     guard = FlagAccountGuard(AdminUser, "id", ("is_active",), protected=lambda _: True)
     with pytest.raises(ValueError, match="Not an account id"):
         await _protected(db, guard, [raw])
+
+
+async def test_ids_come_back_as_they_were_asked_for(db: AsyncEngine) -> None:
+    guard = FlagAccountGuard(Operator, "uid", ("enabled",), protected=lambda _: True)
+    key = uuid.UUID(int=7)
+    asked = [str(key).upper(), str(key), "{" + str(key) + "}", str(uuid.UUID(int=99))]
+    assert set(await _protected(db, guard, asked)) == set(asked[:3])
+
+
+class _NoCase(DeclarativeBase):
+    pass
+
+
+class _NoCaseAccount(_NoCase):
+    __tablename__ = "nocase_accounts"
+
+    name: Mapped[str] = mapped_column(String(50, collation="NOCASE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+async def test_a_loaded_row_no_asked_id_names_fails_closed(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/nocase.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(_NoCase.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        session.add(_NoCaseAccount(name="Kiosk"))
+        await session.commit()
+    guard = FlagAccountGuard(_NoCaseAccount, "name", ("enabled",), protected=lambda _: True)
+    try:
+        assert set(await _protected(engine, guard, ["Kiosk"])) == {"Kiosk"}
+        with pytest.raises(ValueError, match="matches none of the ids"):
+            await _protected(engine, guard, ["kiosk"])
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.parametrize("raw", ["x", "1", ""])

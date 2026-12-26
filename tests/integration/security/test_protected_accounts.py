@@ -8,20 +8,22 @@ own field and another model's field pointing at it).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, ClassVar
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import Boolean, Column, ForeignKey, String, Table, select
+from fastapi import FastAPI, Request
+from sqlalchemy import Boolean, Column, ForeignKey, String, Table, Uuid, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from faststudio import Admin, FlagAccountGuard, ModelAdmin, ModelUserBackend, hash_password
-from faststudio.auth.backend import AuthBackend
+from faststudio.actions import action
+from faststudio.auth.backend import AuthBackend, AuthenticatedUser
 
 ORIGIN = "https://testserver"
 API = "/admin/api/v1"
@@ -64,6 +66,90 @@ class Squad(PBase):
     members: Mapped[list[Member]] = relationship(secondary=squad_members, back_populates="squads")
 
 
+class Operator(PBase):
+    """An account model keyed by UUID (ids reach the guard in any spelling)."""
+
+    __tablename__ = "p_operators"
+
+    uid: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    username: Mapped[str] = mapped_column(String(150), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=True)
+    session_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+OPERATORS = {"Kiosk": uuid.UUID(int=0xA2), "staff": uuid.UUID(int=0xB3)}
+
+
+project_members = Table(
+    "p_project_members",
+    PBase.metadata,
+    Column("project_id", ForeignKey("p_projects.id"), primary_key=True),
+    Column("member_id", ForeignKey("p_members.id"), primary_key=True),
+)
+
+
+class Project(PBase):
+    """A host model linked to the accounts without a backref."""
+
+    __tablename__ = "p_projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+    members: Mapped[list[Member]] = relationship(secondary=project_members)
+
+
+def _link_action(name: str, member: int, *, add: bool) -> Callable[..., Awaitable[None]]:
+    """A custom action adding `member` to (or removing it from) each record's `members`."""
+
+    async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request
+        account = await session.get(Member, member)
+        for obj in objects:
+            await session.refresh(obj, ["members"])
+            if add:
+                obj.members.append(account)
+            else:
+                obj.members.remove(account)
+
+    run.__name__ = run.__qualname__ = name
+    return action(label=name, permission="edit")(run)
+
+
+def _link_actions() -> tuple[Callable[..., Awaitable[None]], ...]:
+    return (
+        _link_action("enlist_kiosk", KIOSK, add=True),
+        _link_action("discharge_kiosk", KIOSK, add=False),
+        _link_action("enlist_staff", STAFF, add=True),
+        _link_action("discharge_staff", STAFF, add=False),
+    )
+
+
+def _leave_squads(name: str, member: int) -> Callable[..., Awaitable[None]]:
+    """A custom action that changes an account's own links (the account's side)."""
+
+    async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request, objects
+        account = await session.get(Member, member)
+        await session.refresh(account, ["squads"])
+        assert account is not None
+        account.squads.clear()
+
+    run.__name__ = run.__qualname__ = name
+    return action(label=name, permission="edit")(run)
+
+
+class ProjectAdmin(ModelAdmin, model=Project):
+    identity = "projects"
+    list_display = ("id", "name")
+    actions: ClassVar = (
+        *_link_actions(),
+        _leave_squads("kiosk_leaves_squads", KIOSK),
+        _leave_squads("staff_leaves_squads", STAFF),
+    )
+
+
 class MemberAdmin(ModelAdmin, model=Member):
     identity = "members"
     list_display = ("id", "username", "is_active", "is_admin")
@@ -80,7 +166,7 @@ class SquadAdmin(ModelAdmin, model=Squad):
     identity = "squads"
     list_display = ("id", "name")
     many_to_many: ClassVar[tuple[str, ...]] = ("members",)
-    actions: ClassVar = ("delete_selected",)
+    actions: ClassVar = ("delete_selected", *_link_actions())
 
 
 class PlainSquadAdmin(SquadAdmin, model=Squad):
@@ -117,10 +203,16 @@ async def db(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
         }
         session.add_all(members.values())
         session.add_all(
+            Operator(uid=uid, username=name, password_hash=HASH, session_token="t" * 43)
+            for name, uid in OPERATORS.items()
+        )
+        session.add_all(
             [
                 Squad(id=ALPHA, name="alpha", members=[members[KIOSK]]),
                 Squad(id=BETA, name="beta", members=[members[STAFF]]),
                 Squad(id=GAMMA, name="gamma"),
+                Project(id=ALPHA, name="alpha", members=[members[KIOSK], members[STAFF]]),
+                Project(id=BETA, name="beta"),
             ]
         )
         await session.commit()
@@ -143,7 +235,7 @@ def admin(
     app: FastAPI, db: AsyncEngine, secret_key: str, backend: AuthBackend, sides: str
 ) -> Admin:
     instance = Admin(app, engine=db, auth_backend=backend, secret_key=secret_key)
-    for model_admin in SIDES[sides]:
+    for model_admin in (*SIDES[sides], ProjectAdmin):
         instance.register(model_admin)
     return instance
 
@@ -478,6 +570,125 @@ async def test_routes_that_are_off_answer_404_before_the_protection(sign_in: Sig
     assert (await kiosk.send("POST", "/auth/sign-out-everywhere")).status_code == 404
     capabilities = (await kiosk.get("/meta")).json()["capabilities"]
     assert capabilities == {"change_password": False, "sign_out_everywhere": False}
+
+
+class _UpperCaseIds:
+    """`ModelUserBackend(Operator)` whose session ids are upper-case UUIDs (still valid keys)."""
+
+    def __init__(self) -> None:
+        self._inner = ModelUserBackend(
+            Operator,
+            protected_usernames=("kiosk",),
+            password_endpoints=True,
+            session_token_field="session_token",
+        )
+        self.faststudio_capabilities = self._inner.faststudio_capabilities
+
+    @staticmethod
+    def _upper(user: AuthenticatedUser | None) -> AuthenticatedUser | None:
+        return None if user is None else dataclasses.replace(user, id=user.id.upper())
+
+    async def authenticate(self, request: Any, username: str, password: str) -> Any:
+        return self._upper(await self._inner.authenticate(request, username, password))
+
+    async def get_user(self, request: Any, user_id: str) -> Any:
+        return self._upper(await self._inner.get_user(request, user_id))
+
+
+async def _operators(db: AsyncEngine) -> list[tuple[object, ...]]:
+    async with AsyncSession(db) as session:
+        return [tuple(row) for row in (await session.execute(select(Operator.__table__))).all()]
+
+
+@pytest.mark.parametrize("backend", [_UpperCaseIds()])
+async def test_an_account_id_in_another_spelling_is_still_protected(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    kiosk = await sign_in("Kiosk")
+    before = await _operators(db)
+    body = {"current_password": PASSWORD, "new_password": NEW}
+    _refused(await kiosk.send("POST", "/auth/password", body))
+    _refused(await kiosk.send("POST", "/auth/sign-out-everywhere"))
+    assert await _operators(db) == before
+    assert await kiosk.me() == 200
+    capabilities = (await kiosk.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": False, "sign_out_everywhere": False}
+    staff = await sign_in("staff")
+    assert (await staff.send("POST", "/auth/password", body)).status_code == 204
+    assert (await staff.send("POST", "/auth/sign-out-everywhere")).status_code == 204
+
+
+# --------------------------------------------------------------------------- custom actions
+
+
+Links = tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]
+
+
+async def _links(db: AsyncEngine) -> Links:
+    """The squad and project link rows, sorted."""
+    async with AsyncSession(db) as session:
+        squads = (await session.execute(select(squad_members))).all()
+        projects = (await session.execute(select(project_members))).all()
+    return sorted(map(tuple, squads)), sorted(map(tuple, projects))
+
+
+#: (model, record) where `enlist_*` adds the account and `discharge_*` removes it.
+LINKED = {"projects": (BETA, ALPHA), "squads": (GAMMA, ALPHA)}
+
+
+@pytest.mark.parametrize("identity", ["projects", "squads"])  # without and with a backref
+@pytest.mark.parametrize("verb", ["enlist", "discharge"])
+async def test_a_custom_action_changing_a_link_to_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine, identity: str, verb: str
+) -> None:
+    root = await sign_in("root")
+    record = LINKED[identity][verb == "discharge"]
+    before = await _state(db), await _links(db)
+    path = f"/models/{identity}/actions/{verb}_kiosk"
+    _refused(await root.send("POST", path, {"pks": [str(record)]}))
+    assert (await _state(db), await _links(db)) == before
+
+
+@pytest.mark.parametrize("verb", ["enlist", "discharge"])
+async def test_a_custom_action_changing_a_link_to_another_account_is_allowed(
+    sign_in: SignIn, db: AsyncEngine, verb: str
+) -> None:
+    root = await sign_in("root")
+    record = LINKED["projects"][verb == "discharge"]
+    response = await root.send(
+        "POST", f"/models/projects/actions/{verb}_staff", {"pks": [str(record)]}
+    )
+    assert response.status_code == 200, response.text
+    linked = (record, STAFF) in (await _links(db))[1]
+    assert linked is (verb == "enlist")
+
+
+@pytest.mark.parametrize("backend", [_backend(protected_usernames=())])
+@pytest.mark.parametrize("verb", ["enlist", "discharge"])
+async def test_custom_actions_are_not_checked_without_protection(
+    sign_in: SignIn, db: AsyncEngine, verb: str
+) -> None:
+    root = await sign_in("root")
+    record = LINKED["projects"][verb == "discharge"]
+    response = await root.send(
+        "POST", f"/models/projects/actions/{verb}_kiosk", {"pks": [str(record)]}
+    )
+    assert response.status_code == 200, response.text
+    assert ((record, KIOSK) in (await _links(db))[1]) is (verb == "enlist")
+
+
+async def test_a_custom_action_changing_a_protected_accounts_own_links_is_refused(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db), await _links(db)
+    path = "/models/projects/actions/{}_leaves_squads"
+    _refused(await root.send("POST", path.format("kiosk"), {"pks": [str(ALPHA)]}))
+    assert (await _state(db), await _links(db)) == before
+    # Other accounts' rows still change only through the account guard (500, a host bug).
+    response = await root.send("POST", path.format("staff"), {"pks": [str(ALPHA)]})
+    assert response.status_code == 500, response.text
+    assert (await _state(db), await _links(db)) == before
 
 
 # --------------------------------------------------------------------------- custom guards

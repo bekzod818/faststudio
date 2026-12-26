@@ -101,7 +101,7 @@ def _refusal_code(value: object) -> RefusalCode | None:
 
 
 #: `protected_accounts(session, account_ids)`, the optional member of `AccountGuard`.
-ProtectedAccounts = Callable[[AsyncSession, Collection[str]], Awaitable[object]]
+_ProtectedAccounts = Callable[[AsyncSession, Collection[str]], Awaitable[object]]
 
 
 @runtime_checkable
@@ -292,23 +292,43 @@ class FlagAccountGuard:
         """Return the ids in `account_ids` whose row the `protected` predicate accepts.
 
         Loads the rows with ``WHERE pk IN (...)`` (one query per 500 ids) and
-        calls the predicate on each. Nothing is read without a predicate.
+        calls the predicate on each. Nothing is read without a predicate. The
+        ids come back as they were asked for: every id that parses to the key
+        of an accepted row (``"A0..."`` and ``"a0..."`` name the same UUID).
 
         Raises:
-            ValueError: an id that is not a key of the model (FastStudio
-                fails the request closed).
+            ValueError: an id that is not a key of the model, or a loaded row
+                whose key matches none of the ids (FastStudio fails the
+                request closed).
 
         """
         predicate = self._protected
         if predicate is None or not account_ids:
             return frozenset()
-        keys = [self._parse_id(account) for account in account_ids]
+        asked: dict[object, set[str]] = {}
+        for account in account_ids:
+            asked.setdefault(self._parse_id(account), set()).add(account)
         pk = getattr(self._model, self._pk_field)
         found: set[str] = set()
-        for chunk in chunks(keys):
+        for chunk in chunks(list(asked)):
             rows = (await session.scalars(select(self._model).where(pk.in_(chunk)))).all()
-            found.update(str(getattr(obj, self._pk_field)) for obj in rows if predicate(obj))
+            for obj in rows:
+                if predicate(obj):
+                    found.update(self._asked_ids(asked, getattr(obj, self._pk_field)))
         return frozenset(found)
+
+    @staticmethod
+    def _asked_ids(asked: dict[object, set[str]], key: object) -> set[str]:
+        """Return the asked ids of a loaded row's key; refuse a row none of them names.
+
+        A database comparing keys loosely (a case-insensitive collation) can
+        load a row whose key equals no parsed id: never read as unprotected.
+        """
+        ids = asked.get(key)
+        if ids is None:
+            msg = "A loaded account matches none of the ids asked for."
+            raise ValueError(msg)
+        return ids
 
     async def before_write(
         self, session: AsyncSession, user: AuthenticatedUser, intent: WriteIntent
@@ -378,7 +398,7 @@ _ID_PARSERS: dict[str, Callable[[str], object]] = {
 }
 
 
-def _protected_probe(guard: AccountGuard | None) -> ProtectedAccounts | None:
+def _protected_probe(guard: AccountGuard | None) -> _ProtectedAccounts | None:
     """Return the guard's `protected_accounts`, or None when it can protect nobody.
 
     Validated at startup (`Admin`): a coroutine function or absent. A
@@ -387,7 +407,7 @@ def _protected_probe(guard: AccountGuard | None) -> ProtectedAccounts | None:
     """
     if guard is None:
         return None
-    probe: ProtectedAccounts | None = getattr(guard, "protected_accounts", None)
+    probe: _ProtectedAccounts | None = getattr(guard, "protected_accounts", None)
     if (
         isinstance(guard, FlagAccountGuard)
         and guard._protected is None

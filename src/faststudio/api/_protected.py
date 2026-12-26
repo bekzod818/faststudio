@@ -19,12 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio.api.auth import get_context
 from faststudio.api.errors import ApiError
-from faststudio.auth.guard import ProtectedAccounts, _protected_probe
+from faststudio.auth.guard import _protected_probe, _ProtectedAccounts
 
 logger = logging.getLogger("faststudio.api")
 
 
-def probe_of(request: Request) -> ProtectedAccounts | None:
+def probe_of(request: Request) -> _ProtectedAccounts | None:
     """Return the guard's `protected_accounts`, or None when no account can be protected."""
     return _protected_probe(get_context(request).capabilities.account_guard)
 
