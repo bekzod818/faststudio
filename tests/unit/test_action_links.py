@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Table,
     UniqueConstraint,
+    and_,
     bindparam,
     column,
     create_engine,
@@ -25,14 +26,16 @@ from sqlalchemy import (
     event,
     func,
     insert,
+    literal,
     literal_column,
+    or_,
     select,
     table,
     text,
     update,
 )
 from sqlalchemy.dialects import sqlite
-from sqlalchemy.exc import CompileError, SAWarning
+from sqlalchemy.exc import CompileError, IntegrityError, SAWarning
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from faststudio import FlagAccountGuard
@@ -555,12 +558,12 @@ def test_deletes_on_replacing_tables_are_still_analysed(
     assert (watch.ids, watch.unnamed) == ({"1"}, False)
 
 
-def _flip(conn: Connection, after: int) -> None:
-    """Register `flip()`: false for its first `after` calls, then true (a volatile WHERE)."""
+def _flip(conn: Connection, after: int, until: int = 1_000) -> None:
+    """Register `flip()`: true from its call `after` to `until` (a volatile WHERE)."""
     calls = iter(range(1_000))
     driver = conn.connection.driver_connection
     assert driver is not None
-    driver.create_function("flip", 0, lambda: next(calls) >= after)
+    driver.create_function("flip", 0, lambda: after <= next(calls) < until)
 
 
 @pytest.mark.parametrize(
@@ -643,3 +646,44 @@ def test_the_pre_read_follows_a_schema_translation(where: str) -> None:
         assert (watched.ids, watched.unnamed) == ({"4"}, False)
         assert connection.exec_driver_sql("SELECT * FROM other.w_links").all() == []
     engine.dispose()
+
+
+# ------------------------------------------------- ADR-0031 §2 review of ce082da (M76)
+
+#: A link UPDATE the ORM would memoize: run again after it failed past its pre-read.
+REPEATED = (
+    update(links)
+    .where(
+        or_(and_(links.c.account_id == bindparam("a"), literal(1) == bindparam("on")), func.flip())
+    )
+    .values(account_id=bindparam("n"))
+)
+
+
+def _fail_after_the_pre_read(conn: Connection) -> None:
+    """Run `REPEATED` so its pre-read matches account 1, then the UPDATE conflicts."""
+    _flip(conn, after=1_000)
+    savepoint = conn.begin_nested()
+    with pytest.raises(IntegrityError):
+        conn.execute(REPEATED, {"a": 1, "on": 1, "n": 2})  # (1, 2) exists
+    savepoint.rollback()
+
+
+def test_a_statement_run_again_after_it_failed_is_compared_with_its_own_pre_read(
+    conn: Connection, watch: LinkWatch
+) -> None:
+    """The volatile re-run matches no row on its pre-read and one row itself: refused."""
+    _fail_after_the_pre_read(conn)
+    _flip(conn, after=3, until=4)  # the pre-read sees three rows, the UPDATE's first matches
+    conn.execute(REPEATED, {"a": 0, "on": 0, "n": 9})
+    assert watch.unnamed
+
+
+def test_a_statement_run_again_after_it_failed_with_matching_counts_is_allowed(
+    conn: Connection, watch: LinkWatch
+) -> None:
+    _fail_after_the_pre_read(conn)
+    conn.execute(REPEATED, {"a": 5, "on": 1, "n": 9})  # matches nothing, changes nothing
+    conn.execute(REPEATED, {"a": 3, "on": 1, "n": 4})  # one row each
+    # The failed run's accounts stay named (over-reporting only).
+    assert (watch.ids, watch.unnamed) == ({"1", "2", "3", "4", "9"}, False)

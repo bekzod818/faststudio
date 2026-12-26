@@ -8,9 +8,9 @@ ORM-enabled and legacy bulk operations and Core statements all reach a
 connection that way.
 
 A *link table* is the `secondary` of a relationship whose target or owner
-the account guard covers, found once per `Admin` (`LinkTables`) and matched
-by `Table`, whatever class or registry writes it. Its *account columns* hold
-an account's key. For every statement on a link table:
+the account guard covers, found once per `Admin` (`LinkTables`) as `Table`
+objects; statements are matched by table name, whatever class or registry
+writes them. Its *account columns* hold an account's key. For every statement on a link table:
 
 - ``INSERT``: the account values of every row (``VALUES`` and parameters,
   executemany included);
@@ -201,7 +201,8 @@ class LinkWatch:
     _watched: frozenset[str] = field(init=False)
     _known: set[FromClause] = field(init=False)
     #: ``UPDATE``/``DELETE`` statements on a link table, run but not yet checked, with the
-    #: number of rows their pre-read matched.
+    #: number of rows their pre-read matched. A statement that raised keeps its entry until it
+    #: runs again (`handle_error` cannot be listened to per connection).
     _pending: list[tuple[ClauseElement, int]] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
@@ -229,7 +230,7 @@ class LinkWatch:
         where the driver reports a reliable count (`after_execute` event;
         `rest` is its parameters, execution options and result).
         """
-        found = next((each for each in self._pending if each[0] is clause), None)
+        found = next((each for each in reversed(self._pending) if each[0] is clause), None)
         if found is None:
             return
         self._pending.remove(found)
@@ -330,6 +331,8 @@ class LinkWatch:
             values = list(_inserted(statement, links, sets))
         else:
             rows = _matched(conn, statement, links, sets, reads)
+            # A run that failed past its pre-read left its entry (the ORM reuses statements).
+            self._pending = [each for each in self._pending if each[0] is not statement]
             self._pending.append((statement, len(rows)))
             values = [value for row in rows for value in row]
             if isinstance(statement, Update):
