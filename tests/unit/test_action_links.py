@@ -772,21 +772,27 @@ def test_any_other_refusal_fails_closed(
 
 def test_the_sqlalchemy_event_internals_of_the_fallback_keep_their_shape() -> None:
     """Pin the private names the SQLAlchemy < 2.0.38 fallback uses, on the installed version."""
-    engine = create_engine("sqlite://").execution_options(faststudio_probe=True)
-    with engine.connect() as connection:
-        dispatch = connection.dispatch
-        assert isinstance(dispatch, _JoinedDispatcher)
-        assert isinstance(dispatch.parent, _JoinedDispatcher)
-        root = cast("Any", dispatch.parent).parent
-        assert root is cast("Any", engine.dispatch).parent
-        assert root._events is ConnectionEvents
-        seen: list[object] = []
-        key = _EventKey(connection, "after_execute", lambda *args: seen.append(args), connection)
-        key.listen()
-        connection.execute(select(literal(1)))
-        key.remove()
-        connection.execute(select(literal(2)))
-        assert len(seen) == 1
+    host = create_engine("sqlite://")
+    engine = host.execution_options(faststudio_probe=True)
+    try:
+        with engine.connect() as connection:
+            dispatch = connection.dispatch
+            assert isinstance(dispatch, _JoinedDispatcher)
+            assert isinstance(dispatch.parent, _JoinedDispatcher)
+            root = cast("Any", dispatch.parent).parent
+            assert root is cast("Any", engine.dispatch).parent
+            assert root._events is ConnectionEvents
+            seen: list[object] = []
+            key = _EventKey(
+                connection, "after_execute", lambda *args: seen.append(args), connection
+            )
+            key.listen()
+            connection.execute(select(literal(1)))
+            key.remove()
+            connection.execute(select(literal(2)))
+            assert len(seen) == 1
+    finally:
+        host.dispose()  # the option engine shares its pool
 
 
 def test_a_refused_after_execute_leaves_no_before_execute_listener(
