@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import (
+    Alias,
     Boolean,
     Column,
     Connection,
@@ -16,12 +17,15 @@ from sqlalchemy import (
     String,
     Table,
     bindparam,
+    column,
     create_engine,
     delete,
     event,
     func,
     insert,
+    literal_column,
     select,
+    table,
     text,
     update,
 )
@@ -222,10 +226,12 @@ def test_a_key_that_is_no_column_fails_closed() -> None:
 def test_other_statements_are_ignored(conn: Connection, watch: LinkWatch) -> None:
     conn.execute(select(links))
     conn.execute(update(Account).where(Account.id == 1).values(active=False))
+    conn.execute(update(Account).where(literal_column("1") == 1).values(active=False))
     conn.execute(text("SELECT 1"))  # textual SQL is not analysed (documented)
     watch.before_execute(conn, object(), [], {}, {})
     other = update(Account).values(active=False).cte("other")
-    watch.before_execute(conn, select(links).add_cte(other), [], {}, {})
+    watch.before_execute(conn, select(Account).add_cte(other), [], {}, {})
+    watch.before_execute(conn, update(_alias(Account.__table__)).values(active=False), [], {}, {})
     assert (watch.ids, watch.unnamed) == (set(), False)
 
 
@@ -250,6 +256,10 @@ def test_the_sqlalchemy_internals_it_reads_keep_their_shape() -> None:
     assert upsert._post_values_clause is None
     assert insert(links).prefix_with("OR REPLACE")._prefixes
     assert not insert(links)._prefixes
+    annotated = update(Link).table
+    assert annotated is not links
+    assert annotated._deannotate() is links
+    assert links._deannotate() is links
 
 
 @pytest.mark.parametrize(
@@ -305,3 +315,117 @@ def test_a_delete_cascading_to_a_link_table_names_its_accounts(
     watch.ids.clear()
     watch.before_execute(conn, delete(Team), [], {}, {})  # no WHERE: every row
     assert (watch.ids, watch.unnamed) == ({"4"}, False)
+
+
+# ------------------------------------------------- ADR-0031 §2 review of ffc9b0c (M76)
+
+
+def _alias(table: Any, name: str | None = None) -> Alias:
+    """An alias of `table` (the stubs type `.alias()` as a plain named FROM)."""
+    return cast("Alias", table.alias(name))
+
+
+ALIAS = _alias(links, "x")
+TEAMS = _alias(Team.__table__)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        insert(_alias(links)).values(team_id=2, account_id=4),
+        update(_alias(links)).values(team_id=2),
+        delete(_alias(links, "x")),
+        delete(ALIAS).where(ALIAS.c.account_id == 1),
+        update(Account).where(Account.id == ALIAS.c.account_id).values({ALIAS.c.account_id: 5}),
+        update(links).where(links.c.team_id == ALIAS.c.team_id).values({ALIAS.c.account_id: 5}),
+        delete(_alias(Team.__table__)),  # w_flex rows cascade from it
+        delete(TEAMS).where(TEAMS.c.id == 1),
+        delete(table("w_links", column("account_id"))),  # a lightweight table() of a link
+        update(Team).prefix_with("OR REPLACE").values(id=2),  # may delete a cascading row
+        insert(Team).prefix_with("OR REPLACE").values(id=1),
+        insert(Account).from_select(["id"], select(links.c.account_id + 10)),
+    ],
+    ids=[
+        "insert-alias",
+        "update-alias",
+        "delete-alias",
+        "delete-alias-where",
+        "multi-table-alias-set",
+        "link-update-alias-set",
+        "cascade-delete-alias",
+        "cascade-delete-alias-where",
+        "lightweight-table",
+        "cascade-update-prefix",
+        "cascade-insert-prefix",
+        "from-select-reading-a-link",
+    ],
+)
+def test_only_the_plain_form_on_a_watched_table_is_analysed(
+    conn: Connection, watch: LinkWatch, statement: Any
+) -> None:
+    watch.before_execute(conn, statement, [], {}, {})
+    assert watch.unnamed
+
+
+def test_the_plain_form_on_a_watched_table_is_still_analysed(
+    conn: Connection, watch: LinkWatch
+) -> None:
+    """No false refusal: reads of other tables in a plain statement stay allowed."""
+    conn.execute(
+        delete(links).where(links.c.account_id.in_(select(Account.id).where(Account.id == 1)))
+    )
+    conn.execute(
+        update(links).where(links.c.account_id == Account.id, Account.id == 2).values(team_id=2)
+    )
+    conn.execute(update(Team).where(Team.id == 2).values(id=3))
+    conn.execute(
+        update(Account).where(Account.id.in_(select(links.c.account_id))).values(active=False)
+    )
+    conn.execute(update(Link).where(Link.who == 2).values({Link.who: 5}))
+    assert (watch.ids, watch.unnamed) == ({"1", "2", "5"}, False)
+
+
+def test_insert_or_replace_into_a_cascading_owner_is_refused() -> None:
+    """SQLite deletes the conflicting row, and the database removes its links unseen."""
+    engine = create_engine("sqlite://")
+    event.listen(engine, "connect", lambda dbapi, _: dbapi.execute("PRAGMA foreign_keys=ON"))
+    _Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(insert(Account).values(id=4))
+        connection.execute(insert(Team).values(id=1))
+        connection.execute(insert(flex).values(id=1, team_id=1, account_id=4))
+        watched = LinkWatch(LinkTables().of(_Guard(Account, "id", ("active",)), [Team]))
+        event.listen(connection, "before_execute", watched.before_execute)
+        connection.execute(insert(Team).prefix_with("OR REPLACE").values(id=1))
+        assert watched.unnamed
+        assert connection.execute(select(flex)).all() == []  # the link went with the row
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("statement", "params", "stored"),
+    [
+        (insert(links).values(team_id=2, account_id=5), {"account_id": 4}, (2, 4)),
+        (
+            update(links).where(links.c.account_id == 1).values(account_id=5),
+            {"account_id": 4},
+            (1, 4),
+        ),
+    ],
+    ids=["insert", "update"],
+)
+def test_a_parameter_overriding_a_literal_is_recorded(
+    conn: Connection, watch: LinkWatch, statement: Any, params: Any, stored: tuple[int, int]
+) -> None:
+    """A literal binds under its column key, so a parameter of that name is what is written."""
+    conn.execute(statement, params)
+    assert stored in [tuple(row) for row in conn.execute(select(links))]
+    assert "4" in watch.ids
+    assert not watch.unnamed
+
+
+def test_parameters_with_multi_row_values_fail_closed(conn: Connection, watch: LinkWatch) -> None:
+    statement = insert(links).values([{"team_id": 2, "account_id": 5}])
+    conn.execute(statement, {"account_id_m0": 4})
+    assert (2, 4) in [tuple(row) for row in conn.execute(select(links))]  # the parameter won
+    assert watch.unnamed

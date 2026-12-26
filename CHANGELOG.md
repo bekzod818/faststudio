@@ -36,10 +36,13 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     included, and a custom action issuing any `INSERT`, `UPDATE` or
     `DELETE` on such a link table through its session: ORM flushes, bulk
     operations, Core statements and deletes the database cascades to the
-    link rows, watched per statement and rolled back; a statement it cannot
-    analyse fails closed with `500`, such as DML inside a CTE, a prefix such
-    as `OR REPLACE` or an account value left to a default), or have its
-    password set;
+    link rows, watched per statement and rolled back; statements touching a
+    link or cascading table are analysed only in plain form: aliases,
+    prefixes such as `OR REPLACE`, CTEs and multi-table forms (`SET` on
+    another table, `INSERT ... FROM SELECT`, upserts) fail closed with
+    `500`, as does an account value left to a default; a parameter named
+    after an account column is checked as well as a literal it overrides),
+    or have its password set;
     signed in as it, changing its own password and "sign out everywhere"
     are refused. Each answers
     `409 protected_account`, a new error code raised by FastStudio

@@ -23,13 +23,19 @@ A ``DELETE`` on a table a link table references with ``ON DELETE CASCADE``
 (or ``SET NULL``/``SET DEFAULT``) names the account values of the link rows
 the database removes with it, read through the link joined on its ``WHERE``.
 
-A statement or link this cannot analyse marks the action `unnamed`: refused,
-fails closed. That is ``INSERT ... FROM SELECT``, an upsert, a prefix such as
-``OR REPLACE``, a SQL expression as a value, an account value the statement
-leaves to a default (or an ``onupdate``), DML inside a CTE, a multi-table
-``UPDATE`` setting a link column, an account with a composite key, and a link
-column that is not the account's key. Textual SQL (`text()`,
-``exec_driver_sql``) is not analysed.
+A statement that involves a link table or a table a link cascades from
+(as its target, in a ``FROM`` or a subquery, as a ``SET`` key, through an
+alias) is analysed only in its plain form: one ``INSERT``, ``UPDATE`` or
+``DELETE`` on the `Table` itself, without an alias, a prefix such as
+``OR REPLACE``, a CTE or other nested DML, ``INSERT ... FROM SELECT`` or an
+upsert, and with ``SET`` keys of the target only. Any other form marks the
+action `unnamed`: refused, fails closed. So do a SQL expression as a value,
+an account value the statement leaves to a default (or an ``onupdate``),
+parameters given with a multi-row ``VALUES``, an account with a composite
+key, and a link column that is not the account's key. A parameter named
+after an account column is recorded alongside a literal value, as it
+overrides the literal's bind. Textual SQL (`text()`, ``exec_driver_sql``) is
+not analysed.
 """
 
 from __future__ import annotations
@@ -42,6 +48,7 @@ from sqlalchemy import (
     BindParameter,
     ClauseElement,
     Column,
+    ColumnClause,
     ColumnElement,
     Connection,
     Delete,
@@ -49,10 +56,12 @@ from sqlalchemy import (
     FromClause,
     Insert,
     Table,
+    TableClause,
     Update,
 )
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Mapper, QueryableAttribute, RelationshipProperty, registry
+from sqlalchemy.sql.expression import CTE
 from sqlalchemy.sql.visitors import iterate
 
 from faststudio.auth.guard import AccountGuard
@@ -162,6 +171,12 @@ class LinkWatch:
     found: Found
     ids: set[str] = field(default_factory=set)
     unnamed: bool = False
+    #: Schema and name of every link table and table a link cascades from.
+    _watched: frozenset[tuple[str | None, str]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        tables = self.found.tables.keys() | self.found.cascades.keys()
+        self._watched = frozenset(_name(t) for t in tables if isinstance(t, TableClause))
 
     def before_execute(
         self,
@@ -176,32 +191,47 @@ class LinkWatch:
         if not isinstance(clause, ClauseElement):
             return
         try:
-            top = clause if isinstance(clause, Insert | Update | Delete) else None
-            self._nested(clause, top)
-            if isinstance(top, Update):
-                self._foreign_sets(top)
+            top = self._plain(clause)
+            if top is None:
+                return
             if isinstance(top, Delete):
                 self._cascaded(conn, top, multiparams, params)
-            if top is not None and top.table in self.found.tables:
+            if top.table in self.found.tables:
                 self._record(conn, top, multiparams, params)
         except _OpaqueError:
             self.unnamed = True
 
-    def _nested(self, clause: ClauseElement, top: ClauseElement | None) -> None:
-        """Refuse DML on a link (or cascading) table nested in `clause`, as in a CTE."""
-        watched = self.found.tables.keys() | self.found.cascades.keys()
-        for element in iterate(clause):
-            if element is top or not isinstance(element, Insert | Update | Delete):
-                continue
-            if element.table in watched:
-                raise _OpaqueError
+    def _plain(self, clause: ClauseElement) -> Insert | Update | Delete | None:
+        """Return the statement to analyse; refuse any but the plain form on a watched table.
 
-    def _foreign_sets(self, statement: Update) -> None:
-        """Refuse a multi-table ``UPDATE`` that sets a column of another table's link."""
-        for key, _ in _set_pairs(statement):
-            foreign = isinstance(key, Column) and key.table in self.found.tables
-            if foreign and not _same_table(key.table, statement.table):
-                raise _OpaqueError
+        A statement that writes and involves a link table or a table a link
+        cascades from (as its target, in a ``FROM``, a ``SET`` key, a
+        subquery or a CTE) is analysed only when it is a single ``INSERT``,
+        ``UPDATE`` or ``DELETE`` on a `Table` itself: no alias, no prefix, no
+        CTE or other nested DML, no ``INSERT ... FROM SELECT`` or upsert, and
+        ``SET`` keys of the target only. Anything else fails closed.
+        """
+        elements = [e for e in iterate(clause) if isinstance(e, ClauseElement)]
+        writes = [e for e in elements if isinstance(e, Insert | Update | Delete)]
+        if not writes:
+            return None
+        sets = _set_pairs(clause) if isinstance(clause, Update) else []
+        if not any(_name(table) in self._watched for table in _tables(elements, sets)):
+            return None
+        if not isinstance(clause, Insert | Update | Delete) or len(writes) != 1:
+            raise _OpaqueError  # DML nested in a CTE or a query
+        if any(isinstance(e, CTE) for e in elements) or clause._prefixes:
+            raise _OpaqueError  # e.g. INSERT OR REPLACE deletes rows it does not show
+        if not isinstance(clause.table, Table):
+            raise _OpaqueError  # an alias, a join or a lightweight table()
+        if isinstance(clause, Insert) and (
+            clause.select is not None or clause._post_values_clause is not None
+        ):
+            raise _OpaqueError  # INSERT ... FROM SELECT, or an upsert that may update rows
+        for key, _ in sets:
+            if not isinstance(key, str) and not _on_table(key, clause.table):
+                raise _OpaqueError  # a multi-table UPDATE setting another table's column
+        return clause
 
     def _cascaded(
         self,
@@ -226,8 +256,6 @@ class LinkWatch:
         multiparams: Sequence[Any],
         params: Mapping[str, Any],
     ) -> None:
-        if statement._prefixes:
-            raise _OpaqueError  # e.g. INSERT OR REPLACE: rows it may delete are not known
         links = _links_of(self.found.tables[statement.table])
         sets = _param_sets(multiparams, params)
         if isinstance(statement, Insert):
@@ -253,17 +281,37 @@ def _param_sets(multiparams: Sequence[Any], params: Mapping[str, Any]) -> list[d
     return [dict(each) for each in given]
 
 
-def _same_table(first: FromClause, second: FromClause) -> bool:
-    """Compare tables, ORM-annotated copies included (they hash as the table)."""
-    return hash(first) == hash(second)
+def _on_table(key: object, table: Table) -> bool:
+    """Whether a ``SET`` key is a column of `table` (ORM-annotated copies are the same table)."""
+    element = key.expression if isinstance(key, QueryableAttribute) else key
+    if not isinstance(element, Column) or not isinstance(element.table, Table):
+        return False
+    return element.table._deannotate() is table._deannotate()
+
+
+def _tables(elements: list[ClauseElement], sets: list[tuple[Any, object]]) -> Iterator[TableClause]:
+    """Every table a statement involves, through aliases and column references too."""
+    columns = [e for e in elements if isinstance(e, ColumnClause)]
+    columns.extend(key for key, _ in sets if isinstance(key, ColumnClause))
+    for element in elements:
+        if isinstance(element, TableClause):
+            yield element
+    for column in columns:
+        if column.table is not None:
+            yield from (e for e in iterate(column.table) if isinstance(e, TableClause))
+
+
+def _name(table: TableClause) -> tuple[str | None, str]:
+    """Return a table's schema and name (a table() and its Table share one)."""
+    return table.schema, table.name
 
 
 def _inserted(
     statement: Insert, links: list[Column[Any]], sets: list[dict[str, Any]]
 ) -> Iterator[object]:
-    if statement.select is not None or statement._post_values_clause is not None:
-        raise _OpaqueError  # INSERT ... FROM SELECT, or an upsert that may update rows
     if statement._multi_values:
+        if any(sets):
+            raise _OpaqueError  # a parameter may override a row's literal (``account_id_m0``)
         for group in statement._multi_values:
             for row in group:
                 given = (
@@ -294,11 +342,13 @@ def _set_values(
         if not given and not any(key in statement.table.c for key in each):
             raise _OpaqueError  # nothing it can read is set
         for link in links:
+            if link.key in each:
+                yield each[link.key]  # named after the column: a SET value, or a literal's bind
             if link.key in given:
                 yield _resolve(given[link.key], each)
-            elif link.key in each:
-                yield each[link.key]  # parameters named after a column are SET values
-            elif link.onupdate is not None or link.server_onupdate is not None:
+            elif link.key not in each and (
+                link.onupdate is not None or link.server_onupdate is not None
+            ):
                 raise _OpaqueError  # set by a default the statement does not show
 
 
@@ -306,11 +356,11 @@ def _row(
     given: dict[str, object], links: list[Column[Any]], each: dict[str, Any]
 ) -> Iterator[object]:
     for link in links:
+        if link.key in each:
+            yield each[link.key]  # also overrides a literal, whose bind takes the column key
         if link.key in given:
             yield _resolve(given[link.key], each)
-        elif link.key in each:
-            yield each[link.key]
-        else:
+        elif link.key not in each:
             raise _OpaqueError  # left to a default or the database: its value is not known
 
 

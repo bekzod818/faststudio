@@ -18,8 +18,10 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from sqlalchemy import (
+    Alias,
     Boolean,
     Column,
+    Connection,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
@@ -377,6 +379,28 @@ LINK_WRITES: dict[str, LinkWrite] = {
 }
 
 
+_member_rows = cast("Alias", project_members.alias("m"))
+_project_rows = cast("Alias", projects_table.alias("p"))
+
+#: Writes the statement watch cannot analyse (ADR-0031 §2): refused whoever they touch.
+OPAQUE_WRITES: dict[str, LinkWrite] = {
+    "alias_delete": lambda session, member: session.execute(
+        delete(_member_rows).where(_member_rows.c.member_id == member)
+    ),
+    "alias_update": lambda session, member: session.execute(
+        update(_member_rows)
+        .where(_member_rows.c.project_id == ALPHA, _member_rows.c.member_id == member)
+        .values(project_id=99)
+    ),
+    "alias_cascade": lambda session, member: session.execute(
+        delete(_project_rows).where(_project_rows.c.id == WATCHED[member])
+    ),
+    "replace_owner": lambda session, member: session.execute(
+        insert(projects_table).prefix_with("OR REPLACE").values(id=WATCHED[member], name="new")
+    ),
+}
+
+
 def _link_write(name: str, write: LinkWrite, member: int) -> Callable[..., Awaitable[None]]:
     async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
         del request, objects
@@ -510,6 +534,7 @@ class ProjectAdmin(ModelAdmin, model=Project):
         recruit,
         *_link_writes(),
         _link_write("nested_kiosk", _nested, KIOSK),
+        *(_link_write(name, write, STAFF) for name, write in OPAQUE_WRITES.items()),
     )
 
 
@@ -1471,6 +1496,19 @@ async def test_every_write_to_a_link_table_is_checked(
     assert await _rows(db) != before
 
 
+@pytest.mark.parametrize("name", list(OPAQUE_WRITES))
+async def test_writes_it_cannot_analyse_are_refused(
+    sign_in: SignIn, db: AsyncEngine, name: str
+) -> None:
+    """Aliases and prefixes on a link or cascading table fail closed, even for STAFF."""
+    root = await sign_in("root")
+    before = await _rows(db)
+    response = await root.send("POST", f"/models/projects/actions/{name}", {"pks": [str(ALPHA)]})
+    assert response.status_code == 500, response.text
+    assert _code(response) == "internal_error"
+    assert await _rows(db) == before
+
+
 @pytest.mark.parametrize("backend", [_backend(protected_usernames=())])
 @pytest.mark.parametrize("name", ["core_delete", "orphan", "bulk_insert"])
 async def test_link_writes_are_not_watched_without_protection(
@@ -1555,13 +1593,16 @@ async def test_a_connection_begun_again_is_watched_once_and_detached(db: AsyncEn
     async with AsyncSession(db) as session:
         conn = (await session.connection()).sync_connection
         assert conn is not None
+        dispatch = session.sync_session.dispatch
+        before = list(dispatch.after_begin)
         with actions_module._watching(session, watch, [conn]):
+            assert len(list(dispatch.after_begin)) == len(before) + 1  # it watches new connections
             for _ in range(2):
                 async with session.begin_nested():
                     await session.execute(select(1))
             assert event.contains(conn, "before_execute", watch.before_execute)
         assert not event.contains(conn, "before_execute", watch.before_execute)
-        assert not event.contains(session.sync_session, "after_begin", watch.before_execute)
+        assert list(dispatch.after_begin) == before  # no leftover `after_begin` listener
 
 
 class _SpyWatch(_action_links.LinkWatch):
@@ -1569,7 +1610,7 @@ class _SpyWatch(_action_links.LinkWatch):
 
     seen: ClassVar[list[tuple[Any, Any]]] = []
 
-    def before_execute(self, conn: Any, *args: Any) -> None:
+    def before_execute(self, conn: Connection, *args: Any) -> None:
         type(self).seen.append((conn, self))
         super().before_execute(conn, *args)
 
