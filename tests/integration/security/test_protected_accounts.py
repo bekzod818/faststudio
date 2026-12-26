@@ -34,6 +34,8 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.event.registry import _EventKey
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -1587,6 +1589,18 @@ async def test_link_writes_are_watched_on_every_engine_of_the_session(
         assert sorted(map(tuple, rows)) == [(ALPHA, KIOSK), (BETA, STAFF)]
 
 
+def _listens(conn: Connection, identifier: str, fn: Callable[..., None]) -> bool:
+    """``event.contains(conn, ...)``, also for a listener `LinkWatch` added past a refusal.
+
+    SQLAlchemy < 2.0.38 refuses an option engine's connections (the sync-engine
+    wrapper's, ADR-0027) in ``event.contains`` too; `_action_links._joined_twice`.
+    """
+    try:
+        return event.contains(conn, identifier, fn)
+    except InvalidRequestError:
+        return _EventKey(conn, identifier, fn, conn).contains()
+
+
 async def test_a_connection_begun_again_is_watched_once_and_detached(db: AsyncEngine) -> None:
     """Savepoints begin the session's connection again (`after_begin`): one listener, removed."""
     watch = _action_links.LinkWatch(_action_links.Found({}, frozenset()))
@@ -1600,10 +1614,10 @@ async def test_a_connection_begun_again_is_watched_once_and_detached(db: AsyncEn
             for _ in range(2):
                 async with session.begin_nested():
                     await session.execute(select(1))
-            assert event.contains(conn, "before_execute", watch.before_execute)
-            assert event.contains(conn, "after_execute", watch.after_execute)
-        assert not event.contains(conn, "before_execute", watch.before_execute)
-        assert not event.contains(conn, "after_execute", watch.after_execute)
+            assert _listens(conn, "before_execute", watch.before_execute)
+            assert _listens(conn, "after_execute", watch.after_execute)
+        assert not _listens(conn, "before_execute", watch.before_execute)
+        assert not _listens(conn, "after_execute", watch.after_execute)
         assert list(dispatch.after_begin) == before  # no leftover `after_begin` listener
 
 
@@ -1642,5 +1656,5 @@ async def test_savepoints_in_custom_actions_stay_refused(
     assert await _rows(db) == before
     assert bool(_SpyWatch.seen) is watched
     for conn, watch in _SpyWatch.seen:
-        assert not event.contains(conn, "before_execute", watch.before_execute)
-        assert not event.contains(conn, "after_execute", watch.after_execute)
+        assert not _listens(conn, "before_execute", watch.before_execute)
+        assert not _listens(conn, "after_execute", watch.after_execute)

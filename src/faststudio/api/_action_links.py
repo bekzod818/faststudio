@@ -46,7 +46,7 @@ not analysed.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,6 +70,10 @@ from sqlalchemy import (
 )
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine.default import DefaultDialect
+from sqlalchemy.engine.events import ConnectionEvents
+from sqlalchemy.event.base import _Dispatch, _JoinedDispatcher
+from sqlalchemy.event.registry import _EventKey
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Mapper, QueryableAttribute, RelationshipProperty, registry
 from sqlalchemy.sql.base import DialectKWArgs
 from sqlalchemy.sql.expression import CTE
@@ -190,6 +194,49 @@ def _account_column(
     return held[0]
 
 
+def _joined_twice(conn: Connection) -> bool:
+    """Whether `conn` dispatches to connection events through nested joins.
+
+    So does a connection of an option engine: ``Engine.execution_options()``
+    and FastStudio's sync-engine wrapper (ADR-0027). SQLAlchemy < 2.0.38 then
+    refuses per-connection listeners, as its check looks one join up only;
+    later versions follow the joins to the root, as this does.
+    """
+    dispatch = conn.dispatch
+    if not isinstance(dispatch, _JoinedDispatcher) or not isinstance(
+        dispatch.parent, _JoinedDispatcher
+    ):
+        return False
+    parent: object = dispatch.parent
+    while isinstance(parent, _JoinedDispatcher):
+        parent = parent.parent
+    return isinstance(parent, _Dispatch) and parent._events is ConnectionEvents
+
+
+def _listen(conn: Connection, identifier: str, fn: Callable[..., None]) -> None:
+    """``event.listen(conn, ...)``, also where SQLAlchemy < 2.0.38 refuses `conn`.
+
+    Then the listener is added as later versions add it (`_joined_twice`);
+    any other refusal propagates, so the action does not run unwatched.
+    """
+    try:
+        event.listen(conn, identifier, fn)
+    except InvalidRequestError:
+        if not _joined_twice(conn):
+            raise
+        _EventKey(conn, identifier, fn, conn).listen()
+
+
+def _remove(conn: Connection, identifier: str, fn: Callable[..., None]) -> None:
+    """``event.remove(conn, ...)``, for a listener `_listen` added."""
+    try:
+        event.remove(conn, identifier, fn)
+    except InvalidRequestError:
+        if not _joined_twice(conn):
+            raise
+        _EventKey(conn, identifier, fn, conn).remove()
+
+
 @dataclass
 class LinkWatch:
     """The account ids an action's statements link or unlink."""
@@ -211,14 +258,18 @@ class LinkWatch:
         self._known = tables
 
     def listen(self, conn: Connection) -> None:
-        """Watch the statements run on `conn`."""
-        event.listen(conn, "before_execute", self.before_execute)
-        event.listen(conn, "after_execute", self.after_execute)
+        """Watch the statements run on `conn`: both listeners or, raising, neither."""
+        _listen(conn, "before_execute", self.before_execute)
+        try:
+            _listen(conn, "after_execute", self.after_execute)
+        except BaseException:
+            _remove(conn, "before_execute", self.before_execute)
+            raise
 
     def remove(self, conn: Connection) -> None:
         """Stop watching `conn`."""
-        event.remove(conn, "before_execute", self.before_execute)
-        event.remove(conn, "after_execute", self.after_execute)
+        _remove(conn, "before_execute", self.before_execute)
+        _remove(conn, "after_execute", self.after_execute)
 
     def after_execute(
         self, conn: Connection, clause: object, multiparams: Sequence[Any], *rest: object

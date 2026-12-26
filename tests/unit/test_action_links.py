@@ -35,7 +35,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects import sqlite
-from sqlalchemy.exc import CompileError, IntegrityError, SAWarning
+from sqlalchemy.exc import CompileError, IntegrityError, InvalidRequestError, SAWarning
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from faststudio import FlagAccountGuard
@@ -687,3 +687,124 @@ def test_a_statement_run_again_after_it_failed_with_matching_counts_is_allowed(
     conn.execute(REPEATED, {"a": 3, "on": 1, "n": 4})  # one row each
     # The failed run's accounts stay named (over-reporting only).
     assert (watch.ids, watch.unnamed) == ({"1", "2", "3", "4", "9"}, False)
+
+
+# ------------------------------------- SQLAlchemy < 2.0.38: option engines (ADR-0027, M76)
+
+
+@pytest.fixture
+def option_conn() -> Iterator[Connection]:
+    """A connection of an option engine: its dispatch is joined twice, as on sync engines.
+
+    FastStudio's sync-engine wrapper (ADR-0027) builds such an engine class, and
+    so does ``Engine.execution_options()``; SQLAlchemy < 2.0.38 refuses
+    per-connection listeners on its connections.
+    """
+    engine = create_engine("sqlite://")
+    _Base.metadata.create_all(engine)
+    with engine.execution_options(faststudio_probe=True).begin() as connection:
+        connection.execute(insert(Account), [{"id": n} for n in range(1, 4)])
+        connection.execute(insert(Team), [{"id": 1}])
+        yield connection
+    engine.dispose()
+
+
+def _watch() -> LinkWatch:
+    return LinkWatch(LinkTables().of(_Guard(Account, "id", ("active",)), [Team]))
+
+
+def _watched_and_removed(conn: Connection) -> LinkWatch:
+    """Watch `conn` for one link INSERT, then check a later one goes unseen."""
+    watched = _watch()
+    watched.listen(conn)
+    conn.execute(insert(links).values(team_id=1, account_id=1))
+    watched.remove(conn)
+    conn.execute(insert(links).values(team_id=1, account_id=2))
+    return watched
+
+
+def test_an_option_engine_connection_is_watched(option_conn: Connection) -> None:
+    """On every supported SQLAlchemy (2.0.30 takes the fallback, 2.0.38+ the public API)."""
+    watched = _watched_and_removed(option_conn)
+    assert (watched.ids, watched.unnamed) == ({"1"}, False)
+
+
+def _refuse(target: object, identifier: str, fn: object) -> None:
+    """`event.listen`/`event.remove` as SQLAlchemy < 2.0.38 answers for these connections."""
+    raise InvalidRequestError(f"No such event {identifier!r} for target {target!r}")
+
+
+def test_a_refused_option_engine_connection_is_still_watched(
+    option_conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fallback for SQLAlchemy < 2.0.38, exercised on whatever is installed."""
+    monkeypatch.setattr(event, "listen", _refuse)
+    monkeypatch.setattr(event, "remove", _refuse)
+    watched = _watched_and_removed(option_conn)
+    assert (watched.ids, watched.unnamed) == ({"1"}, False)
+
+
+@pytest.mark.parametrize("name", ["listen", "remove"])
+def test_any_other_refusal_fails_closed(
+    conn: Connection, option_conn: Connection, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A refused connection whose dispatch is joined once is no SQLAlchemy < 2.0.38 case."""
+    watched = _watch()
+    if name == "remove":
+        watched.listen(conn)
+    monkeypatch.setattr(event, name, _refuse)
+    with pytest.raises(InvalidRequestError, match="No such event"):
+        getattr(watched, name)(conn)
+    monkeypatch.undo()
+    if name == "remove":
+        watched.remove(conn)
+    # The fallback still refuses a dispatch that does not lead to connection events.
+    monkeypatch.setattr(event, name, _refuse)
+    monkeypatch.setattr(option_conn.engine.dispatch, "parent", object())
+    with pytest.raises(InvalidRequestError, match="No such event"):
+        getattr(watched, name)(option_conn)
+
+
+def test_the_sqlalchemy_event_internals_of_the_fallback_keep_their_shape() -> None:
+    """Pin the private names the SQLAlchemy < 2.0.38 fallback uses, on the installed version."""
+    from sqlalchemy.engine.events import ConnectionEvents  # noqa: PLC0415
+    from sqlalchemy.event.base import _JoinedDispatcher  # noqa: PLC0415
+    from sqlalchemy.event.registry import _EventKey  # noqa: PLC0415
+
+    engine = create_engine("sqlite://").execution_options(faststudio_probe=True)
+    with engine.connect() as connection:
+        dispatch = connection.dispatch
+        assert isinstance(dispatch, _JoinedDispatcher)
+        assert isinstance(dispatch.parent, _JoinedDispatcher)
+        root = cast("Any", dispatch.parent).parent
+        assert root is cast("Any", engine.dispatch).parent
+        assert root._events is ConnectionEvents
+        seen: list[object] = []
+        key = _EventKey(connection, "after_execute", lambda *args: seen.append(args), connection)
+        key.listen()
+        connection.execute(select(literal(1)))
+        key.remove()
+        connection.execute(select(literal(2)))
+        assert len(seen) == 1
+
+
+def test_a_refused_after_execute_leaves_no_before_execute_listener(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both listeners or neither: a connection outliving the request keeps no stray one."""
+    watched = _watch()
+    listen = event.listen
+
+    def refuse_after(target: Any, identifier: str, fn: Any) -> None:
+        if identifier == "after_execute":
+            _refuse(target, identifier, fn)
+        listen(target, identifier, fn)
+
+    monkeypatch.setattr(event, "listen", refuse_after)
+    with pytest.raises(InvalidRequestError, match="'after_execute'"):
+        watched.listen(conn)
+    monkeypatch.undo()
+    assert not event.contains(conn, "before_execute", watched.before_execute)
+    assert not event.contains(conn, "after_execute", watched.after_execute)
+    conn.execute(insert(links).values(team_id=2, account_id=1))
+    assert (watched.ids, watched.unnamed) == (set(), False)
