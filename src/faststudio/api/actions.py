@@ -360,7 +360,7 @@ def _watching(
 
     def attach(connection: Connection) -> None:
         if connection not in watched:
-            event.listen(connection, "before_execute", watch.before_execute)
+            watch.listen(connection)
             watched.add(connection)
 
     def begun(_session: Session, _transaction: object, connection: Connection) -> None:
@@ -375,7 +375,7 @@ def _watching(
     finally:
         event.remove(sync, "after_begin", begun)
         for connection in watched:
-            event.remove(connection, "before_execute", watch.before_execute)
+            watch.remove(connection)
 
 
 def _registered_for(registry: Registry, obj: object) -> RegisteredModel | None:
@@ -429,8 +429,8 @@ async def _check_affected(
     Rows of the admin account, group and permission models must change only
     through the account guard and the escalation rules (500: a host bug).
     Links to protected accounts (`linked`, both directions) are refused with
-    ``409 protected_account`` (ADR-0031 §2); a link to an account no single
-    id names is a ``500`` (fails closed).
+    ``409 protected_account`` (ADR-0031 §2); a link-table statement the watch
+    cannot analyse is a ``500`` (fails closed).
     """
     context = get_context(request)
     guard, rules = context.capabilities.account_guard, context.escalation
@@ -442,8 +442,7 @@ async def _check_affected(
     if linked is not None:
         if linked.unnamed:
             logger.warning(
-                "Action %s on %s changed a link to an account without a single-column key; "
-                "refused.",
+                "Action %s on %s issued a link-table statement FastStudio cannot analyse; refused.",
                 found.name,
                 registered.identity,
             )

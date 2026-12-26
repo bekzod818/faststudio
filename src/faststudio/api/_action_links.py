@@ -16,8 +16,10 @@ an account's key. For every statement on a link table:
   executemany included);
 - ``UPDATE`` and ``DELETE``: the account values of every row the statement
   matches, read on the same connection with the same parameters before it
-  runs (``SELECT ... WHERE <its WHERE> FOR UPDATE``), plus the new values an
-  ``UPDATE`` sets.
+  runs (``SELECT ... WHERE <its WHERE> FOR UPDATE``, with its schema
+  translation), plus the new values an ``UPDATE`` sets. Where the driver
+  reports a reliable row count, a statement that changed another number of
+  rows than the pre-read matched (a volatile ``WHERE``) fails closed.
 
 A ``DELETE`` on a table a link table references with ``ON DELETE CASCADE``
 (or ``SET NULL``/``SET DEFAULT``) names the account values of the link rows
@@ -25,11 +27,15 @@ the database removes with it, read through the link joined on its ``WHERE``.
 
 A statement that involves a link table or a table a link cascades from
 (as its target, in a ``FROM`` or a subquery, as a ``SET`` key, through an
-alias) is analysed only in its plain form: one ``INSERT``, ``UPDATE`` or
-``DELETE`` on the `Table` itself, without an alias, a prefix such as
-``OR REPLACE``, a CTE or other nested DML, ``INSERT ... FROM SELECT`` or an
-upsert, and with ``SET`` keys of the target only. Any other form marks the
-action `unnamed`: refused, fails closed. So do a SQL expression as a value,
+alias; matched by name, case-folded and whatever the schema) is analysed
+only in its plain form: one ``INSERT``, ``UPDATE`` or ``DELETE`` on the
+registered `Table` itself (another `Table` object of that name fails
+closed), without an alias, a prefix such as ``OR REPLACE``, a CTE or other
+nested DML, ``INSERT ... FROM SELECT`` or an upsert, and with ``SET`` keys
+of the target only. An ``INSERT`` or ``UPDATE`` on such a table whose model
+declares SQLite ``ON CONFLICT REPLACE`` (`sqlite_on_conflict*`) may delete
+rows, and fails closed too. Any other form marks the
+action `unnamed`: refused, fails closed. So does a SQL expression as a value,
 an account value the statement leaves to a default (or an ``onupdate``),
 parameters given with a multi-row ``VALUES``, an account with a composite
 key, and a link column that is not the account's key. A parameter named
@@ -51,16 +57,21 @@ from sqlalchemy import (
     ColumnClause,
     ColumnElement,
     Connection,
+    CursorResult,
     Delete,
+    Executable,
     ForeignKeyConstraint,
     FromClause,
     Insert,
     Table,
     TableClause,
     Update,
+    event,
 )
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.orm import Mapper, QueryableAttribute, RelationshipProperty, registry
+from sqlalchemy.sql.base import DialectKWArgs
 from sqlalchemy.sql.expression import CTE
 from sqlalchemy.sql.visitors import iterate
 
@@ -89,6 +100,8 @@ class Found:
     mappers: frozenset[Mapper[Any]]
     #: Per referenced table, the link foreign keys that cascade from it.
     cascades: dict[FromClause, tuple[Cascade, ...]] = field(default_factory=dict)
+    #: Watched tables whose SQLite conflict clause is ``REPLACE`` (a write may delete rows).
+    replacing: frozenset[FromClause] = frozenset()
 
 
 @dataclass
@@ -129,6 +142,19 @@ def _link_tables(guard: AccountGuard, models: Iterable[type[Any]]) -> Found:
         {table: frozenset(columns) for table, columns in found.items()},
         frozenset(mappers),
         {table: tuple(links) for table, links in cascades.items()},
+        frozenset(table for table in found.keys() | cascades.keys() if _replacing(table)),
+    )
+
+
+def _replacing(table: FromClause) -> bool:
+    """Whether `table` declares SQLite ``ON CONFLICT REPLACE`` (table, constraint or column)."""
+    if not isinstance(table, Table):
+        return False
+    declared: list[DialectKWArgs] = [table, *table.constraints, *table.columns]
+    return any(
+        key.startswith("sqlite_on_conflict") and str(value).upper() == "REPLACE"
+        for element in declared
+        for key, value in element.dialect_kwargs.items()
     )
 
 
@@ -171,12 +197,47 @@ class LinkWatch:
     found: Found
     ids: set[str] = field(default_factory=set)
     unnamed: bool = False
-    #: Schema and name of every link table and table a link cascades from.
-    _watched: frozenset[tuple[str | None, str]] = field(init=False)
+    #: Names (case-folded, schema ignored) of every link table and table a link cascades from.
+    _watched: frozenset[str] = field(init=False)
+    _known: set[FromClause] = field(init=False)
+    #: ``UPDATE``/``DELETE`` statements on a link table, run but not yet checked, with the
+    #: number of rows their pre-read matched.
+    _pending: list[tuple[ClauseElement, int]] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         tables = self.found.tables.keys() | self.found.cascades.keys()
         self._watched = frozenset(_name(t) for t in tables if isinstance(t, TableClause))
+        self._known = tables
+
+    def listen(self, conn: Connection) -> None:
+        """Watch the statements run on `conn`."""
+        event.listen(conn, "before_execute", self.before_execute)
+        event.listen(conn, "after_execute", self.after_execute)
+
+    def remove(self, conn: Connection) -> None:
+        """Stop watching `conn`."""
+        event.remove(conn, "before_execute", self.before_execute)
+        event.remove(conn, "after_execute", self.after_execute)
+
+    def after_execute(
+        self, conn: Connection, clause: object, multiparams: Sequence[Any], *rest: object
+    ) -> None:
+        """Refuse a link ``UPDATE``/``DELETE`` that changed other rows than its pre-read matched.
+
+        The pre-read evaluates the statement's ``WHERE`` again, so a volatile
+        one (``random()``) can match other rows: the row counts must agree,
+        where the driver reports a reliable count (`after_execute` event;
+        `rest` is its parameters, execution options and result).
+        """
+        found = next((each for each in self._pending if each[0] is clause), None)
+        if found is None:
+            return
+        self._pending.remove(found)
+        result = rest[-1]
+        if not isinstance(result, CursorResult) or not _counts(conn, clause, multiparams):
+            return
+        if result.rowcount != found[1]:
+            self.unnamed = True
 
     def before_execute(
         self,
@@ -184,20 +245,20 @@ class LinkWatch:
         clause: object,
         multiparams: Sequence[Any],
         params: Mapping[str, Any],
-        execution_options: object,
+        execution_options: Mapping[str, Any],
     ) -> None:
         """Record the accounts of a statement on a link table (`before_execute` event)."""
-        del execution_options
         if not isinstance(clause, ClauseElement):
             return
         try:
             top = self._plain(clause)
             if top is None:
                 return
+            reads = _read_options(top, execution_options)
             if isinstance(top, Delete):
-                self._cascaded(conn, top, multiparams, params)
+                self._cascaded(conn, top, multiparams, params, reads)
             if top.table in self.found.tables:
-                self._record(conn, top, multiparams, params)
+                self._record(conn, top, multiparams, params, reads)
         except _OpaqueError:
             self.unnamed = True
 
@@ -207,7 +268,8 @@ class LinkWatch:
         A statement that writes and involves a link table or a table a link
         cascades from (as its target, in a ``FROM``, a ``SET`` key, a
         subquery or a CTE) is analysed only when it is a single ``INSERT``,
-        ``UPDATE`` or ``DELETE`` on a `Table` itself: no alias, no prefix, no
+        ``UPDATE`` or ``DELETE`` on the registered `Table` itself (not another
+        `Table` object of its name): no alias, no prefix, no
         CTE or other nested DML, no ``INSERT ... FROM SELECT`` or upsert, and
         ``SET`` keys of the target only. Anything else fails closed.
         """
@@ -224,6 +286,10 @@ class LinkWatch:
             raise _OpaqueError  # e.g. INSERT OR REPLACE deletes rows it does not show
         if not isinstance(clause.table, Table):
             raise _OpaqueError  # an alias, a join or a lightweight table()
+        if _name(clause.table) in self._watched and clause.table._deannotate() not in self._known:
+            raise _OpaqueError  # another Table object for a watched name (reflected, or twice)
+        if not isinstance(clause, Delete) and clause.table in self.found.replacing:
+            raise _OpaqueError  # ON CONFLICT REPLACE: the write may delete conflicting rows
         if isinstance(clause, Insert) and (
             clause.select is not None or clause._post_values_clause is not None
         ):
@@ -239,6 +305,7 @@ class LinkWatch:
         statement: Delete,
         multiparams: Sequence[Any],
         params: Mapping[str, Any],
+        reads: dict[str, Any],
     ) -> None:
         """Record the accounts of link rows the database removes with the deleted rows."""
         for link, constraint in self.found.cascades.get(statement.table, ()):
@@ -246,7 +313,7 @@ class LinkWatch:
                 statement, link, constraint, _links_of(self.found.tables[link])
             )
             for each in _param_sets(multiparams, params):
-                for row in conn.execute(query, each):
+                for row in conn.execute(query, each, execution_options=reads):
                     self.ids.update(str(value) for value in row if value is not None)
 
     def _record(
@@ -255,13 +322,16 @@ class LinkWatch:
         statement: Insert | Update | Delete,
         multiparams: Sequence[Any],
         params: Mapping[str, Any],
+        reads: dict[str, Any],
     ) -> None:
         links = _links_of(self.found.tables[statement.table])
         sets = _param_sets(multiparams, params)
         if isinstance(statement, Insert):
             values = list(_inserted(statement, links, sets))
         else:
-            values = list(_matched(conn, statement, links, sets))
+            rows = _matched(conn, statement, links, sets, reads)
+            self._pending.append((statement, len(rows)))
+            values = [value for row in rows for value in row]
             if isinstance(statement, Update):
                 values.extend(_set_values(statement, links, sets))
         self.ids.update(str(value) for value in values if value is not None)
@@ -301,9 +371,9 @@ def _tables(elements: list[ClauseElement], sets: list[tuple[Any, object]]) -> It
             yield from (e for e in iterate(column.table) if isinstance(e, TableClause))
 
 
-def _name(table: TableClause) -> tuple[str | None, str]:
-    """Return a table's schema and name (a table() and its Table share one)."""
-    return table.schema, table.name
+def _name(table: TableClause) -> str:
+    """Return a table's name, case-folded and without its schema (matching over-refuses)."""
+    return table.name.casefold()
 
 
 def _inserted(
@@ -369,12 +439,32 @@ def _matched(
     statement: Update | Delete,
     links: list[Column[Any]],
     sets: list[dict[str, Any]],
-) -> Iterator[object]:
+    reads: dict[str, Any],
+) -> list[tuple[object, ...]]:
     """Read the account values of the rows `statement` changes, before it runs."""
     query = matched_links_statement(statement, links)
-    for each in sets:
-        for row in conn.execute(query, each):
-            yield from row
+    return [
+        tuple(row) for each in sets for row in conn.execute(query, each, execution_options=reads)
+    ]
+
+
+def _read_options(statement: Executable, given: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the execution options a pre-read shares with `statement` (schema translation)."""
+    options = {**statement.get_execution_options(), **given}
+    translate = options.get("schema_translate_map")
+    return {} if translate is None else {"schema_translate_map": translate}
+
+
+def _counts(conn: Connection, clause: object, multiparams: Sequence[Any]) -> bool:
+    """Whether the driver reports a reliable row count for `clause` (as the ORM checks it)."""
+    dialect = conn.dialect
+    if len(multiparams) > 1:
+        return dialect.supports_sane_multi_rowcount
+    if isinstance(clause, Update | Delete) and clause._returning:
+        return isinstance(dialect, DefaultDialect) and bool(
+            dialect.supports_sane_rowcount_returning
+        )
+    return dialect.supports_sane_rowcount
 
 
 def _keyed(values: Mapping[Any, object], table: FromClause) -> dict[str, object]:

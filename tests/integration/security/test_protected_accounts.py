@@ -1601,7 +1601,9 @@ async def test_a_connection_begun_again_is_watched_once_and_detached(db: AsyncEn
                 async with session.begin_nested():
                     await session.execute(select(1))
             assert event.contains(conn, "before_execute", watch.before_execute)
+            assert event.contains(conn, "after_execute", watch.after_execute)
         assert not event.contains(conn, "before_execute", watch.before_execute)
+        assert not event.contains(conn, "after_execute", watch.after_execute)
         assert list(dispatch.after_begin) == before  # no leftover `after_begin` listener
 
 
@@ -1641,3 +1643,4 @@ async def test_savepoints_in_custom_actions_stay_refused(
     assert bool(_SpyWatch.seen) is watched
     for conn, watch in _SpyWatch.seen:
         assert not event.contains(conn, "before_execute", watch.before_execute)
+        assert not event.contains(conn, "after_execute", watch.after_execute)

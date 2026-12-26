@@ -38,10 +38,13 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     operations, Core statements and deletes the database cascades to the
     link rows, watched per statement and rolled back; statements touching a
     link or cascading table are analysed only in plain form: aliases,
-    prefixes such as `OR REPLACE`, CTEs and multi-table forms (`SET` on
+    another `Table` object of the same name, prefixes such as
+    `OR REPLACE`, CTEs and multi-table forms (`SET` on
     another table, `INSERT ... FROM SELECT`, upserts) fail closed with
-    `500`, as does an account value left to a default; a parameter named
-    after an account column is checked as well as a literal it overrides),
+    `500`, as do an account value left to a default, a write on a table
+    declaring SQLite `ON CONFLICT REPLACE` and a row count that differs
+    from the pre-read (a volatile `WHERE`); a parameter named after an
+    account column is checked as well as a literal it overrides),
     or have its password set;
     signed in as it, changing its own password and "sign out everywhere"
     are refused. Each answers

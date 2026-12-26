@@ -14,8 +14,10 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    MetaData,
     String,
     Table,
+    UniqueConstraint,
     bindparam,
     column,
     create_engine,
@@ -34,7 +36,13 @@ from sqlalchemy.exc import CompileError, SAWarning
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from faststudio import FlagAccountGuard
-from faststudio.api._action_links import LinkTables, LinkWatch, _column_key, _OpaqueError
+from faststudio.api._action_links import (
+    LinkTables,
+    LinkWatch,
+    _column_key,
+    _OpaqueError,
+    _replacing,
+)
 
 
 class _Base(DeclarativeBase):
@@ -126,9 +134,9 @@ def watch(conn: Connection) -> Iterator[LinkWatch]:
     assert set(found.tables) == {links, pairs, flex}
     assert found.tables[pairs] == frozenset({None})
     watched = LinkWatch(found)
-    event.listen(conn, "before_execute", watched.before_execute)
+    watched.listen(conn)
     yield watched
-    event.remove(conn, "before_execute", watched.before_execute)
+    watched.remove(conn)
 
 
 def test_the_link_tables_are_found_once() -> None:
@@ -329,6 +337,17 @@ ALIAS = _alias(links, "x")
 TEAMS = _alias(Team.__table__)
 
 
+def _twin(name: str, *columns: str, schema: str | None = None) -> Table:
+    """Another `Table` object for a watched table (reflected, or declared twice)."""
+    return Table(name, MetaData(), *(Column(c, Integer) for c in columns), schema=schema)
+
+
+TWIN = _twin("w_links", "team_id", "account_id")
+TWIN_TEAMS = _twin("w_teams", "id")
+SCHEMA_TWIN = _twin("w_links", "team_id", "account_id", schema="main")
+UPPER_TWIN = _twin("W_LINKS", "team_id", "account_id")
+
+
 @pytest.mark.parametrize(
     "statement",
     [
@@ -344,6 +363,15 @@ TEAMS = _alias(Team.__table__)
         update(Team).prefix_with("OR REPLACE").values(id=2),  # may delete a cascading row
         insert(Team).prefix_with("OR REPLACE").values(id=1),
         insert(Account).from_select(["id"], select(links.c.account_id + 10)),
+        select(links).add_cte(update(Account).values(active=False).cte()),
+        insert(TWIN).values(team_id=2, account_id=4),
+        update(TWIN).where(TWIN.c.account_id == 1).values(team_id=2),
+        delete(TWIN).where(TWIN.c.account_id == 1),
+        delete(TWIN_TEAMS).where(TWIN_TEAMS.c.id == 1),
+        delete(SCHEMA_TWIN).where(SCHEMA_TWIN.c.account_id == 1),
+        delete(UPPER_TWIN).where(UPPER_TWIN.c.account_id == 1),
+        delete(table("w_links", column("account_id"), schema="main")),
+        delete(table("W_LINKS", column("account_id"))),
     ],
     ids=[
         "insert-alias",
@@ -358,6 +386,15 @@ TEAMS = _alias(Team.__table__)
         "cascade-update-prefix",
         "cascade-insert-prefix",
         "from-select-reading-a-link",
+        "cte-dml-reading-a-link",
+        "twin-insert",
+        "twin-update",
+        "twin-delete",
+        "twin-cascade-owner-delete",
+        "schema-qualified-twin",
+        "upper-case-twin",
+        "lightweight-schema-table",
+        "lightweight-upper-table",
     ],
 )
 def test_only_the_plain_form_on_a_watched_table_is_analysed(
@@ -429,3 +466,180 @@ def test_parameters_with_multi_row_values_fail_closed(conn: Connection, watch: L
     conn.execute(statement, {"account_id_m0": 4})
     assert (2, 4) in [tuple(row) for row in conn.execute(select(links))]  # the parameter won
     assert watch.unnamed
+
+
+# ------------------------------------------------- ADR-0031 §2 review of 1d6bb28 (M76)
+
+
+class _ReplaceBase(DeclarativeBase):
+    pass
+
+
+r_links = Table(
+    "r_links",
+    _ReplaceBase.metadata,
+    Column("team_id", ForeignKey("r_teams.id", ondelete="CASCADE"), primary_key=True),
+    Column("account_id", ForeignKey("r_accounts.id"), primary_key=True),
+    Column("seat", Integer),
+    UniqueConstraint("seat", sqlite_on_conflict="REPLACE"),
+)
+
+
+class ReplaceAccount(_ReplaceBase):
+    __tablename__ = "r_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class ReplaceTeam(_ReplaceBase):
+    """A cascading owner whose unique name replaces on conflict (in the SQLite DDL)."""
+
+    __tablename__ = "r_teams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(10), unique=True, sqlite_on_conflict_unique="REPLACE")
+    accounts: Mapped[list[ReplaceAccount]] = relationship(secondary=r_links)
+
+
+@pytest.fixture
+def replacing() -> Iterator[tuple[Connection, LinkWatch]]:
+    engine = create_engine("sqlite://")
+    event.listen(engine, "connect", lambda dbapi, _: dbapi.execute("PRAGMA foreign_keys=ON"))
+    _ReplaceBase.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(insert(ReplaceAccount), [{"id": 1}, {"id": 2}])
+        connection.execute(insert(ReplaceTeam), [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}])
+        connection.execute(insert(r_links).values(team_id=1, account_id=1, seat=1))
+        found = LinkTables().of(FlagAccountGuard(ReplaceAccount, "id", ("active",)), [ReplaceTeam])
+        assert found.replacing == {r_links, ReplaceTeam.__table__}
+        watched = LinkWatch(found)
+        watched.listen(connection)
+        yield connection, watched
+        watched.remove(connection)
+    engine.dispose()
+
+
+def test_a_write_on_a_table_that_replaces_on_conflict_is_refused(
+    replacing: tuple[Connection, LinkWatch],
+) -> None:
+    """A plain UPDATE deletes the conflicting row, and the database its links."""
+    conn, watch = replacing
+    conn.execute(update(ReplaceTeam).where(ReplaceTeam.id == 2).values(name="a"))
+    assert watch.unnamed
+    assert [tuple(row) for row in conn.execute(select(r_links))] == []  # the link went
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        insert(ReplaceTeam).values(id=3, name="a"),
+        insert(r_links).values(team_id=2, account_id=2, seat=1),  # replaces account 1's row
+        update(r_links).where(r_links.c.account_id == 1).values(seat=2),
+    ],
+    ids=["owner-insert", "link-insert", "link-update"],
+)
+def test_inserts_and_updates_on_replacing_tables_fail_closed(
+    replacing: tuple[Connection, LinkWatch], statement: Any
+) -> None:
+    conn, watch = replacing
+    conn.execute(statement)
+    assert watch.unnamed
+
+
+def test_deletes_on_replacing_tables_are_still_analysed(
+    replacing: tuple[Connection, LinkWatch],
+) -> None:
+    conn, watch = replacing
+    conn.execute(delete(ReplaceTeam).where(ReplaceTeam.id == 1))
+    assert (watch.ids, watch.unnamed) == ({"1"}, False)
+
+
+def _flip(conn: Connection, after: int) -> None:
+    """Register `flip()`: false for its first `after` calls, then true (a volatile WHERE)."""
+    calls = iter(range(1_000))
+    driver = conn.connection.driver_connection
+    assert driver is not None
+    driver.create_function("flip", 0, lambda: next(calls) >= after)
+
+
+@pytest.mark.parametrize(
+    ("statement", "params", "after"),
+    [
+        (delete(links).where(func.flip()), None, 3),
+        (update(links).where(func.flip()).values(team_id=2), None, 3),
+        (
+            delete(links).where(links.c.team_id == bindparam("t"), func.flip()),
+            [{"t": 1}, {"t": 1}],
+            6,  # both pre-reads see three rows each
+        ),
+    ],
+    ids=["delete", "update", "executemany"],
+)
+def test_a_volatile_where_matching_other_rows_is_refused(
+    conn: Connection, watch: LinkWatch, statement: Any, params: Any, after: int
+) -> None:
+    """The pre-read matches no row, the statement every row: the counts differ."""
+    _flip(conn, after=after)
+    conn.execute(statement, params)
+    assert (watch.ids, watch.unnamed) == (set(), True)
+
+
+def test_a_count_the_driver_does_not_report_reliably_is_not_compared(
+    conn: Connection, watch: LinkWatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the ORM does: no reliable count, no comparison (documented limit)."""
+    _flip(conn, after=3)
+    conn.execute(delete(links).where(func.flip()).returning(links.c.account_id)).all()
+    assert not watch.unnamed  # SQLite counts no RETURNING rows before they are fetched
+    monkeypatch.setattr(conn.dialect, "supports_sane_rowcount", False)
+    conn.execute(insert(links), [{"team_id": 1, "account_id": n} for n in (1, 2)])
+    _flip(conn, after=2)
+    conn.execute(delete(links).where(func.flip()))
+    assert (watch.ids, watch.unnamed) == ({"1", "2"}, False)
+
+
+def test_only_a_cursor_result_is_compared(conn: Connection, watch: LinkWatch) -> None:
+    statement = delete(links).where(links.c.account_id == 1)
+    watch.before_execute(conn, statement, [], {}, {})
+    watch.after_execute(conn, statement, [], {}, {}, object())
+    watch.after_execute(conn, statement, [], {}, {}, object())  # no longer pending
+    assert (watch.ids, watch.unnamed) == ({"1"}, False)
+
+
+def test_the_sqlalchemy_attributes_of_the_count_check_keep_their_shape() -> None:
+    dialect = sqlite.dialect()
+    assert dialect.supports_sane_rowcount
+    assert dialect.supports_sane_multi_rowcount
+    assert dialect.supports_sane_rowcount_returning is False
+    assert any(
+        dict(c.dialect_kwargs) == {"sqlite_on_conflict": "REPLACE"} for c in r_links.constraints
+    )
+    assert ReplaceTeam.__table__.c.name.dialect_kwargs["sqlite_on_conflict_unique"] == "REPLACE"
+    assert not _replacing(_alias(r_links))  # a secondary that is no Table declares nothing
+    assert not _replacing(links)
+
+
+@pytest.mark.parametrize("where", ["execute", "statement"])
+def test_the_pre_read_follows_a_schema_translation(where: str) -> None:
+    """A link table translated to another schema is read there, as the statement writes."""
+    engine = create_engine("sqlite://")
+    event.listen(engine, "connect", lambda dbapi, _: dbapi.execute("ATTACH ':memory:' AS other"))
+    _Base.metadata.create_all(engine)
+    translate = {"schema_translate_map": {None: "other"}}
+    with engine.begin() as connection:
+        connection.execute(insert(links).values(team_id=1, account_id=1))  # main: account 1
+        connection.exec_driver_sql(
+            "CREATE TABLE other.w_links (team_id INTEGER, account_id INTEGER)"
+        )
+        connection.exec_driver_sql("INSERT INTO other.w_links VALUES (1, 4)")
+        watched = LinkWatch(LinkTables().of(_Guard(Account, "id", ("active",)), [Team]))
+        watched.listen(connection)
+        if where == "execute":
+            connection.execute(delete(links), execution_options=translate)
+        else:
+            connection.execute(delete(links).execution_options(**translate))
+        watched.remove(connection)
+        assert (watched.ids, watched.unnamed) == ({"4"}, False)
+        assert connection.exec_driver_sql("SELECT * FROM other.w_links").all() == []
+    engine.dispose()
