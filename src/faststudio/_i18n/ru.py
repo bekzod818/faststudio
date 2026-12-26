@@ -20,6 +20,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "error.conflict": "Конфликт.",
     "error.self_lockout": "Нельзя лишить доступа самого себя.",
     "error.last_admin": "Должен остаться хотя бы один активный администратор.",
+    "error.protected_account": "Эта учётная запись защищена, здесь её изменить нельзя.",
     "error.validation_error": "Некорректные данные.",
     "error.payload_too_large": "Слишком большое тело запроса.",
     "error.rate_limited": "Слишком много запросов.",

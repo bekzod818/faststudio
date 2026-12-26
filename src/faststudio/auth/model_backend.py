@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import unicodedata
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, cast
 
 from sqlalchemy import (
@@ -61,6 +62,26 @@ def _is_unique(column: Column[Any]) -> bool:
     return False
 
 
+def _normalize_username(username: str) -> str:
+    """NFKC, then case-folded: `contrib.auth.normalize_username`, which core cannot import."""
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", username).casefold())
+
+
+def _protected_usernames(owner: str, value: object) -> frozenset[str]:
+    """Check `protected_usernames` and return the normalized names (ADR-0031 §2).
+
+    A bare ``str`` is refused: ``"demo"`` would otherwise protect "d", "e",
+    "m" and "o".
+    """
+    msg = f"{owner}: protected_usernames must be a collection of non-empty str, such as ('demo',)."
+    if isinstance(value, str | bytes) or not isinstance(value, Collection):
+        raise ConfigurationError(msg)
+    names = list(value)
+    if not all(isinstance(name, str) and name for name in names):
+        raise ConfigurationError(msg)
+    return frozenset(_normalize_username(name) for name in names)
+
+
 _PK_PARSERS: dict[str, Callable[[str], Any]] = {
     "integer": _parse_int,
     "uuid": uuid.UUID,
@@ -103,6 +124,7 @@ class ModelUserBackend:
         password_validators: Sequence[PasswordValidator] = DEFAULT_VALIDATORS,
         password_endpoints: bool = False,
         session_token_field: str | None = None,
+        protected_usernames: Collection[str] = (),
     ) -> None:
         """Validate the model and column names; raises `ConfigurationError` on mistakes.
 
@@ -122,6 +144,13 @@ class ModelUserBackend:
         which signs everybody out. NULL or empty values still sign in; the
         first rotation sets one. Exclude the column from the user model's
         admin (it is a secret field).
+
+        `protected_usernames` names shared accounts nobody may change in the
+        admin (ADR-0031 §2): their row, links and deletion, setting their
+        password, and, signed in as one, changing its own password and signing
+        out everywhere (``409 protected_account``). Names compare through
+        NFKC and case folding; a name with no account yet is protected once it
+        exists. Signing in, signing out and the CLI stay allowed.
         """
         candidate = cast("object", model)  # untyped callers can pass anything
         mapper: object = (
@@ -183,6 +212,7 @@ class ModelUserBackend:
         if not isinstance(cast("object", password_endpoints), bool):
             msg = "ModelUserBackend: password_endpoints must be a bool."
             raise ConfigurationError(msg)
+        self._protected_names = _protected_usernames("ModelUserBackend", protected_usernames)
         inputs = [username_field, *(["email"] if _is_text_column(columns.get("email")) else [])]
         token = self._token_field
         self._capabilities = BackendCapabilities(
@@ -192,6 +222,7 @@ class ModelUserBackend:
                 flags,
                 admin_flag=self._is_admin_field,
                 secret_fields=(token,) if token else (),
+                protected=self._is_protected if self._protected_names else None,
             ),
             accounts=_ModelAccounts(
                 model,
@@ -260,6 +291,11 @@ class ModelUserBackend:
             raise ConfigurationError(msg)
         maker: async_sessionmaker[AsyncSession] = context.session_maker
         return maker
+
+    def _is_protected(self, row: Any) -> bool:  # noqa: ANN401 - instance of the host model
+        """Whether the row's username is one of `protected_usernames` (normalized)."""
+        username = getattr(row, self._username_field)
+        return isinstance(username, str) and _normalize_username(username) in self._protected_names
 
     def _allowed(self, row: Any) -> bool:  # noqa: ANN401 - instance of the host model
         flags = (self._is_active_field, self._is_admin_field)

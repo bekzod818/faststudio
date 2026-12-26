@@ -22,6 +22,7 @@ export type ErrorCode =
   | "conflict"
   | "self_lockout"
   | "last_admin"
+  | "protected_account"
   | "validation_error"
   | "payload_too_large"
   | "rate_limited"
@@ -206,6 +207,7 @@ export interface ListResponse {
  * via the `definition` "Row".
  */
 export interface Row {
+  account_protected?: boolean;
   data: {
     [k: string]: JsonValue | undefined;
   };
@@ -468,6 +470,9 @@ export interface SpaConfig {
   base_url: string;
   locale?: string;
   locales?: string[];
+  login_notice?: {
+    [k: string]: string | undefined;
+  };
   logo_dark_url?: string | null;
   logo_url?: string | null;
   max_list_offset: number;

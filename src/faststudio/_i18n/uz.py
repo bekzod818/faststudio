@@ -21,6 +21,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "error.conflict": "Ziddiyat.",
     "error.self_lockout": "Oʻz kirish huquqingizni olib tashlay olmaysiz.",
     "error.last_admin": "Kamida bitta faol administrator qolishi kerak.",
+    "error.protected_account": "Bu hisob himoyalangan, uni bu yerda oʻzgartirib boʻlmaydi.",
     "error.validation_error": "Notoʻgʻri maʼlumot.",
     "error.payload_too_large": "Soʻrov hajmi juda katta.",
     "error.rate_limited": "Soʻrovlar juda koʻp.",

@@ -168,6 +168,7 @@ app covering every field type:
 | `locales` | – | `("en",)` | UI and API languages, from `"en"`, `"uz"` and `"ru"`, as a tuple; each request uses the best match for `Accept-Language` (ADR-0025). |
 | `default_locale` | – | `None` | The locale used when none matches; one of `locales`. `None` means the first. |
 | `theme` | – | `None` | Brand color, logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026); checked at startup, served at `{base_url}/branding/`. |
+| `login_notice` | – | `None` | Plain text above the sign-in form (demo credentials, a legal notice), one string or one per locale, 1–500 characters each; public, so never put secrets in it (ADR-0031). |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |

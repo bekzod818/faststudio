@@ -328,6 +328,7 @@ def to_row(
     many: Mapping[str, list[JsonValue]] | None = None,
     many_labels: Mapping[str, dict[str, str]] | None = None,
     truncated: Sequence[str] = (),
+    account_protected: bool = False,
 ) -> Row:
     """Serialize one ORM object: primary key, the given visible fields, labels.
 
@@ -345,4 +346,5 @@ def to_row(
         labels=labels,
         many_labels=dict(many_labels or {}),
         truncated=list(truncated),
+        account_protected=account_protected,
     )

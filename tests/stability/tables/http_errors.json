@@ -42,6 +42,9 @@
     "payload_too_large": [
       413
     ],
+    "protected_account": [
+      409
+    ],
     "rate_limited": [
       429
     ],

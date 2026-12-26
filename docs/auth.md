@@ -510,6 +510,83 @@ endpoints compare `auth_version` before and after the change and log an
 error on the `faststudio` logger when it did not change. Offering
 `session_revocation` does not by itself change `auth_version`.
 
+## Protected accounts
+
+Shared accounts (a public demo's `viewer`, a kiosk account in an internal
+deployment) must not have their password changed or their sessions ended
+by whoever signs in with them. `protected_usernames` marks them (ADR-0031
+§2):
+
+```python
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=DatabaseAuthBackend(auth, protected_usernames=("viewer",)),
+)
+```
+
+`ModelUserBackend(User, protected_usernames=(...))` works the same way.
+Names compare through NFKC and case folding; a bare string is refused.
+
+**What is refused** (`409 protected_account`, nothing written), checked on
+the server whatever the UI shows:
+
+| Request | Refused when |
+|---|---|
+| update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
+| delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
+| create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
+| `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
+| `POST /auth/password` | the signed-in account is protected |
+| `POST /auth/sign-out-everywhere` | the signed-in account is protected |
+
+**What stays allowed:** signing in and signing out of the current session;
+the CLI (`faststudio changepassword` is how an operator on the server
+recovers a protected account); and editing the permissions of a group a
+protected account belongs to. What a group grants is a permission question
+(ADR-0011): give shared accounts no group permissions they should not use.
+Refusing those edits would lock real administrators out of their own groups
+in a mixed deployment.
+
+**What the SPA shows:** rows of protected accounts carry
+`account_protected: true`, and the UI hides edit, delete, set-password and
+selection for them with a "Protected account" badge. Signed in as a
+protected account, `/meta` reports `change_password: false` and
+`sign_out_everywhere: false`, so those header buttons are hidden.
+
+### Protected accounts in your own backend
+
+Protection is a member of the account guard. An `AccountGuard` may define
+the optional
+
+```python
+async def protected_accounts(
+    self, session: AsyncSession, account_ids: Collection[str]
+) -> Collection[str]: ...
+```
+
+It receives account ids as strings (the form of `AuthenticatedUser.id`) and
+returns the protected subset. FastStudio calls it once per check with every
+id the request touches (a list page, the link keys of a write, a whole
+`delete_selected` selection), never once per row, and raises the `409`
+itself (`RefusalCode` stays closed). A successful write to an account row
+asks twice: once to refuse, once for the response row's flag.
+
+- Without the member, no account is protected (guards written for 1.0 keep
+  working).
+- It must be a coroutine function: anything else under that name fails
+  startup with `ConfigurationError`.
+- It fails closed: if it raises, or returns anything but a collection of
+  `str` (a bare `str`, `None`, a list of integers, an iterator), the
+  request fails with `500` and nothing is written. Only ids it returns, and
+  that were asked about, count as protected.
+
+`FlagAccountGuard(..., protected=predicate)` implements it with a
+synchronous predicate on the account row, called on rows loaded with
+`WHERE pk IN (...)` (500 ids per query). The predicate must not do I/O or
+trigger lazy loads. Both bundled backends build theirs from
+`protected_usernames`.
+
 ## Command line
 
 | Command | Does |

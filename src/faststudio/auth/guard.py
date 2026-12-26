@@ -9,11 +9,13 @@ of boolean sign-in flags on the user row.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import inspect
+import uuid
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, assert_never, cast, get_args, runtime_checkable
 
-from sqlalchemy import ColumnElement, and_, select, true
+from sqlalchemy import Column, ColumnElement, and_, select, true
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapper
@@ -21,6 +23,8 @@ from sqlalchemy.orm import Mapper
 from faststudio._i18n import Text
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.exceptions import ConfigurationError, FastStudioError
+from faststudio.introspection._types import value_type
+from faststudio.query._many import chunks
 
 __all__ = [
     "AccountGuard",
@@ -96,9 +100,32 @@ def _refusal_code(value: object) -> RefusalCode | None:
     return None
 
 
+#: `protected_accounts(session, account_ids)`, the optional member of `AccountGuard`.
+ProtectedAccounts = Callable[[AsyncSession, Collection[str]], Awaitable[object]]
+
+
 @runtime_checkable
 class AccountGuard(Protocol):
-    """Capability: protect the accounts that can sign in to the admin."""
+    """Capability: protect the accounts that can sign in to the admin.
+
+    Optional member (ADR-0031 §2), probed by FastStudio and not declared here,
+    so guards written for 1.0 still satisfy this protocol::
+
+        async def protected_accounts(
+            self, session: AsyncSession, account_ids: Collection[str]
+        ) -> Collection[str]: ...
+
+    It returns the subset of `account_ids` (string primary keys, as in
+    `AuthenticatedUser.id`) that is protected: FastStudio then refuses with
+    ``409 protected_account`` any change to those accounts (their row, their
+    many-to-many links from either side, their deletion, setting their
+    password) and, while signed in as one, changing its own password and
+    signing out everywhere. FastStudio calls it once per check, with every id
+    the request touches, never once per row. Without it no account is
+    protected. It must be a coroutine function (else ``ConfigurationError``
+    at startup); an exception, or a result that is not a collection of
+    ``str``, fails the request with ``500``. See `FlagAccountGuard(protected=)`.
+    """
 
     def guards(self, model: type[Any]) -> bool:
         """Return True if writes to `model` must be checked."""
@@ -149,6 +176,11 @@ class FlagAccountGuard:
     lose their own access (`self_lockout`) and writes that leave no active
     admin (`last_admin`), including under concurrent requests.
 
+    `protected` (ADR-0031 §2) marks protected accounts: a synchronous
+    predicate on the account row, called by `protected_accounts` on rows it
+    loads with one ``WHERE pk IN (...)`` query (one per 500 ids). It must not
+    do I/O or trigger lazy loads. ``None`` (the default) protects nobody.
+
     Example::
 
         FlagAccountGuard(User, "id", ("is_active", "is_superuser"), admin_flag="is_superuser")
@@ -162,12 +194,15 @@ class FlagAccountGuard:
         *,
         admin_flag: str | None = None,
         secret_fields: Sequence[str] = (),
+        protected: Callable[[Any], bool] | None = None,
     ) -> None:
         """Validate the model, its primary key and the flag columns.
 
         Raises:
             ConfigurationError: if `model` is not mapped, `pk_field` is not its
-                single-column primary key, or a flag is not a column of it.
+                single-column primary key, or a flag is not a column of it; or
+                if `protected` is not a synchronous callable, or is given for a
+                primary key that is not an integer, UUID or string column.
 
         """
         candidate = cast("object", model)
@@ -192,6 +227,28 @@ class FlagAccountGuard:
         self._flags: tuple[str, ...] = tuple(flags)
         self._admin_flag: str | None = admin_flag
         self._secret_fields: tuple[str, ...] = tuple(secret_fields)
+        self._protected: Callable[[Any], bool] | None = None
+        self._parse_id: Callable[[str], object] = str
+        if protected is not None:
+            candidate_predicate: object = protected  # untyped callers
+            if not callable(candidate_predicate) or isinstance(candidate_predicate, type):
+                msg = "FlagAccountGuard: protected must be a callable taking the account row."
+                raise ConfigurationError(msg)
+            if inspect.iscoroutinefunction(candidate_predicate):
+                msg = (
+                    "FlagAccountGuard: protected must be a synchronous predicate; for a rule "
+                    "that needs queries, implement AccountGuard.protected_accounts instead."
+                )
+                raise ConfigurationError(msg)
+            parser = _ID_PARSERS.get(value_type(cast("Column[Any]", mapper.primary_key[0])))
+            if parser is None:
+                msg = (
+                    "FlagAccountGuard: protected needs an integer, UUID or string primary key "
+                    f"on {model.__name__}."
+                )
+                raise ConfigurationError(msg)
+            self._protected = protected
+            self._parse_id = parser
 
     def _active_admin(self) -> ColumnElement[bool]:
         """Return the SQL condition for rows that may sign in (every flag is true)."""
@@ -228,6 +285,30 @@ class FlagAccountGuard:
                 "of it) instead, so that writes to admin accounts are checked (ADR-0009)."
             )
             raise ConfigurationError(msg)
+
+    async def protected_accounts(
+        self, session: AsyncSession, account_ids: Collection[str]
+    ) -> Collection[str]:
+        """Return the ids in `account_ids` whose row the `protected` predicate accepts.
+
+        Loads the rows with ``WHERE pk IN (...)`` (one query per 500 ids) and
+        calls the predicate on each. Nothing is read without a predicate.
+
+        Raises:
+            ValueError: an id that is not a key of the model (FastStudio
+                fails the request closed).
+
+        """
+        predicate = self._protected
+        if predicate is None or not account_ids:
+            return frozenset()
+        keys = [self._parse_id(account) for account in account_ids]
+        pk = getattr(self._model, self._pk_field)
+        found: set[str] = set()
+        for chunk in chunks(keys):
+            rows = (await session.scalars(select(self._model).where(pk.in_(chunk)))).all()
+            found.update(str(getattr(obj, self._pk_field)) for obj in rows if predicate(obj))
+        return frozenset(found)
 
     async def before_write(
         self, session: AsyncSession, user: AuthenticatedUser, intent: WriteIntent
@@ -266,3 +347,51 @@ class FlagAccountGuard:
                 raise WriteRefused("last_admin", Text("error.last_admin"))
 
         return check_remaining
+
+
+def _parse_int_id(raw: str) -> int:
+    """Parse an integer account id in its `str()` form ("7", "-7"); refuse anything else."""
+    try:
+        value = int(raw) if raw.isascii() else None
+    except ValueError:
+        value = None
+    if value is None or str(value) != raw:
+        msg = "Not an account id of this model."
+        raise ValueError(msg)
+    return value
+
+
+def _parse_uuid_id(raw: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        msg = "Not an account id of this model."
+        raise ValueError(msg) from None
+
+
+#: How `FlagAccountGuard.protected_accounts` turns account ids back into keys.
+_ID_PARSERS: dict[str, Callable[[str], object]] = {
+    "integer": _parse_int_id,
+    "uuid": _parse_uuid_id,
+    "string": str,
+    "text": str,
+}
+
+
+def _protected_probe(guard: AccountGuard | None) -> ProtectedAccounts | None:
+    """Return the guard's `protected_accounts`, or None when it can protect nobody.
+
+    Validated at startup (`Admin`): a coroutine function or absent. A
+    `FlagAccountGuard` without a predicate (and without an override of the
+    member) protects nobody, so its callers skip the reads it would need.
+    """
+    if guard is None:
+        return None
+    probe: ProtectedAccounts | None = getattr(guard, "protected_accounts", None)
+    if (
+        isinstance(guard, FlagAccountGuard)
+        and guard._protected is None
+        and type(guard).protected_accounts is FlagAccountGuard.protected_accounts
+    ):
+        return None
+    return probe

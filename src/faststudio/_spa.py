@@ -73,9 +73,13 @@ def config_json(config: SpaConfig) -> str:
     """Serialize the config for embedding inside a `<script>` element.
 
     `<`, `>` and `&` are escaped so no value can close the element; non-ASCII
-    (including U+2028/U+2029) is escaped by `ensure_ascii`.
+    (including U+2028/U+2029) is escaped by `ensure_ascii`. Without a sign-in
+    notice the `login_notice` key is left out (its default), so the shell of an
+    admin without one is the 1.0 shell byte for byte (tests/compat).
     """
-    text = json.dumps(config.model_dump(mode="json"), ensure_ascii=True, sort_keys=True)
+    omitted = set() if config.login_notice else {"login_notice"}
+    data = config.model_dump(mode="json", exclude=omitted)
+    text = json.dumps(data, ensure_ascii=True, sort_keys=True)
     for char, escape in _JSON_ESCAPES.items():
         text = text.replace(char, escape)
     return text
@@ -105,6 +109,7 @@ def render_index(
     locales: Sequence[str] = ("en",),
     titles: Mapping[str, str] | None = None,
     branding: Branding | None = None,
+    login_notice: Mapping[str, str] | None = None,
 ) -> str:
     """Insert `<base href>`, the JSON config block, the page title and `<html lang>`.
 
@@ -112,6 +117,7 @@ def render_index(
     prefix (`root_path`), e.g. `/proxy/admin`. `locale` is the negotiated,
     always configured, locale (ADR-0025 §3). `title` is the page title in that
     locale; `titles` holds one per configured locale when the host gave a mapping.
+    `login_notice` holds the sign-in notice per configured locale (ADR-0031 §1).
 
     With `branding` (ADR-0026 §4), the theme stylesheet and favicon links go
     immediately before `</head>`, after the bundle's stylesheet, so the theme's
@@ -127,6 +133,7 @@ def render_index(
         locale=locale,
         locales=list(locales),
         titles=dict(titles or {}),
+        login_notice=dict(login_notice or {}),
         logo_url=None if branding is None or branding.logo is None else files + branding.logo,
         logo_dark_url=(
             None if branding is None or branding.logo_dark is None else files + branding.logo_dark
@@ -232,6 +239,7 @@ class SpaSite:
                 locales=settings.locales,
                 titles=settings.titles,
                 branding=self.branding,
+                login_notice=settings.login_notices,
             )
             if len(self._rendered) < _MAX_CACHED_ROOTS * len(settings.locales):
                 self._rendered[key] = cached

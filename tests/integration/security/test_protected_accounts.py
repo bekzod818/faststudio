@@ -1,0 +1,704 @@
+"""Protected accounts over HTTP (ADR-0031 §2, #136; threat model T15).
+
+Every route ADR-0031 §2 lists gets an allowed and a refused case, with both
+sides of a many-to-many link to the account model registered (the account's
+own field and another model's field pointing at it).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import Boolean, Column, ForeignKey, String, Table, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from faststudio import Admin, FlagAccountGuard, ModelAdmin, ModelUserBackend, hash_password
+from faststudio.auth.backend import AuthBackend
+
+ORIGIN = "https://testserver"
+API = "/admin/api/v1"
+PASSWORD = "a long shared passphrase"
+NEW = "a brand new passphrase 2"
+HASH = hash_password(PASSWORD)
+ROOT, KIOSK, STAFF, TEMP = 1, 2, 3, 4
+ALPHA, BETA, GAMMA = 1, 2, 3
+
+
+class PBase(DeclarativeBase):
+    pass
+
+
+squad_members = Table(
+    "p_squad_members",
+    PBase.metadata,
+    Column("member_id", ForeignKey("p_members.id"), primary_key=True),
+    Column("squad_id", ForeignKey("p_squads.id"), primary_key=True),
+)
+
+
+class Member(PBase):
+    __tablename__ = "p_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(150), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=True)
+    session_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    squads: Mapped[list[Squad]] = relationship(secondary=squad_members, back_populates="members")
+
+
+class Squad(PBase):
+    __tablename__ = "p_squads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+    members: Mapped[list[Member]] = relationship(secondary=squad_members, back_populates="squads")
+
+
+class MemberAdmin(ModelAdmin, model=Member):
+    identity = "members"
+    list_display = ("id", "username", "is_active", "is_admin")
+    exclude = ("password_hash", "session_token")
+    many_to_many: ClassVar[tuple[str, ...]] = ("squads",)
+    actions: ClassVar = ("delete_selected",)
+
+
+class PlainMemberAdmin(MemberAdmin, model=Member):
+    many_to_many: ClassVar[tuple[str, ...]] = ()
+
+
+class SquadAdmin(ModelAdmin, model=Squad):
+    identity = "squads"
+    list_display = ("id", "name")
+    many_to_many: ClassVar[tuple[str, ...]] = ("members",)
+    actions: ClassVar = ("delete_selected",)
+
+
+class PlainSquadAdmin(SquadAdmin, model=Squad):
+    many_to_many: ClassVar[tuple[str, ...]] = ()
+
+
+#: Which side of the squad link is registered: both, the account's own field, the other's.
+SIDES: dict[str, tuple[type[ModelAdmin], type[ModelAdmin]]] = {
+    "both": (MemberAdmin, SquadAdmin),
+    "owner": (MemberAdmin, PlainSquadAdmin),
+    "target": (PlainMemberAdmin, SquadAdmin),
+}
+
+
+def _backend(**options: Any) -> ModelUserBackend:
+    settings: dict[str, Any] = {
+        "protected_usernames": ("KIOSK", "spare"),
+        "password_endpoints": True,
+        "session_token_field": "session_token",
+    }
+    settings.update(options)
+    return ModelUserBackend(Member, **settings)
+
+
+@pytest.fixture
+async def db(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/protected.db")
+    async with engine.begin() as conn:
+        await conn.run_sync(PBase.metadata.create_all)
+    async with AsyncSession(engine) as session:
+        members = {
+            pk: Member(id=pk, username=name, password_hash=HASH, session_token="t" * 43)
+            for pk, name in [(ROOT, "root"), (KIOSK, "Kiosk"), (STAFF, "staff"), (TEMP, "temp")]
+        }
+        session.add_all(members.values())
+        session.add_all(
+            [
+                Squad(id=ALPHA, name="alpha", members=[members[KIOSK]]),
+                Squad(id=BETA, name="beta", members=[members[STAFF]]),
+                Squad(id=GAMMA, name="gamma"),
+            ]
+        )
+        await session.commit()
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def sides() -> str:
+    return "both"
+
+
+@pytest.fixture
+def backend() -> AuthBackend:
+    return _backend()
+
+
+@pytest.fixture
+def admin(
+    app: FastAPI, db: AsyncEngine, secret_key: str, backend: AuthBackend, sides: str
+) -> Admin:
+    instance = Admin(app, engine=db, auth_backend=backend, secret_key=secret_key)
+    for model_admin in SIDES[sides]:
+        instance.register(model_admin)
+    return instance
+
+
+class Client:
+    def __init__(self, http: httpx.AsyncClient) -> None:
+        self.http = http
+
+    def headers(self) -> dict[str, str]:
+        return {"x-faststudio-csrf": self.http.cookies["faststudio_csrftoken"], "origin": ORIGIN}
+
+    async def get(self, path: str) -> httpx.Response:
+        return await self.http.get(f"{API}{path}")
+
+    async def send(self, method: str, path: str, body: object = None) -> httpx.Response:
+        return await self.http.request(method, f"{API}{path}", json=body, headers=self.headers())
+
+    async def me(self) -> int:
+        return (await self.get("/auth/me")).status_code
+
+
+SignIn = Callable[[str], Awaitable[Client]]
+
+
+@pytest.fixture
+async def sign_in(app: FastAPI, admin: Admin) -> AsyncIterator[SignIn]:
+    del admin
+    async with AsyncExitStack() as stack:
+
+        async def _sign_in(username: str) -> Client:
+            http = await stack.enter_async_context(
+                httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN)
+            )
+            await http.get(f"{API}/auth/me")
+            response = await http.post(
+                f"{API}/auth/login",
+                json={"username": username, "password": PASSWORD},
+                headers={
+                    "x-faststudio-csrf": http.cookies["faststudio_csrftoken"],
+                    "origin": ORIGIN,
+                },
+            )
+            assert response.status_code == 200, response.text
+            return Client(http)
+
+        yield _sign_in
+
+
+async def _state(db: AsyncEngine) -> tuple[object, ...]:
+    """Everything a refused request must leave unchanged."""
+    async with AsyncSession(db) as session:
+        members = (await session.execute(select(Member.__table__))).all()
+        squads = (await session.execute(select(Squad.__table__))).all()
+        links = (await session.execute(select(squad_members))).all()
+    return (sorted(map(tuple, members)), sorted(map(tuple, squads)), sorted(map(tuple, links)))
+
+
+def _code(response: httpx.Response) -> str:
+    value: str = response.json()["error"]["code"]
+    return value
+
+
+def _refused(response: httpx.Response) -> None:
+    assert response.status_code == 409, response.text
+    assert _code(response) == "protected_account"
+
+
+# --------------------------------------------------------------------------- reads
+
+
+async def test_list_rows_flag_protected_accounts(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    items = (await root.get("/models/members/items")).json()["items"]
+    assert {row["pk"]: row["account_protected"] for row in items} == {
+        "1": False,
+        "2": True,
+        "3": False,
+        "4": False,
+    }
+
+
+async def test_item_rows_flag_protected_accounts(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    assert (await root.get(f"/models/members/items/{KIOSK}")).json()["account_protected"] is True
+    assert (await root.get(f"/models/members/items/{STAFF}")).json()["account_protected"] is False
+
+
+async def test_rows_of_models_the_guard_does_not_cover_are_never_flagged(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    items = (await root.get("/models/squads/items")).json()["items"]
+    assert [row["account_protected"] for row in items] == [False, False, False]
+    alpha = (await root.get(f"/models/squads/items/{ALPHA}")).json()
+    assert alpha["account_protected"] is False
+
+
+async def test_meta_capabilities_are_off_for_a_protected_signed_in_account(
+    sign_in: SignIn,
+) -> None:
+    kiosk = await sign_in("Kiosk")
+    capabilities = (await kiosk.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": False, "sign_out_everywhere": False}
+    staff = await sign_in("staff")
+    capabilities = (await staff.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": True, "sign_out_everywhere": True}
+
+
+async def test_a_protected_account_signs_in_and_out(sign_in: SignIn) -> None:
+    kiosk = await sign_in("Kiosk")
+    assert await kiosk.me() == 200
+    assert (await kiosk.send("POST", "/auth/logout")).status_code == 204
+    assert await kiosk.me() == 401
+
+
+# --------------------------------------------------------------------------- its own row
+
+ROW_CHANGES = [
+    {"username": "renamed"},  # renaming it out of the list is itself refused
+    {"is_active": False},
+    {"is_admin": False},
+    {"squads": [ALPHA, BETA]},
+    {"squads": []},
+]
+
+
+@pytest.mark.parametrize("body", ROW_CHANGES)
+async def test_updating_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine, body: dict[str, object]
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    _refused(await root.send("PATCH", f"/models/members/items/{KIOSK}", body))
+    assert await _state(db) == before
+
+
+@pytest.mark.parametrize("body", ROW_CHANGES)
+async def test_updating_another_account_is_allowed(
+    sign_in: SignIn, body: dict[str, object]
+) -> None:
+    root = await sign_in("root")
+    response = await root.send("PATCH", f"/models/members/items/{STAFF}", body)
+    assert response.status_code == 200, response.text
+    assert response.json()["account_protected"] is False
+
+
+async def test_a_protected_account_may_still_edit_others(sign_in: SignIn) -> None:
+    kiosk = await sign_in("Kiosk")
+    response = await kiosk.send("PATCH", f"/models/members/items/{STAFF}", {"is_admin": False})
+    assert response.status_code == 200, response.text
+
+
+async def test_an_account_named_in_the_list_is_protected_once_it_exists(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    renamed = await root.send("PATCH", f"/models/members/items/{TEMP}", {"username": "Spare"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["account_protected"] is True
+    before = await _state(db)
+    _refused(await root.send("PATCH", f"/models/members/items/{TEMP}", {"username": "temp"}))
+    assert await _state(db) == before
+
+
+async def test_creating_an_account_with_a_protected_name_is_allowed(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    body = {"username": "SPARE", "is_active": True, "is_admin": False}
+    created = await root.send("POST", "/models/members/items", body)
+    assert created.status_code == 201, created.text
+    assert created.json()["account_protected"] is True
+    pk = created.json()["pk"]
+    _refused(await root.send("PATCH", f"/models/members/items/{pk}", {"is_admin": True}))
+
+
+async def test_deleting_a_protected_account_is_refused(sign_in: SignIn, db: AsyncEngine) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    _refused(await root.send("DELETE", f"/models/members/items/{KIOSK}"))
+    assert await _state(db) == before
+    assert (await root.send("DELETE", f"/models/members/items/{TEMP}")).status_code == 204
+
+
+async def test_delete_selected_refuses_the_whole_request(sign_in: SignIn, db: AsyncEngine) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    body = {"pks": [str(TEMP), str(STAFF), str(KIOSK)]}
+    _refused(await root.send("POST", "/models/members/actions/delete_selected", body))
+    assert await _state(db) == before  # not even the unprotected rows
+    body = {"pks": [str(TEMP), str(STAFF)]}
+    response = await root.send("POST", "/models/members/actions/delete_selected", body)
+    assert response.status_code == 200, response.text
+    assert response.json()["count"] == 2
+
+
+# --------------------------------------------------------------------------- other models' links
+
+
+@pytest.mark.parametrize(
+    ("squad", "members"),
+    [(BETA, [STAFF, KIOSK]), (ALPHA, []), (GAMMA, [KIOSK])],
+    ids=["add-to-a-squad", "remove-from-a-squad", "add-to-an-empty-squad"],
+)
+async def test_changing_links_to_a_protected_account_from_another_model_is_refused(
+    sign_in: SignIn, db: AsyncEngine, squad: int, members: list[int]
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    _refused(await root.send("PATCH", f"/models/squads/items/{squad}", {"members": members}))
+    assert await _state(db) == before
+
+
+@pytest.mark.parametrize(
+    ("squad", "body"),
+    [
+        (ALPHA, {"name": "alpha 2"}),  # linked to it, links untouched
+        (ALPHA, {"members": [KIOSK]}),  # the same links sent back
+        (ALPHA, {"members": [KIOSK, STAFF]}),  # only another account added
+        (BETA, {"members": []}),
+        (GAMMA, {"members": [STAFF, TEMP]}),
+    ],
+)
+async def test_other_link_changes_from_another_model_are_allowed(
+    sign_in: SignIn, squad: int, body: dict[str, object]
+) -> None:
+    root = await sign_in("root")
+    response = await root.send("PATCH", f"/models/squads/items/{squad}", body)
+    assert response.status_code == 200, response.text
+
+
+async def test_creating_a_record_linked_to_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    body = {"name": "delta", "members": [STAFF, KIOSK]}
+    _refused(await root.send("POST", "/models/squads/items", body))
+    assert await _state(db) == before
+    body = {"name": "delta", "members": [STAFF]}
+    assert (await root.send("POST", "/models/squads/items", body)).status_code == 201
+
+
+@pytest.mark.parametrize("sides", ["both", "owner", "target"])
+async def test_deleting_a_record_linked_to_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine, sides: str
+) -> None:
+    del sides  # the fixture registers that side of the link
+    root = await sign_in("root")
+    before = await _state(db)
+    _refused(await root.send("DELETE", f"/models/squads/items/{ALPHA}"))
+    assert await _state(db) == before
+    assert (await root.send("DELETE", f"/models/squads/items/{BETA}")).status_code == 204
+    assert (await root.send("DELETE", f"/models/squads/items/{GAMMA}")).status_code == 204
+
+
+@pytest.mark.parametrize("sides", ["both", "owner", "target"])
+async def test_delete_selected_of_linked_records_refuses_the_whole_request(
+    sign_in: SignIn, db: AsyncEngine, sides: str
+) -> None:
+    del sides
+    root = await sign_in("root")
+    before = await _state(db)
+    body = {"pks": [str(GAMMA), str(BETA), str(ALPHA)]}
+    _refused(await root.send("POST", "/models/squads/actions/delete_selected", body))
+    assert await _state(db) == before
+    body = {"pks": [str(GAMMA), str(BETA)]}
+    response = await root.send("POST", "/models/squads/actions/delete_selected", body)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("sides", ["target"])
+async def test_deleting_an_unlinked_account_with_only_the_other_side_registered(
+    sign_in: SignIn, sides: str
+) -> None:
+    del sides
+    root = await sign_in("root")
+    assert (await root.send("DELETE", f"/models/members/items/{TEMP}")).status_code == 204
+    _refused(await root.send("DELETE", f"/models/members/items/{KIOSK}"))
+
+
+# --------------------------------------------------------------------------- passwords, sessions
+
+
+async def test_setting_the_password_of_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    body = {"new_password": NEW}
+    _refused(await root.send("POST", f"/models/members/items/{KIOSK}/password", body))
+    assert await _state(db) == before
+    response = await root.send("POST", f"/models/members/items/{STAFF}/password", body)
+    assert response.status_code == 204, response.text
+
+
+async def test_set_password_checks_run_before_the_protection(sign_in: SignIn) -> None:
+    kiosk = await sign_in("Kiosk")
+    body = {"new_password": NEW}
+    missing = await kiosk.send("POST", "/models/members/items/99/password", body)
+    assert missing.status_code == 404
+    own = await kiosk.send("POST", f"/models/members/items/{KIOSK}/password", body)
+    assert own.status_code == 403  # use POST /auth/password: checked first
+    assert _code(own) == "forbidden"
+
+
+async def test_changing_its_own_password_is_refused(sign_in: SignIn, db: AsyncEngine) -> None:
+    kiosk = await sign_in("Kiosk")
+    before = await _state(db)
+    body = {"current_password": PASSWORD, "new_password": NEW}
+    _refused(await kiosk.send("POST", "/auth/password", body))
+    assert await _state(db) == before
+    assert await kiosk.me() == 200
+    staff = await sign_in("staff")
+    assert (await staff.send("POST", "/auth/password", body)).status_code == 204
+
+
+async def test_signing_out_everywhere_is_refused(sign_in: SignIn, db: AsyncEngine) -> None:
+    kiosk = await sign_in("Kiosk")
+    other = await sign_in("Kiosk")
+    before = await _state(db)
+    _refused(await kiosk.send("POST", "/auth/sign-out-everywhere"))
+    assert await _state(db) == before
+    assert await kiosk.me() == 200
+    assert await other.me() == 200
+    staff = await sign_in("staff")
+    assert (await staff.send("POST", "/auth/sign-out-everywhere")).status_code == 204
+    assert await staff.me() == 401
+
+
+@pytest.mark.parametrize("backend", [_backend(password_endpoints=False, session_token_field=None)])
+async def test_routes_that_are_off_answer_404_before_the_protection(sign_in: SignIn) -> None:
+    kiosk = await sign_in("Kiosk")
+    body = {"current_password": PASSWORD, "new_password": NEW}
+    assert (await kiosk.send("POST", "/auth/password", body)).status_code == 404
+    assert (await kiosk.send("POST", "/auth/sign-out-everywhere")).status_code == 404
+    capabilities = (await kiosk.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": False, "sign_out_everywhere": False}
+
+
+# --------------------------------------------------------------------------- custom guards
+
+
+class _Wrapped:
+    """`ModelUserBackend(Member)` with its account guard replaced."""
+
+    def __init__(self, guard: object, **options: Any) -> None:
+        self._inner = _backend(**options)
+        self.faststudio_capabilities = dataclasses.replace(
+            self._inner.faststudio_capabilities,
+            account_guard=guard,  # type: ignore[arg-type]
+        )
+
+    async def authenticate(self, request: Any, username: str, password: str) -> Any:
+        return await self._inner.authenticate(request, username, password)
+
+    async def get_user(self, request: Any, user_id: str) -> Any:
+        return await self._inner.get_user(request, user_id)
+
+
+class RuleGuard(FlagAccountGuard):
+    """A host guard with its own rule: every id in `protected` (no predicate)."""
+
+    def __init__(self, protected: Collection[str], result: object = None) -> None:
+        super().__init__(Member, "id", ("is_active", "is_admin"), admin_flag="is_admin")
+        self.ids = set(protected)
+        self.result = result
+        self.calls: list[set[str]] = []
+
+    async def protected_accounts(
+        self, session: AsyncSession, account_ids: Collection[str]
+    ) -> Collection[str]:
+        del session
+        self.calls.append(set(account_ids))
+        if self.result is not None:
+            if isinstance(self.result, BaseException):
+                raise self.result
+            return self.result  # type: ignore[return-value]
+        return [account for account in account_ids if account in self.ids]
+
+
+def _guarded(guard: object) -> _Wrapped:
+    return _Wrapped(guard, protected_usernames=())
+
+
+@pytest.mark.parametrize("backend", [_guarded(RuleGuard({str(STAFF)}))])
+async def test_a_custom_guard_rule_protects_the_ids_it_returns(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    _refused(await root.send("PATCH", f"/models/members/items/{STAFF}", {"is_admin": False}))
+    _refused(await root.send("PATCH", f"/models/squads/items/{BETA}", {"members": []}))
+    assert await _state(db) == before
+    # The usernames list is not consulted: the custom rule decides.
+    response = await root.send("PATCH", f"/models/members/items/{KIOSK}", {"is_admin": False})
+    assert response.status_code == 200, response.text
+    staff = await sign_in("staff")
+    capabilities = (await staff.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": False, "sign_out_everywhere": False}
+
+
+@pytest.mark.parametrize("backend", [_guarded(RuleGuard((), result=["999", "1000"]))])
+async def test_only_requested_ids_count_as_protected(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    response = await root.send("PATCH", f"/models/members/items/{STAFF}", {"is_admin": False})
+    assert response.status_code == 200, response.text
+
+
+class _MinimalGuard:
+    """An AccountGuard without `protected_accounts`: no account is protected."""
+
+    def __init__(self) -> None:
+        self._flags = FlagAccountGuard(Member, "id", ("is_active", "is_admin"))
+
+    def guards(self, model: type[Any]) -> bool:
+        return self._flags.guards(model)
+
+    def check_model(self, model: type[Any]) -> None:
+        self._flags.check_model(model)
+
+    def protected_fields(self, model: type[Any]) -> tuple[str, ...]:
+        return self._flags.protected_fields(model)
+
+    def admin_flag(self, model: type[Any]) -> str | None:
+        return self._flags.admin_flag(model)
+
+    def secret_fields(self, model: type[Any]) -> tuple[str, ...]:
+        return ("session_token",)
+
+    async def before_write(self, session: Any, user: Any, intent: Any) -> Any:
+        return await self._flags.before_write(session, user, intent)
+
+
+@pytest.mark.parametrize("backend", [_Wrapped(_MinimalGuard())])
+async def test_without_the_member_no_account_is_protected(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    items = (await root.get("/models/members/items")).json()["items"]
+    assert not any(row["account_protected"] for row in items)
+    response = await root.send("PATCH", f"/models/members/items/{KIOSK}", {"squads": []})
+    assert response.status_code == 200, response.text
+    kiosk = await sign_in("Kiosk")
+    capabilities = (await kiosk.get("/meta")).json()["capabilities"]
+    assert capabilities == {"change_password": True, "sign_out_everywhere": True}
+
+
+# --------------------------------------------------------------------------- failing closed
+
+BROKEN_RESULTS: list[object] = [
+    RuntimeError("guard down"),
+    ValueError("bad id"),
+    False,
+    0,
+    str(STAFF),  # a str is a collection of characters, never read as ids
+    b"3",
+    [STAFF],
+    [str(STAFF), None],
+    (account for account in [str(STAFF)]),  # an iterator, not a collection
+]
+
+
+def _broken() -> list[Any]:
+    return [
+        pytest.param(_guarded(RuleGuard((), result=result)), id=type(result).__name__ + str(i))
+        for i, result in enumerate(BROKEN_RESULTS)
+    ]
+
+
+@pytest.mark.parametrize("backend", _broken())
+async def test_a_failing_guard_member_fails_writes_closed(sign_in: SignIn, db: AsyncEngine) -> None:
+    root = await sign_in("root")
+    before = await _state(db)
+    requests: list[tuple[str, str, object]] = [
+        ("PATCH", f"/models/members/items/{STAFF}", {"is_admin": False}),
+        ("DELETE", f"/models/members/items/{TEMP}", None),
+        ("POST", "/models/members/actions/delete_selected", {"pks": [str(TEMP)]}),
+        ("PATCH", f"/models/squads/items/{BETA}", {"members": []}),
+        ("POST", "/models/squads/items", {"name": "delta", "members": [STAFF]}),
+        ("DELETE", f"/models/squads/items/{BETA}", None),
+        ("POST", f"/models/members/items/{STAFF}/password", {"new_password": NEW}),
+    ]
+    for method, path, body in requests:
+        response = await root.send(method, path, body)
+        assert response.status_code == 500, (method, path, response.text)
+        assert _code(response) == "internal_error"
+        assert "guard down" not in response.text
+    assert await _state(db) == before
+
+
+@pytest.mark.parametrize("backend", _broken())
+async def test_a_failing_guard_member_fails_own_account_routes_closed(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    staff = await sign_in("staff")
+    before = await _state(db)
+    body = {"current_password": PASSWORD, "new_password": NEW}
+    for path, sent in [("/auth/password", body), ("/auth/sign-out-everywhere", None)]:
+        response = await staff.send("POST", path, sent)
+        assert response.status_code == 500, (path, response.text)
+    assert await _state(db) == before
+    assert await staff.me() == 200
+
+
+@pytest.mark.parametrize("backend", _broken()[:1])
+async def test_a_failing_guard_member_fails_flagged_reads_closed(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    assert (await root.get("/models/members/items")).status_code == 500
+    assert (await root.get(f"/models/members/items/{STAFF}")).status_code == 500
+    assert (await root.get("/meta")).status_code == 500
+    # Rows the guard does not cover need no answer from it.
+    assert (await root.get("/models/squads/items")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "backend", [_guarded(RuleGuard((), result={str(STAFF): "a mapping's keys are its items"}))]
+)
+async def test_any_collection_of_str_is_a_valid_answer(sign_in: SignIn) -> None:
+    root = await sign_in("root")
+    _refused(await root.send("PATCH", f"/models/members/items/{STAFF}", {"is_admin": False}))
+
+
+# --------------------------------------------------------------------------- one call per request
+
+COUNTED = RuleGuard({str(KIOSK)})
+
+
+@pytest.fixture
+def counted() -> RuleGuard:
+    COUNTED.calls.clear()
+    return COUNTED
+
+
+@pytest.mark.parametrize("backend", [_guarded(COUNTED)])
+async def test_one_batch_call_per_request(sign_in: SignIn, counted: RuleGuard) -> None:
+    root = await sign_in("root")
+    counted.calls.clear()
+
+    async def calls(method: str, path: str, body: object = None) -> list[set[str]]:
+        counted.calls.clear()
+        if method == "GET":
+            await root.get(path)
+        else:
+            await root.send(method, path, body)
+        return list(counted.calls)
+
+    assert await calls("GET", "/models/members/items") == [{"1", "2", "3", "4"}]
+    assert await calls("GET", "/models/squads/items") == []
+    assert await calls("GET", "/meta") == [{"1"}]
+    keys = {"pks": [str(TEMP), str(STAFF), str(KIOSK)]}
+    assert await calls("POST", "/models/members/actions/delete_selected", keys) == [{"2", "3", "4"}]
+    keys = {"pks": [str(GAMMA), str(BETA), str(ALPHA)]}
+    assert await calls("POST", "/models/squads/actions/delete_selected", keys) == [{"2", "3"}]
+    assert await calls("DELETE", f"/models/squads/items/{ALPHA}") == [{"2"}]
+    body: dict[str, object] = {"members": [STAFF, TEMP, KIOSK]}
+    assert await calls("PATCH", f"/models/squads/items/{BETA}", body) == [{"2", "4"}]
+    body = {"name": "delta", "members": [STAFF, TEMP]}
+    assert await calls("POST", "/models/squads/items", body) == [{"3", "4"}]
+    # A guarded row: the refusal check, then the response row's flag (both batches).
+    body = {"squads": [ALPHA, BETA]}
+    assert await calls("PATCH", f"/models/members/items/{STAFF}", body) == [{"3"}, {"3"}]
+    # A change that touches no account asks nothing.
+    assert await calls("PATCH", f"/models/squads/items/{GAMMA}", {"name": "g"}) == []

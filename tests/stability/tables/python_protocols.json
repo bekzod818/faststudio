@@ -520,7 +520,38 @@
   },
   "faststudio.auth.guard.AccountGuard": {
     "aliases": [],
-    "optional": {},
+    "optional": {
+      "protected_accounts": {
+        "detected_by": "getattr(guard, 'protected_accounts', None), must be async: anything else under the name fails startup (ConfigurationError)",
+        "documented_in": "faststudio.auth.guard.AccountGuard",
+        "implementation": {
+          "async": true,
+          "kind": "method",
+          "parameters": [
+            {
+              "has_default": false,
+              "kind": "positional-or-keyword",
+              "name": "self"
+            },
+            {
+              "annotation": "AsyncSession",
+              "has_default": false,
+              "kind": "positional-or-keyword",
+              "name": "session"
+            },
+            {
+              "annotation": "Collection[str]",
+              "has_default": false,
+              "kind": "positional-or-keyword",
+              "name": "account_ids"
+            }
+          ],
+          "returns": "Collection[str]"
+        },
+        "reference": "faststudio.auth.guard.FlagAccountGuard.protected_accounts",
+        "when_absent": "no account is protected (ADR-0031 §2)"
+      }
+    },
     "required": {
       "admin_flag": {
         "async": false,

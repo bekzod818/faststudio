@@ -115,6 +115,16 @@ def delete_links_to_statement(link: ManyToManyLink, target_pk: object) -> Delete
     return delete(link.secondary).where(link.remote_fk == target_pk)
 
 
+def link_targets_statement(link: ManyToManyLink, pk: object) -> Select[Any]:
+    """Every distinct target key linked from the row `pk` (no limit; ADR-0031 §2)."""
+    return select(link.remote_fk).where(link.local_fk == pk).distinct()
+
+
+def link_sources_statement(link: ManyToManyLink, target_pk: object) -> Select[Any]:
+    """Every distinct owner key linked to the target row `target_pk` (no limit; ADR-0031 §2)."""
+    return select(link.local_fk).where(link.remote_fk == target_pk).distinct()
+
+
 def count_links_statement(
     link: ManyToManyLink, pk: object, *, own: bool, pointing: bool
 ) -> Select[Any]:

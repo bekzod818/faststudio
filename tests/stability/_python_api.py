@@ -45,7 +45,8 @@ Four tables, all built from the public names: every module in
     ``getattr(obj, "name", default)`` and documents in the Protocol's
     docstring or the docs (ADR-0011; plan v0.3 "Evolution rule"):
     ``AuditSink.record_unknown_usernames`` and ``prune``,
-    ``SessionStore.clear_expired``, ``Storage.keys`` and
+    ``SessionStore.clear_expired``, ``Storage.keys``,
+    ``AccountGuard.protected_accounts`` (ADR-0031 §2) and
     ``AuthBackend.faststudio_capabilities``. The last one opts a backend in
     to the capability Protocols: each is an optional field of
     ``BackendCapabilities`` with a ``None``/``False`` default, and FastStudio
@@ -172,6 +173,17 @@ _OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
             "detected_by": "getattr(backend, 'faststudio_capabilities', None)",
             "documented_in": "faststudio.auth.capabilities",
             "reference": "faststudio.auth.model_backend.ModelUserBackend.faststudio_capabilities",
+        },
+    },
+    "faststudio.auth.guard.AccountGuard": {
+        "protected_accounts": {
+            "when_absent": "no account is protected (ADR-0031 §2)",
+            "detected_by": (
+                "getattr(guard, 'protected_accounts', None), must be async: anything else "
+                "under the name fails startup (ConfigurationError)"
+            ),
+            "documented_in": "faststudio.auth.guard.AccountGuard",
+            "reference": "faststudio.auth.guard.FlagAccountGuard.protected_accounts",
         },
     },
     "faststudio.audit.AuditSink": {

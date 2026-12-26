@@ -10,6 +10,37 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+### Added
+
+- `Admin(login_notice=...)`: plain text above the sign-in form, such as
+  demo credentials or "data resets every 30 minutes", one string or one per
+  locale (1–500 characters each; line breaks kept, other control and
+  invisible formatting characters refused at startup). It is public: never
+  put secrets in it. The SPA config block carries it as `login_notice`, a
+  text per configured locale; the key is absent without a notice
+  ([#135](https://github.com/bekzod818/faststudio/issues/135), ADR-0031 §1).
+- Protected accounts for shared logins
+  ([#136](https://github.com/bekzod818/faststudio/issues/136), ADR-0031 §2):
+  - `protected_usernames=` on `ModelUserBackend` and
+    `contrib.auth.DatabaseAuthBackend` (compared through NFKC and case
+    folding; a bare string is refused), `FlagAccountGuard(protected=)` (a
+    synchronous predicate on the account row) and an optional
+    `async AccountGuard.protected_accounts(session, account_ids)` for your
+    own rule (called once per check, never per row; a member that is not a
+    coroutine function fails startup);
+  - a protected account cannot be edited (fields, flags, groups,
+    permissions), deleted (`delete_selected` refuses the whole request),
+    linked or unlinked from another model (deleting a group it belongs to
+    included), or have its password set; signed in as it, changing its own
+    password and "sign out everywhere" are refused. Each answers
+    `409 protected_account`, a new error code raised by FastStudio
+    (`RefusalCode` is unchanged). Signing in and out, the CLI and editing
+    a group's permissions stay allowed. A guard that fails or answers
+    anything but a collection of strings fails the request closed (`500`);
+  - rows gain `account_protected` (false unless protected), and `/meta`
+    reports `change_password` and `sign_out_everywhere` as false for a
+    protected signed-in account.
+
 ### Fixed
 
 - Lists no longer make the whole page scroll sideways on narrow screens

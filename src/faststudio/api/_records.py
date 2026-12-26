@@ -39,8 +39,12 @@ async def detail_row(
     visible: frozenset[str],
     *,
     scope: Scope,
+    account_protected: bool = False,
 ) -> Row:
-    """`Row` with every visible field and relation labels (keys for hidden targets)."""
+    """`Row` with every visible field and relation labels (keys for hidden targets).
+
+    `account_protected` is the record's flag (ADR-0031 §2), asked by the caller.
+    """
     fields = list(registered.fields)
     (labels,) = await relation_labels(
         session, registry, registered, [obj], fields, visible=visible, scope=scope
@@ -55,4 +59,5 @@ async def detail_row(
         many=many.keys,
         many_labels=many.labels,
         truncated=many.truncated,
+        account_protected=account_protected,
     )

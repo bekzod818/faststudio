@@ -271,6 +271,13 @@
           "has_default": true,
           "kind": "keyword-only",
           "name": "theme"
+        },
+        {
+          "annotation": "LocalizedText | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "login_notice"
         }
       ],
       "returns": "None"
@@ -836,6 +843,13 @@
           "has_default": true,
           "kind": "keyword-only",
           "name": "secret_fields"
+        },
+        {
+          "annotation": "Callable[[Any], bool] | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "protected"
         }
       ],
       "returns": "None"
@@ -925,6 +939,30 @@
           }
         ],
         "returns": "bool"
+      },
+      "protected_accounts": {
+        "async": true,
+        "kind": "method",
+        "parameters": [
+          {
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "self"
+          },
+          {
+            "annotation": "AsyncSession",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "session"
+          },
+          {
+            "annotation": "Collection[str]",
+            "has_default": false,
+            "kind": "positional-or-keyword",
+            "name": "account_ids"
+          }
+        ],
+        "returns": "Collection[str]"
       },
       "protected_fields": {
         "async": false,
@@ -1158,6 +1196,13 @@
           "has_default": true,
           "kind": "keyword-only",
           "name": "session_token_field"
+        },
+        {
+          "annotation": "Collection[str]",
+          "default": [],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "protected_usernames"
         }
       ],
       "returns": "None"
@@ -2089,6 +2134,13 @@
           "has_default": true,
           "kind": "keyword-only",
           "name": "register_admins"
+        },
+        {
+          "annotation": "Collection[str]",
+          "default": [],
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "protected_usernames"
         }
       ],
       "returns": "None"

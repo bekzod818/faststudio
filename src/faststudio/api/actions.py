@@ -26,7 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio._i18n import Text, scope_locale
 from faststudio.actions import ActionRefused
-from faststudio.api import _audit, _lifecycle
+from faststudio.api import _audit, _lifecycle, _protected
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -37,7 +37,14 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
-from faststudio.api.write import _read_body, audit_links, delete_record, refusal_error, writing
+from faststudio.api.write import (
+    _read_body,
+    audit_links,
+    delete_protection_ids,
+    delete_record,
+    refusal_error,
+    writing,
+)
 from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
@@ -180,9 +187,18 @@ async def _delete_selected(
     objects: list[object],
     user: Any,  # noqa: ANN401 - AuthenticatedUser, passed through to the guard
 ) -> str:
+    # One question for the whole selection, on the stored state, before anything
+    # is deleted: a protected account anywhere refuses the request (ADR-0031 §2).
+    ids: set[str] = set()
+    for obj in objects:
+        pk = getattr(obj, registered.pk_field)
+        ids |= await delete_protection_ids(request, session, registered, pk)
+    await _protected.refuse_protected(request, session, ids)
     checks: list[PostWriteCheck] = []
     for obj in objects:
-        check = await delete_record(request, session, registered, obj, user)
+        check = await delete_record(
+            request, session, registered, obj, user, protection_checked=True
+        )
         if check is not None:
             checks.append(check)
     await session.flush()
