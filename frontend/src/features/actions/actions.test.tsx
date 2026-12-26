@@ -306,6 +306,62 @@ describe("list selection", () => {
   });
 });
 
+describe("protected accounts in the list (ADR-0031 §2)", () => {
+  const guarded = (pk: number): Row => ({ ...row(pk), account_protected: true });
+
+  it("offers no selection for protected rows and marks them", async () => {
+    setup("/models/users", { items: [guarded(1), row(2)] });
+    await screen.findByText("user1@example.com");
+    expect(screen.queryByRole("checkbox", { name: "Select user 1" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Select user 2" })).toBeEnabled();
+    const first = screen.getByText("user1@example.com").closest("tr");
+    expect(first).not.toBeNull();
+    expect(within(first as HTMLElement).getByText("Protected account")).toBeVisible();
+    const second = screen.getByText("user2@example.com").closest("tr");
+    expect(within(second as HTMLElement).queryByText("Protected account")).toBeNull();
+  });
+
+  it("selects only the unprotected rows of the page and never sends a protected key", async () => {
+    const { post } = setup("/models/users", { items: [guarded(1), row(2)] });
+    const all = await screen.findByRole("checkbox", { name: "Select users on this page" });
+    await userEvent.click(all);
+    expect(all).toBeChecked();
+    expect(screen.getByText("1 user selected")).toBeVisible();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Action" }), "Activate");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith("/models/users/actions/activate", { pks: ["2"] });
+    });
+  });
+
+  it("disables page selection when every row is protected", async () => {
+    setup("/models/users", { items: [guarded(1), guarded(2)] });
+    expect(
+      await screen.findByRole("checkbox", { name: "Select users on this page" }),
+    ).toBeDisabled();
+    expect(screen.getAllByText("Protected account")).toHaveLength(2);
+  });
+
+  it("shows the server's refusal of delete_selected as a whole", async () => {
+    const message = "This account is protected and cannot be changed here.";
+    const post = vi.fn().mockRejectedValue(new ApiError(409, "protected_account", message));
+    // A stale page: user 2 became protected after the list loaded.
+    setup("/models/users", { post });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select user 2" }));
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Action" }),
+      "Delete selected",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete selected" }),
+    );
+    await waitFor(() => {
+      expect(getToasts()).toContainEqual(expect.objectContaining({ variant: "error", message }));
+    });
+  });
+});
+
 describe("row actions", () => {
   it("shows row and both actions on the record page, not bulk ones", async () => {
     setup("/models/users/items/1");

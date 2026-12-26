@@ -19,6 +19,9 @@ in Chromium, in light and dark mode.
     and an action's confirmation (`examples/rbac`);
   - in Uzbek and Russian, the sign-in page, the dashboard, a list and an
     edit form, with `lang` checked (the three-locale test server).
+  - the sign-in page with a host notice, and a list and a record with a
+    protected account and its badge (the protected-accounts test server,
+    ADR-0031).
 
   The same checks ran by hand against the custom-theme server, with no
   violations.

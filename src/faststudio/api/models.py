@@ -7,6 +7,7 @@ from sqlalchemy import ColumnElement, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._i18n import Text, scope_locale
+from faststudio.api import _protected
 from faststudio.api._authz import Perms, allowed, require, resolve_permissions, viewable
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._export import available_formats
@@ -45,7 +46,9 @@ router = APIRouter(
 
 
 @router.get("/meta", response_model=MetaResponse)
-async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaResponse:
+async def meta(
+    request: Request, user: CurrentUser, perms: Perms, session: DbSession
+) -> MetaResponse:
     """Describe the models the admin may view, with their permissions on each, and the widgets."""
     # Imported here: `faststudio/__init__.py` (the version's single source) imports the app.
     from faststudio import __version__  # noqa: PLC0415
@@ -55,6 +58,13 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
     context.dashboard.warn_unregistered_once()
     guard = context.capabilities.account_guard
     password_endpoints = context.capabilities.password_endpoints
+    change_password = password_endpoints
+    sign_out_everywhere = context.capabilities.session_revocation is not None
+    # Both routes refuse a protected account (ADR-0031 §2): so does the SPA.
+    if (change_password or sign_out_everywhere) and await _protected.protected_ids(
+        request, session, [user.id]
+    ):
+        change_password = sign_out_everywhere = False
     permissions = {
         registered.identity: PermissionsMeta(
             view=True,
@@ -96,8 +106,8 @@ async def meta(request: Request, user: CurrentUser, perms: Perms) -> MetaRespons
             locale=locale,
         ),
         capabilities=CapabilitiesMeta(
-            change_password=password_endpoints,
-            sign_out_everywhere=context.capabilities.session_revocation is not None,
+            change_password=change_password,
+            sign_out_everywhere=sign_out_everywhere,
         ),
         dashboard=build_widgets_meta(
             await visible_widgets(request), locale, context.settings.default_locale
@@ -126,6 +136,10 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
     rows = (await session.execute(page_query)).scalars().all()
     total = (await session.execute(count_query)).scalar_one()
     fields = registered.list_display
+    flagged: frozenset[str] = frozenset()
+    if _protected.covers(request, registered.model):  # one call for the page (ADR-0031 §2)
+        accounts = [str(getattr(obj, registered.pk_field)) for obj in rows]
+        flagged = await _protected.protected_ids(request, session, accounts)
     labels = await relation_labels(
         session,
         context.registry,
@@ -137,7 +151,14 @@ async def list_items(request: Request, registered: ModelDep, session: DbSession)
     )
     return ListResponse(
         items=[
-            to_row(registered, row, fields, label) for row, label in zip(rows, labels, strict=True)
+            to_row(
+                registered,
+                obj,
+                fields,
+                label,
+                account_protected=str(getattr(obj, registered.pk_field)) in flagged,
+            )
+            for obj, label in zip(rows, labels, strict=True)
         ],
         total=total,
         page=params.page,
@@ -190,8 +211,18 @@ async def retrieve_item(request: Request, registered: ModelDep, pk: str, session
     if not await allowed(request, registered, "view", obj):
         raise ApiError(404, "not_found")
     registry = get_context(request).registry
+    flagged = False
+    if _protected.covers(request, registered.model):
+        account = str(getattr(obj, registered.pk_field))
+        flagged = account in await _protected.protected_ids(request, session, [account])
     return await detail_row(
-        session, registry, registered, obj, await viewable(request), scope=scope
+        session,
+        registry,
+        registered,
+        obj,
+        await viewable(request),
+        scope=scope,
+        account_protected=flagged,
     )
 
 

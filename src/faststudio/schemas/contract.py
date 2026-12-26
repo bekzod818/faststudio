@@ -77,6 +77,7 @@ ErrorCode = Literal[
     "conflict",
     "self_lockout",
     "last_admin",
+    "protected_account",
     "validation_error",
     "payload_too_large",
     "rate_limited",
@@ -335,6 +336,10 @@ class Row(_Contract):
     many_labels: dict[str, dict[str, str]]
     #: Detail rows: many-to-many fields with more than `max_items` links (read-only there).
     truncated: list[str]
+    #: Item and list rows of the account model: the account is protected
+    #: (ADR-0031 §2): edits, deletion and setting its password answer
+    #: `409 protected_account`. False everywhere else.
+    account_protected: bool = False
 
 
 class MetricData(_Contract):
@@ -457,6 +462,9 @@ class SpaConfig(_Contract):
     logo_url: str | None = None
     #: The theme's dark-mode logo when it differs from the logo; None otherwise.
     logo_dark_url: str | None = None
+    #: `Admin(login_notice=)` per configured locale (ADR-0031 §1): plain text for
+    #: the sign-in page, shown as a text node. Absent (empty) without a notice.
+    login_notice: dict[str, str] = Field(default_factory=dict)
 
 
 class LoginRequest(_Contract):

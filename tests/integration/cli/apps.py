@@ -90,6 +90,16 @@ def contrib() -> Admin:
     return admin
 
 
+def protected() -> Admin:
+    """contrib.auth with a protected account (ADR-0031 §2): the CLI is the recovery path."""
+    return Admin(
+        FastAPI(),
+        engine=create_async_engine(DATABASE_URL),
+        auth_backend=DatabaseAuthBackend(AUTH, protected_usernames=("eve",)),
+        secret_key=SECRET,
+    )
+
+
 #: The host's sync engine of `sync_engine` (ADR-0027): the CLI must never dispose it.
 SYNC_HOSTS: list[Engine] = []
 

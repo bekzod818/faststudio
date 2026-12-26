@@ -19,6 +19,8 @@ logger = logging.getLogger("faststudio")
 
 API_PREFIX = "/api/v1"
 MAX_TITLE_LENGTH = 100
+#: Longest `Admin(login_notice=...)` text, in characters (ADR-0031 §1).
+MAX_NOTICE_LENGTH = 500
 MIN_SESSION_MAX_AGE = timedelta(seconds=60)
 MAX_PAGE_SIZE_LIMIT = 1000
 #: Default and largest allowed `max_list_offset` (rows an OFFSET may skip).
@@ -86,6 +88,9 @@ class Settings:
     #: One title per configured locale when `title` was a mapping, else empty (ADR-0025 §5).
     titles: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
+    #: `Admin(login_notice=...)` per configured locale, resolved; empty without one.
+    login_notices: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
     def title_for(self, locale: str) -> str:
         """Return the title in `locale` (the default title for a plain one)."""
         return self.titles.get(locale, self.title)
@@ -118,6 +123,40 @@ def _title_text(option: str, value: object) -> str:
 def _title(value: object) -> str | Mapping[str, str]:
     """Check `Admin(title=...)`: a str or a mapping of built-in locale to str (ADR-0025 §5)."""
     return check_localized(value, "title", _title_text, ConfigurationError)
+
+
+def _notice_text(option: str, value: object) -> str:
+    """Check one sign-in notice text: plain, 1-500 characters, line breaks kept (ADR-0031 §1).
+
+    The label rules of `_title_text`, except that line breaks are kept: no other
+    control character (Cc), no format character (Cf: bidi controls,
+    zero-width characters, the BOM, tags) and no surrogate (Cs).
+    """
+    if not isinstance(value, str):
+        msg = f"{option} must be str, got {type(value).__name__}."
+        raise ConfigurationError(msg)
+    clean = str.__str__(value).strip()
+    if not clean or len(clean) > MAX_NOTICE_LENGTH:
+        msg = f"{option} must be 1-{MAX_NOTICE_LENGTH} characters."
+        raise ConfigurationError(msg)
+    if any(ch != "\n" and unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in clean):
+        msg = (
+            f"{option} must be plain text: no control characters other than line breaks "
+            "and no invisible formatting characters."
+        )
+        raise ConfigurationError(msg)
+    return clean
+
+
+def _login_notices(value: object, locales: Sequence[str], default_locale: str) -> Mapping[str, str]:
+    """Check `Admin(login_notice=...)` and resolve one text per configured locale."""
+    if value is None:
+        return MappingProxyType({})
+    checked = check_localized(value, "login_notice", _notice_text, ConfigurationError)
+    require_fallback(checked, "login_notice", default_locale, ConfigurationError)
+    return MappingProxyType(
+        {locale: localize(checked, locale, default_locale) for locale in locales}
+    )
 
 
 def _duration(name: str, value: object) -> timedelta:
@@ -182,6 +221,7 @@ def resolve_settings(
     max_export_rows: int = DEFAULT_MAX_EXPORT_ROWS,
     locales: Sequence[str] = ("en",),
     default_locale: str | None = None,
+    login_notice: str | Mapping[str, str] | None = None,
 ) -> Settings:
     """Validate raw options and return :class:`Settings`.
 
@@ -223,6 +263,7 @@ def resolve_settings(
         raise ConfigurationError(msg)
     resolved_locales, resolved_default = _locales(locales, default_locale)
     require_fallback(checked_title, "title", resolved_default, ConfigurationError)
+    notices = _login_notices(login_notice, resolved_locales, resolved_default)
     titles = (
         {}
         if isinstance(checked_title, str)
@@ -243,6 +284,7 @@ def resolve_settings(
         max_export_rows=max_export_rows,
         locales=resolved_locales,
         default_locale=resolved_default,
+        login_notices=notices,
     )
     if not secure_cookies:
         logger.warning(

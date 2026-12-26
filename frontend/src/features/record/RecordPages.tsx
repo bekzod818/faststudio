@@ -22,7 +22,8 @@ import { SetPasswordButton } from "@/features/account/SetPasswordDialog";
 import { rowActions } from "@/features/actions/actions";
 import { useActionRunner } from "@/features/actions/useActionRunner";
 import { RecordForm, type Preset } from "@/features/form/RecordForm";
-import { isOwnAccount, withProtectedFields } from "@/features/record/account";
+import { isOwnAccount, isProtectedAccount, withProtectedFields } from "@/features/record/account";
+import { ProtectedBadge } from "@/features/record/ProtectedBadge";
 import { ModelGate } from "@/features/model/ModelGate";
 import { inSentence, recordKeyOf, routes } from "@/features/model/routes";
 import { RelatedPanel } from "@/features/related/RelatedPanel";
@@ -287,17 +288,22 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
 
   // The server refuses these changes on one's own account (409 self_lockout).
   const own = isOwnAccount(model, item.data, userId);
-  const canDelete = model.permissions.delete && !own;
+  // A protected account (ADR-0031 §2): edits, deletes and set-password all get
+  // 409 protected_account, so the page is read-only and offers none of them.
+  const guarded = isProtectedAccount(item.data);
+  const canEdit = model.permissions.edit && !guarded;
+  const canDelete = model.permissions.delete && !own && !guarded;
   // Never on one's own record: that goes through "Change password".
-  const canSetPassword = model.account?.set_password === true && !own;
-  const lockedFields = model.permissions.edit && (model.account?.protected_fields.length ?? 0) > 0;
-  const ownHint = !own
-    ? null
-    : lockedFields
-      ? t("record.ownAccount")
-      : model.permissions.delete
-        ? t("record.ownAccountDelete")
-        : null;
+  const canSetPassword = model.account?.set_password === true && !own && !guarded;
+  const lockedFields = canEdit && (model.account?.protected_fields.length ?? 0) > 0;
+  const ownHint =
+    !own || guarded
+      ? null
+      : lockedFields
+        ? t("record.ownAccount")
+        : model.permissions.delete
+          ? t("record.ownAccountDelete")
+          : null;
 
   const deleteRecord = () => {
     remove.mutate(undefined, {
@@ -318,7 +324,11 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
   return (
     <section className="flex flex-col gap-4">
       <BackToList model={model} />
-      <PageHeading>{title}</PageHeading>
+      <div className="flex flex-wrap items-center gap-3">
+        <PageHeading>{title}</PageHeading>
+        {guarded && <ProtectedBadge />}
+      </div>
+      {guarded && <p className="text-sm text-muted-foreground">{t("record.protectedAccount")}</p>}
       {!model.permissions.edit && (
         <p className="text-sm text-muted-foreground">
           {t("record.editingDisabled", { name: inSentence(model.name_plural) })}
@@ -350,7 +360,7 @@ function RecordPage({ model, pk }: { model: ModelMeta; pk: string }) {
         model={own ? withProtectedFields(model) : model}
         mode="edit"
         row={item.data}
-        readOnly={!model.permissions.edit}
+        readOnly={!canEdit}
         submitLabel={t("record.save")}
         onSubmit={(body) => update.mutateAsync(body)}
         onSaved={() => {

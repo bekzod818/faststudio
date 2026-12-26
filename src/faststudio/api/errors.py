@@ -40,6 +40,7 @@ _MESSAGES: dict[ErrorCode, Text] = {
     "conflict": Text("error.conflict"),
     "self_lockout": Text("error.self_lockout"),
     "last_admin": Text("error.last_admin"),
+    "protected_account": Text("error.protected_account"),
     "validation_error": Text("error.validation_error"),
     "payload_too_large": Text("error.payload_too_large"),
     "rate_limited": Text("error.rate_limited"),

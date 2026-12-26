@@ -15,3 +15,11 @@ export function withProtectedFields(model: ModelMeta): ModelMeta {
     ),
   };
 }
+
+/**
+ * True on a row the server marks as a protected account (ADR-0031 §2): its
+ * edit, delete, set-password and selection are refused (409), so not offered.
+ */
+export function isProtectedAccount(row: Row): boolean {
+  return row.account_protected === true;
+}

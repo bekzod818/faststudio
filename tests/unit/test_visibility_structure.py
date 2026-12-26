@@ -29,6 +29,12 @@ UNSCOPED_BUILDERS: dict[str, str] = {
     "dependents_statements": "delete dependents check (documented residual, T9)",
     # ADR-0023 §6-7: whether any row, visible or not, still stores a file key
     "key_stored_statement": "upload reference check (one key, one row; never delete in use)",
+    # ADR-0031 §2: the account keys a delete would unlink, sent only to the
+    # guard's protected_accounts, never to the client (documented residual, T15)
+    "link_targets_statement": "protected-account check of a delete (association keys)",
+    "link_sources_statement": "protected-account check of a delete (association keys)",
+    "matched_links_statement": "protected-account check of a custom action (association keys)",
+    "cascaded_links_statement": "protected-account check of a cascading delete (association keys)",
 }
 
 

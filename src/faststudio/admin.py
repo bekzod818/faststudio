@@ -142,6 +142,7 @@ class Admin:
         locales: Sequence[str] = ("en",),
         default_locale: str | None = None,
         theme: Theme | None = None,
+        login_notice: LocalizedText | None = None,
     ) -> None:
         """Configure FastStudio for ``app``.
 
@@ -238,6 +239,14 @@ class Admin:
                 `faststudio.theme.Theme` (ADR-0026). Its files are served at
                 ``{base_url}/branding/``, public like login and the admin page.
                 ``None`` (the default) keeps FastStudio's look.
+            login_notice: Plain text shown above the sign-in form (ADR-0031 §1),
+                such as demo credentials or "data resets every 30 minutes": a
+                str, or a mapping of locale to text that needs a text for
+                ``default_locale`` or ``"en"``. 1 to 500 characters each; line
+                breaks are kept, other control and invisible formatting
+                characters are refused. It is public (anyone who can load the
+                sign-in page reads it): never put secrets in it. ``None`` (the
+                default) shows nothing.
 
         Raises:
             ConfigurationError: if any option is invalid.
@@ -271,6 +280,7 @@ class Admin:
             max_export_rows=max_export_rows,
             locales=locales,
             default_locale=default_locale,
+            login_notice=login_notice,
         )
 
         self._field_adapters = _validate_field_adapters(field_adapters)
@@ -537,6 +547,7 @@ def _resolve_capabilities(backend: AuthBackend) -> BackendCapabilities:
         sync=("guards", "check_model", "protected_fields", "admin_flag", "secret_fields"),
         coroutines=("before_write",),
     )
+    _check_protected_accounts(capabilities.account_guard)
     _check_protocol(
         capabilities.accounts,
         AccountManager,
@@ -612,6 +623,27 @@ def _check_protocol(
     if not ok:
         methods = ", ".join([*sync, *(f"async {m}" for m in coroutines)])
         msg = f"BackendCapabilities.{name} must implement {protocol.__name__} ({methods})."
+        raise ConfigurationError(msg)
+
+
+_ABSENT = object()
+
+
+def _check_protected_accounts(guard: AccountGuard | None) -> None:
+    """Refuse an optional `protected_accounts` that is not a coroutine function (ADR-0031 §2).
+
+    Unlike `AuditSink.prune` or `SessionStore.clear_expired`, anything else
+    under this name is refused: ignoring it would leave accounts the host
+    meant to protect unprotected.
+    """
+    if guard is None:
+        return
+    member = getattr(guard, "protected_accounts", _ABSENT)
+    if member is not _ABSENT and not inspect.iscoroutinefunction(member):
+        msg = (
+            "BackendCapabilities.account_guard.protected_accounts must be an async method "
+            "(async def protected_accounts(self, session, account_ids)), or absent."
+        )
         raise ConfigurationError(msg)
 
 

@@ -24,6 +24,7 @@ from faststudio.api import _audit
 from faststudio.api._authz import allowed, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._paths import API_PREFIX
+from faststudio.api._protected import refuse_protected
 from faststudio.api._records import load_or_404
 from faststudio.api._scope import Scope
 from faststudio.api._session_state import (
@@ -91,6 +92,9 @@ async def change_password(
 ) -> Response:
     """Change the signed-in admin's password and re-issue their session."""
     accounts = _accounts(request)
+    # A protected account keeps its password (ADR-0031 §2): asked before the
+    # rate limiters and the password check, so a refusal costs no budget.
+    await refuse_protected(request, session, [user.id])
     context = get_context(request)
     client = client_address(request)
     # The same keys as a login as this account, so both share their budget.
@@ -183,6 +187,8 @@ async def set_password(  # noqa: PLR0917 - FastAPI dependencies
     account_id = str(getattr(obj, registered.pk_field))
     if account_id == user.id:
         raise ApiError(403, "forbidden", Text("error.set_own"))
+    # After every permission, scope and visibility check (ADR-0031 §2).
+    await refuse_protected(request, session, [account_id])
     await _check_new(accounts, session, account_id, body.new_password)
     context = get_context(request)
     before = await auth_version_of(context, request, account_id)

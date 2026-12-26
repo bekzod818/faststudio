@@ -49,6 +49,10 @@
   reset has run (security review). A variant first wrapped after a
   dispose shares the root's cap state, and a variant without
   `OptionEngine._proxied` is refused. No public API change (§2, §4).
+- Amended: 2026-12-26 (1.1, M76, maintainer approval; the SQLAlchemy floor
+  stays 2.0.30): four SQLAlchemy event internals, used outside
+  `_sync_engine.py` by the protected-accounts statement watch (ADR-0031
+  §2). Recorded in §4. No decision changes.
 - Builds on: ADR-0006 (isolated sub-app), ADR-0012 (CLI), ADR-0017
   (server-side session store). Plan: docs/plans/v0.7.md
 - Amends: ADR-0012 §6: the CLI disposes FastStudio's wrapper engine,
@@ -557,9 +561,24 @@ is the complete list (M59 reviews):
   variant tests fail if it goes;
 - an `AsyncEngine` built around that engine.
 
+Amendment (2026-12-26, M76): SQLAlchemy before 2.0.38 refuses a
+per-connection listener on a connection of this wrapper engine or of any
+`execution_options()` variant, because the connection's dispatch is joined
+twice. The protected-accounts watch (`api/_action_links.py`) therefore
+uses `sqlalchemy.event.registry._EventKey`,
+`sqlalchemy.event.base._Dispatch`, `_JoinedDispatcher` and
+`_Dispatch._events`. They are imported lazily, and only after the public
+`event.listen`/`event.remove` raise `InvalidRequestError` on such a
+connection, so `import faststudio` never needs them and 2.0.38 or later
+never reaches them. If they are missing, the original refusal is raised
+and the action fails closed. Pinned by
+`tests/unit/test_action_links.py::test_the_sqlalchemy_event_internals_of_the_fallback_keep_their_shape`.
+
 How the coupling is contained:
 - **One module.** All of it lives in `_sync_engine.py`, behind small shims
-  chosen by feature detection, never by version string.
+  chosen by feature detection, never by version string. The one exception
+  is the event-listener fallback in `api/_action_links.py` (amendment
+  above).
 - **Shims land with the module (M59).** `_async_soft_close` is provided
   whether or not the running SQLAlchemy calls it.
 - **No safe fallback for an old version.** If a supported version below

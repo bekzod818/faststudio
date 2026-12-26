@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, event
+from sqlalchemy import ColumnElement, Connection, event
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio._i18n import Text, scope_locale
 from faststudio.actions import ActionRefused
-from faststudio.api import _audit, _lifecycle
+from faststudio.api import _action_links, _audit, _lifecycle, _protected
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -37,7 +37,14 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import Key, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
-from faststudio.api.write import _read_body, audit_links, delete_record, refusal_error, writing
+from faststudio.api.write import (
+    _read_body,
+    audit_links,
+    delete_protection_ids,
+    delete_record,
+    refusal_error,
+    writing,
+)
 from faststudio.audit import AuditSink, Effect
 from faststudio.auth.guard import AccountGuard, PostWriteCheck, WriteRefused
 from faststudio.auth.permissions import has_perm
@@ -180,9 +187,18 @@ async def _delete_selected(
     objects: list[object],
     user: Any,  # noqa: ANN401 - AuthenticatedUser, passed through to the guard
 ) -> str:
+    # One question for the whole selection, on the stored state, before anything
+    # is deleted: a protected account anywhere refuses the request (ADR-0031 §2).
+    ids: set[str] = set()
+    for obj in objects:
+        pk = getattr(obj, registered.pk_field)
+        ids |= await delete_protection_ids(request, session, registered, pk)
+    await _protected.refuse_protected(request, session, ids)
     checks: list[PostWriteCheck] = []
     for obj in objects:
-        check = await delete_record(request, session, registered, obj, user)
+        check = await delete_record(
+            request, session, registered, obj, user, protection_checked=True
+        )
         if check is not None:
             checks.append(check)
     await session.flush()
@@ -308,6 +324,60 @@ def _tracking(
         event.remove(sync, "before_flush", track)
 
 
+async def _link_watch(
+    request: Request, session: AsyncSession, registered: RegisteredModel
+) -> tuple[_action_links.LinkWatch | None, list[Connection]]:
+    """Watch the link tables when the guard can protect anyone (ADR-0031 §2).
+
+    Returns the watch and the session's connections to the link tables'
+    databases (each begun if needed); none without protection.
+    """
+    context = get_context(request)
+    guard = context.capabilities.account_guard
+    if guard is None or _protected.probe_of(request) is None:
+        return None, []
+    found = context.action_links.of(guard, [r.model for r in context.registry])
+    mappers = {sa_inspect(registered.model), *found.mappers}
+    begun = [await session.connection(bind_arguments={"mapper": m}) for m in mappers]
+    connections = {c.sync_connection for c in begun if c.sync_connection is not None}
+    return _action_links.LinkWatch(found), list(connections)
+
+
+@contextmanager
+def _watching(
+    session: AsyncSession, watch: _action_links.LinkWatch | None, connections: list[Connection]
+) -> Iterator[None]:
+    """Pass every statement on the session's connections to `watch` while the action runs.
+
+    A connection the session begins meanwhile (another engine) is watched
+    too, from its first statement; one begun again (a savepoint) is watched
+    once. Every listener is removed, whatever the action raised.
+    """
+    if watch is None:
+        yield
+        return
+    watched: set[Connection] = set()
+
+    def attach(connection: Connection) -> None:
+        if connection not in watched:
+            watch.listen(connection)
+            watched.add(connection)
+
+    def begun(_session: Session, _transaction: object, connection: Connection) -> None:
+        attach(connection)
+
+    for connection in connections:
+        attach(connection)
+    sync = session.sync_session
+    event.listen(sync, "after_begin", begun)
+    try:
+        yield
+    finally:
+        event.remove(sync, "after_begin", begun)
+        for connection in watched:
+            watch.remove(connection)
+
+
 def _registered_for(registry: Registry, obj: object) -> RegisteredModel | None:
     """Return the registered model of `obj`: its own class, else the closest base."""
     candidates = [r for r in registry if isinstance(obj, r.model)]
@@ -351,12 +421,16 @@ async def _check_affected(
     *,
     affected: dict[InstanceState[Any], object],
     refused: list[str],
+    linked: _action_links.LinkWatch | None,
     scope: Scope,
 ) -> None:
     """Re-check every row the action added or changed (B1); refuse account rows.
 
     Rows of the admin account, group and permission models must change only
     through the account guard and the escalation rules (500: a host bug).
+    Links to protected accounts (`linked`, both directions) are refused with
+    ``409 protected_account`` (ADR-0031 §2); a link-table statement the watch
+    cannot analyse is a ``500`` (fails closed).
     """
     context = get_context(request)
     guard, rules = context.capabilities.account_guard, context.escalation
@@ -365,6 +439,15 @@ async def _check_affected(
             "Action %s on %s changed permission links; refused.", found.name, registered.identity
         )
         raise ApiError(500, "internal_error")
+    if linked is not None:
+        if linked.unnamed:
+            logger.warning(
+                "Action %s on %s issued a link-table statement FastStudio cannot analyse; refused.",
+                found.name,
+                registered.identity,
+            )
+            raise ApiError(500, "internal_error")
+        await _protected.refuse_protected(request, session, linked.ids)
     protected: set[Any] = set()
     if rules is not None:
         protected.update(rules.tables)
@@ -435,7 +518,11 @@ async def run_action(
             refused: list[str] = []
             rules = get_context(request).escalation
             tables = rules.tables if rules is not None else frozenset()
-            with _tracking(session, affected, tables, refused):
+            linked, connections = await _link_watch(request, session, registered)
+            with (
+                _tracking(session, affected, tables, refused),
+                _watching(session, linked, connections),
+            ):
                 message = await _run_host_action(request, session, registered, found, objects)
                 await session.flush()
             await _check_affected(
@@ -445,6 +532,7 @@ async def run_action(
                 found,
                 affected=affected,
                 refused=refused,
+                linked=linked,
                 scope=scope,
             )
         if sink is not None:

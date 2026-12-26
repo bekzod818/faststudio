@@ -20,6 +20,7 @@ const CONFIG = {
   titles: {},
   logoUrl: null,
   logoDarkUrl: null,
+  loginNotice: {},
 } as const;
 
 const ME = { user: { id: "1", username: "admin" } };
@@ -270,6 +271,29 @@ describe("App", () => {
     expect(posted()).toHaveLength(1);
     expect((posted()[0]?.[1] as RequestInit).method).toBe("POST");
     expect(getToasts().map((t) => t.message)).toContain("Signed out on every device.");
+  });
+
+  it("shows the server's refusal of sign out everywhere (409 protected_account)", async () => {
+    // A stale page: the capability was offered, then the account became protected.
+    routes["/auth/me"] = () => json(200, ME);
+    routes["/meta"] = metaWith(true);
+    const message = "This account is protected and cannot be changed here.";
+    routes["/auth/sign-out-everywhere"] = () =>
+      json(409, { error: { code: "protected_account", message, details: null } });
+    window.history.replaceState(null, "", "/admin/");
+    render(<App config={CONFIG} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out everywhere" }));
+    await userEvent.click(
+      within(await screen.findByRole("dialog", { name: "Sign out everywhere?" })).getByRole(
+        "button",
+        { name: "Sign out everywhere" },
+      ),
+    );
+    await waitFor(() => {
+      expect(getToasts()).toContainEqual(expect.objectContaining({ variant: "error", message }));
+    });
+    expect(window.location.pathname).toBe("/admin/");
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
   it("returns an expired session to login with the in-app path", async () => {

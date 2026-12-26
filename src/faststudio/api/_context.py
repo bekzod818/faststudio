@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from faststudio._branding import Branding
 from faststudio._dashboard import Dashboard
+from faststudio.api._action_links import LinkTables
 from faststudio.api._escalation import EscalationRules
 from faststudio.audit import AuditSink
 from faststudio.auth.backend import AuthBackend
@@ -77,3 +78,5 @@ class AdminContext:
     dashboard: Dashboard = field(default_factory=lambda: Dashboard(()))
     #: `Admin(theme=...)` (ADR-0026): the served files; None registers no route.
     branding: Branding | None = None
+    #: The association tables custom actions are watched on (ADR-0031 §2).
+    action_links: LinkTables = field(default_factory=LinkTables)

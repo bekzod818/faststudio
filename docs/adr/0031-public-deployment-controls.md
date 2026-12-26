@@ -346,3 +346,31 @@ and the refused path.
   - Counting while streaming is exact.
 - **A quota wrapper usable around any storage.** A host storage knows its
   own backend better. `StorageFull` lets it report the same error.
+
+## Amendments and errata
+
+- **Erratum (M76, approved by the maintainer on 2026-12-26):** three
+  places in §2 did not match how the decision has to work. No refusal is
+  added or removed, and no public name changes.
+  1. **Deletes, "Where it is checked".** A delete and `delete_selected`
+     check protection on the stored state at the start of the delete,
+     before the link rows are removed and before the escalation check,
+     because the ids touched have to be read before those rows go.
+     `delete_selected` checks every selected key in one call before it
+     deletes anything. Creates and updates check after the escalation
+     check, as written. A delete refused by both rules answers
+     `409 protected_account`, as the dependents `409` (`still_referenced`)
+     already does.
+  2. **Link mechanism.** The keys that `_apply_links` and `_delete_links`
+     would add or remove are checked on every opted-in many-to-many field
+     where either the owning model or the target model is covered by the
+     guard, not only where the target is. The actions route, already listed
+     under `409 protected_account`, applies the same rule to the
+     many-to-many changes a custom action flushes, in both directions:
+     "Custom actions already cannot change account rows" covered the rows,
+     not their links.
+  3. **"One call per request".** Read it as one batch call per check. A
+     request makes a fixed number of calls, never one per row. For
+     example, an update of a guarded row asks once to refuse and once for
+     the response's `account_protected` flag, because a rename may make the
+     row protected.

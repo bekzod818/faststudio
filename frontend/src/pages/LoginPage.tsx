@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useI18n, useTitle } from "@/i18n/locale";
+import { noticeFor, useI18n, useTitle } from "@/i18n/locale";
 import { LocaleSwitcher } from "@/i18n/LocaleSwitcher";
 import type { Translator } from "@/i18n/translate";
 import { useConfig } from "@/lib/config-context";
@@ -40,6 +40,7 @@ export function LoginPage() {
   const i18n = useI18n();
   const { t } = i18n;
   const title = useTitle(config);
+  const notice = noticeFor(config, i18n.locale);
   usePageTitle(t("login.signIn"));
   const schema = useMemo(() => loginSchema(i18n), [i18n]);
   const navigate = useNavigate();
@@ -93,6 +94,15 @@ export function LoginPage() {
             <LocaleSwitcher />
           </div>
           <p className="text-sm text-muted-foreground">{t("login.subtitle")}</p>
+          {notice !== null && (
+            // Host text (ADR-0031 §1): a plain text node, never markup; read before the form.
+            <section
+              aria-label={t("login.notice")}
+              className="rounded-md border border-border bg-muted px-3 py-2"
+            >
+              <p className="text-sm whitespace-pre-line break-words">{notice}</p>
+            </section>
+          )}
         </CardHeader>
         <CardContent>
           <form

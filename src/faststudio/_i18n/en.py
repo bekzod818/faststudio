@@ -25,6 +25,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "error.conflict": "Conflict.",
     "error.self_lockout": "You cannot remove your own access.",
     "error.last_admin": "At least one active admin must remain.",
+    "error.protected_account": "This account is protected and cannot be changed here.",
     "error.validation_error": "Invalid input.",
     "error.payload_too_large": "Request body too large.",
     "error.rate_limited": "Too many requests.",

@@ -28,6 +28,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
 | `locales` | `Sequence[str]` | `("en",)` | – | UI and API languages (ADR-0025), from `"en"`, `"uz"` (Uzbek, Latin script) and `"ru"`, as a tuple such as `("en", "ru")`; a bare string, duplicates and other codes are refused. Each request uses the best match for its `Accept-Language` header (the SPA sends the user's choice). With more than one locale, responses carry `Vary: Accept-Language` and `Content-Language`. A request for `uz-Cyrl` gets the Latin-script `uz` catalog until a Cyrillic one ships. A client that refuses every configured locale with `q=0` still gets `default_locale`. See [i18n.md](i18n.md). |
 | `default_locale` | `str \| None` | `None` | – | The locale used when no configured locale matches; one of `locales`. `None` means the first entry. Exports and `Admin.title` always use it. |
+| `login_notice` | `LocalizedText \| None` | `None` | – | Plain text shown above the sign-in form (ADR-0031 §1): demo credentials, "data resets every 30 minutes", a legal notice. A str or a mapping of locale to text (see [Localized text](#localized-text)); each text is 1–500 characters after stripping surrounding whitespace. Line breaks are kept; other control characters, invisible formatting characters (bidi controls, zero-width characters, the BOM, tag characters) and lone surrogates fail startup. The SPA renders it as a text node with `white-space: pre-line`: never as markup, and links are not made clickable; the CSP is unchanged. **It is public**: anyone who can load the sign-in page reads it, so never put secrets in it. `None` shows nothing. |
 | `theme` | `Theme \| None` | `None` | – | The admin's primary color (light and dark), logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026). Colors need 4.5:1 contrast against the admin's backgrounds; file types come from the content (logo PNG, JPEG, WebP or SVG up to 512 KiB; favicon PNG or ICO up to 64 KiB; one WOFF2 font up to 1 MiB). Invalid values fail startup. The files are served at `{base_url}/branding/`, public, like login and the admin page with its bundled files (`/assets/` and any top-level files of the build); every other route needs a session. The logo is shown at a fixed height before the title in the header and on the login page, with the title as its `alt`; `logo_dark` replaces it while the dark theme is active. In an SVG logo, prefer presentation attributes (`fill="#7c3aed"`) to a `<style>` element or `style=` attributes: the files are served with a strict CSP, which some browsers may apply inside SVG images. `None` keeps FastStudio's look. See [theming.md](theming.md). |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
@@ -57,13 +58,57 @@ to the host, so your error monitoring sees them.
 `ModelUserBackend(model, *, username_field="username",
 password_field="password_hash", is_active_field="is_active",
 is_admin_field="is_admin", password_validators=DEFAULT_VALIDATORS,
-password_endpoints=False, session_token_field=None)` reads admins from your own SQLAlchemy model.
+password_endpoints=False, session_token_field=None,
+protected_usernames=())` reads admins from your own SQLAlchemy model.
 Column names are checked at startup. Only active admins can sign in; pass
 `is_admin_field=None` only if every row of that table is an administrator.
 Store passwords with `faststudio.hash_password()` (argon2id); rows without a
 usable argon2 hash (NULL, other algorithms) cannot sign in. Declare the
 username column unique: if several rows match a username, the login is
 refused (FastStudio logs a warning at startup when it is not unique).
+
+### Protected accounts
+
+`protected_usernames` (on `ModelUserBackend` and on `contrib.auth`'s
+`DatabaseAuthBackend`) names shared accounts, such as a public demo's
+`viewer` or a kiosk account, that nobody may change in the admin
+(ADR-0031 §2):
+
+```python
+ModelUserBackend(User, protected_usernames=("viewer", "kiosk"))
+DatabaseAuthBackend(auth, protected_usernames=("viewer",))
+```
+
+- It is a collection of non-empty strings. A bare string is refused
+  (`"demo"` would otherwise protect "d", "e", "m" and "o").
+- Names compare through NFKC and case folding (`normalize_username`), on
+  both sides: `"Viewer"` and its full-width form are protected too. A name
+  with no account yet is allowed, and is protected once it exists.
+- For a protected account FastStudio answers `409 protected_account` to any
+  update of its row (fields, flags, groups, direct permissions), its
+  deletion (`delete_selected` refuses the whole request), any create,
+  update or delete of another model that adds or removes a many-to-many
+  link to it (a group's `users` field, deleting a group or permission it is
+  linked to), setting its password, and, while signed in as it, changing
+  its own password and "sign out everywhere". `/meta` reports
+  `change_password` and `sign_out_everywhere` as false for it, and its rows
+  carry `account_protected: true`; the UI hides edit, delete, set-password
+  and selection for them.
+- Still allowed: signing in and signing out, the CLI (`faststudio
+  changepassword` is the operator's recovery path), and editing the
+  permissions of a group it belongs to (that is a permission question: give
+  shared accounts no group permissions they should not use).
+- The check reads the **stored** username, so renaming a protected account
+  out of the list is refused too.
+
+Your own backend can protect accounts by any rule: pass
+`FlagAccountGuard(..., protected=predicate)`, a synchronous predicate on the
+account row (it must not do I/O or trigger lazy loads; FastStudio loads the
+rows with one `WHERE pk IN (...)` query per check, up to 500 ids each), or
+give your `AccountGuard` an `async def protected_accounts(self, session,
+account_ids)` that returns the protected subset (see
+[auth.md](auth.md#protected-accounts)). `protected=` needs an integer, UUID or
+string primary key.
 
 ### Passwords
 

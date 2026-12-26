@@ -312,6 +312,7 @@
         "conflict",
         "self_lockout",
         "last_admin",
+        "protected_account",
         "validation_error",
         "payload_too_large",
         "rate_limited",
@@ -987,6 +988,10 @@
       "additionalProperties": false,
       "description": "One record: primary key as a string, visible field values, relation labels.",
       "properties": {
+        "account_protected": {
+          "default": false,
+          "type": "boolean"
+        },
         "data": {
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"
@@ -1061,6 +1066,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "login_notice": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "logo_dark_url": {
           "anyOf": [

@@ -354,6 +354,7 @@ async def test_row_reflects_database_after_write(api: httpx.AsyncClient, db: Asy
         "labels": {},
         "many_labels": {},
         "truncated": [],
+        "account_protected": False,  # additive (ADR-0031 §2): teams are not accounts
     }
 
 

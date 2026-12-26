@@ -266,9 +266,11 @@ class ArticleAdmin(ModelAdmin, model=Article):
   association table (granting a permission or a group membership, from either
   side), are refused (`500`): those go through the account guard and the
   escalation rules only.
-  This covers deletes too, also ORM `cascade="delete"`. Core statements
-  (`session.execute(update(...))`, `delete(...)`) and database-side
-  `ON DELETE CASCADE` are not tracked; prefer the ORM inside actions.
+  This covers deletes too, also ORM `cascade="delete"`. These row checks
+  follow ORM writes only: Core statements (`session.execute(update(...))`,
+  `delete(...)`) and database-side `ON DELETE CASCADE` are not tracked by
+  them. Links to protected accounts are watched per statement instead (see
+  [Protected accounts](#protected-accounts)).
 - Lost lock races are retried before your function runs (at most 5 attempts
   in about 2 seconds). Each wait is still bounded by the database:
   `innodb_lock_wait_timeout` on MySQL (50 s by default) and `lock_timeout` on
@@ -509,6 +511,107 @@ store. `ModelUserBackend` and `contrib.auth` do this. From 0.8, those three
 endpoints compare `auth_version` before and after the change and log an
 error on the `faststudio` logger when it did not change. Offering
 `session_revocation` does not by itself change `auth_version`.
+
+## Protected accounts
+
+Shared accounts (a public demo's `viewer`, a kiosk account in an internal
+deployment) must not have their password changed or their sessions ended
+by whoever signs in with them. `protected_usernames` marks them (ADR-0031
+§2):
+
+```python
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=DatabaseAuthBackend(auth, protected_usernames=("viewer",)),
+)
+```
+
+`ModelUserBackend(User, protected_usernames=(...))` works the same way.
+Names compare through NFKC and case folding; a bare string is refused.
+
+**What is refused** (`409 protected_account`, nothing written), checked on
+the server whatever the UI shows:
+
+| Request | Refused when |
+|---|---|
+| update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
+| delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
+| create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
+| a custom action (`@action`) on another model | any `INSERT`, `UPDATE` or `DELETE` it issues through its session's connections on a link table (the association table of a many-to-many relationship to the account model, from either side) adds, removes or repoints a row of a protected account: relationship collections with or without a backref (for example `project.members.remove(viewer)`), deleting a linked record (also when the database removes the link rows: `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT` on the link table's foreign key), delete-orphan, association-class rows (whatever class or registry maps them, many-to-one relationships included), ORM-enabled and legacy bulk operations, and Core `insert()`, `update()` and `delete()`. The whole action is rolled back. A statement touching a link table or a table a link cascades from (as its target, in a `FROM`, a subquery or a `SET` key, or through an alias; matched by table name, case-insensitively and whatever the schema) is analysed only in plain form: one `INSERT`, `UPDATE` or `DELETE` on the registered `Table` itself, setting columns of that table only. Another `Table` object for a watched table (reflected into another `MetaData`, or declared twice) fails closed. Aliases, prefixes such as `OR REPLACE`, CTEs and other nested DML, multi-table `SET`, `INSERT ... FROM SELECT` and upserts fail closed with `500`, as do a SQL expression as a value, an account value left to a default or an `onupdate`, parameters given with a multi-row `VALUES`, and an account with a composite key. Other tables read in a plain statement's `WHERE` stay allowed. A parameter named after an account column is checked as well as a literal value, since it overrides the literal. An `INSERT` or `UPDATE` on a link or cascading table whose model declares SQLite `ON CONFLICT REPLACE` (`sqlite_on_conflict*="REPLACE"` on a constraint or column) fails closed, as it may delete rows. An `UPDATE` or `DELETE` on a link table that changes another number of rows than its pre-read matched (a volatile `WHERE` such as `random()`, or a `WHERE` join that repeats rows) fails closed where the driver reports a reliable row count. The pre-read uses the statement's `schema_translate_map`. |
+| `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
+| `POST /auth/password` | the signed-in account is protected |
+| `POST /auth/sign-out-everywhere` | the signed-in account is protected |
+
+**What stays allowed:** signing in and signing out of the current session;
+the CLI (`faststudio changepassword` is how an operator on the server
+recovers a protected account); and editing the permissions of a group a
+protected account belongs to. What a group grants is a permission question
+(ADR-0011): give shared accounts no group permissions they should not use.
+Refusing those edits would lock real administrators out of their own groups
+in a mixed deployment.
+
+**What is not followed:** in custom actions, textual SQL (`text()`,
+`exec_driver_sql()`), statements run on another connection or engine than
+the action's session, and what the database does beyond a link table's own
+`ON DELETE` foreign keys: triggers, `ON UPDATE CASCADE`, cascades through
+another table, and SQLite `ON CONFLICT REPLACE` present only in the
+database's DDL, not declared in the SQLAlchemy model. Nor is a volatile
+`WHERE` that matches as many other rows as its pre-read, a count the driver
+does not report reliably (`RETURNING` on SQLite, `executemany` on drivers
+without a reliable multi-row count), or a volatile `WHERE` on a `DELETE`
+whose rows cascade to a link table. Keep link writes on the action's
+session, as SQLAlchemy statements.
+
+**What the SPA shows:** rows of protected accounts carry
+`account_protected: true`, and the UI hides edit, delete, set-password and
+selection for them with a "Protected account" badge. Signed in as a
+protected account, `/meta` reports `change_password: false` and
+`sign_out_everywhere: false`, so those header buttons are hidden and the
+password page is not found. A list's "select the page" box skips protected
+rows. A refusal the page could not foresee (it was loaded before the
+account became protected, or a group's `users` field adds one) shows the
+server's localized `protected_account` message, like other refusals.
+
+### Protected accounts in your own backend
+
+Protection is a member of the account guard. An `AccountGuard` may define
+the optional
+
+```python
+async def protected_accounts(
+    self, session: AsyncSession, account_ids: Collection[str]
+) -> Collection[str]: ...
+```
+
+It receives account ids as strings (the form of `AuthenticatedUser.id`) and
+returns the protected subset. FastStudio calls it once per check with every
+id the request touches (a list page, the link keys of a write, a whole
+`delete_selected` selection), never once per row, and raises the `409`
+itself (`RefusalCode` stays closed). A successful write to an account row
+asks twice: once to refuse, once for the response row's flag.
+
+- Without the member, no account is protected (guards written for 1.0 keep
+  working).
+- It must be a coroutine function: anything else under that name fails
+  startup with `ConfigurationError`.
+- It fails closed: if it raises, or returns anything but a collection of
+  `str` (a bare `str`, `None`, a list of integers, an iterator), the
+  request fails with `500` and nothing is written. Only ids it returns, and
+  that were asked about, count as protected, so return them in the
+  spelling they were asked in.
+- Once a guard can protect anyone, `/meta` calls it for every signed-in
+  user, so a guard that raises makes the whole SPA answer `500` (it fails
+  closed).
+
+`FlagAccountGuard(..., protected=predicate)` implements it with a
+synchronous predicate on the account row, called on rows loaded with
+`WHERE pk IN (...)` (500 ids per query). It returns every id asked in a
+spelling of a protected row's key (an upper-case UUID included); a loaded
+row whose key matches none of the asked ids (a case-insensitive collation)
+fails the request closed. The predicate must not do I/O or
+trigger lazy loads. Both bundled backends build theirs from
+`protected_usernames`.
 
 ## Command line
 

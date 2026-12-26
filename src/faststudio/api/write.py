@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -18,7 +18,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.exc import StaleDataError
 
 from faststudio._i18n import BUILTIN_LOCALES, Label, Text
-from faststudio.api import _audit, _lifecycle
+from faststudio.api import _audit, _lifecycle, _protected
 from faststudio.api._authz import allowed, require, resolve_permissions, viewable
 from faststudio.api._db_errors import is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -33,6 +33,7 @@ from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
 from faststudio.auth.backend import AuthenticatedUser
 from faststudio.auth.guard import (
+    AccountGuard,
     PostWriteCheck,
     WriteIntent,
     WriteRefused,
@@ -49,6 +50,8 @@ from faststudio.query._many import (
     delete_links_to_statement,
     existing_keys_statement,
     insert_links_statement,
+    link_sources_statement,
+    link_targets_statement,
     linked_keys_statement,
     locked_keys_statement,
     touch_record_statement,
@@ -532,6 +535,78 @@ async def _check_escalation(
     )
 
 
+def _account_link_ids(
+    guard: AccountGuard, registered: RegisteredModel, keys: dict[str, Iterable[object]]
+) -> set[str]:
+    """Return the keys among `keys` (per many-to-many field) that are accounts (ADR-0031 §2).
+
+    Those of fields whose target the account guard covers, as account ids.
+    """
+    return {
+        str(key)
+        for name, field_keys in keys.items()
+        if guard.guards(registered.many_to_many[name].link.target_model)
+        for key in field_keys
+    }
+
+
+async def _refuse_protected_write(
+    request: Request,
+    session: AsyncSession,
+    registered: RegisteredModel,
+    *,
+    pk: object | None,
+    links: dict[str, Iterable[object]],
+) -> None:
+    """Refuse a create or update that touches a protected account (ADR-0031 §2).
+
+    The record itself when the guard covers its model and it exists (`pk`),
+    and the account keys of every link the write adds or removes. Asked on
+    the stored state, after the escalation rules and before any change.
+    """
+    guard = get_context(request).capabilities.account_guard
+    if guard is None or _protected.probe_of(request) is None:
+        return
+    ids = _account_link_ids(guard, registered, links)
+    if pk is not None and guard.guards(registered.model):
+        ids.add(str(pk))
+    await _protected.refuse_protected(request, session, ids)
+
+
+async def delete_protection_ids(
+    request: Request, session: AsyncSession, registered: RegisteredModel, pk: object
+) -> set[str]:
+    """Return the account ids a delete of the row `pk` touches (ADR-0031 §2).
+
+    The row itself when the guard covers its model, and the account keys of
+    every link `_delete_links` would remove: the targets of the row's own
+    fields and the owners of fields pointing at it, whichever side is the
+    account model. Read on the stored state, before anything is deleted.
+    """
+    guard = get_context(request).capabilities.account_guard
+    if guard is None or _protected.probe_of(request) is None:
+        return set()
+    ids = {str(pk)} if guard.guards(registered.model) else set()
+    for item in affected_fields(get_context(request).registry, registered):
+        link, bind = item.many.link, bind_to(item.owner.model)
+        statements = [
+            *(
+                [link_targets_statement(link, pk)]
+                if item.own and guard.guards(link.target_model)
+                else []
+            ),
+            *(
+                [link_sources_statement(link, pk)]
+                if item.pointing and guard.guards(item.owner.model)
+                else []
+            ),
+        ]
+        for statement in statements:
+            keys = (await session.scalars(statement, bind_arguments=bind)).all()
+            ids.update(str(key) for key in keys)
+    return ids
+
+
 async def _delete_links(
     session: AsyncSession, registry: Registry, registered: RegisteredModel, pk: object
 ) -> None:
@@ -658,6 +733,16 @@ async def _guard(
     return await guard.before_write(session, user, intent)
 
 
+async def _account_protected(
+    request: Request, session: AsyncSession, registered: RegisteredModel, obj: object
+) -> bool:
+    """`Row.account_protected` of a written record of the account model (ADR-0031 §2)."""
+    if not _protected.covers(request, registered.model):
+        return False
+    account = str(getattr(obj, registered.pk_field))
+    return account in await _protected.protected_ids(request, session, [account])
+
+
 @router.post("/models/{identity}/items", status_code=201, response_model=Row)
 async def create_item(
     request: Request, registered: ModelDep, session: DbSession, user: CurrentUser
@@ -679,6 +764,8 @@ async def create_item(
     async with writing(session, registered.identity, "create"):
         intent = WriteIntent(model=registered.model, obj=obj, action="create", changes=sent)
         await _check_escalation(request, session, registered, intent, many)
+        # A new account is never protected yet; its links to accounts may be.
+        await _refuse_protected_write(request, session, registered, pk=None, links=dict(many))
         check = await _guard(request, session, user, intent)
         session.add(obj)
         await session.flush()
@@ -709,7 +796,10 @@ async def create_item(
     await session.refresh(obj)
     if registered.identity not in visible:
         return _minimal_row(registered, obj, values, many)
-    return await detail_row(session, registry, registered, obj, visible, scope=scope)
+    flagged = await _account_protected(request, session, registered, obj)
+    return await detail_row(
+        session, registry, registered, obj, visible, scope=scope, account_protected=flagged
+    )
 
 
 @router.patch("/models/{identity}/items/{pk}", response_model=Row)
@@ -765,6 +855,19 @@ async def update_item(
             }
             intent = WriteIntent(model=registered.model, obj=obj, action="update", changes=changes)
             await _check_escalation(request, session, registered, intent, added)
+            # On the stored state, before any setattr: renaming a protected account
+            # out of the list is itself refused.
+            removed = {
+                name: current.get(name, set()) - set(keys) - keep.get(name, set())
+                for name, keys in many.items()
+            }
+            await _refuse_protected_write(
+                request,
+                session,
+                registered,
+                pk=pk_value,
+                links={name: [*added[name], *removed[name]] for name in many},
+            )
             check = await _guard(request, session, user, intent)
             for name, value in values.items():
                 setattr(obj, name, value)
@@ -777,12 +880,7 @@ async def update_item(
             )
             if sink is not None and before is not None:
                 after = await _audit.snapshot(session, request, registered, obj)
-                removed = {
-                    name: sorted(
-                        current.get(name, set()) - set(keys) - keep.get(name, set()), key=repr
-                    )
-                    for name, keys in many.items()
-                }
+                removed_keys = {name: sorted(keys, key=repr) for name, keys in removed.items()}
                 event = _audit.http_event(
                     request,
                     user,
@@ -792,14 +890,17 @@ async def update_item(
                     key=key_of(registered, obj),
                     changes={
                         **_audit.diff(before, after),
-                        **_audit.link_changes(request, registered, added, removed),
+                        **_audit.link_changes(request, registered, added, removed_keys),
                     },
                 )
                 await _audit.record_change(session, sink, event)
         await _lifecycle.release(session, get_context(request).storage, registered, released)
         await session.refresh(obj)
     # Edit implies view (ADR-0011 §2), so the full record is returned.
-    return await detail_row(session, registry, registered, obj, visible, scope=scope)
+    flagged = await _account_protected(request, session, registered, obj)
+    return await detail_row(
+        session, registry, registered, obj, visible, scope=scope, account_protected=flagged
+    )
 
 
 @router.delete("/models/{identity}/items/{pk}", status_code=204)
@@ -882,15 +983,24 @@ async def delete_record(
     registered: RegisteredModel,
     obj: object,
     user: AuthenticatedUser,
+    *,
+    protection_checked: bool = False,
 ) -> PostWriteCheck | None:
     """Delete one loaded, authorized record (also used by `delete_selected`, ADR-0015).
 
-    Removes its opted-in links, refuses with 409 while other rows still
-    reference it, then runs the escalation rules and the account guard. The
-    caller flushes and runs the returned post-write check.
+    Refuses with 409 when it touches a protected account (ADR-0031 §2; unless
+    the caller already asked, `protection_checked`), removes its opted-in
+    links, refuses with 409 while other rows still reference it, then runs
+    the escalation rules and the account guard. The caller flushes and runs
+    the returned post-write check.
     """
     registry = get_context(request).registry
-    await _delete_links(session, registry, registered, getattr(obj, registered.pk_field))
+    pk = getattr(obj, registered.pk_field)
+    if not protection_checked:
+        # On the stored state: before the links it reads go.
+        ids = await delete_protection_ids(request, session, registered, pk)
+        await _protected.refuse_protected(request, session, ids)
+    await _delete_links(session, registry, registered, pk)
     for statement in dependents_statements(sa_inspect(registered.model), obj):
         if (await session.execute(statement)).first() is not None:
             raise ApiError(409, "conflict", Text("error.still_referenced"))

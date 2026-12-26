@@ -112,6 +112,11 @@ export function Layout() {
       onError: (error) => {
         setConfirmEverywhere(false);
         if (error instanceof ApiError && error.code === "not_authenticated") return;
+        // ADR-0031 §2: a protected account; the server's localized refusal says why.
+        if (error instanceof ApiError && error.code === "protected_account") {
+          toast.error(error.message);
+          return;
+        }
         toast.error(t("account.signOutEverywhereFailed"));
       },
     });

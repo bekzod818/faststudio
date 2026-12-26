@@ -45,7 +45,8 @@ Four tables, all built from the public names: every module in
     ``getattr(obj, "name", default)`` and documents in the Protocol's
     docstring or the docs (ADR-0011; plan v0.3 "Evolution rule"):
     ``AuditSink.record_unknown_usernames`` and ``prune``,
-    ``SessionStore.clear_expired``, ``Storage.keys`` and
+    ``SessionStore.clear_expired``, ``Storage.keys``,
+    ``AccountGuard.protected_accounts`` (ADR-0031 §2) and
     ``AuthBackend.faststudio_capabilities``. The last one opts a backend in
     to the capability Protocols: each is an optional field of
     ``BackendCapabilities`` with a ``None``/``False`` default, and FastStudio
@@ -174,6 +175,17 @@ _OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
             "reference": "faststudio.auth.model_backend.ModelUserBackend.faststudio_capabilities",
         },
     },
+    "faststudio.auth.guard.AccountGuard": {
+        "protected_accounts": {
+            "when_absent": "no account is protected (ADR-0031 §2)",
+            "detected_by": (
+                "getattr(guard, 'protected_accounts', None), must be async: anything else "
+                "under the name fails startup (ConfigurationError)"
+            ),
+            "documented_in": "faststudio.auth.guard.AccountGuard",
+            "reference": "faststudio.auth.guard.FlagAccountGuard.protected_accounts",
+        },
+    },
     "faststudio.audit.AuditSink": {
         "prune": {
             "when_absent": "faststudio pruneaudit exits 2",
@@ -215,6 +227,12 @@ _OPTIONAL_MEMBERS: dict[str, dict[str, dict[str, str]]] = {
 #: requires the lookups in ``src/`` to be exactly these plus the
 #: ``_OPTIONAL_MEMBERS``, so a new optional member cannot appear unreviewed.
 _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
+    "faststudio.api._action_links": {
+        "_ordered_values": (
+            "SQLAlchemy 2.0 DML internal: `ordered_values()` SET pairs (2.1 keeps them in "
+            "`_values`), read by the custom-action link watch (ADR-0031 §2)"
+        ),
+    },
     "faststudio._sync_engine": {
         "<connection._dbapi.info, name>": "DBAPI connection info proxied by the sync wrapper",
         "<cursor, method>": "DBAPI cursor methods proxied by the sync wrapper",

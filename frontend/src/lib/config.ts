@@ -33,6 +33,8 @@ function parseBlock(raw: unknown): AppConfig | null {
   const logoUrl = parseLogoUrl(block.logo_url);
   const logoDarkUrl = parseLogoUrl(block.logo_dark_url);
   if (logoUrl === undefined || logoDarkUrl === undefined) return null;
+  const loginNotice = parseLoginNotice(block.login_notice);
+  if (loginNotice === null) return null;
   return {
     schemaVersion: version,
     baseUrl,
@@ -42,7 +44,24 @@ function parseBlock(raw: unknown): AppConfig | null {
     ...locales,
     logoUrl,
     logoDarkUrl,
+    loginNotice,
   };
+}
+
+/**
+ * The sign-in notice per locale (ADR-0031 §1): missing means none; present
+ * but malformed is refused, as for `titles`. The text stays plain text: it is
+ * only ever rendered as a React text node.
+ */
+function parseLoginNotice(value: unknown): AppConfig["loginNotice"] | null {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const resolved: Partial<Record<Locale, string>> = {};
+  for (const [key, text] of Object.entries(value as Record<string, unknown>)) {
+    if (!isLocale(key) || typeof text !== "string" || text === "") return null;
+    resolved[key] = text;
+  }
+  return resolved;
 }
 
 /**
@@ -94,6 +113,8 @@ export interface AppConfig {
   logoUrl: string | null;
   /** The theme's dark-mode logo when it differs from the logo; null otherwise. */
   logoDarkUrl: string | null;
+  /** `Admin(login_notice=)` per locale, resolved by the server; empty without one. */
+  loginNotice: Readonly<Partial<Record<Locale, string>>>;
 }
 
 /** Used by `pnpm dev` (Vite serves index.html without the server-rendered block). */
@@ -108,6 +129,7 @@ export const DEV_CONFIG: AppConfig = {
   titles: {},
   logoUrl: null,
   logoDarkUrl: null,
+  loginNotice: {},
 };
 
 /**

@@ -17,6 +17,7 @@ from fastapi.responses import Response
 from faststudio.api import _audit
 from faststudio.api._deps import DbSession
 from faststudio.api._paths import API_PREFIX
+from faststudio.api._protected import refuse_protected
 from faststudio.api._session_state import (
     auth_version_of,
     check_auth_version_changed,
@@ -39,6 +40,7 @@ async def sign_out_everywhere(request: Request, user: CurrentUser, session: DbSe
     revocation = context.capabilities.session_revocation
     if revocation is None:
         raise ApiError(404, "not_found")
+    await refuse_protected(request, session, [user.id])  # ADR-0031 §2
     async with writing(session, "accounts", "sign out everywhere"):
         try:
             await revocation.rotate_session_token(session, user.id)

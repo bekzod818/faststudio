@@ -67,6 +67,11 @@ resolved title for every configured locale, so the SPA can show it after the
 user switches language (empty when `title` is a plain string). `logo_url`
 and `logo_dark_url` are absolute app paths or `null`; `logo_dark_url` is
 `null` when there is no dark logo or it is the same file (ADR-0026 §5).
+`login_notice` (from 1.1, ADR-0031 §1) maps every configured locale to the
+`Admin(login_notice=...)` text, resolved like `titles` (the locale, then
+`default_locale`, then `en`); it is plain text for the sign-in page, shown
+as a text node with `white-space: pre-line`. Without a notice the key is
+absent, so the block of an admin without one is unchanged.
 
 The block is the contract model `SpaConfig`; `<`, `>`, `&` and all non-ASCII
 characters are `\u`-escaped so no value can close the element. It is public
@@ -183,6 +188,12 @@ created, edited and deleted through the child model's own routes, with
 
   `many_labels` and `truncated` are always present, and empty in lists and
   for models without many-to-many fields.
+- **`account_protected`** (from 1.1, ADR-0031 §2) is `true` on list and item
+  rows of a protected account (rows of the model the auth backend's account
+  guard covers), and `false` everywhere else, including dashboard rows and
+  the minimal row of a create without view permission. Writes to a protected
+  account answer `409 protected_account` (see "Account safety" below); the
+  SPA hides edit, delete, set-password and selection for such rows.
 - Integers outside ±(2^53 − 1) are strings, also when nested inside JSON values.
 - Unsupported values are shown as text (binary data as `<N bytes>`, other
   values truncated to 200 characters).
@@ -270,6 +281,11 @@ echo a password.
   checked before the record is looked up), then the edit hook on the
   record (`403`; a record hidden from retrieve is `404`); never for one's
   own account (`403`; use `/auth/password`).
+- Both answer `409 protected_account` for a protected account (ADR-0031 §2):
+  `/auth/password` when the signed-in account is protected, before the rate
+  limiters and the password check; the set-password route after every
+  check above. For a protected signed-in account,
+  `MetaResponse.capabilities.change_password` is `false`.
 
 ### Sessions
 
@@ -279,7 +295,9 @@ provides `session_revocation` (otherwise `404`);
 `MetaResponse.capabilities.sign_out_everywhere` says whether it does. It
 needs a session (`401`) and the CSRF header. On success (`204`) the session
 cookie is cleared and an anonymous CSRF cookie is set, as on logout; every
-other session of the account gets `401` on its next request.
+other session of the account gets `401` on its next request. A protected
+signed-in account (ADR-0031 §2) gets `409 protected_account` and keeps its
+sessions; `MetaResponse.capabilities.sign_out_everywhere` is `false` for it.
 
 With `session_idle_timeout`, any authenticated API response may carry a
 renewed `faststudio_session` cookie (same session, later last-seen time;
@@ -526,6 +544,19 @@ for create without view; see Authorization).
   Registering another mapping of the user model's table (a base class or a
   second class on the same table) fails at startup. Custom `AuthBackend`s are
   not covered unless they implement the guard capability (public in v0.2).
+- **Protected accounts** (from 1.1, ADR-0031 §2; `protected_usernames`, or a
+  guard's `protected_accounts`): `409 protected_account`, with nothing
+  written, for an update of a protected account (any field, flag, group or
+  permission), its delete, a `delete_selected` that selects it (the whole
+  request), and a create, update or delete of any record that adds or
+  removes a many-to-many link to it, from either side (deleting a group it
+  belongs to included). Checked on the stored rows before anything changes
+  (creates and updates after the escalation rules; deletes before their
+  links are removed, once for a whole `delete_selected`), so renaming it out
+  of the list is refused too. Editing the permissions of a group it belongs to
+  is allowed. When the guard's check fails (it raises, or answers something
+  that is not a collection of strings) the write is `500` and nothing is
+  written.
 - **Many-to-many fields:** a write replaces the whole set with the sent list
   of keys (`[]` clears it), in the same transaction as the rest of the write.
   Links to targets the admin may not see (`visible_rows`) are kept. It is
@@ -564,10 +595,11 @@ for create without view; see Authorization).
 ## Shapes
 
 ```jsonc
-// Row (many_labels and truncated: detail rows only, else empty)
+// Row (many_labels and truncated: detail rows only, else empty;
+// account_protected: from 1.1, false except on protected accounts)
 { "pk": "42", "data": { "email": "a@b.c", "team_id": 3, "tags": [1, 2] },
   "labels": { "team_id": "Core" }, "many_labels": { "tags": { "1": "news", "2": "tech" } },
-  "truncated": [] }
+  "truncated": [], "account_protected": false }
 
 // ListResponse
 { "items": [Row], "total": 120, "page": 1, "page_size": 25 }
@@ -668,12 +700,13 @@ characters, and at most 50 issues are returned.
 | 409 | `action_refused` | the action refused to run (`ActionRefused`); the message explains why, nothing was changed |
 | 409 | `self_lockout` | the signed-in admin tried to change their own sign-in flags or delete their own account; or host code inside a write raised `WriteRefused("self_lockout", ...)` |
 | 409 | `last_admin` | the write would leave no active admin; or host code inside a write raised `WriteRefused("last_admin", ...)` |
+| 409 | `protected_account` | (from 1.1, ADR-0031 §2) the request would change a protected account: create, update, delete, the actions route (`delete_selected`), set password, or, signed in as one, `POST /auth/password` and `POST /auth/sign-out-everywhere`. Raised by FastStudio only; not a `RefusalCode` |
 | 413 | `payload_too_large` | request body over 1 MiB, or an upload over its field's `max_bytes` |
 | 422 | `validation_error` | body failed validation, including unknown/readonly/excluded fields |
 | 422 | `export_too_large` | an export would hold more than `max_export_rows` rows; the message states the cap |
 | 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set), or an export or upload of the same admin is still running |
 | 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes), or the upload storage (`StorageUnavailable`, ADR-0023: the upload and download routes) cannot be reached; logout still clears the session cookie |
-| 500 | `internal_error` | unexpected error (details logged server-side only), including a `WriteRefused` raised outside a write or by an audit sink, or one whose code is not `last_admin` or `self_lockout` |
+| 500 | `internal_error` | unexpected error (details logged server-side only), including a `WriteRefused` raised outside a write or by an audit sink, or one whose code is not `last_admin` or `self_lockout`, and an account guard whose `protected_accounts` raised or answered something other than a collection of strings |
 
 `WriteRefused` is honoured, as a `409` with the host's code and plain-text
 message, only from host code that runs inside a write: the account guard

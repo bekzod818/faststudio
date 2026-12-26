@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -59,6 +59,13 @@ class DatabaseAuthBackend:
     - With ``register_admins=True`` (default) the users, groups and
       permissions admins are registered automatically; pass ``False`` to
       register your own subclasses (see `faststudio.contrib.auth.admins`).
+    - ``protected_usernames`` names shared accounts nobody may change in the
+      admin (ADR-0031 §2): their row, groups and permissions (from either
+      side, including deleting a group or permission they are linked to),
+      their deletion, setting their password, and, signed in as one,
+      changing its own password and signing out everywhere (``409
+      protected_account``). Names compare through `normalize_username`, as
+      sign-in does. Signing in, signing out and the CLI stay allowed.
 
     These are staff accounts: never store your application's end users here.
     """
@@ -69,6 +76,7 @@ class DatabaseAuthBackend:
         *,
         password_validators: Sequence[PasswordValidator] = DEFAULT_VALIDATORS,
         register_admins: bool = True,
+        protected_usernames: Collection[str] = (),
     ) -> None:
         """Wire the capabilities; raises `ConfigurationError` on bad arguments."""
         candidate: object = models  # untyped callers
@@ -80,6 +88,18 @@ class DatabaseAuthBackend:
         if isinstance(raw, str) or not all(isinstance(v, PasswordValidator) for v in validators):
             msg = "DatabaseAuthBackend: password_validators must be PasswordValidator instances."
             raise ConfigurationError(msg)
+        # The same check and message as ModelUserBackend's (contrib uses the public API only).
+        protected: object = protected_usernames  # untyped callers
+        msg = (
+            "DatabaseAuthBackend: protected_usernames must be a collection of non-empty "
+            "str, such as ('demo',)."
+        )
+        if isinstance(protected, str | bytes) or not isinstance(protected, Collection):
+            raise ConfigurationError(msg)
+        names = list(protected)
+        if not all(isinstance(name, str) and name for name in names):
+            raise ConfigurationError(msg)
+        self._protected_names = frozenset(normalize_username(name) for name in names)
         self.models = models
         self._user = models.user
         self.password_validators: Sequence[PasswordValidator] = validators
@@ -94,6 +114,7 @@ class DatabaseAuthBackend:
                 ("is_active", "is_superuser"),
                 admin_flag="is_superuser",
                 secret_fields=SECRET_FIELDS,
+                protected=self._is_protected if self._protected_names else None,
             ),
             permissions=self,
             permission_schema=PermissionSchema(
@@ -120,6 +141,10 @@ class DatabaseAuthBackend:
     def faststudio_capabilities(self) -> BackendCapabilities:
         """Account guard, permissions, escalation schema, passwords and admins."""
         return self._capabilities
+
+    def _is_protected(self, row: UserMixin) -> bool:
+        """Whether the account's username is one of `protected_usernames` (normalized)."""
+        return normalize_username(row.username) in self._protected_names
 
     def _register(self, admin: Admin) -> None:
         for factory in (user_admin, group_admin, permission_admin):

@@ -144,6 +144,12 @@ about stability, not about perfect naming (plan §5).
   M70 added 3 hook scenarios, each with a row of its own: the second
   failure point of a password change's new session (H3), and an
   off-contract `WriteRefused` code at each of its two mapping sites (H5).
+  M76 (1.1, ADR-0031 §1-2) added 10 items, each with a row of its own:
+  `Admin(login_notice)`, `protected_usernames` on both backends,
+  `FlagAccountGuard(protected)` and its `protected_accounts`, the optional
+  `AccountGuard.protected_accounts`, the error code `protected_account`
+  (as an `error:` and a `contract:` item), `Row.account_protected` and
+  `SpaConfig.login_notice`.
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -154,7 +160,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1174, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -181,15 +187,20 @@ Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.hash_password` | keep | Re-export of `faststudio.auth.passwords.hash_password`; both paths are covered. |
 | `py:faststudio.actions.*` | keep | |
 | `py:faststudio.actions.ActionRefused` | fix | Bases are inconsistent: `StorageUnavailable` subclasses `FastStudioError`, the other hook exceptions do not. Adding a base is additive (`except Exception` still catches it). Migration: `ActionRefused` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your action code should not catch it. |
+| `py:faststudio.admin.Admin(login_notice)` | keep | New in 1.1 (M76, ADR-0031 §1): plain text above the sign-in form, off by default. |
 | `py:faststudio.admin.Admin*` | keep | `async_sessionmaker[Any]` and SQLAlchemy engine types are the accepted SQLAlchemy surface (ADR-0028). |
 | `py:faststudio.audit.*` | keep | `AuditEvent.changes` uses a private default factory: the empty-mapping default is covered, the factory is not. |
 | `py:faststudio.audit.visible_events(*_column)` | document | Annotated `Any`. Narrowing the annotation would break type-checked host code for no runtime gain, so the accepted values are documented instead. Migration: none; the docs now state that `model_column` and `key_column` are the audit model's mapped `model` and `key` attributes (or string column expressions). |
 | `py:faststudio.auth.backend.*` | keep | Defined in a module that is not public; the covered paths are the re-exports `faststudio.AuthBackend` and `faststudio.AuthenticatedUser`. |
 | `py:faststudio.auth.capabilities.*` | keep | `type[Any]` for mapped classes is the accepted SQLAlchemy surface. |
 | `py:faststudio.auth.guard.*` | keep | `WriteIntent.obj` is the ORM instance and stays `Any`. |
+| `py:faststudio.auth.guard.AccountGuard.protected_accounts` | keep | New in 1.1 (M76, ADR-0031 §2): optional member, probed with `getattr`; must be a coroutine function (startup refuses anything else); absent means no account is protected. |
+| `py:faststudio.auth.guard.FlagAccountGuard(protected)` | keep | New in 1.1 (M76, ADR-0031 §2): a synchronous predicate on the account row; `None` (the default) protects nobody. |
+| `py:faststudio.auth.guard.FlagAccountGuard.protected_accounts` | keep | New in 1.1 (M76, ADR-0031 §2): FastStudio's implementation of the optional member (one `WHERE pk IN` query per 500 ids). |
 | `py:faststudio.auth.guard.WriteRefused` | fix | Same base inconsistency as `ActionRefused`. Migration: `WriteRefused` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your guard should not catch it. |
 | `py:faststudio.auth.guard.WriteRefused(code)` | fix | The code is copied into the response's `code` unchecked, so a host can squat on FastStudio's codes (`forbidden`, `conflict`) with a 409, or send a value outside the closed `ErrorCode` set. Migration: `WriteRefused(code, message)` now raises `ValueError` unless `code` is `"last_admin"` or `"self_lockout"`, the values its signature already allows; an off-contract code from a subclass is answered as a logged `500`. |
 | `py:faststudio.auth.guard.WriteRefused(message)` | document | Honoured (409, the host's code and text) only from host code that runs inside a write: the account guard and its post-write check, actions, `AccountManager.set_password` and `rotate_session_token`. Raised anywhere else, an audit sink included, it is an unexpected error (`500 internal_error`): a sink never vetoes a write. Migration: none; auth.md now lists where `WriteRefused` is honoured. |
+| `py:faststudio.auth.model_backend.ModelUserBackend(protected_usernames)` | keep | New in 1.1 (M76, ADR-0031 §2): a collection of names (a bare `str` is refused), compared through NFKC and case folding; empty by default. |
 | `py:faststudio.auth.model_backend.*` | keep | Covered path is `faststudio.ModelUserBackend` (module not public). |
 | `py:faststudio.auth.passwords.*` | keep | |
 | `py:faststudio.auth.permissions.*` | keep | |
@@ -198,6 +209,7 @@ Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.cli._io.CliIO*` | keep | Covered path is `faststudio.cli.CliIO`. Its fields are covered, its methods and the private default callables are not (ADR-0011, 0.2 review). |
 | `py:faststudio.cli.main*` | keep | |
 | `py:faststudio.contrib.audit.*` | keep | Mixin attributes are for type hints; the table schema is covered through the `contrib:` rows. |
+| `py:faststudio.contrib.auth.backend.DatabaseAuthBackend(protected_usernames)` | keep | New in 1.1 (M76, ADR-0031 §2): as on `ModelUserBackend`, compared through `normalize_username`; empty by default. |
 | `py:faststudio.contrib.auth.*` | keep | Admin factories also in `contrib.auth.admins`; both paths are covered. |
 | `py:faststudio.contrib.redis.*` | keep | Covered path is `faststudio.contrib.redis`. `redis: Any` stays: the extra is optional and the type is documented as a `redis.asyncio.Redis`. |
 | `py:faststudio.contrib.sessions.*` | keep | |
@@ -245,6 +257,7 @@ Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 | Item | Verdict | Notes |
 |---|---|---|
 | `error:*` | keep | |
+| `error:protected_account` | keep | New in 1.1 (M76, ADR-0031 §2): `409`, raised by FastStudio only (not a `RefusalCode`), and only when protected accounts are configured. |
 | `error:invalid_query` | document | Also the fallback for any 4xx that has no code of its own. Migration: none; api-contract.md now says an unmapped 4xx answers `invalid_query` with its own status. |
 | `error:service_unavailable` | document | No `503` carries `Retry-After`: the outage length is unknown. Adding the header later is additive. Migration: none; api-contract.md now says `503 service_unavailable` has no `Retry-After` and clients back off on their own. |
 | `issue:*` | keep | |
@@ -322,11 +335,14 @@ Totals: keep 1164, document 36, fix 11, rename 0, make private 0.
 | Item | Verdict | Notes |
 |---|---|---|
 | `contract:*` | keep | |
+| `contract:ErrorCode=protected_account` | keep | New in 1.1 (M76, ADR-0031 §2): additive code; clients handle an unknown code by its status (`409`). |
+| `contract:Row.account_protected` | keep | New in 1.1 (M76, ADR-0031 §2): additive response field, `false` by default. |
 | `contract:ActionMeta.placement` | document | Closed enum in a response; a new placement would need `/api/v2`. Declared open. Migration: none; api-contract.md now says clients skip an action whose `placement` they do not know. |
 | `contract:ActionRequest.pks` | keep | No `maxItems`: the cap is per `Admin` and published as `MetaResponse.max_action_keys`. |
 | `contract:FieldMeta.help_text` | keep | Meaning unchanged; from 0.8 its source is `ModelAdmin.help_texts`, then the column comment (ADR-0030 §5). Many-to-many fields can now carry it too. |
 | `contract:FilterMeta.kind` | document | Closed enum (`boolean`, `choice`); range and date filters are likely. Declared open. Migration: none; api-contract.md now says clients skip a list filter whose `kind` they do not know. |
 | `contract:ModelMeta.export_formats` | document | Closed enum (`csv`, `xlsx`); ADR-0011 already calls more formats additive. Declared open. Migration: none; api-contract.md now says clients ignore an export format they do not know. |
 | `contract:SpaConfig*` | keep | Not covered: the SPA config block ships with the SPA (ADR-0029 §1.2). |
+| `contract:SpaConfig.login_notice` | keep | New in 1.1 (M76, ADR-0031 §1); not covered, like the rest of `SpaConfig`. Absent without a notice. |
 
 <!-- audit:end -->

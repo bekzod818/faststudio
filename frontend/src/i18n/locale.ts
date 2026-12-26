@@ -67,6 +67,16 @@ export function titleFor(config: AppConfig, locale: Locale): string {
   return config.titles[locale] ?? config.title;
 }
 
+/**
+ * `Admin(login_notice=)` in `locale`, or null without one (ADR-0031 §1). The
+ * server resolves a text for every configured locale (ADR-0025); should one be
+ * missing, the client falls back to `en` only.
+ */
+export function noticeFor(config: AppConfig, locale: Locale): string | null {
+  const notice = config.loginNotice;
+  return notice[locale] ?? notice.en ?? null;
+}
+
 /** The admin title in the active locale. */
 export function useTitle(config: AppConfig): string {
   return titleFor(config, useI18n().locale);

@@ -26,6 +26,8 @@ import { bulkActions } from "@/features/actions/actions";
 import { ExportMenu } from "@/features/export/ExportMenu";
 import { useActionRunner } from "@/features/actions/useActionRunner";
 import { ModelGate } from "@/features/model/ModelGate";
+import { isProtectedAccount } from "@/features/record/account";
+import { ProtectedBadge } from "@/features/record/ProtectedBadge";
 import { inSentence, routes } from "@/features/model/routes";
 import { useI18n } from "@/i18n/locale";
 import type { Translator } from "@/i18n/translate";
@@ -106,15 +108,18 @@ export function ListPage({ model }: { model: ModelMeta }) {
       fields.map((field, index) => ({
         id: field.name,
         header: field.label,
-        // The first column opens the record.
+        // The first column opens the record; it also marks a protected account.
         cell: ({ row }) =>
           index === 0 ? (
-            <Link
-              to={routes.record(model.identity, row.original.pk)}
-              className="font-medium text-primary underline-offset-4 hover:underline"
-            >
-              <CellValue field={field} row={row.original} />
-            </Link>
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <Link
+                to={routes.record(model.identity, row.original.pk)}
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                <CellValue field={field} row={row.original} />
+              </Link>
+              {isProtectedAccount(row.original) && <ProtectedBadge />}
+            </span>
           ) : (
             <CellValue field={field} row={row.original} identity={model.identity} />
           ),
@@ -131,8 +136,11 @@ export function ListPage({ model }: { model: ModelMeta }) {
 
   const fieldByName = useMemo(() => new Map(fields.map((f) => [f.name, f])), [fields]);
   const selectable = actions.length > 0 && actionLimit > 0;
-  // Only rows shown on this page can be selected (ADR-0015), in page order.
-  const pagePks = list.isPlaceholderData ? [] : (list.data?.items.map((item) => item.pk) ?? []);
+  // Only rows shown on this page can be selected (ADR-0015), in page order;
+  // never a protected account (ADR-0031 §2: delete_selected is refused whole).
+  const pagePks = list.isPlaceholderData
+    ? []
+    : (list.data?.items.filter((item) => !isProtectedAccount(item)).map((item) => item.pk) ?? []);
   const selected = selection.view === view ? pagePks.filter((pk) => selection.pks.has(pk)) : [];
   const selectableCount = Math.min(pagePks.length, actionLimit);
   const toggleRow = (pk: string, checked: boolean) => {
@@ -370,23 +378,25 @@ export function ListPage({ model }: { model: ModelMeta }) {
                 <TableRow key={row.id}>
                   {selectable && (
                     <TableCell className="w-10">
-                      <input
-                        type="checkbox"
-                        aria-label={t("list.selectRow", {
-                          name: inSentence(model.name),
-                          id: row.id,
-                        })}
-                        className="size-4 align-middle accent-primary"
-                        checked={selected.includes(row.id)}
-                        disabled={
-                          runner.running ||
-                          list.isPlaceholderData ||
-                          (!selected.includes(row.id) && selected.length >= actionLimit)
-                        }
-                        onChange={(event) => {
-                          toggleRow(row.id, event.target.checked);
-                        }}
-                      />
+                      {!isProtectedAccount(row.original) && (
+                        <input
+                          type="checkbox"
+                          aria-label={t("list.selectRow", {
+                            name: inSentence(model.name),
+                            id: row.id,
+                          })}
+                          className="size-4 align-middle accent-primary"
+                          checked={selected.includes(row.id)}
+                          disabled={
+                            runner.running ||
+                            list.isPlaceholderData ||
+                            (!selected.includes(row.id) && selected.length >= actionLimit)
+                          }
+                          onChange={(event) => {
+                            toggleRow(row.id, event.target.checked);
+                          }}
+                        />
+                      )}
                     </TableCell>
                   )}
                   {row.getAllCells().map((cell) => {

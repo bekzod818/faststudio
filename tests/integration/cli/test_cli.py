@@ -319,6 +319,23 @@ def test_changepassword(terminal: FakeTerminal, db: str) -> None:
     assert cli(terminal, "changepassword", "eve", "--app", f"{APP}:contrib") == 2
 
 
+def test_changepassword_of_a_protected_account(terminal: FakeTerminal, db: str) -> None:
+    """The CLI is not refused for a protected account: the operator recovers it (ADR-0031)."""
+
+    async def seed() -> None:
+        engine = create_async_engine(db)
+        async with AsyncSession(engine) as session:
+            session.add(AUTH.user(username="Eve", password_hash=hash_password("the old one 12")))
+            await session.commit()
+        await engine.dispose()
+
+    _run(seed())
+    terminal.passwords = [GOOD, GOOD]
+    assert cli(terminal, "changepassword", "EVE", "--app", f"{APP}:protected") == 0, terminal.text
+    eve = _run(_query(db, select(AUTH.user)))[0][0]
+    assert _run(verify_password_async(eve.password_hash, GOOD))
+
+
 # --------------------------------------------------------------------------- syncpermissions
 
 
