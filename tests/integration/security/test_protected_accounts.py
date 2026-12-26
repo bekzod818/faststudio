@@ -17,7 +17,17 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from sqlalchemy import Boolean, Column, ForeignKey, String, Table, Uuid, select
+from sqlalchemy import (
+    Boolean,
+    Column,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    Table,
+    Uuid,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -90,6 +100,25 @@ project_members = Table(
 )
 
 
+class Badge(PBase):
+    """A composite-key model a custom guard may cover (it cannot be named by one id)."""
+
+    __tablename__ = "p_badges"
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    level: Mapped[int] = mapped_column(primary_key=True)
+
+
+project_badges = Table(
+    "p_project_badges",
+    PBase.metadata,
+    Column("project_id", ForeignKey("p_projects.id"), primary_key=True),
+    Column("badge_code", String(20), primary_key=True),
+    Column("badge_level", Integer, primary_key=True),
+    ForeignKeyConstraint(["badge_code", "badge_level"], ["p_badges.code", "p_badges.level"]),
+)
+
+
 class Project(PBase):
     """A host model linked to the accounts without a backref."""
 
@@ -98,6 +127,102 @@ class Project(PBase):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(50))
     members: Mapped[list[Member]] = relationship(secondary=project_members)
+    badges: Mapped[list[Badge]] = relationship(secondary=project_badges)
+
+
+class ProjectMembership(PBase):
+    """An association class mapped onto the `Project.members` link table."""
+
+    __table__ = project_members
+
+    project_id: Mapped[int]
+    member_id: Mapped[int]
+
+
+@action(label="Drop", permission="edit")
+async def drop(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    """A custom action deleting the selected records (their link rows go with them)."""
+    del request
+    for obj in objects:
+        await session.delete(obj)
+
+
+def _membership_action(
+    name: str, *, add: int | None = None, remove: int | None = None
+) -> Callable[..., Awaitable[None]]:
+    """A custom action writing `ProjectMembership` rows: add, delete or repoint one."""
+
+    async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request
+        for obj in objects:
+            if remove is None:
+                session.add(ProjectMembership(project_id=obj.id, member_id=add))
+                continue
+            row = await session.get(ProjectMembership, (obj.id, remove))
+            assert row is not None
+            if add is None:
+                await session.delete(row)
+            else:
+                row.member_id = add
+
+    run.__name__ = run.__qualname__ = name
+    return action(label=name, permission="edit")(run)
+
+
+class SquadMembership(PBase):
+    """An association class mapped onto the squad link table (both sides are relationships)."""
+
+    __table__ = squad_members
+
+    member_id: Mapped[int]
+    squad_id: Mapped[int]
+
+
+class BadgeAward(PBase):
+    """An association class whose account side has a composite key."""
+
+    __table__ = project_badges
+
+    project_id: Mapped[int]
+    badge_code: Mapped[str]
+    badge_level: Mapped[int]
+
+
+def _squad_join(name: str, member: int) -> Callable[..., Awaitable[None]]:
+    async def run(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+        del request
+        session.add_all(SquadMembership(member_id=member, squad_id=obj.id) for obj in objects)
+
+    run.__name__ = run.__qualname__ = name
+    return action(label=name, permission="edit")(run)
+
+
+@action(label="Award", permission="edit")
+async def award_row(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    """A custom action writing an association row of a composite-key model."""
+    del request
+    session.add_all(
+        BadgeAward(project_id=obj.id, badge_code="gold", badge_level=1) for obj in objects
+    )
+
+
+@action(label="Recruit", permission="edit")
+async def recruit(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    """A custom action linking an account it creates."""
+    del request
+    for obj in objects:
+        await session.refresh(obj, ["members"])
+        obj.members.append(Member(id=99, username="recruit"))
+
+
+@action(label="Badge", permission="edit")
+async def award_badge(request: Request, session: AsyncSession, objects: Sequence[Any]) -> None:
+    """A custom action linking a composite-key row."""
+    del request
+    badge = await session.get(Badge, ("gold", 1))
+    for obj in objects:
+        await session.refresh(obj, ["badges"])
+        obj.badges.append(badge)
 
 
 def _link_action(name: str, member: int, *, add: bool) -> Callable[..., Awaitable[None]]:
@@ -147,6 +272,17 @@ class ProjectAdmin(ModelAdmin, model=Project):
         *_link_actions(),
         _leave_squads("kiosk_leaves_squads", KIOSK),
         _leave_squads("staff_leaves_squads", STAFF),
+        drop,
+        _membership_action("join_kiosk", add=KIOSK),
+        _membership_action("join_staff", add=STAFF),
+        _membership_action("quit_kiosk", remove=KIOSK),
+        _membership_action("quit_staff", remove=STAFF),
+        _membership_action("staff_to_kiosk", remove=STAFF, add=KIOSK),
+        _membership_action("kiosk_to_temp", remove=KIOSK, add=TEMP),
+        _membership_action("staff_to_temp", remove=STAFF, add=TEMP),
+        award_badge,
+        award_row,
+        recruit,
     )
 
 
@@ -166,7 +302,13 @@ class SquadAdmin(ModelAdmin, model=Squad):
     identity = "squads"
     list_display = ("id", "name")
     many_to_many: ClassVar[tuple[str, ...]] = ("members",)
-    actions: ClassVar = ("delete_selected", *_link_actions())
+    actions: ClassVar = (
+        "delete_selected",
+        *_link_actions(),
+        drop,
+        _squad_join("squad_join_kiosk", KIOSK),
+        _squad_join("squad_join_staff", STAFF),
+    )
 
 
 class PlainSquadAdmin(SquadAdmin, model=Squad):
@@ -213,6 +355,8 @@ async def db(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
                 Squad(id=GAMMA, name="gamma"),
                 Project(id=ALPHA, name="alpha", members=[members[KIOSK], members[STAFF]]),
                 Project(id=BETA, name="beta"),
+                Project(id=GAMMA, name="gamma", members=[members[STAFF]]),
+                Badge(code="gold", level=1),
             ]
         )
         await session.commit()
@@ -913,3 +1057,155 @@ async def test_one_batch_call_per_request(sign_in: SignIn, counted: RuleGuard) -
     assert await calls("PATCH", f"/models/members/items/{STAFF}", body) == [{"3"}, {"3"}]
     # A change that touches no account asks nothing.
     assert await calls("PATCH", f"/models/squads/items/{GAMMA}", {"name": "g"}) == []
+
+
+# --------------------------------------------------------------------------- custom action writes
+
+
+async def _rows(db: AsyncEngine) -> tuple[object, ...]:
+    """Everything a refused action must leave unchanged."""
+    async with AsyncSession(db) as session:
+        projects = (await session.execute(select(Project.__table__))).all()
+        badges = (await session.execute(select(project_badges))).all()
+    return await _state(db), await _links(db), sorted(map(tuple, projects)), sorted(badges)
+
+
+@pytest.mark.parametrize("identity", ["projects", "squads"])  # without and with a backref
+async def test_a_custom_action_deleting_a_record_linked_to_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine, identity: str
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    _refused(await root.send("POST", f"/models/{identity}/actions/drop", {"pks": [str(ALPHA)]}))
+    assert await _rows(db) == before
+    # Linked only to other accounts (or to none): allowed.
+    for record in (BETA, GAMMA):
+        path = f"/models/{identity}/actions/drop"
+        response = await root.send("POST", path, {"pks": [str(record)]})
+        assert response.status_code == 200, response.text
+    squads, projects = await _links(db)
+    if identity == "projects":
+        assert projects == [(ALPHA, KIOSK), (ALPHA, STAFF)]
+    else:
+        assert squads == [(KIOSK, ALPHA)]  # (member_id, squad_id)
+
+
+@pytest.mark.parametrize("backend", [_backend(protected_usernames=())])
+async def test_custom_action_deletes_are_not_checked_without_protection(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    response = await root.send("POST", "/models/projects/actions/drop", {"pks": [str(ALPHA)]})
+    assert response.status_code == 200, response.text
+    assert all(row[0] != ALPHA for row in (await _links(db))[1])
+
+
+@pytest.mark.parametrize(
+    ("name", "record"),
+    [
+        ("join_kiosk", BETA),  # a new association row
+        ("quit_kiosk", ALPHA),  # a deleted one
+        ("staff_to_kiosk", GAMMA),  # repointed to the protected account
+        ("kiosk_to_temp", ALPHA),  # repointed away from it
+    ],
+)
+async def test_a_custom_action_writing_association_rows_of_a_protected_account_is_refused(
+    sign_in: SignIn, db: AsyncEngine, name: str, record: int
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    _refused(await root.send("POST", f"/models/projects/actions/{name}", {"pks": [str(record)]}))
+    assert await _rows(db) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "record", "after"),
+    [
+        ("join_staff", BETA, [(BETA, STAFF)]),
+        ("quit_staff", GAMMA, []),
+        ("staff_to_temp", GAMMA, [(GAMMA, TEMP)]),
+    ],
+)
+async def test_a_custom_action_writing_association_rows_of_other_accounts_is_allowed(
+    sign_in: SignIn, db: AsyncEngine, name: str, record: int, after: list[tuple[int, int]]
+) -> None:
+    root = await sign_in("root")
+    response = await root.send("POST", f"/models/projects/actions/{name}", {"pks": [str(record)]})
+    assert response.status_code == 200, response.text
+    assert [row for row in (await _links(db))[1] if row[0] == record] == after
+
+
+class CompositeGuard(RuleGuard):
+    """A custom guard that also covers `Badge`, whose rows have no single id."""
+
+    def guards(self, model: type[Any]) -> bool:
+        return model is Badge or super().guards(model)
+
+
+@pytest.mark.parametrize("backend", [_guarded(CompositeGuard(()))])
+async def test_a_link_to_an_account_without_a_single_key_fails_closed(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    response = await root.send("POST", "/models/projects/actions/award_badge", {"pks": [str(BETA)]})
+    assert response.status_code == 500, response.text
+    assert _code(response) == "internal_error"
+    assert await _rows(db) == before
+
+
+@pytest.mark.parametrize("backend", [_guarded(RuleGuard(()))])
+async def test_a_link_to_a_model_the_guard_does_not_cover_is_not_checked(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    response = await root.send("POST", "/models/projects/actions/award_badge", {"pks": [str(BETA)]})
+    assert response.status_code == 200, response.text
+
+
+async def test_association_rows_of_a_table_both_sides_link_are_checked(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    path = "/models/squads/actions/squad_join_{}"
+    _refused(await root.send("POST", path.format("kiosk"), {"pks": [str(GAMMA)]}))
+    assert await _rows(db) == before
+    response = await root.send("POST", path.format("staff"), {"pks": [str(GAMMA)]})
+    assert response.status_code == 200, response.text
+    assert (STAFF, GAMMA) in (await _links(db))[0]
+
+
+@pytest.mark.parametrize("backend", [_guarded(CompositeGuard(()))])
+async def test_an_association_row_of_an_account_without_a_single_key_fails_closed(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    response = await root.send("POST", "/models/projects/actions/award_row", {"pks": [str(BETA)]})
+    assert response.status_code == 500, response.text
+    assert await _rows(db) == before
+
+
+async def test_linking_an_account_the_action_creates_is_refused(
+    sign_in: SignIn, db: AsyncEngine
+) -> None:
+    root = await sign_in("root")
+    before = await _rows(db)
+    response = await root.send("POST", "/models/projects/actions/recruit", {"pks": [str(BETA)]})
+    assert response.status_code == 500, response.text  # a new account row (ADR-0015 §8)
+    assert await _rows(db) == before
+
+
+@pytest.mark.parametrize("backend", [_guarded(COUNTED)])
+async def test_custom_actions_ask_the_guard_once_and_only_about_linked_accounts(
+    sign_in: SignIn, counted: RuleGuard
+) -> None:
+    root = await sign_in("root")
+    counted.calls.clear()
+    response = await root.send("POST", "/models/projects/actions/award_badge", {"pks": ["2"]})
+    assert response.status_code == 200, response.text
+    assert counted.calls == []  # no account link changed: no call
+    keys = {"pks": [str(ALPHA), str(GAMMA)]}
+    _refused(await root.send("POST", "/models/projects/actions/drop", keys))
+    assert counted.calls == [{str(KIOSK), str(STAFF)}]

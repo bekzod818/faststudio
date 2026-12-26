@@ -88,16 +88,16 @@ class DatabaseAuthBackend:
         if isinstance(raw, str) or not all(isinstance(v, PasswordValidator) for v in validators):
             msg = "DatabaseAuthBackend: password_validators must be PasswordValidator instances."
             raise ConfigurationError(msg)
+        # The same check and message as ModelUserBackend's (contrib uses the public API only).
         protected: object = protected_usernames  # untyped callers
+        msg = (
+            "DatabaseAuthBackend: protected_usernames must be a collection of non-empty "
+            "str, such as ('demo',)."
+        )
         if isinstance(protected, str | bytes) or not isinstance(protected, Collection):
-            msg = (
-                "DatabaseAuthBackend: protected_usernames must be a collection of non-empty "
-                "str, such as ('demo',)."
-            )
             raise ConfigurationError(msg)
         names = list(protected)
         if not all(isinstance(name, str) and name for name in names):
-            msg = "DatabaseAuthBackend: protected_usernames entries must be non-empty str."
             raise ConfigurationError(msg)
         self._protected_names = frozenset(normalize_username(name) for name in names)
         self.models = models

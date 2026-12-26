@@ -18,7 +18,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, RelationshipProperty, with_parent
 
 from faststudio.introspection._many import ManyToManyLink
 
@@ -123,6 +123,15 @@ def link_targets_statement(link: ManyToManyLink, pk: object) -> Select[Any]:
 def link_sources_statement(link: ManyToManyLink, target_pk: object) -> Select[Any]:
     """Every distinct owner key linked to the target row `target_pk` (no limit; ADR-0031 §2)."""
     return select(link.local_fk).where(link.remote_fk == target_pk).distinct()
+
+
+def related_keys_statement(relation: RelationshipProperty[Any], parent: object) -> Select[Any]:
+    """Select the keys of every row `parent` is linked to through `relation` (ADR-0031 §2).
+
+    Read for a custom action's delete of `parent`, whose link rows the unit
+    of work removes without loading an unloaded collection first.
+    """
+    return select(*relation.mapper.primary_key).where(with_parent(parent, relation.class_attribute))
 
 
 def count_links_statement(

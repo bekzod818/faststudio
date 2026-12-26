@@ -247,9 +247,15 @@ def test_a_predicate_needs_a_key_type_it_can_parse() -> None:
 # ------------------------------------------------------------- ModelUserBackend
 
 
+#: Both backends refuse bad `protected_usernames` with the same message.
+BAD_NAMES_MESSAGE = (
+    r"protected_usernames must be a collection of non-empty str, such as \('demo',\)\.$"
+)
+
+
 @pytest.mark.parametrize("value", ["kiosk", b"kiosk", 1, None, [1], ["ok", ""], [None], ["a", 2]])
 def test_model_backend_refuses_bad_protected_usernames(value: object) -> None:
-    with pytest.raises(ConfigurationError, match="protected_usernames"):
+    with pytest.raises(ConfigurationError, match="^ModelUserBackend: " + BAD_NAMES_MESSAGE):
         ModelUserBackend(AdminUser, protected_usernames=value)  # type: ignore[arg-type]
 
 
@@ -290,7 +296,7 @@ async def test_model_backend_custom_username_column_and_uuid_keys(db: AsyncEngin
 
 @pytest.mark.parametrize("value", ["kiosk", b"kiosk", 1, None, [""], [3]])
 def test_database_backend_refuses_bad_protected_usernames(value: object) -> None:
-    with pytest.raises(ConfigurationError, match="protected_usernames"):
+    with pytest.raises(ConfigurationError, match="^DatabaseAuthBackend: " + BAD_NAMES_MESSAGE):
         DatabaseAuthBackend(AUTH, protected_usernames=value)  # type: ignore[arg-type]
 
 

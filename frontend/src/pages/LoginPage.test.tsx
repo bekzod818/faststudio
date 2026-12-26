@@ -173,7 +173,22 @@ describe("LoginPage", () => {
       expect(region).not.toHaveTextContent(/Data resets/);
     });
 
-    it("falls back to the first locale, then English, when the active one has no text", async () => {
+    it("falls back to English, not to another configured locale, without a text", async () => {
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: {
+          ...DEV_CONFIG,
+          locales: ["ru", "uz", "en"],
+          locale: "ru",
+          loginNotice: { ru: notice.ru, en: "Hello" },
+        },
+      });
+      await userEvent.selectOptions(screen.getByRole("combobox"), "uz");
+      expect(screen.getByRole("region", { name: uz.login.notice })).toHaveTextContent("Hello");
+    });
+
+    it("shows no notice when neither the active locale nor English has a text", async () => {
       renderRoutes(routes, {
         client: fakeClient(),
         path: "/login",
@@ -184,8 +199,10 @@ describe("LoginPage", () => {
           loginNotice: { ru: notice.ru },
         },
       });
+      await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+      expect(screen.getByRole("region", { name: ru.login.notice })).toHaveTextContent(notice.ru);
       await userEvent.selectOptions(screen.getByRole("combobox"), "uz");
-      expect(screen.getByRole("region", { name: uz.login.notice })).toHaveTextContent(notice.ru);
+      expect(screen.queryByRole("region")).toBeNull();
     });
 
     it("falls back to English when neither has a text", async () => {

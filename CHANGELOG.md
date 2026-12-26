@@ -33,9 +33,11 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - a protected account cannot be edited (fields, flags, groups,
     permissions), deleted (`delete_selected` refuses the whole request),
     linked or unlinked from another model (deleting a group it belongs to
-    included, and a custom action changing such a link through the ORM,
-    which is rolled back), or have its password set; signed in as it, changing its own
-    password and "sign out everywhere" are refused. Each answers
+    included, and a custom action whose ORM writes change such a link: a
+    relationship collection, deleting a linked record, or a row of an
+    association class; it is rolled back), or have its password set;
+    signed in as it, changing its own password and "sign out everywhere"
+    are refused. Each answers
     `409 protected_account`, a new error code raised by FastStudio
     (`RefusalCode` is unchanged). Signing in and out, the CLI and editing
     a group's permissions stay allowed. A guard that fails or answers

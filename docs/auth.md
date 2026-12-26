@@ -536,7 +536,7 @@ the server whatever the UI shows:
 | update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
 | delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
 | create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
-| a custom action (`@action`) on another model | its code adds or removes a many-to-many link to a protected account through the ORM (for example `project.members.remove(viewer)`), from either side, with or without a backref; the whole action is rolled back |
+| a custom action (`@action`) on another model | its ORM writes add or remove a many-to-many link to a protected account: a relationship collection (for example `project.members.remove(viewer)`), from either side, with or without a backref; `session.delete()` of a record linked to it; or a row of a class mapped onto the association table (added, deleted or repointed). The whole action is rolled back. A link to an account that no single id names (a composite key) fails closed with `500` |
 | `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
 | `POST /auth/password` | the signed-in account is protected |
 | `POST /auth/sign-out-everywhere` | the signed-in account is protected |
@@ -548,6 +548,11 @@ protected account belongs to. What a group grants is a permission question
 (ADR-0011): give shared accounts no group permissions they should not use.
 Refusing those edits would lock real administrators out of their own groups
 in a mixed deployment.
+
+**What is not followed:** Core SQL statements in custom actions
+(`session.execute(insert(...))`, `delete(...)`) and database-side
+`ON DELETE CASCADE`, as for every other action check; use the ORM inside
+actions.
 
 **What the SPA shows:** rows of protected accounts carry
 `account_protected: true`, and the UI hides edit, delete, set-password and

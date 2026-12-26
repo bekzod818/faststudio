@@ -27,6 +27,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from faststudio._i18n import Text, scope_locale
 from faststudio.actions import ActionRefused
 from faststudio.api import _audit, _lifecycle, _protected
+from faststudio.api._action_links import LinkedAccounts
 from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
@@ -283,32 +284,6 @@ def _changed_links(state: InstanceState[Any]) -> list[RelationshipProperty[Any]]
     ]
 
 
-def _account_id(obj: object) -> str | None:
-    """Return the account id of a stored row (its key), or None for a pending one."""
-    identity = sa_inspect(obj).identity
-    return None if identity is None or len(identity) != 1 else str(identity[0])
-
-
-def _linked_accounts(
-    state: InstanceState[Any], links: list[RelationshipProperty[Any]], guard: AccountGuard
-) -> set[str]:
-    """Return the accounts whose links `state` adds or removes (ADR-0031 §2).
-
-    Both directions, as in the write path: the accounts added to or removed
-    from a link collection whose target the guard covers, and `state`
-    itself when it is an account whose own link collections change.
-    """
-    accounts: set[Any] = set()
-    if links and guard.guards(state.mapper.class_):
-        accounts.add(_account_id(state.obj()))
-    for prop in links:
-        if guard.guards(prop.mapper.class_):
-            history = state.attrs[prop.key].history
-            accounts.update(_account_id(obj) for obj in [*history.added, *history.deleted])
-    accounts.discard(None)
-    return accounts
-
-
 @contextmanager
 def _tracking(
     session: AsyncSession,
@@ -316,7 +291,7 @@ def _tracking(
     forbidden_tables: frozenset[Any],
     refused: list[str],
     *,
-    accounts: tuple[AccountGuard, set[str]] | None = None,
+    accounts: LinkedAccounts | None = None,
 ) -> Iterator[None]:
     """Collect every object flushed as new, changed or deleted (autoflushes included).
 
@@ -328,17 +303,20 @@ def _tracking(
     row of its own and does not count. A link through a table in
     `forbidden_tables` (the permission association tables) is recorded in
     `refused`, whichever side made it. With `accounts` (a guard that can
-    protect anyone), the accounts whose links change are added to its set.
+    protect anyone), the accounts whose links change are recorded in it.
     """
 
     def track(flushing: Session, _context: object, _instances: object) -> None:
         dirty = set(map(id, flushing.dirty))
+        new, deleted = set(map(id, flushing.new)), set(map(id, flushing.deleted))
         for obj in [*flushing.new, *flushing.deleted, *flushing.dirty]:
             state = sa_inspect(obj)
             links = _changed_links(state)
             refused.extend(p.key for p in links if p.secondary in forbidden_tables)
             if accounts is not None:
-                accounts[1].update(_linked_accounts(state, links, accounts[0]))
+                accounts.collect(
+                    flushing, state, links, deleted=id(obj) in deleted, new=id(obj) in new
+                )
             if (
                 id(obj) in dirty
                 and not links
@@ -398,7 +376,7 @@ async def _check_affected(
     *,
     affected: dict[InstanceState[Any], object],
     refused: list[str],
-    linked: set[str],
+    linked: LinkedAccounts | None,
     scope: Scope,
 ) -> None:
     """Re-check every row the action added or changed (B1); refuse account rows.
@@ -406,7 +384,8 @@ async def _check_affected(
     Rows of the admin account, group and permission models must change only
     through the account guard and the escalation rules (500: a host bug).
     Links to protected accounts (`linked`, both directions) are refused with
-    ``409 protected_account`` (ADR-0031 §2).
+    ``409 protected_account`` (ADR-0031 §2); a link to an account no single
+    id names is a ``500`` (fails closed).
     """
     context = get_context(request)
     guard, rules = context.capabilities.account_guard, context.escalation
@@ -415,7 +394,16 @@ async def _check_affected(
             "Action %s on %s changed permission links; refused.", found.name, registered.identity
         )
         raise ApiError(500, "internal_error")
-    await _protected.refuse_protected(request, session, linked)
+    if linked is not None:
+        if linked.unnamed:
+            logger.warning(
+                "Action %s on %s changed a link to an account without a single-column key; "
+                "refused.",
+                found.name,
+                registered.identity,
+            )
+            raise ApiError(500, "internal_error")
+        await _protected.refuse_protected(request, session, linked.ids)
     protected: set[Any] = set()
     if rules is not None:
         protected.update(rules.tables)
@@ -484,14 +472,15 @@ async def run_action(
         else:
             affected: dict[InstanceState[Any], object] = {sa_inspect(o): o for o in objects}
             refused: list[str] = []
-            linked: set[str] = set()
             context = get_context(request)
             rules, guard = context.escalation, context.capabilities.account_guard
             tables = rules.tables if rules is not None else frozenset()
-            accounts = (
-                None if guard is None or _protected.probe_of(request) is None else (guard, linked)
+            linked = (
+                None
+                if guard is None or _protected.probe_of(request) is None
+                else LinkedAccounts(guard)
             )
-            with _tracking(session, affected, tables, refused, accounts=accounts):
+            with _tracking(session, affected, tables, refused, accounts=linked):
                 message = await _run_host_action(request, session, registered, found, objects)
                 await session.flush()
             await _check_affected(
