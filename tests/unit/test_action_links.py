@@ -845,8 +845,7 @@ def test_missing_event_internals_fail_closed_with_the_refusal(
         monkeypatch.setitem(sys.modules, missing, None)
     with pytest.raises(InvalidRequestError, match="No such event") as raised:
         getattr(watched, name)(option_conn)
-    if raised.value.__cause__ is not None:
-        assert isinstance(raised.value.__cause__, ImportError | AttributeError)
+    assert isinstance(raised.value.__cause__, ImportError | AttributeError)
     monkeypatch.undo()
     assert _attached(option_conn, watched) == before
     if name == "remove":

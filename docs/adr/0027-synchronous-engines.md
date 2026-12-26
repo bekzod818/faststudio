@@ -576,7 +576,9 @@ and the action fails closed. Pinned by
 
 How the coupling is contained:
 - **One module.** All of it lives in `_sync_engine.py`, behind small shims
-  chosen by feature detection, never by version string.
+  chosen by feature detection, never by version string. The one exception
+  is the event-listener fallback in `api/_action_links.py` (amendment
+  above).
 - **Shims land with the module (M59).** `_async_soft_close` is provided
   whether or not the running SQLAlchemy calls it.
 - **No safe fallback for an old version.** If a supported version below
