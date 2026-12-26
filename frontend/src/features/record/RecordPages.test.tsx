@@ -472,6 +472,76 @@ describe("own account (ADR-0009)", () => {
   });
 });
 
+describe("protected accounts (ADR-0031 §2)", () => {
+  const accounts = () =>
+    model({ account: { protected_fields: ["is_active"], admin_flag: null, set_password: true } });
+  const PROTECTED: Row = { ...ROW, account_protected: true };
+  const PROTECTED_MESSAGE = "This account is protected and cannot be changed here.";
+
+  it("shows a protected account read-only with a badge, without delete or set-password", async () => {
+    setup("/models/users/items/7", { meta: accounts(), row: PROTECTED });
+    expect(await screen.findByRole("heading", { name: "User 7" })).toBeVisible();
+    expect(screen.getByText("Protected account")).toBeVisible();
+    expect(
+      screen.getByText(
+        "This account is protected: it cannot be edited, deleted or given a new password here.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/Email/)).toBeDisabled();
+    expect(screen.getByLabelText("Is active")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set password" })).toBeNull();
+  });
+
+  it("replaces the own-account hint on the admin's own protected record", async () => {
+    const own: Row = { ...PROTECTED, pk: "1", data: { ...ROW.data, id: 1 } };
+    setup("/models/users/items/1", { meta: accounts(), row: own });
+    expect(await screen.findByRole("heading", { name: "User 1" })).toBeVisible();
+    expect(screen.getByText("Protected account")).toBeVisible();
+    expect(screen.queryByText(/This is your account/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
+  it("keeps unprotected accounts editable, with delete and set-password", async () => {
+    setup("/models/users/items/7", { meta: accounts(), row: { ...ROW, account_protected: false } });
+    expect(await screen.findByRole("heading", { name: "User 7" })).toBeVisible();
+    expect(screen.queryByText("Protected account")).toBeNull();
+    expect(screen.getByLabelText(/Email/)).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Set password" })).toBeVisible();
+  });
+
+  it("shows the server's refusal of a save when the page was out of date", async () => {
+    const patch = vi
+      .fn()
+      .mockRejectedValue(new ApiError(409, "protected_account", PROTECTED_MESSAGE));
+    setup("/models/users/items/7", { meta: accounts(), client: { patch } });
+    const email = await screen.findByLabelText(/Email/);
+    await userEvent.clear(email);
+    await userEvent.type(email, "new@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(PROTECTED_MESSAGE);
+  });
+
+  it("shows the server's refusal of a delete when the page was out of date", async () => {
+    const del = vi
+      .fn()
+      .mockRejectedValue(new ApiError(409, "protected_account", PROTECTED_MESSAGE));
+    setup("/models/users/items/7", { meta: accounts(), client: { delete: del } });
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(getToasts()).toContainEqual(
+        expect.objectContaining({ variant: "error", message: PROTECTED_MESSAGE }),
+      );
+    });
+    expect(screen.getByRole("heading", { name: "User 7" })).toBeVisible();
+  });
+});
+
 describe("many-to-many fields", () => {
   const groups = testField({
     name: "groups",

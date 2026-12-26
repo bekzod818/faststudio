@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ApiError } from "@/api/client";
 import { queryKeys } from "@/api/hooks";
 import { LoginPage } from "./LoginPage";
 import { ru } from "@/i18n/ru";
+import { uz } from "@/i18n/uz";
 import { DEV_CONFIG } from "@/lib/config";
 import { fakeClient, renderRoutes } from "@/test/render";
 
@@ -120,5 +121,93 @@ describe("LoginPage", () => {
     await router.navigate("/login", { replace: true, state: { signedOut: true } });
     expect(await screen.findByRole("button", { name: /sign in/i })).toBeVisible();
     expect(router.state.location.pathname).toBe("/login");
+  });
+
+  describe("sign-in notice (ADR-0031 §1)", () => {
+    const notice = {
+      en: "Demo: viewer / silkroad-viewer\nData resets every 30 minutes.",
+      ru: "Демо: viewer / silkroad-viewer",
+    };
+
+    it("shows the notice as plain text above the form, line breaks kept", () => {
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: { ...DEV_CONFIG, locales: ["en", "ru"], loginNotice: notice },
+      });
+      const region = screen.getByRole("region", { name: "Notice" });
+      const text = within(region).getByText(/Data resets every 30 minutes\./);
+      expect(text.textContent).toBe(notice.en);
+      expect(text).toHaveClass("whitespace-pre-line");
+      expect(text).not.toHaveAttribute("style");
+      // Read before the form: it comes first in the document order.
+      const username = screen.getByLabelText(/username/i);
+      expect(
+        region.compareDocumentPosition(username) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("never parses the notice as markup", () => {
+      const markup = '<b>bold</b> <a href="https://example.com">link</a><img src=x>';
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: { ...DEV_CONFIG, locales: ["en"], loginNotice: { en: markup } },
+      });
+      const region = screen.getByRole("region", { name: "Notice" });
+      expect(region).toHaveTextContent(markup);
+      expect(region.querySelector("b, a, img")).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+
+    it("follows a language switch without a reload", async () => {
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: { ...DEV_CONFIG, locales: ["en", "ru"], loginNotice: notice },
+      });
+      expect(screen.getByRole("region", { name: "Notice" })).toHaveTextContent(/Data resets/);
+      await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+      const region = screen.getByRole("region", { name: ru.login.notice });
+      expect(region).toHaveTextContent(notice.ru);
+      expect(region).not.toHaveTextContent(/Data resets/);
+    });
+
+    it("falls back to the first locale, then English, when the active one has no text", async () => {
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: {
+          ...DEV_CONFIG,
+          locales: ["ru", "uz", "en"],
+          locale: "ru",
+          loginNotice: { ru: notice.ru },
+        },
+      });
+      await userEvent.selectOptions(screen.getByRole("combobox"), "uz");
+      expect(screen.getByRole("region", { name: uz.login.notice })).toHaveTextContent(notice.ru);
+    });
+
+    it("falls back to English when neither has a text", async () => {
+      renderRoutes(routes, {
+        client: fakeClient(),
+        path: "/login",
+        config: {
+          ...DEV_CONFIG,
+          locales: ["ru", "en"],
+          locale: "ru",
+          loginNotice: { en: "Hello" },
+        },
+      });
+      expect(screen.getByRole("region", { name: "Notice" })).toHaveTextContent("Hello");
+      await userEvent.selectOptions(screen.getByRole("combobox"), "ru");
+      expect(screen.getByRole("region", { name: ru.login.notice })).toHaveTextContent("Hello");
+    });
+
+    it("renders nothing without a notice", () => {
+      renderRoutes(routes, { client: fakeClient(), path: "/login" });
+      expect(screen.queryByRole("region")).toBeNull();
+      expect(screen.getByRole("button", { name: /sign in/i })).toBeVisible();
+    });
   });
 });

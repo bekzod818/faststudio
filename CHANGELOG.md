@@ -17,7 +17,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   locale (1–500 characters each; line breaks kept, other control and
   invisible formatting characters refused at startup). It is public: never
   put secrets in it. The SPA config block carries it as `login_notice`, a
-  text per configured locale; the key is absent without a notice
+  text per configured locale; the key is absent without a notice. The
+  sign-in page shows the text of the active language, as plain text with
+  its line breaks kept, and follows a language switch
   ([#135](https://github.com/bekzod818/faststudio/issues/135), ADR-0031 §1).
 - Protected accounts for shared logins
   ([#136](https://github.com/bekzod818/faststudio/issues/136), ADR-0031 §2):
@@ -31,7 +33,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - a protected account cannot be edited (fields, flags, groups,
     permissions), deleted (`delete_selected` refuses the whole request),
     linked or unlinked from another model (deleting a group it belongs to
-    included), or have its password set; signed in as it, changing its own
+    included, and a custom action changing such a link through the ORM,
+    which is rolled back), or have its password set; signed in as it, changing its own
     password and "sign out everywhere" are refused. Each answers
     `409 protected_account`, a new error code raised by FastStudio
     (`RefusalCode` is unchanged). Signing in and out, the CLI and editing
@@ -39,7 +42,12 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     anything but a collection of strings fails the request closed (`500`);
   - rows gain `account_protected` (false unless protected), and `/meta`
     reports `change_password` and `sign_out_everywhere` as false for a
-    protected signed-in account.
+    protected signed-in account;
+  - the SPA shows a "Protected account" badge on such rows in lists and on
+    their record, renders the record read-only without Delete or Set
+    password, offers no selection for them in lists, and hides "Change
+    password" and "Sign out everywhere" for a protected signed-in account;
+    a `protected_account` refusal shows the server's localized message.
 
 ### Fixed
 

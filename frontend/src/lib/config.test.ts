@@ -38,6 +38,8 @@ describe("readConfig", () => {
       // Nor any logo keys: an unbranded admin.
       logoUrl: null,
       logoDarkUrl: null,
+      // Nor a sign-in notice (ADR-0031 §1).
+      loginNotice: {},
     });
   });
 
@@ -93,6 +95,21 @@ describe("readConfig", () => {
       titles: {},
       logoUrl: null,
       logoDarkUrl: null,
+      loginNotice: {},
+    });
+  });
+
+  it("reads the sign-in notice per locale (ADR-0031 §1)", () => {
+    setBlock(
+      JSON.stringify({
+        ...valid,
+        max_list_offset: 10,
+        locales: ["en", "ru"],
+        login_notice: { en: "Demo: viewer / pw\nResets hourly.", ru: "Демо" },
+      }),
+    );
+    expect(readConfig()).toMatchObject({
+      loginNotice: { en: "Demo: viewer / pw\nResets hourly.", ru: "Демо" },
     });
   });
 
@@ -135,6 +152,13 @@ describe("readConfig", () => {
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { de: "x" } }),
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: "" } }),
     JSON.stringify({ ...valid, max_list_offset: 10, titles: { en: 1 } }),
+    // A sign-in notice present but malformed (ADR-0031 §1).
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: "text" }),
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: null }),
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: ["text"] }),
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: { de: "x" } }),
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: { en: "" } }),
+    JSON.stringify({ ...valid, max_list_offset: 10, login_notice: { en: 1 } }),
     // Logo keys present but malformed: never load an image from elsewhere.
     JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "https://evil/logo.png" }),
     JSON.stringify({ ...valid, max_list_offset: 10, logo_url: "//evil/logo.png" }),

@@ -19,3 +19,5 @@ export const THEME_PORT = "4179";
 export const SYNC_PORT = "4180";
 /** Port of examples/rbac for the README demo recording (playwright.demo.config.ts). */
 export const DEMO_PORT = "4181";
+/** Port of tests/e2e/protected_server.py (a sign-in notice and a protected account, ADR-0031). */
+export const PROTECTED_PORT = "4182";

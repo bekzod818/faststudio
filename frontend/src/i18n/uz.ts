@@ -99,9 +99,11 @@ export const uz = {
     setPasswordFor: "Parol oʻrnatish: {title}",
     passwordSet: "Parol oʻrnatildi: {title}. Uning seanslari yopildi.",
     setFailed: "Parolni oʻrnatib boʻlmadi.",
+    protected: "Himoyalangan hisob",
   },
   login: {
     subtitle: "Davom etish uchun tizimga kiring.",
+    notice: "Eslatma",
     username: "Foydalanuvchi nomi",
     password: "Parol",
     signIn: "Kirish",
@@ -267,6 +269,8 @@ export const uz = {
     ownAccount:
       "Bu sizning hisobingiz: bu yerda oʻz kirish holatingizni oʻzgartira yoki uni oʻchira olmaysiz.",
     ownAccountDelete: "Bu sizning hisobingiz: uni bu yerda oʻchira olmaysiz.",
+    protectedAccount:
+      "Bu hisob himoyalangan: uni bu yerda tahrirlab, oʻchirib yoki unga yangi parol oʻrnatib boʻlmaydi.",
     deleted: "Oʻchirildi: {title}.",
     deleteFailed: "Oʻchirib boʻlmadi. Qayta urining.",
     editingDisabled: "Tahrirlash oʻchirilgan ({name}).",

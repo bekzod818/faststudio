@@ -172,6 +172,18 @@ describe("ChangePasswordPage", () => {
     );
   });
 
+  it("shows the server's refusal for a protected account (409 protected_account)", async () => {
+    const message = "This account is protected and cannot be changed here.";
+    const post = vi.fn().mockRejectedValue(new ApiError(409, "protected_account", message));
+    setup("/account/password", meta(true), { post });
+    await screen.findByRole("heading", { name: "Change password" });
+    await fill("Current password", "x");
+    await fill("New password", "a new passphrase");
+    await fill("Confirm new password", "a new passphrase");
+    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
   it("is not found when the backend offers no password changes", async () => {
     setup("/account/password", meta(false));
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
@@ -240,6 +252,33 @@ describe("SetPasswordButton", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Set password" }));
     expect(await within(dialog).findByText("Setting the password failed.")).toBeVisible();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("shows the server's refusal for a protected account in the dialog", async () => {
+    const message = "This account is protected and cannot be changed here.";
+    const post = vi.fn().mockRejectedValue(new ApiError(409, "protected_account", message));
+    setup("/models/users/items/7", meta(true, [users(true)]), { post });
+    await userEvent.click(await screen.findByRole("button", { name: "Set password" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("New password"), "a new passphrase");
+    await userEvent.type(within(dialog).getByLabelText("Confirm new password"), "a new passphrase");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Set password" }));
+    expect(await within(dialog).findByText(message)).toBeVisible();
+  });
+
+  it("is hidden on a protected account (ADR-0031 §2)", async () => {
+    const get = vi.fn((url: string) =>
+      url === "/meta"
+        ? Promise.resolve(meta(true, [users(true)]))
+        : url === "/models/users/items/7"
+          ? Promise.resolve({ ...ROW, account_protected: true })
+          : Promise.reject(new ApiError(404, "not_found", "Not found.")),
+    );
+    setup("/models/users/items/7", meta(true, [users(true)]), {
+      get: get as unknown as ApiClient["get"],
+    });
+    expect(await screen.findByText("Protected account")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Set password" })).toBeNull();
   });
 
   it("is hidden without the permission and on one's own record", async () => {

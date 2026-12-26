@@ -536,6 +536,7 @@ the server whatever the UI shows:
 | update of an account (`PATCH .../items/{pk}`) | the account is protected: any field, the active and admin flags, its groups and direct permissions. Renaming it out of the list is refused too: the check reads the stored row |
 | delete, and `delete_selected` | the account is protected; `delete_selected` refuses the whole request before anything is deleted |
 | create, update or delete of **another** record | it adds or removes a many-to-many link to a protected account, from either side: a group's `users` field adding or removing it, deleting a group or a permission it is linked to |
+| a custom action (`@action`) on another model | its code adds or removes a many-to-many link to a protected account through the ORM (for example `project.members.remove(viewer)`), from either side, with or without a backref; the whole action is rolled back |
 | `POST .../items/{pk}/password` | the account is protected (after the permission, visibility and "not your own" checks) |
 | `POST /auth/password` | the signed-in account is protected |
 | `POST /auth/sign-out-everywhere` | the signed-in account is protected |
@@ -552,7 +553,11 @@ in a mixed deployment.
 `account_protected: true`, and the UI hides edit, delete, set-password and
 selection for them with a "Protected account" badge. Signed in as a
 protected account, `/meta` reports `change_password: false` and
-`sign_out_everywhere: false`, so those header buttons are hidden.
+`sign_out_everywhere: false`, so those header buttons are hidden and the
+password page is not found. A list's "select the page" box skips protected
+rows. A refusal the page could not foresee (it was loaded before the
+account became protected, or a group's `users` field adds one) shows the
+server's localized `protected_account` message, like other refusals.
 
 ### Protected accounts in your own backend
 
@@ -579,11 +584,18 @@ asks twice: once to refuse, once for the response row's flag.
 - It fails closed: if it raises, or returns anything but a collection of
   `str` (a bare `str`, `None`, a list of integers, an iterator), the
   request fails with `500` and nothing is written. Only ids it returns, and
-  that were asked about, count as protected.
+  that were asked about, count as protected, so return them in the
+  spelling they were asked in.
+- Once a guard can protect anyone, `/meta` calls it for every signed-in
+  user, so a guard that raises makes the whole SPA answer `500` (it fails
+  closed).
 
 `FlagAccountGuard(..., protected=predicate)` implements it with a
 synchronous predicate on the account row, called on rows loaded with
-`WHERE pk IN (...)` (500 ids per query). The predicate must not do I/O or
+`WHERE pk IN (...)` (500 ids per query). It returns every id asked in a
+spelling of a protected row's key (an upper-case UUID included); a loaded
+row whose key matches none of the asked ids (a case-insensitive collation)
+fails the request closed. The predicate must not do I/O or
 trigger lazy loads. Both bundled backends build theirs from
 `protected_usernames`.
 

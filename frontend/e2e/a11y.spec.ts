@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { PASSWORD, USERNAME } from "./credentials";
-import { LOCALES_PORT, RBAC_PORT } from "./ports";
+import { LOCALES_PORT, PROTECTED_PORT, RBAC_PORT } from "./ports";
 import { expectClean, toastText, watch, watchSignedIn } from "./helpers";
 import { SESSION } from "./sessions";
 
@@ -342,6 +342,42 @@ test.describe("tests/e2e/locales_server.py", () => {
     // The record checked is its edit form (Russian, the last locale), not a missing page.
     await page.goto("./models/notes/items/1");
     await expect(page.getByRole("button", { name: "Сохранить изменения" })).toBeVisible();
+    await expectClean(page, state);
+  });
+});
+
+// tests/e2e/protected_server.py (ADR-0031 §1-2): the sign-in notice, and a
+// protected account's badge in the list and on its read-only record. One
+// sign-in for the whole test (login budget).
+test.describe("tests/e2e/protected_server.py", () => {
+  test.use({ baseURL: `http://127.0.0.1:${PROTECTED_PORT}/admin/` });
+
+  test("the sign-in notice and protected accounts pass axe in both modes", async ({ page }) => {
+    const state = await watch(page);
+    await page.goto("./login");
+    await expect(page.getByRole("region", { name: "Notice" })).toBeVisible();
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      await expectAccessible(page, `sign-in page with a notice (${scheme})`);
+    }
+    await page.getByLabel("Username").fill(USERNAME);
+    await page.getByLabel("Password").fill(PASSWORD);
+    state.signedIn = true;
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    for (const [what, url] of [
+      ["a list with a protected account", "./models/staff"],
+      ["a protected account's record", "./models/staff/items/1"],
+    ] as const) {
+      await page.goto(url);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.getByText("Protected account").first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      for (const scheme of SCHEMES) {
+        await setScheme(page, scheme);
+        await expectAccessible(page, `${what} (${scheme})`);
+      }
+    }
     await expectClean(page, state);
   });
 });

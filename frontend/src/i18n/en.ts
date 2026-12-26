@@ -98,9 +98,11 @@ export const en = {
     setPasswordFor: "Set password for {title}",
     passwordSet: "Password set for {title}. Its sessions were signed out.",
     setFailed: "Setting the password failed.",
+    protected: "Protected account",
   },
   login: {
     subtitle: "Sign in to continue.",
+    notice: "Notice",
     username: "Username",
     password: "Password",
     signIn: "Sign in",
@@ -264,6 +266,8 @@ export const en = {
     ownAccount:
       "This is your account: you cannot change your own sign-in status or delete it here.",
     ownAccountDelete: "This is your account: you cannot delete it here.",
+    protectedAccount:
+      "This account is protected: it cannot be edited, deleted or given a new password here.",
     deleted: "{title} deleted.",
     deleteFailed: "Deleting failed. Try again.",
     editingDisabled: "Editing {name} is disabled.",

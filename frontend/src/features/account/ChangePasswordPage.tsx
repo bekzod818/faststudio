@@ -84,6 +84,9 @@ export function ChangePasswordPage() {
             setErrors(fieldErrors(error.details, FIELDS));
           } else if (error instanceof ApiError && error.code === "rate_limited") {
             setErrors({ form: t("account.tooManyAttempts") });
+          } else if (error instanceof ApiError && error.code === "protected_account") {
+            // ADR-0031 §2: the server's localized refusal says why.
+            setErrors({ form: error.message });
           } else {
             setErrors({ form: t("account.changeFailed") });
           }
