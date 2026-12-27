@@ -32,6 +32,8 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `theme` | `Theme \| None` | `None` | – | The admin's primary color (light and dark), logo, favicon and font, a `faststudio.theme.Theme` (ADR-0026). Colors need 4.5:1 contrast against the admin's backgrounds; file types come from the content (logo PNG, JPEG, WebP or SVG up to 512 KiB; favicon PNG or ICO up to 64 KiB; one WOFF2 font up to 1 MiB). Invalid values fail startup. The files are served at `{base_url}/branding/`, public, like login and the admin page with its bundled files (`/assets/` and any top-level files of the build); every other route needs a session. The logo is shown at a fixed height before the title in the header and on the login page, with the title as its `alt`; `logo_dark` replaces it while the dark theme is active. In an SVG logo, prefer presentation attributes (`fill="#7c3aed"`) to a `<style>` element or `style=` attributes: the files are served with a strict CSP, which some browsers may apply inside SVG images. `None` keeps FastStudio's look. See [theming.md](theming.md). |
 | `rate_limiter` | `RateLimiter` | `InMemoryRateLimiter()` | – | Login and password-change throttling: 5 attempts / 15 min per client IP + username, and per client IP + account once the backend's `accounts` capability matches the username (every spelling the database signs in as one account shares its budget). In-memory is per process; use a shared backend with multiple workers. Independently, each client IP gets at most 30 attempts / 15 min across all usernames (per process). Client IPs must be real: behind a reverse proxy enable trusted proxy headers (`uvicorn --proxy-headers --forwarded-allow-ips=...`). |
 | `client_rate_limiter` | `RateLimiter \| None` | `InMemoryRateLimiter(max_attempts=30, window_seconds=900)` | – | The per-client budget across all usernames (ADR-0018). Pass a shared limiter, such as `faststudio.contrib.redis.RedisRateLimiter`, with several workers or servers. |
+| `write_rate_limiter` | `RateLimiter \| None` | `None` | – | Counts writes per client (ADR-0031 §3): create, update, delete, actions (`delete_selected` included), uploads and setting another account's password share one budget. Over it: `429 rate_limited` with `Retry-After`; a limiter that cannot be reached: `503 service_unavailable`. See [Write and export limits](#write-and-export-limits). `None` limits nothing. |
+| `export_rate_limiter` | `RateLimiter \| None` | `None` | – | Counts exports (`GET /models/{identity}/export`) per client, the same way. `None` limits nothing. |
 | `show_powered_by` | `bool` | `True` | – | Footer credit. |
 | `sync_permissions_on_startup` | `bool` | `False` | – | Create missing permissions on the first admin request, as `faststudio syncpermissions` does without `--prune`; needs a permission schema (e.g. `contrib.auth`). A failure is logged and retried. |
 
@@ -221,6 +223,59 @@ strings: their format is not part of the public API. A limiter whose backend
 cannot be reached raises `faststudio.RateLimiterUnavailable`; sign-in and the
 password routes then answer `503`, never running without a limit.
 
+### Write and export limits
+
+`write_rate_limiter` and `export_rate_limiter` (ADR-0031 §3) are off by
+default. Turn them on where visitors you do not fully trust can sign in,
+such as a public demo or an admin shared with partners:
+
+```python
+from faststudio import Admin, InMemoryRateLimiter
+
+admin = Admin(
+    app,
+    engine=engine,
+    auth_backend=backend,
+    write_rate_limiter=InMemoryRateLimiter(max_attempts=60, window_seconds=60),
+    export_rate_limiter=InMemoryRateLimiter(max_attempts=10, window_seconds=600),
+)
+```
+
+- **What counts.** Every write route counts against one write budget:
+  create, update, delete, actions (`delete_selected` included), uploads and
+  setting another account's password. The export route counts against the
+  export budget. Reads, sign-in, logout, password changes and "sign out
+  everywhere" never count; sign-in and password changes keep their own
+  limiters (`rate_limiter`, `client_rate_limiter`).
+- **When it counts.** Once per request, after the session and the CSRF
+  token are checked and before any of the route's own database work. A
+  request without a valid session gets `401` and a request that fails the
+  CSRF check gets `403`, and neither uses the budget. A request refused later (`403`,
+  `404`, `422`) has used it.
+- **Answers.** Over the limit: `429 rate_limited` with `Retry-After`
+  (seconds), as for sign-in. A limiter whose backend cannot be reached
+  (`RateLimiterUnavailable`): `503 service_unavailable`; nothing runs
+  without a limit. The SPA shows the message for a refused write; a refused
+  upload is not retried. The SPA's export link is a plain download, so a
+  refused export (`429` or `503`) shows in the browser as a failed download
+  without the reason: wait for the `Retry-After` period, or for the running
+  export to finish, and try again.
+- **Who is a client.** The address in `request.client.host`, as for
+  sign-in, so behind a reverse proxy configure trusted proxy headers
+  (`uvicorn --proxy-headers --forwarded-allow-ips=...`); otherwise every
+  visitor is the proxy and shares one budget. IPv4 addresses are counted
+  one by one and IPv6 addresses per /64, because one host usually holds a
+  whole /64. An IPv4-mapped IPv6 address (`::ffff:203.0.113.5`, from a
+  dual-stack listener) counts as its IPv4 address, and a zone id is ignored.
+  **Clients behind one NAT or one carrier-grade NAT share a budget**: size
+  the limits for that. A server that sees no client address at all (some
+  ASGI servers on a Unix socket without proxy headers) puts every request in
+  one shared `unknown` bucket. A client value that is not an IP address is
+  used as it is.
+- **Several workers.** `InMemoryRateLimiter` counts per process; pass a
+  shared limiter such as `RedisRateLimiter` (below), with its own `prefix`
+  for each limiter.
+
 ### Redis and Valkey
 
 `pip install "faststudio[redis]"` adds `faststudio.contrib.redis` (ADR-0018):
@@ -252,7 +307,9 @@ admin = Admin(
   timed by the Redis server's clock, so every app server agrees. Refused
   attempts are not counted. Limiter keys are HMAC-SHA256 hashed with
   `key_secret` (at least 32 bytes): client addresses and usernames never
-  reach Redis through the limiters. Give the two limiters different prefixes.
+  reach Redis through the limiters. Give each limiter its own prefix (for
+  example `faststudio:rlw:` for `write_rate_limiter` and `faststudio:rle:`
+  for `export_rate_limiter`).
 - `RedisSessionStore` keeps each session until its absolute expiry (a Redis
   TTL) and a set of session keys per account for "sign out everywhere".
   The session store keeps account ids as they are (in keys and values).

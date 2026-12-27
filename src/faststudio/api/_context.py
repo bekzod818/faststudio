@@ -62,6 +62,10 @@ class AdminContext:
     rate_limiter: RateLimiter
     #: Per-client budget across all usernames (in-process; see api/auth.py).
     client_rate_limiter: RateLimiter
+    #: `Admin(write_rate_limiter=...)` (ADR-0031 §3); None keeps writes unlimited.
+    write_rate_limiter: RateLimiter | None = None
+    #: `Admin(export_rate_limiter=...)` (ADR-0031 §3); None keeps exports unlimited.
+    export_rate_limiter: RateLimiter | None = None
     #: `Admin(audit_log=...)` (ADR-0016); None keeps the audit log off.
     audit_log: AuditSink | None = None
     #: `Admin(session_store=...)` (ADR-0017); None keeps stateless cookies.

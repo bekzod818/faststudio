@@ -171,6 +171,7 @@ app covering every field type:
 | `login_notice` | – | `None` | Plain text above the sign-in form (demo credentials, a legal notice), one string or one per locale, 1–500 characters each; public, so never put secrets in it (ADR-0031). |
 | `rate_limiter` | – | in-memory | Use a shared limiter when running several workers. |
 | `client_rate_limiter` | – | in-memory, 30 / 15 min | Per-client budget across usernames; share it with several workers (`faststudio[redis]`). |
+| `write_rate_limiter`, `export_rate_limiter` | – | `None` | Per-client limits on writes and on exports (`429` with `Retry-After`), for public or partner-facing admins; off by default (ADR-0031). |
 | `show_powered_by` | – | `True` | "Powered by FastStudio" footer. |
 | `sync_permissions_on_startup` | – | `False` | Create missing permissions on the first admin request (backends with a permission schema, e.g. `contrib.auth`); never deletes. |
 
@@ -198,7 +199,8 @@ FastStudio treats the admin as a high-value target. Every API route except
 login requires a session; state-changing requests require a CSRF token; search,
 filter and sort parameters are validated against the fields you declared;
 writes respect `readonly_fields` and `exclude`; logins are throttled per
-account and per client. Run behind a proxy with trusted proxy headers
+account and per client, and writes and exports can be too
+(`write_rate_limiter`, `export_rate_limiter`). Run behind a proxy with trusted proxy headers
 (`uvicorn --proxy-headers --forwarded-allow-ips=...`) so client addresses are
 real, and mount the admin on its own subdomain if the host serves untrusted
 content. Read the

@@ -150,6 +150,8 @@ about stability, not about perfect naming (plan §5).
   `AccountGuard.protected_accounts`, the error code `protected_account`
   (as an `error:` and a `contract:` item), `Row.account_protected` and
   `SpaConfig.login_notice`.
+  M77 (1.1, ADR-0031 §3) added 2 items, each with a row of its own:
+  `Admin(write_rate_limiter)` and `Admin(export_rate_limiter)`.
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -160,7 +162,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1174, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -188,6 +190,8 @@ Totals: keep 1174, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.actions.*` | keep | |
 | `py:faststudio.actions.ActionRefused` | fix | Bases are inconsistent: `StorageUnavailable` subclasses `FastStudioError`, the other hook exceptions do not. Adding a base is additive (`except Exception` still catches it). Migration: `ActionRefused` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your action code should not catch it. |
 | `py:faststudio.admin.Admin(login_notice)` | keep | New in 1.1 (M76, ADR-0031 §1): plain text above the sign-in form, off by default. |
+| `py:faststudio.admin.Admin(write_rate_limiter)` | keep | New in 1.1 (M77, ADR-0031 §3): a per-client limit on the write routes (`429` with `Retry-After`, `503` when the limiter is down), off by default. |
+| `py:faststudio.admin.Admin(export_rate_limiter)` | keep | New in 1.1 (M77, ADR-0031 §3): a per-client limit on the export route, off by default. |
 | `py:faststudio.admin.Admin*` | keep | `async_sessionmaker[Any]` and SQLAlchemy engine types are the accepted SQLAlchemy surface (ADR-0028). |
 | `py:faststudio.audit.*` | keep | `AuditEvent.changes` uses a private default factory: the empty-mapping default is covered, the factory is not. |
 | `py:faststudio.audit.visible_events(*_column)` | document | Annotated `Any`. Narrowing the annotation would break type-checked host code for no runtime gain, so the accepted values are documented instead. Migration: none; the docs now state that `model_column` and `key_column` are the audit model's mapped `model` and `key` attributes (or string column expressions). |

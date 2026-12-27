@@ -20,6 +20,7 @@ from faststudio.api.passwords import own_router as own_password_router
 from faststudio.api.passwords import router as password_router
 from faststudio.api.sessions import router as sessions_router
 from faststudio.api.uploads import router as uploads_router
+from faststudio.api.uploads import upload_router
 from faststudio.api.write import router as write_router
 from faststudio.security.csrf import CsrfMiddleware
 from faststudio.security.headers import SecurityHeadersMiddleware
@@ -48,6 +49,7 @@ def create_admin_app(context: AdminContext) -> FastAPI:
     app.include_router(dashboard_router)
     app.include_router(export_router)
     app.include_router(uploads_router)
+    app.include_router(upload_router)
     app.include_router(write_router)
     app.include_router(actions_router)
     app.include_router(own_password_router)

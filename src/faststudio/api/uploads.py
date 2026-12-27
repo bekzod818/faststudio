@@ -32,6 +32,7 @@ from faststudio._files import (
 from faststudio._i18n import Text
 from faststudio.api._authz import allowed, require, resolve_permissions
 from faststudio.api._deps import DbSession, ModelDep
+from faststudio.api._limits import write_limit
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import load_or_404
 from faststudio.api._scope import Scope
@@ -44,8 +45,14 @@ from faststudio.storage import Storage, StorageUnavailable, Upload
 
 logger = logging.getLogger("faststudio.api")
 
+#: Downloads: a read, so no write limit.
 router = APIRouter(
     prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
+)
+#: Uploads: a write, counted right after authentication (ADR-0031 §3; route test).
+upload_router = APIRouter(
+    prefix=API_PREFIX,
+    dependencies=[Depends(current_user), Depends(write_limit), Depends(resolve_permissions)],
 )
 
 FILENAME_HEADER = "x-faststudio-filename"
@@ -137,7 +144,7 @@ async def _store(request: Request, storage: Storage, upload: Upload, name: str) 
     return key
 
 
-@router.post(
+@upload_router.post(
     "/models/{identity}/fields/{field}/upload", status_code=201, response_model=UploadResponse
 )
 async def upload_file(
@@ -167,6 +174,8 @@ async def upload_file(
     await session.close()
     slots = context.upload_slots
     if not slots.acquire(user.id):
+        # No Retry-After on purpose: the SPA retries a 429 without one (a busy
+        # slot) and stops on one with it (the write rate limit).
         raise ApiError(429, "rate_limited", Text("error.upload_running"))
     try:
         key = await _store(request, storage, upload, name)

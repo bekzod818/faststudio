@@ -18,11 +18,17 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from faststudio import Admin, ConfigurationError, ModelUserBackend, RateLimiterUnavailable
+from faststudio import (
+    Admin,
+    ConfigurationError,
+    ModelAdmin,
+    ModelUserBackend,
+    RateLimiterUnavailable,
+)
 from faststudio.contrib.redis import RedisRateLimiter, RedisSessionStore
 from faststudio.sessions import StoreUnavailable
 from tests._databases import REDIS_URL, redis_marks
-from tests.factories.models import AdminUser, Base
+from tests.factories.models import AdminUser, Base, Team
 from tests.integration.security._accounts import HASH, ORIGIN, PASSWORD
 
 pytestmark = redis_marks
@@ -290,3 +296,112 @@ def test_the_session_store_validates_its_prefix(redis: Any) -> None:
     bad: Any = 7
     with pytest.raises(ConfigurationError, match="prefix"):
         RedisSessionStore(redis, prefix=bad)
+
+
+# ---------------------------------------------------------------- write and export limits
+
+
+class TeamAdmin(ModelAdmin, model=Team):
+    list_display = ("id", "name")
+    can_export = True
+
+
+@pytest.fixture
+async def team_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/teams.db")
+    tables = [Base.metadata.tables["admin_users"], Base.metadata.tables["teams"]]
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all, tables=tables)
+    async with async_sessionmaker(engine)() as session:
+        session.add(AdminUser(id=1, username="alice", password_hash=HASH, is_admin=True))
+        session.add(Team(id=1, name="first"))
+        await session.commit()
+    yield engine
+    await engine.dispose()
+
+
+def _limited_server(engine: AsyncEngine, secret_key: str, writes: Any, exports: Any) -> FastAPI:
+    app = FastAPI()
+    admin = Admin(
+        app,
+        engine=engine,
+        auth_backend=ModelUserBackend(AdminUser),
+        secret_key=secret_key,
+        write_rate_limiter=writes,
+        export_rate_limiter=exports,
+    )
+    admin.register(TeamAdmin)
+    return app
+
+
+async def _signed_in(app: FastAPI) -> httpx.AsyncClient:
+    http = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=ORIGIN)
+    await http.get("/admin/api/v1/auth/me")
+    response = await http.post(
+        LOGIN,
+        json={"username": "alice", "password": PASSWORD},
+        headers={"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": ORIGIN},
+    )
+    assert response.status_code == 200
+    return http
+
+
+async def _rename_team(http: httpx.AsyncClient, name: str) -> httpx.Response:
+    return await http.patch(
+        "/admin/api/v1/models/teams/items/1",
+        json={"name": name},
+        headers={"x-faststudio-csrf": http.cookies["faststudio_csrftoken"], "origin": ORIGIN},
+    )
+
+
+async def _export_teams(http: httpx.AsyncClient) -> httpx.Response:
+    return await http.get("/admin/api/v1/models/teams/export", params={"format": "csv"})
+
+
+async def test_two_servers_share_one_write_and_one_export_budget(
+    team_engine: AsyncEngine, redis: Any, secret_key: str
+) -> None:
+    """ADR-0031 §3: a shared limiter counts writes and exports across workers."""
+    writes = _limiter(redis, max_attempts=3, prefix="faststudio:rlw:")
+    exports = _limiter(redis, max_attempts=2, prefix="faststudio:rle:")
+    servers = [_limited_server(team_engine, secret_key, writes, exports) for _ in range(2)]
+    first, second = [await _signed_in(app) for app in servers]
+    try:
+        statuses = [
+            (await _rename_team(http, f"n{i}")).status_code
+            for i, http in enumerate([first, second, first, second])
+        ]
+        assert statuses == [200, 200, 200, 429]
+        refused = await _rename_team(first, "late")
+        assert refused.json()["error"]["code"] == "rate_limited"
+        assert 1 <= int(refused.headers["retry-after"]) <= 900
+        # Exports keep their own budget, also shared.
+        exported = [(await _export_teams(http)).status_code for http in [second, first, second]]
+        assert exported == [200, 200, 429]
+    finally:
+        await first.aclose()
+        await second.aclose()
+    keys = [k.decode() for k in await redis.keys("faststudio:rl*")]
+    assert keys
+    assert all("127.0.0.1" not in k and "write" not in k for k in keys)  # HMAC-hashed
+
+
+async def test_an_unreachable_redis_refuses_writes_and_exports(
+    team_engine: AsyncEngine, secret_key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    down = await _down()
+    app = _limited_server(team_engine, secret_key, _limiter(down), _limiter(down))
+    http = await _signed_in(app)
+    try:
+        for response in (await _rename_team(http, "never"), await _export_teams(http)):
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "service_unavailable"
+            assert "127.0.0.1:1" not in response.text
+    finally:
+        await http.aclose()
+        await _close(down)
+    assert "127.0.0.1:1" not in caplog.text
+    async with async_sessionmaker(team_engine)() as session:
+        team = await session.get(Team, 1)
+        assert team is not None
+        assert team.name == "first"

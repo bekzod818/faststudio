@@ -31,6 +31,7 @@ from faststudio.api._authz import allowed, resolve_permissions, viewable
 from faststudio.api._db_errors import backoff_delay, is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._escalation import EscalationRules
+from faststudio.api._limits import write_limit
 from faststudio.api._many import bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
@@ -58,9 +59,11 @@ from faststudio.schemas.contract import (
 )
 
 logger = logging.getLogger("faststudio.api")
-# Every route resolves the admin's permissions first (ADR-0011 §5; route test).
+# Every route resolves the admin's permissions first (ADR-0011 §5; route test), right
+# after counting the write (ADR-0031 §3; route test).
 router = APIRouter(
-    prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
+    prefix=API_PREFIX,
+    dependencies=[Depends(current_user), Depends(write_limit), Depends(resolve_permissions)],
 )
 
 #: Attempts to take the row locks when a concurrent writer wins (B9).

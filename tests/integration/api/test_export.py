@@ -544,6 +544,7 @@ async def test_one_export_at_a_time_per_admin(sign_in: SignIn, admin: Admin) -> 
         refused = await _export(root)
         assert refused.status_code == 429
         assert refused.json()["error"]["code"] == "rate_limited"
+        assert "retry-after" not in refused.headers  # unlike the export rate limit
         assert (await _export(scoped)).status_code == 200  # another admin is not blocked
     finally:
         slots.release(me)

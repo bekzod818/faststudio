@@ -60,6 +60,24 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     password, offers no selection for them in lists, and hides "Change
     password" and "Sign out everywhere" for a protected signed-in account;
     a `protected_account` refusal shows the server's localized message.
+- `Admin(write_rate_limiter=..., export_rate_limiter=...)`: per-client rate
+  limits on writes and exports, off by default
+  ([#137](https://github.com/bekzod818/faststudio/issues/137), ADR-0031 §3).
+  Any `RateLimiter` works; `RedisRateLimiter` shares the budget across
+  workers. Create, update, delete, actions (`delete_selected` included),
+  uploads and setting another account's password share one write budget;
+  the export route has its own. Each request counts once, after the session
+  and CSRF checks and before any database work of the route, so requests
+  without a session or failing the CSRF check never count. Over the limit:
+  `429 rate_limited` with `Retry-After`; a limiter that cannot be reached:
+  `503 service_unavailable`. The client is `request.client.host`: IPv4 per
+  address, IPv6 per /64 (an IPv4-mapped address counts as its IPv4
+  address), so clients behind one NAT share a budget, and requests without
+  a client address share one `unknown` bucket. Sign-in and password changes
+  keep their own limiters. The SPA no longer retries an upload refused by
+  the write limit (`429` with `Retry-After`) or by a `429` that is not
+  FastStudio's busy-upload answer; it shows the message, and the file can
+  be chosen again. A refused export shows as a failed browser download.
 
 ### Fixed
 

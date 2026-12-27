@@ -246,6 +246,79 @@ describe("FileField", () => {
     }
   });
 
+  it("stops and shows the message when the write rate limit is spent (429 + Retry-After)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const upload = vi
+        .fn()
+        .mockRejectedValue(new ApiError(429, "rate_limited", "Too many requests.", null, 30));
+      render(<Harness field={photo} initial={{ name: null, token: null }} upload={upload} />);
+      await user.upload(screen.getByLabelText("Photo"), png());
+      expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests.");
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel upload" })).not.toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("value")).toHaveTextContent('{"name":null,"token":null}');
+      // The admin may choose the file again once the budget is back.
+      upload.mockResolvedValueOnce({ name: "photo.png", token: "tok" });
+      await user.upload(screen.getByLabelText("Photo"), png());
+      await waitFor(() => {
+        expect(screen.getByTestId("value")).toHaveTextContent('"token":"tok"');
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a 429 that is not the slot-busy answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      // A proxy's own 429 (no contract body) is not the admin's upload slot.
+      const upload = vi
+        .fn()
+        .mockRejectedValue(new ApiError(429, "internal_error", "Unexpected answer."));
+      render(<Harness field={photo} initial={{ name: null, token: null }} upload={upload} />);
+      await user.upload(screen.getByLabelText("Photo"), png());
+      expect(await screen.findByRole("alert")).toHaveTextContent("Unexpected answer.");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the message and does not retry when the limiter is down (503)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const upload = vi
+        .fn()
+        .mockRejectedValue(
+          new ApiError(503, "service_unavailable", "A required service is unavailable."),
+        );
+      render(<Harness field={photo} initial={{ name: null, token: null }} upload={upload} />);
+      await user.upload(screen.getByLabelText("Photo"), png());
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "A required service is unavailable.",
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels its upload when it goes away", async () => {
     const user = userEvent.setup();
     const control = controlledUpload();

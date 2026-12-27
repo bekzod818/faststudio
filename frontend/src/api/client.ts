@@ -22,6 +22,11 @@ export class ApiError extends Error {
     readonly code: ClientErrorCode,
     message: string,
     readonly details: ValidationIssue[] | null = null,
+    /**
+     * The `Retry-After` header in seconds (sent with a spent rate limit,
+     * ADR-0031 §3), or null without one or when it is not delta-seconds.
+     */
+    readonly retryAfter: number | null = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -113,6 +118,17 @@ function isErrorBody(
     typeof (error as { code?: unknown }).code === "string" &&
     typeof (error as { message?: unknown }).message === "string"
   );
+}
+
+/**
+ * `Retry-After` as whole seconds, or null. FastStudio sends delta-seconds
+ * only; an HTTP date or anything else is ignored.
+ */
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null) return null;
+  const text = value.trim();
+  if (!/^\d{1,9}$/.test(text)) return null;
+  return Number(text);
 }
 
 /** `?a=1&b=2` from `params` (undefined values are left out), or "" when empty. */
@@ -247,7 +263,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     if (response.ok) return payload as T;
     if (isErrorBody(payload)) {
       const { code, message, details } = payload.error;
-      const error = new ApiError(response.status, code, message, details);
+      const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+      const error = new ApiError(response.status, code, message, details, retryAfter);
       if (response.status === 401 && code === "not_authenticated") {
         const reauthenticate = options.reauthenticate;
         if (method !== "GET" && !retried && !SESSION_PATHS.has(path) && reauthenticate) {
@@ -323,7 +340,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           return;
         }
         const { code, message, details } = payload.error;
-        reject(new ApiError(xhr.status, code, message, details));
+        const retryAfter = parseRetryAfter(xhr.getResponseHeader("retry-after"));
+        reject(new ApiError(xhr.status, code, message, details, retryAfter));
       };
       xhr.onerror = () => {
         reject(new ApiError(0, "network_error", translate().t("api.unreachable")));

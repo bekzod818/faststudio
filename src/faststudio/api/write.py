@@ -23,6 +23,7 @@ from faststudio.api._authz import allowed, require, resolve_permissions, viewabl
 from faststudio.api._db_errors import is_lock_conflict
 from faststudio.api._deps import DbSession, ModelDep
 from faststudio.api._escalation import check_escalation
+from faststudio.api._limits import write_limit
 from faststudio.api._many import affected_fields, bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
@@ -63,9 +64,11 @@ from faststudio.schemas._meta import hidden_target
 from faststudio.schemas.contract import Row
 
 logger = logging.getLogger("faststudio.api")
-# Every route resolves the admin's permissions first (ADR-0011 §5; route test).
+# Every route resolves the admin's permissions first (ADR-0011 §5; route test), right
+# after counting the write (ADR-0031 §3; route test).
 router = APIRouter(
-    prefix=API_PREFIX, dependencies=[Depends(current_user), Depends(resolve_permissions)]
+    prefix=API_PREFIX,
+    dependencies=[Depends(current_user), Depends(write_limit), Depends(resolve_permissions)],
 )
 
 #: Largest accepted request body (bytes).

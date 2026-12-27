@@ -13,9 +13,12 @@ import { fileUrl, formatBytes } from "./files";
 /** The raster types FastStudio accepts for image fields (ADR-0023 §3). */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /**
- * An upload refused with `429` (another tab's upload holds the admin's slot)
- * is tried again until that upload ends, waiting a little longer each time
- * (at most `BUSY_MAX_DELAY_MS`); "Cancel upload" stops it.
+ * An upload refused because another tab's upload holds the admin's slot
+ * (`429 rate_limited` without `Retry-After`) is tried again until that
+ * upload ends, waiting a little longer each time (at most
+ * `BUSY_MAX_DELAY_MS`); "Cancel upload" stops it. A spent write rate limit
+ * (the same code, with `Retry-After`, ADR-0031 §3) is not retried: its
+ * message is shown and the admin may choose the file again later.
  */
 const BUSY_DELAY_MS = 1000;
 const BUSY_MAX_DELAY_MS = 5000;
@@ -49,6 +52,16 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task, task);
   queue = run.catch(() => undefined);
   return run;
+}
+
+/** Whether `error` is the slot-busy answer (not a spent rate limit). */
+function slotBusy(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 429 &&
+    error.code === "rate_limited" &&
+    error.retryAfter === null
+  );
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -139,8 +152,7 @@ export function FileField(props: FileFieldProps) {
             return await send();
           } catch (error) {
             // Another tab's upload holds the admin's slot: try again when it ends.
-            const busy = error instanceof ApiError && error.status === 429;
-            if (!busy) throw error;
+            if (!slotBusy(error)) throw error;
             await wait(Math.min(BUSY_DELAY_MS * (attempt + 1), BUSY_MAX_DELAY_MS), abort.signal);
           }
         }
