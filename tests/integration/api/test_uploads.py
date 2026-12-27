@@ -596,6 +596,7 @@ async def test_one_upload_at_a_time_per_admin(sign_in: SignIn) -> None:
     await started.wait()
     second = await _upload(http, "photo", PNG)
     assert second.status_code == 429
+    assert "retry-after" not in second.headers  # the SPA retries only a 429 without it
     other = await sign_in("other")  # another account is not held up
     assert (await _upload(other, "photo", PNG)).status_code == 201
     release.set()

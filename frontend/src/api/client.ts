@@ -124,7 +124,7 @@ function isErrorBody(
  * `Retry-After` as whole seconds, or null. FastStudio sends delta-seconds
  * only; an HTTP date or anything else is ignored.
  */
-export function parseRetryAfter(value: string | null): number | null {
+function parseRetryAfter(value: string | null): number | null {
   if (value === null) return null;
   const text = value.trim();
   if (!/^\d{1,9}$/.test(text)) return null;

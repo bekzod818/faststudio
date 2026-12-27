@@ -74,7 +74,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   address, IPv6 per /64 (an IPv4-mapped address counts as its IPv4
   address), so clients behind one NAT share a budget, and requests without
   a client address share one `unknown` bucket. Sign-in and password changes
-  keep their own limiters.
+  keep their own limiters. The SPA no longer retries an upload refused by
+  the write limit (`429` with `Retry-After`) or by a `429` that is not
+  FastStudio's busy-upload answer; it shows the message, and the file can
+  be chosen again. A refused export shows as a failed browser download.
 
 ### Fixed
 

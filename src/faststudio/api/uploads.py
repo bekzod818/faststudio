@@ -174,6 +174,8 @@ async def upload_file(
     await session.close()
     slots = context.upload_slots
     if not slots.acquire(user.id):
+        # No Retry-After on purpose: the SPA retries a 429 without one (a busy
+        # slot) and stops on one with it (the write rate limit).
         raise ApiError(429, "rate_limited", Text("error.upload_running"))
     try:
         key = await _store(request, storage, upload, name)

@@ -248,14 +248,18 @@ admin = Admin(
   everywhere" never count; sign-in and password changes keep their own
   limiters (`rate_limiter`, `client_rate_limiter`).
 - **When it counts.** Once per request, after the session and the CSRF
-  token are checked and before the route touches the database. A request
-  without a valid session gets `401` and a request that fails the CSRF check
-  gets `403`, and neither uses the budget. A request refused later (`403`,
+  token are checked and before any of the route's own database work. A
+  request without a valid session gets `401` and a request that fails the
+  CSRF check gets `403`, and neither uses the budget. A request refused later (`403`,
   `404`, `422`) has used it.
 - **Answers.** Over the limit: `429 rate_limited` with `Retry-After`
   (seconds), as for sign-in. A limiter whose backend cannot be reached
   (`RateLimiterUnavailable`): `503 service_unavailable`; nothing runs
-  without a limit.
+  without a limit. The SPA shows the message for a refused write; a refused
+  upload is not retried. The SPA's export link is a plain download, so a
+  refused export (`429` or `503`) shows in the browser as a failed download
+  without the reason: wait for the `Retry-After` period, or for the running
+  export to finish, and try again.
 - **Who is a client.** The address in `request.client.host`, as for
   sign-in, so behind a reverse proxy configure trusted proxy headers
   (`uvicorn --proxy-headers --forwarded-allow-ips=...`); otherwise every
