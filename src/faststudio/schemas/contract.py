@@ -84,6 +84,7 @@ ErrorCode = Literal[
     "export_too_large",
     "internal_error",
     "service_unavailable",
+    "storage_full",
 ]
 
 

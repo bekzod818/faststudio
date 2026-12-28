@@ -484,6 +484,21 @@ describe("api client uploads", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it("passes a full storage (507 storage_full) on with the server's message", async () => {
+    const pending = client.upload("/u", file, "a.png");
+    last().answer(507, {
+      error: { code: "storage_full", message: "The file storage is full.", details: null },
+    });
+    await expect(pending).rejects.toMatchObject({
+      status: 507,
+      code: "storage_full",
+      message: "The file storage is full.",
+      retryAfter: null,
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(xhrs).toHaveLength(1);
+  });
+
   it("exposes Retry-After on a rate-limited upload, and null without one", async () => {
     const body = { error: { code: "rate_limited", message: "Too many.", details: null } };
     const limited = client.upload("/u", file, "a.txt");

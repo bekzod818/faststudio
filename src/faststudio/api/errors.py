@@ -47,6 +47,7 @@ _MESSAGES: dict[ErrorCode, Text] = {
     "export_too_large": Text("error.export_too_large"),
     "internal_error": Text("error.internal_error"),
     "service_unavailable": Text("error.service_unavailable"),
+    "storage_full": Text("error.storage_full"),
 }
 _STATUS_CODES: dict[int, ErrorCode] = {
     400: "invalid_query",

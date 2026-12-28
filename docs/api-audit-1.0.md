@@ -152,6 +152,10 @@ about stability, not about perfect naming (plan §5).
   `SpaConfig.login_notice`.
   M77 (1.1, ADR-0031 §3) added 2 items, each with a row of its own:
   `Admin(write_rate_limiter)` and `Admin(export_rate_limiter)`.
+  M78 (1.1, ADR-0031 §4) added 5 items, each with a row of its own:
+  `LocalStorage(quota_bytes)`, `StorageFull`, the error code
+  `storage_full` (as an `error:` and a `contract:` item) and the hook
+  scenario of a `StorageFull` raised by a host storage.
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -162,7 +166,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1181, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -230,6 +234,8 @@ Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.sessions.SessionStore.clear_expired` | document | Optional member documented only in configuration.md and ADR-0017, not in the Protocol docstring. Migration: none; the `SessionStore` docstring and auth.md now list `async clear_expired() -> int` as an optional member. |
 | `py:faststudio.sessions.StoreUnavailable` | fix | Same base inconsistency. Migration: `StoreUnavailable` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your store should not catch it. |
 | `py:faststudio.storage.*` | keep | |
+| `py:faststudio.storage.LocalStorage(quota_bytes)` | keep | New in 1.1 (M78, ADR-0031 §4): keyword-only; `None` (the default) means no quota, otherwise a positive `int` (a `bool` is refused); needs `fcntl` (`ConfigurationError` on Windows). |
+| `py:faststudio.storage.StorageFull` | keep | New in 1.1 (M78, ADR-0031 §4): subclasses `StorageUnavailable`, so an existing `except StorageUnavailable` still catches it; the upload route answers `507 storage_full`. |
 | `py:faststudio.storage.Storage.keys` | document | Optional members are detected differently: `prune` and `clear_expired` must be coroutine functions, `keys` only callable (it is an async generator). Migration: none; the docs now state how each optional member is detected. |
 | `py:faststudio.theme.*` | keep | |
 | `py:faststudio.theme.Theme` | fix | `@dataclass(init=False)` with a keyword-only `__init__`: `dataclasses.fields()` reports the fields as positional, which ADR-0029 §1.1 treats differently. Migration: `Theme` now declares `kw_only=True`, so `Theme.__match_args__` is empty and a positional pattern such as `case Theme(primary)` raises `TypeError` (ADR-0030 erratum); use keyword patterns such as `case Theme(primary=p)`. Construction is unchanged. |
@@ -261,6 +267,7 @@ Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
 | Item | Verdict | Notes |
 |---|---|---|
 | `error:*` | keep | |
+| `error:storage_full` | keep | New in 1.1 (M78, ADR-0031 §4): `507` on the upload route only, when a storage raises `StorageFull` (`LocalStorage(quota_bytes=)` or a host storage's own quota). |
 | `error:protected_account` | keep | New in 1.1 (M76, ADR-0031 §2): `409`, raised by FastStudio only (not a `RefusalCode`), and only when protected accounts are configured. |
 | `error:invalid_query` | document | Also the fallback for any 4xx that has no code of its own. Migration: none; api-contract.md now says an unmapped 4xx answers `invalid_query` with its own status. |
 | `error:service_unavailable` | document | No `503` carries `Retry-After`: the outage length is unknown. Adding the header later is additive. Migration: none; api-contract.md now says `503 service_unavailable` has no `Retry-After` and clients back off on their own. |
@@ -287,6 +294,7 @@ Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
 | `hook:StoreUnavailable from SessionStore.revoke, change password` | keep | New in M70 (H3): revoking the presented session inside `start_store_session`, after the new password is committed. As for `SessionStore.create`, the answer is `204` with the session cookie cleared and an anonymous CSRF cookie; the presented session is refused at its next request because its `auth_version` changed. |
 | `hook:WriteRefused subclass with an off-contract code, from AccountGuard.before_write` | keep | New in M70 (H5): a subclass that skips `WriteRefused.__init__` to send a code outside `RefusalCode` gets a logged `500 internal_error` from `writing`, never its own text, and the write is rolled back. |
 | `hook:WriteRefused subclass with an off-contract code, from an action` | keep | New in M70 (H5): as from the account guard, checked at `_run_host_action`; the action's changes are rolled back. |
+| `hook:StorageFull from Storage.save, upload` | keep | New in 1.1 (M78, ADR-0031 §4): a host storage's own quota; `507 storage_full`, mapped before the `StorageUnavailable` `503`; the host's text is not sent and what the save left is deleted. |
 | `hook:StorageUnavailable while streaming a download` | document | The status is sent before the first chunk, so a mid-stream outage cannot become a `503`; the response is aborted, as an export is. Migration: none; api-contract.md now says a download that fails after it started is cut off, and clients must treat an incomplete body as a failure. |
 
 ## Limits and headers (limit, header)
@@ -340,6 +348,7 @@ Totals: keep 1176, document 36, fix 11, rename 0, make private 0.
 |---|---|---|
 | `contract:*` | keep | |
 | `contract:ErrorCode=protected_account` | keep | New in 1.1 (M76, ADR-0031 §2): additive code; clients handle an unknown code by its status (`409`). |
+| `contract:ErrorCode=storage_full` | keep | New in 1.1 (M78, ADR-0031 §4): additive code; clients handle an unknown code by its status (`507`). |
 | `contract:Row.account_protected` | keep | New in 1.1 (M76, ADR-0031 §2): additive response field, `false` by default. |
 | `contract:ActionMeta.placement` | document | Closed enum in a response; a new placement would need `/api/v2`. Declared open. Migration: none; api-contract.md now says clients skip an action whose `placement` they do not know. |
 | `contract:ActionRequest.pks` | keep | No `maxItems`: the cap is per `Admin` and published as `MetaResponse.max_action_keys`. |

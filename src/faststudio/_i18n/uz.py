@@ -30,6 +30,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     ),
     "error.internal_error": "Serverning ichki xatosi.",
     "error.service_unavailable": "Kerakli xizmat ishlamayapti. Birozdan soʻng qayta urining.",
+    "error.storage_full": "Fayllar omborida joy qolmadi.",
     "error.cross_origin": "Boshqa manbadan kelgan soʻrov rad etildi.",
     "error.still_referenced": "Bu yozuvga hali boshqa yozuvlar bogʻlangan.",
     "error.upload_running": "Sizning yuklashingiz hali tugamagan.",

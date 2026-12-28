@@ -380,8 +380,11 @@ is `null`. They are never searchable, filterable or sortable.
   admin account and process (`429 rate_limited`); the type of the first
   bytes (`422`, one issue at `["body"]`, type `file_type`, an empty file
   included); the size again while streaming (`413`).
-- A storage that cannot be reached is `503 service_unavailable`. Nothing is
-  kept after any failure (a failing storage delete is logged, and
+- A storage that cannot be reached is `503 service_unavailable`. From 1.1
+  (ADR-0031 §4), a storage whose quota the upload would pass is
+  `507 storage_full` (`LocalStorage(quota_bytes=...)`, or a host storage
+  raising `StorageFull`); a client that does not know the code handles it
+  by its status. Nothing is kept after any failure (a failing storage delete is logged, and
   `pruneuploads` collects what remains).
 
 A token is accepted only by a create or update of the same admin account,
@@ -706,6 +709,7 @@ characters, and at most 50 issues are returned.
 | 422 | `export_too_large` | an export would hold more than `max_export_rows` rows; the message states the cap |
 | 429 | `rate_limited` | too many login or password-change attempts (`POST /auth/login`, `POST /auth/password`; `Retry-After` header set); (from 1.1, ADR-0031 §3, only with `write_rate_limiter` or `export_rate_limiter`) too many writes (create, update, delete, the actions route, upload, set password) or exports from one client (`Retry-After` header set); or an export or upload of the same admin is still running (no `Retry-After`) |
 | 503 | `service_unavailable` | the server-side session store (`session_store`, ADR-0017) or a shared rate limiter (`RateLimiterUnavailable`, ADR-0018: sign-in and the password routes; from 1.1, ADR-0031 §3: the write routes and the export route when their limiter is set), or the upload storage (`StorageUnavailable`, ADR-0023: the upload and download routes) cannot be reached; logout still clears the session cookie |
+| 507 | `storage_full` | (from 1.1, ADR-0031 §4) the upload route only: the storage's quota is reached (`StorageFull`, from `LocalStorage(quota_bytes=...)` or a host storage's own quota); nothing of the upload is kept |
 | 500 | `internal_error` | unexpected error (details logged server-side only), including a `WriteRefused` raised outside a write or by an audit sink, or one whose code is not `last_admin` or `self_lockout`, and an account guard whose `protected_accounts` raised or answered something other than a collection of strings |
 
 `WriteRefused` is honoured, as a `409` with the host's code and plain-text

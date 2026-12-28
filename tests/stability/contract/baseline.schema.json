@@ -318,7 +318,8 @@
         "rate_limited",
         "export_too_large",
         "internal_error",
-        "service_unavailable"
+        "service_unavailable",
+        "storage_full"
       ],
       "type": "string"
     },

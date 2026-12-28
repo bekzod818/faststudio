@@ -30,13 +30,14 @@ Five tables, rebuilt from the code and compared with ``tables/http_*.json``:
   the request headers ``X-FastStudio-CSRF`` and ``X-FastStudio-Filename``.
 - ``http_hook_exceptions`` (ADR-0029 §1.1): how the exceptions hosts raise
   from hooks and host objects (``ActionRefused``, ``WriteRefused``,
-  ``StorageUnavailable``, ``StoreUnavailable``, ``RateLimiterUnavailable``)
-  are answered: status, error code, whether the host's message is shown,
-  ``Retry-After`` and cookies, one named scenario per path. Each scenario
-  patches one hook or host object of the pinned site for one request. Every
-  ``except``, ``isinstance`` and ``add_exception_handler`` naming one of the
-  five classes in ``api/`` and ``security/`` must be covered by a scenario,
-  and every class must have one, or the collector fails. The
+  ``StorageUnavailable``, ``StoreUnavailable``, ``RateLimiterUnavailable``
+  and, from 1.1, ``StorageFull``) are answered: status, error code, whether
+  the host's message is shown, ``Retry-After`` and cookies, one named
+  scenario per path. Each scenario patches one hook or host object of the
+  pinned site for one request. Every ``except``, ``isinstance`` and
+  ``add_exception_handler`` naming one of these classes in ``api/`` and
+  ``security/`` must be covered by a scenario, and every class must have
+  one, or the collector fails. The
   ``SessionStore.touch`` scenarios run on a variant with
   ``session_idle_timeout`` (the store records activity only then), and the
   limiter scenarios cover each bucket a request counts against: the client's
@@ -1294,9 +1295,11 @@ HOOK_EXCEPTIONS = (
     "StorageUnavailable",
     "StoreUnavailable",
     "RateLimiterUnavailable",
+    "StorageFull",
 )
-#: What `hook_exception_sites` looks for: the five, and their common base, since a
-#: handler of `FastStudioError` catches all of them too (ADR-0030 §2).
+#: What `hook_exception_sites` looks for: the five (and, from 1.1, `StorageFull`), and
+#: their common base, since a handler of `FastStudioError` catches all of them too
+#: (ADR-0030 §2).
 _HANDLED_NAMES = frozenset({*HOOK_EXCEPTIONS, "FastStudioError"})
 #: Exceptions that carry the host's text: the table says whether it is shown.
 _HOST_TEXT_EXCEPTIONS = frozenset({"ActionRefused", "WriteRefused"})
@@ -1350,6 +1353,8 @@ HANDLER_SCENARIOS: dict[str, tuple[str, ...]] = {
         "StoreUnavailable from SessionStore.create, change password",
         "StoreUnavailable from SessionStore.revoke, change password",
     ),
+    # Mapped before the `StorageUnavailable` branch (ADR-0031 §4).
+    "api/uploads.py:_store: isinstance StorageFull": ("StorageFull from Storage.save, upload",),
     "api/uploads.py:_store: isinstance StorageUnavailable": (
         "StorageUnavailable from Storage.save, upload",
     ),
@@ -1849,6 +1854,21 @@ async def _storage_unavailable(hooks: _Hooks) -> None:
         )
 
 
+async def _storage_full(hooks: _Hooks) -> None:
+    """A host storage with its own quota (ADR-0031 §4)."""
+    store = hooks.context.storage
+    async with hooks.signed_in() as http:
+        await hooks(
+            "StorageFull from Storage.save, upload",
+            http,
+            "POST",
+            f"{API}/models/books/fields/cover/upload",
+            [patch.object(store, "save", _raising(storage.StorageFull(HOST_TEXT)))],
+            content=_theme_files.PNG,
+            headers={**hooks.csrf(http), **_PNG},
+        )
+
+
 async def _store_unavailable(hooks: _Hooks) -> None:
     store = hooks.context.session_store
     unavailable = StoreUnavailable(HOST_TEXT)
@@ -2062,6 +2082,7 @@ _HOOK_GROUPS: dict[str, Callable[[_Hooks], Awaitable[None]]] = {
     "StorageUnavailable": _storage_unavailable,
     "StoreUnavailable": _store_unavailable,
     "RateLimiterUnavailable": _limiter_unavailable,
+    "StorageFull": _storage_full,
 }
 
 

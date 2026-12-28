@@ -105,7 +105,13 @@ FROZEN_MODULES = {
     # v0.6 (ADR-0025 §5, ADR-0026 §1); frozen at 0.6.0.
     "faststudio.i18n": ["LocalizedText", "request_locale"],
     "faststudio.theme": ["Theme"],
-    "faststudio.storage": ["LocalStorage", "Storage", "StorageUnavailable", "Upload"],
+    "faststudio.storage": [
+        "LocalStorage",
+        "Storage",
+        "StorageFull",
+        "StorageUnavailable",
+        "Upload",
+    ],
     "faststudio.sessions": [
         "InMemorySessionStore",
         "SessionStore",

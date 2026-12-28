@@ -21,19 +21,24 @@ import contextlib
 import contextvars
 import errno
 import functools
+import importlib
 import os
+import re
 import secrets
 import stat
-from collections.abc import AsyncIterator, Callable, Sequence
-from dataclasses import dataclass
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Literal, Protocol, Self, TypeVar, cast, runtime_checkable
 
 from faststudio._files import KEY_PATTERN, RASTER_TYPES, SCRIPT_TYPES, TYPES
 from faststudio.exceptions import ConfigurationError, FastStudioError
 
-__all__ = ["LocalStorage", "Storage", "StorageUnavailable", "Upload"]
+__all__ = ["LocalStorage", "Storage", "StorageFull", "StorageUnavailable", "Upload"]
 
 #: Largest `Upload(max_bytes=...)`: 1 GiB.
 _MAX_UPLOAD_BYTES = 2**30
@@ -114,6 +119,15 @@ def _accept(kind: str, accept: object) -> tuple[str, ...]:
 
 class StorageUnavailable(FastStudioError):  # noqa: N818 - public name fixed by ADR-0023
     """Raised by a storage that cannot reach its backend; routes answer ``503``."""
+
+
+class StorageFull(StorageUnavailable):
+    """Raised by a storage whose quota an upload would pass; the upload route answers ``507``.
+
+    ``LocalStorage(quota_bytes=...)`` raises it, and a host storage may raise it
+    for its own quota (ADR-0031 §4). It subclasses `StorageUnavailable`, so an
+    existing ``except StorageUnavailable`` still catches it.
+    """
 
 
 @runtime_checkable
@@ -255,6 +269,334 @@ class _Chunks:
         self._close()
 
 
+# ---------------------------------------------------------------------------- the upload quota
+
+
+def _optional_module(name: str) -> ModuleType | None:
+    try:
+        return importlib.import_module(name)
+    except ImportError:  # pragma: no cover - Windows has no fcntl
+        return None
+
+
+#: ``fcntl`` where the platform has it (not on Windows): the quota needs ``flock``.
+_FCNTL = _optional_module("fcntl")
+#: The quota's ledger and lock file, in the root (ADR-0031 §4).
+_USAGE_FILE = ".faststudio-usage"
+_LOCK_FILE = ".faststudio-quota.lock"
+#: Root-level names starting with this are FastStudio's control files.
+_CONTROL_PREFIX = ".faststudio-"
+#: Seconds the quota lock is retried before the request is refused (``503``).
+_LOCK_TIMEOUT = 2.0
+_LOCK_FIRST_DELAY = 0.002
+_LOCK_MAX_DELAY = 0.05
+#: A usable ledger: a decimal count of bytes (at most 20 digits), nothing else.
+_LEDGER_PATTERN = re.compile(rb"[0-9]{1,20}\n?")
+_LEDGER_READ = 64
+#: Tries to open or exclusively create the lock file while processes race to create it.
+_CREATE_ATTEMPTS = 100
+_CONTROL_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK if _DIR_FD else 0
+
+
+def _pieces(chunk: bytes) -> Iterator[bytes]:
+    """`chunk` cut into pieces of at most `_CHUNK_SIZE` bytes, whatever the server sent."""
+    if len(chunk) <= _CHUNK_SIZE:
+        if chunk:
+            yield chunk
+        return
+    for start in range(0, len(chunk), _CHUNK_SIZE):
+        yield chunk[start : start + _CHUNK_SIZE]
+
+
+@dataclass(eq=False, slots=True)
+class _Reservation:
+    """What one save reserved; its temporary file is skipped by this process's rescans."""
+
+    directory: str
+    temp: str
+    amount: int = 0
+    #: Given back or committed: no reservation is added any more.
+    closed: bool = field(default=False)
+
+
+class _Quota:
+    """The usage ledger of one `LocalStorage` root, shared by every process on the host.
+
+    Every change happens under the lock: an `asyncio.Lock` in the process plus
+    ``flock`` on the lock file across processes, retried for a bounded time.
+    The lock is held for one read, add and write only, never while bytes move
+    over the network. ``_state`` guards this process's open reservations and is
+    taken after ``flock``, or alone.
+    """
+
+    def __init__(self, root: Path, limit: int, fcntl: ModuleType) -> None:
+        self._root = root
+        self._limit = limit
+        self._fcntl = fcntl
+        self._open: set[_Reservation] = set()
+        self._state = threading.Lock()
+        self._lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _async_lock(self) -> asyncio.Lock:
+        """Return the in-process lock of the running loop (a storage may outlive a loop)."""
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop, self._lock = loop, asyncio.Lock()
+        return self._lock
+
+    # ------------------------------------------------------------- reservations
+    def begin(self, directory: str, temp: str) -> _Reservation:
+        reservation = _Reservation(directory, temp)
+        with self._state:
+            self._open.add(reservation)
+        return reservation
+
+    async def reserve(self, reservation: _Reservation, size: int) -> None:
+        """Add `size` bytes before they are written; `StorageFull` past the quota."""
+        async with self._async_lock():
+            await asyncio.to_thread(self._reserve, reservation, size)
+
+    def _reserve(self, reservation: _Reservation, size: int) -> None:
+        with self._locked() as root_fd:
+            if reservation.closed:  # given back while this call waited for the lock
+                return
+            usage, _ = self._usage(root_fd)
+            if usage + size > self._limit:
+                raise StorageFull
+            self._write(root_fd, usage + size)
+            reservation.amount += size
+
+    def commit(self, reservation: _Reservation, rename: Callable[[], None]) -> None:
+        """Rename the written file into place; its bytes stay counted (in a thread)."""
+        with self._state:
+            if reservation.closed:  # given back after a cancelled save: keep nothing
+                return
+            rename()
+            self._close(reservation)
+
+    async def release(self, reservation: _Reservation) -> None:
+        """Give back what a failed or cancelled save reserved; never raises."""
+        try:
+            async with self._async_lock():
+                await asyncio.to_thread(self._release, reservation)
+        except (OSError, StorageUnavailable):
+            # Left counted until the next rescan: over-counting is the safe direction.
+            with self._state:
+                self._close(reservation)
+
+    def _release(self, reservation: _Reservation) -> None:
+        with self._state:
+            if reservation.closed:  # committed already (the save was cancelled after it)
+                return
+            if not reservation.amount:  # nothing in the ledger: no lock needed
+                self._close(reservation)
+                return
+        with self._locked() as root_fd:
+            if _closed(reservation):  # committed while this call waited for the lock
+                return
+            usage, _ = self._usage(root_fd)  # a rescan here still counts the reservation
+            self._close(reservation)
+            self._write(root_fd, max(0, usage - reservation.amount))
+
+    def _close(self, reservation: _Reservation) -> None:
+        reservation.closed = True
+        self._open.discard(reservation)
+
+    async def deleting(self, delete: Callable[[int], int | None]) -> None:
+        """Run `delete(root_fd)` under the lock; lower the usage by the size it returns."""
+        async with self._async_lock():
+            await asyncio.to_thread(self._deleting, delete)
+
+    def _deleting(self, delete: Callable[[int], int | None]) -> None:
+        with self._locked() as root_fd:
+            removed = delete(root_fd)
+            if removed is None:
+                return
+            usage, rescanned = self._usage(root_fd)  # a rescan no longer sees the file
+            if not rescanned:
+                self._write(root_fd, max(0, usage - removed))
+
+    # --------------------------------------------------------------- the lock
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[int]:
+        """Hold ``flock`` on the lock file, then ``_state``; yield the root's descriptor."""
+        root_fd = os.open(self._root, _DIRECTORY_FLAGS)
+        try:
+            lock_fd = _open_control(root_fd, _LOCK_FILE, os.O_RDWR, create=True)
+            try:
+                self._flock(lock_fd)
+                with self._state:
+                    yield root_fd
+            finally:
+                os.close(lock_fd)  # closing releases the lock
+        finally:
+            os.close(root_fd)
+
+    def _flock(self, fd: int) -> None:
+        fcntl = self._fcntl
+        deadline = time.monotonic() + _LOCK_TIMEOUT
+        delay = _LOCK_FIRST_DELAY
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    msg = "the upload quota lock is busy"
+                    raise StorageUnavailable(msg) from None
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, _LOCK_MAX_DELAY)
+            except OSError as exc:  # flock not supported here (some network filesystems)
+                msg = "the upload quota lock failed"
+                raise StorageUnavailable(msg) from exc
+            else:
+                return
+
+    # ------------------------------------------------------------- the ledger
+    def _usage(self, root_fd: int) -> tuple[int, bool]:
+        """Return the usage, and whether a rescan rebuilt it (then it is already written)."""
+        usage = self._read(root_fd)
+        if usage is not None:
+            return usage, False
+        usage = self._rescan(root_fd)
+        self._write(root_fd, usage)
+        return usage, True
+
+    def _read(self, root_fd: int) -> int | None:
+        """Return the ledger's count; ``None`` when it is missing or unusable (never 0 then)."""
+        try:
+            fd = _open_control(root_fd, _USAGE_FILE, os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        try:
+            data = os.read(fd, _LEDGER_READ)
+        except OSError as exc:  # a failing disk
+            msg = "the upload quota ledger cannot be read"
+            raise StorageUnavailable(msg) from exc
+        finally:
+            os.close(fd)
+        if _LEDGER_PATTERN.fullmatch(data) is None:
+            return None
+        return int(data)
+
+    def _write(self, root_fd: int, usage: int) -> None:
+        """Replace the ledger atomically: a temporary file, ``fsync``, then ``rename``."""
+        temp = f"{_USAGE_FILE}.tmp-{secrets.token_hex(8)}"
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.open(temp, flags, 0o600, dir_fd=root_fd)
+            try:
+                data = f"{usage}\n".encode("ascii")
+                while data:  # not `_write_all`: that one writes stored files only
+                    data = data[os.write(fd, data) :]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.rename(temp, _USAGE_FILE, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+        except OSError as exc:
+            _unlink_quietly(temp, root_fd)
+            msg = "the upload quota ledger cannot be written"
+            raise StorageUnavailable(msg) from exc
+
+    def _rescan(self, root_fd: int) -> int:
+        """Bytes of the regular files under the root, by ``lstat``, plus our reservations.
+
+        Links are never followed; the root-level control files are skipped, and
+        so are this process's temporary files, counted by their reservations.
+        Another process's upload counts by its bytes on disk.
+        """
+        skip = {(r.directory, r.temp) for r in self._open}
+        return _tree_size(root_fd, (), skip) + sum(r.amount for r in self._open)
+
+
+def _closed(reservation: _Reservation) -> bool:
+    """Read `closed` afresh: another thread may have set it since the last check."""
+    return reservation.closed
+
+
+def _open_control(root_fd: int, name: str, flags: int, *, create: bool = False) -> int:
+    """Open a control file in the root: never through a link, and only a regular file.
+
+    With `create`, a missing file is created exclusively. Several processes may
+    race to create it, and macOS can then fail a plain ``O_CREAT | O_NOFOLLOW``
+    open with ``ENOENT``; so it is opened, else created with ``O_EXCL``, and
+    tried again a bounded number of times.
+    """
+    try:
+        fd = _open_or_create(root_fd, name, flags | _CONTROL_FLAGS, create=create)
+    except FileNotFoundError:
+        if not create:
+            raise
+        msg = "an upload quota control file cannot be created"
+        raise StorageUnavailable(msg) from None
+    except OSError as exc:  # a planted link (ELOOP), a directory, ...
+        msg = "an upload quota control file is not a regular file"
+        raise StorageUnavailable(msg) from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        msg = "an upload quota control file is not a regular file"
+        raise StorageUnavailable(msg)
+    return fd
+
+
+def _open_or_create(root_fd: int, name: str, flags: int, *, create: bool) -> int:
+    for _ in range(_CREATE_ATTEMPTS):
+        try:
+            return os.open(name, flags, dir_fd=root_fd)
+        except FileNotFoundError:
+            if not create:
+                raise
+        try:
+            return os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=root_fd)
+        except (FileExistsError, FileNotFoundError):  # created or racing meanwhile
+            continue
+    raise FileNotFoundError(errno.ENOENT, "cannot create", name)
+
+
+def _tree_size(dir_fd: int, path: tuple[str, ...], skip: set[tuple[str, str]]) -> int:
+    total = 0
+    with os.scandir(dir_fd) as entries:
+        for entry in entries:
+            if not path and entry.name.startswith(_CONTROL_PREFIX):
+                continue
+            if len(path) == 1 and (path[0], entry.name) in skip:
+                continue
+            try:
+                mode, size = _lstat(entry)
+                if stat.S_ISDIR(mode):
+                    child = os.open(entry.name, _DIRECTORY_FLAGS, dir_fd=dir_fd)
+                    try:
+                        total += _tree_size(child, (*path, entry.name), skip)
+                    finally:
+                        os.close(child)
+                elif stat.S_ISREG(mode):
+                    total += size
+            except OSError:  # gone meanwhile, or replaced by a link: not counted
+                continue
+    return total
+
+
+def _lstat(entry: os.DirEntry[str]) -> tuple[int, int]:
+    info = entry.stat(follow_symlinks=False)
+    return info.st_mode, info.st_size
+
+
+def _check_quota(quota_bytes: object) -> int | None:
+    if quota_bytes is None:
+        return None
+    if not isinstance(quota_bytes, int) or isinstance(quota_bytes, bool) or quota_bytes < 1:
+        msg = "LocalStorage: quota_bytes must be a positive integer or None."
+        raise ConfigurationError(msg)
+    if _FCNTL is None or not _DIR_FD:
+        msg = (
+            "LocalStorage: quota_bytes needs fcntl.flock and directory-relative opens, "
+            "which this platform (Windows) does not have."
+        )
+        raise ConfigurationError(msg)
+    return quota_bytes
+
+
 class LocalStorage:
     """Files in a local directory (ADR-0023 §11), for single-host deployments.
 
@@ -266,16 +608,22 @@ class LocalStorage:
     (Windows) every resolved path is checked to stay under the root.
     """
 
-    def __init__(self, root: str | os.PathLike[str]) -> None:
+    def __init__(self, root: str | os.PathLike[str], *, quota_bytes: int | None = None) -> None:
         path = Path(root)
         if not path.is_dir():
             msg = f"LocalStorage: {os.fspath(root)!r} is not an existing directory."
             raise ConfigurationError(msg)
+        limit = _check_quota(quota_bytes)
         self._root = path.resolve()
         self._dir_fd = _DIR_FD
+        self._quota = (
+            None if limit is None else _Quota(self._root, limit, cast("ModuleType", _FCNTL))
+        )
 
     def __repr__(self) -> str:
-        return f"LocalStorage({os.fspath(self._root)!r})"
+        if self._quota is None:
+            return f"LocalStorage({os.fspath(self._root)!r})"
+        return f"LocalStorage({os.fspath(self._root)!r}, quota_bytes={self._quota._limit})"
 
     # ------------------------------------------------------------------ public
     async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:
@@ -287,6 +635,12 @@ class LocalStorage:
         open_dir = functools.partial(self._open_dir, directory, create=True)
         dir_fd = await _in_thread(open_dir, discard=os.close)
         temp = f"{_TEMP_PREFIX}{secrets.token_hex(8)}"
+        quota = self._quota
+        reservation = None if quota is None else quota.begin(directory, temp)
+
+        def rename() -> None:
+            os.rename(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             open_temp = functools.partial(os.open, temp, flags, 0o600, dir_fd=dir_fd)
@@ -301,16 +655,21 @@ class LocalStorage:
             try:
                 try:
                     async for chunk in chunks:
-                        await _in_thread(functools.partial(_write_all, fd, chunk))
+                        for piece in _pieces(chunk):  # reserved before it is written
+                            if quota is not None and reservation is not None:
+                                await quota.reserve(reservation, len(piece))
+                            await _in_thread(functools.partial(_write_all, fd, piece))
                     await _in_thread(functools.partial(os.fsync, fd))
                 finally:
                     os.close(fd)
-                rename = functools.partial(
-                    os.rename, temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd
-                )
-                await _in_thread(rename)
+                if quota is not None and reservation is not None:
+                    await asyncio.to_thread(quota.commit, reservation, rename)
+                else:
+                    await _in_thread(rename)
             except BaseException:  # nothing may remain: not even the temporary file
                 _unlink_quietly(temp, dir_fd)
+                if quota is not None and reservation is not None:
+                    await asyncio.shield(quota.release(reservation))
                 raise
         finally:
             os.close(dir_fd)
@@ -324,7 +683,14 @@ class LocalStorage:
     async def delete(self, key: str) -> None:
         """Delete `key` (missing is fine) and its directory once empty."""
         directory, name = _split(key)
-        await asyncio.to_thread(self._delete, directory, name)
+        if self._quota is None:
+            await asyncio.to_thread(self._delete, directory, name)
+            return
+
+        def delete(root_fd: int) -> int | None:
+            return _remove(root_fd, directory, name)
+
+        await self._quota.deleting(delete)  # lowers the usage by what it removed
 
     async def keys(self) -> AsyncIterator[tuple[str, datetime]]:
         """Yield every stored key with its modification time (UTC); skips temporary files."""
@@ -374,16 +740,7 @@ class LocalStorage:
             return
         root_fd = self._open_root()
         try:
-            try:
-                dir_fd = os.open(directory, _DIRECTORY_FLAGS, dir_fd=root_fd)
-            except OSError:  # missing, or a planted link or file: nothing of ours
-                return
-            try:
-                _unlink_quietly(name, dir_fd)
-            finally:
-                os.close(dir_fd)
-            with contextlib.suppress(OSError):  # not empty (another file), or already gone
-                os.rmdir(directory, dir_fd=root_fd)
+            _remove(root_fd, directory, name)
         finally:
             os.close(root_fd)
 
@@ -464,6 +821,29 @@ def _regular(fd: int) -> int:
     if hasattr(os, "set_blocking"):
         os.set_blocking(fd, True)  # opened non-blocking; regular files read normally
     return fd
+
+
+def _remove(root_fd: int, directory: str, name: str) -> int | None:
+    """Unlink `directory/name` (and the directory once empty).
+
+    Return the ``lstat`` size of a regular file it removed (what the quota
+    counted), 0 for anything else it removed, ``None`` when nothing was there.
+    """
+    try:
+        dir_fd = os.open(directory, _DIRECTORY_FLAGS, dir_fd=root_fd)
+    except OSError:  # missing, or a planted link or file: nothing of ours
+        return None
+    try:
+        try:
+            info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            os.unlink(name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return None
+    finally:
+        os.close(dir_fd)
+        with contextlib.suppress(OSError):  # not empty (another file), or already gone
+            os.rmdir(directory, dir_fd=root_fd)
+    return info.st_size if stat.S_ISREG(info.st_mode) else 0
 
 
 def _unlink_quietly(name: str, dir_fd: int) -> None:

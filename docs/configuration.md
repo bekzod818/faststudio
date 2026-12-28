@@ -24,7 +24,7 @@ raises `faststudio.ConfigurationError`. Environment variables use the
 | `audit_log` | `AuditSink \| None` | `None` | – | Records who changed what (ADR-0016; see [auth.md, "Audit log"](auth.md#audit-log)). While the sink fails, data changes fail with `500` and are rolled back; sign-in and sign-out events are only logged. |
 | `session_store` | `SessionStore \| None` | `None` | – | Keep sessions on the server (ADR-0017; see [auth.md, "Server-side sessions"](auth.md#server-side-sessions)): logout, sign out everywhere and password changes also end copies of a cookie. Turning it on signs everyone out once; while the store is unreachable the admin answers `503`. |
 | `field_adapters` | `Sequence[FieldAdapter]` | `()` | – | `faststudio.fields.FieldAdapter`s that make other column types (encrypted strings, money, `Time` with `fields.TIME`) editable as built-in field types (ADR-0019; see ["Field adapters and widgets"](#field-adapters-and-widgets)). Never applied to key columns. |
-| `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023). Needed by any model with uploads; one storage root per admin. |
+| `storage` | `Storage \| None` | `None` | – | Where files of `ModelAdmin.uploads` fields are kept, e.g. `faststudio.storage.LocalStorage("/srv/uploads")` (ADR-0023), optionally with a total size (`quota_bytes=`, see [Upload quota](#upload-quota)). Needed by any model with uploads; one storage root per admin. |
 | `dashboard` | `Sequence[Metric \| RecentRecords \| Chart]` | `()` | – | Widgets on the home page, at most 24, from `faststudio.dashboard` (ADR-0024; see [Dashboard](#dashboard)). Each widget's fields are checked by the `register()` call of its model. |
 | `locales` | `Sequence[str]` | `("en",)` | – | UI and API languages (ADR-0025), from `"en"`, `"uz"` (Uzbek, Latin script) and `"ru"`, as a tuple such as `("en", "ru")`; a bare string, duplicates and other codes are refused. Each request uses the best match for its `Accept-Language` header (the SPA sends the user's choice). With more than one locale, responses carry `Vary: Accept-Language` and `Content-Language`. A request for `uz-Cyrl` gets the Latin-script `uz` catalog until a Cyrillic one ships. A client that refuses every configured locale with `q=0` still gets `default_locale`. See [i18n.md](i18n.md). |
 | `default_locale` | `str \| None` | `None` | – | The locale used when no configured locale matches; one of `locales`. `None` means the first entry. Exports and `Admin.title` always use it. |
@@ -974,10 +974,55 @@ class Storage(Protocol):
   `pruneuploads` needs it.
 - Raise `faststudio.storage.StorageUnavailable` when the backend cannot be
   reached: the routes answer `503 service_unavailable`.
+- Raise `faststudio.storage.StorageFull` (from 1.1) from `save` when your
+  backend's own quota is reached: the upload route answers
+  `507 storage_full`. It subclasses `StorageUnavailable`, so code that
+  catches `StorageUnavailable` still catches it.
+
+#### Upload quota
+
+`LocalStorage(root, quota_bytes=...)` (from 1.1, ADR-0031 §4) caps the total
+size of the files under the root, files still being written included:
+
+```python
+storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
+```
+
+- `None`, the default, means no quota, and nothing changes from 1.0.
+  Otherwise a positive `int` (`ConfigurationError` for anything else,
+  `True` included).
+- An upload that would pass the quota stops at once: nothing of it is
+  kept and the upload route answers `507 storage_full`.
+- Each piece of an upload, at most 64 KiB whatever the server delivers, is
+  reserved before it is written, so uploads running at the same time, in
+  any worker process of the host, never pass the quota together. A failed
+  or cancelled upload gives back what it reserved.
+- Deletes through FastStudio lower the count: replacing or clearing a file,
+  deleting a record and `faststudio pruneuploads`.
+- The count lives in `root/.faststudio-usage`, changed under a short lock
+  on `root/.faststudio-quota.lock` (an `flock`, held for one update and
+  never while bytes move). A lock still busy after 2 seconds answers
+  `503 service_unavailable`. Both files are created on first use and
+  skipped by `keys()` and `pruneuploads`.
+- When the count file is missing or does not hold a plain number, it is
+  rebuilt from the files on disk. Delete it to force a rebuild, for
+  example after removing files by hand: until then such files still count
+  (the safe direction), as do temporary files left by a crash. A link or a
+  directory planted at either name is never followed; uploads answer `503`
+  until it is removed.
+- **One host.** All processes must run on one host; several hosts sharing
+  one network filesystem are not supported (`flock` is unreliable there).
+- **Not on Windows.** The quota needs `fcntl`: `quota_bytes` raises
+  `ConfigurationError` where it is missing.
+- **Slow uploads hold their reservation** until they end or time out. One
+  admin account runs one upload at a time per worker process, so it holds
+  at most the largest `max_bytes` per worker. Set a request body timeout
+  in the proxy (see [Deploying with uploads](#deploying-with-uploads)).
 
 FastStudio does not scan files for malware. To scan, wrap a storage and
 check the chunks in `save`: an exception there refuses the upload (`500`,
-or `503` for `StorageUnavailable`) and nothing is kept.
+`503` for `StorageUnavailable`, `507` for `StorageFull`) and nothing is
+kept.
 
 ### Deploying with uploads
 
@@ -1000,14 +1045,18 @@ or `503` for `StorageUnavailable`) and nothing is kept.
   the proxy's read and send timeouts (`proxy_read_timeout`,
   `proxy_send_timeout`, `client_body_timeout`) for the admin's location if
   large files go over slow links. Buffering the request body in the proxy
-  (nginx's default) shields the app from slow clients.
+  (nginx's default) shields the app from slow clients. With an upload
+  quota, keep a body timeout (nginx's `client_body_timeout`, 60 seconds
+  between two reads by default) so a stalled upload does not hold its
+  reserved bytes for long.
 - **Connections.** Neither route holds a database connection while bytes
   move, so slow transfers do not use up the pool. Uploads run one at a time
   per admin account and process; downloads are not capped, so limit
   concurrent connections in the proxy if needed.
-- **Disk space.** There is no storage quota: watch the free space of the
-  root (abandoned uploads count until `pruneuploads` removes them), or
-  enforce a quota in a `Storage` that wraps `save`.
+- **Disk space.** Without `quota_bytes` there is no storage quota: watch
+  the free space of the root (abandoned uploads count until `pruneuploads`
+  removes them), set an [upload quota](#upload-quota), or enforce your own
+  in a host `Storage` that raises `StorageFull`.
 - **Prune with the app's configuration.** `pruneuploads` keeps only files
   that an upload field of a model registered by its `--app` references.
   Point it at the same `Admin` the app uses; after removing a field from

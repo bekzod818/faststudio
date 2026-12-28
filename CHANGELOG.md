@@ -78,6 +78,23 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   the write limit (`429` with `Retry-After`) or by a `429` that is not
   FastStudio's busy-upload answer; it shows the message, and the file can
   be chosen again. A refused export shows as a failed browser download.
+- `LocalStorage(root, quota_bytes=...)`: a total size for the files under
+  the root, off by default
+  ([#138](https://github.com/bekzod818/faststudio/issues/138), ADR-0031 §4).
+  An upload that would pass it is refused with `507 storage_full`, a new
+  error code, and nothing of it is kept. Every worker process on the host
+  shares the count, kept in `root/.faststudio-usage` under a short
+  `flock` on `root/.faststudio-quota.lock`: each piece of at most 64 KiB is
+  reserved before it is written, so concurrent uploads never pass the
+  quota, and a failed or cancelled upload gives its reservation back.
+  Deletes through FastStudio (replacing or clearing a file, deleting a
+  record, `faststudio pruneuploads`) lower it. A missing or unparseable
+  count is rebuilt from the files on disk; delete the file to force that.
+  A quota lock still busy after 2 seconds is a `503`. Needs `fcntl`
+  (`ConfigurationError` on Windows); one host only (no network filesystem
+  shared by several hosts). The new `faststudio.storage.StorageFull`
+  (a `StorageUnavailable`, so existing handlers still catch it) lets a host
+  storage report its own quota the same way.
 
 ### Fixed
 

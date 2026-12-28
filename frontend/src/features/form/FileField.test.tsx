@@ -319,6 +319,40 @@ describe("FileField", () => {
     }
   });
 
+  it("shows the server's message and does not retry when the storage is full (507)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      const upload = vi
+        .fn()
+        .mockRejectedValue(new ApiError(507, "storage_full", "Хранилище файлов заполнено."));
+      render(<Harness field={photo} initial={{ name: null, token: null }} upload={upload} />);
+      await user.upload(screen.getByLabelText("Photo"), png());
+      // The server's localized text, not a generic "unavailable" or "failed" one.
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Хранилище файлов заполнено.");
+      expect(alert).not.toHaveTextContent(/unavailable/i);
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel upload" })).not.toBeInTheDocument();
+      // Not the busy-slot answer: never tried again on its own.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("value")).toHaveTextContent('{"name":null,"token":null}');
+      expect(screen.getByTestId("busy")).toHaveTextContent("false");
+      // The admin may choose a file again once space is freed.
+      upload.mockResolvedValueOnce({ name: "photo.png", token: "tok" });
+      await user.upload(screen.getByLabelText("Photo"), png());
+      await waitFor(() => {
+        expect(screen.getByTestId("value")).toHaveTextContent('"token":"tok"');
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels its upload when it goes away", async () => {
     const user = userEvent.setup();
     const control = controlledUpload();

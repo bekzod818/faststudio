@@ -54,6 +54,9 @@
     "service_unavailable": [
       503
     ],
+    "storage_full": [
+      507
+    ],
     "validation_error": [
       422
     ]
