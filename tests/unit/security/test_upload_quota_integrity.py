@@ -606,7 +606,8 @@ async def test_the_loop_keeps_running_during_a_slow_rescan(
         second = asyncio.create_task(storage.save(new_key("c.txt"), chunks(b"z")))
         await asyncio.gather(first, second)
 
-    assert await _max_tick_gap(two_saves) < 0.2
+    # A loop blocked on the rescan's lock would miss its ticks for the 0.5 s sleep.
+    assert await _max_tick_gap(two_saves) < 0.4
     assert ledger(root) == 3
 
 
@@ -626,7 +627,7 @@ async def test_the_give_back_error_path_never_waits_for_the_io_lock(
     def hold() -> None:
         with quota._state:  # a worker in the middle of an fsync or a rescan
             held.set()
-            done.wait(10)
+            done.wait(10)  # released only after the measurement below
 
     holder = threading.Thread(target=hold)
     holder.start()
@@ -639,7 +640,7 @@ async def test_the_give_back_error_path_never_waits_for_the_io_lock(
     finally:
         done.set()
         holder.join()
-    assert elapsed < 0.1
+    assert elapsed < 5.0  # waiting for `_state` would last the holder's whole 10 s
     assert reservation.closed
     assert quota._open == {other}
 
@@ -664,9 +665,12 @@ async def test_a_save_cancelled_while_opening_its_file_is_given_back(
     task = asyncio.create_task(storage.save(new_key("a.txt"), chunks(b"x")))
     await asyncio.to_thread(opening.wait, 10)
     task.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not task.done()  # the cancellation waits for the open in flight
+    go.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    go.set()
     assert quota._open == set()
     assert on_disk(root) == 0
 

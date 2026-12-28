@@ -28,12 +28,12 @@ import secrets
 import stat
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Literal, Protocol, Self, TypeVar, cast, runtime_checkable
+from typing import Any, Literal, Protocol, Self, TypeVar, cast, runtime_checkable
 
 from faststudio._files import KEY_PATTERN, RASTER_TYPES, SCRIPT_TYPES, TYPES
 from faststudio.exceptions import ConfigurationError, FastStudioError
@@ -221,6 +221,26 @@ async def _in_thread(
         raise
 
 
+async def _run_to_end(work: Coroutine[Any, Any, None]) -> None:
+    """Run `work` to its end, even when cancelled meanwhile; then raise the cancellation.
+
+    Unlike ``asyncio.shield``, the caller never goes on while `work` still
+    runs detached: a cancelled save ends only once its reservation is given
+    back, so the ledger is exact when it returns and no give-back is lost when
+    the loop stops. `work` is a give-back, which takes bounded time.
+    """
+    task = asyncio.ensure_future(work)
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError as exc:  # anyio repeats it: keep waiting
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled
+    task.result()
+
+
 class _Chunks:
     """An opened file's chunks; closes the descriptor when done, aborted or dropped.
 
@@ -325,8 +345,9 @@ class _Reservation:
 class _Quota:
     """The usage ledger of one `LocalStorage` root, shared by every process on the host.
 
-    Every change happens under the lock: an `asyncio.Lock` in the process plus
-    ``flock`` on the lock file across processes, retried for a bounded time.
+    Reservations, give-backs and deletes run under an `asyncio.Lock` in the
+    process plus ``flock`` on the lock file across processes, retried for a
+    bounded time; a commit (the rename into place) takes ``flock`` only.
     The lock is held for one read, add and write only, never while bytes move
     over the network. ``_state`` is taken after ``flock`` (or alone) by worker
     threads only, and may be held across file I/O; the event loop never takes
@@ -360,7 +381,13 @@ class _Quota:
         return reservation
 
     async def reserve(self, reservation: _Reservation, size: int) -> None:
-        """Add `size` bytes before they are written; `StorageFull` past the quota."""
+        """Add `size` bytes before they are written; `StorageFull` past the quota.
+
+        A cancellation is not held up by the bounded wait for a busy lock: the
+        call uses no descriptor of the caller's, and a reservation that ends
+        after its save gave up adds nothing (it is ``closed``) or is taken back
+        by the give-back, which waits for it on ``_state``.
+        """
         async with self._async_lock():
             await asyncio.to_thread(self._reserve, reservation, size)
 
@@ -390,7 +417,7 @@ class _Quota:
         """Give back what a failed or cancelled save reserved; never raises."""
         try:
             async with self._async_lock():
-                await asyncio.to_thread(self._release, reservation)
+                await _in_thread(functools.partial(self._release, reservation))
         except (OSError, StorageUnavailable):
             # Left counted until the next rescan: over-counting is the safe direction.
             self._close(reservation)
@@ -417,7 +444,7 @@ class _Quota:
     async def deleting(self, delete: Callable[[int], int | None]) -> None:
         """Run `delete(root_fd)` under the lock; lower the usage by the size it returns."""
         async with self._async_lock():
-            await asyncio.to_thread(self._deleting, delete)
+            await _in_thread(functools.partial(self._deleting, delete))
 
     def _deleting(self, delete: Callable[[int], int | None]) -> None:
         with self._locked() as root_fd:
@@ -671,7 +698,7 @@ class LocalStorage:
                 fd = await _in_thread(open_temp, discard=discard_temp)
             except BaseException:  # failed or cancelled: the reservation is given back
                 if reservation is not None:
-                    await asyncio.shield(reservation.quota.release(reservation))
+                    await _run_to_end(reservation.quota.release(reservation))
                 raise
             try:
                 try:
@@ -684,13 +711,14 @@ class LocalStorage:
                 finally:
                     os.close(fd)
                 if reservation is not None:
-                    await asyncio.to_thread(reservation.quota.commit, reservation, rename)
+                    commit = functools.partial(reservation.quota.commit, reservation, rename)
+                    await _in_thread(commit)  # renames on `dir_fd`: closed only after it
                 else:
                     await _in_thread(rename)
             except BaseException:  # nothing may remain: not even the temporary file
                 _unlink_quietly(temp, dir_fd)
                 if reservation is not None:
-                    await asyncio.shield(reservation.quota.release(reservation))
+                    await _run_to_end(reservation.quota.release(reservation))
                 raise
         finally:
             os.close(dir_fd)

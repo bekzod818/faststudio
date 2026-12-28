@@ -4,7 +4,9 @@ Cancelling an ``await`` on a worker thread does not stop a system call that
 has started. These tests hold one worker call on an event, cancel the caller,
 and check that no descriptor the call uses is closed until the call is done,
 that each is closed exactly once, and that a descriptor returned after the
-cancellation is closed rather than left open.
+cancellation is closed rather than left open. With an upload quota on, a
+cancelled save also ends only once its reservation is given back: no
+reservation, temporary file or ledger difference is left behind.
 """
 
 from __future__ import annotations
@@ -26,22 +28,33 @@ from faststudio.storage import LocalStorage
 _T = TypeVar("_T")
 
 
-@pytest.fixture(params=["dir_fd", "paths"])
+_QUOTA = 10**6
+_LEDGER = ".faststudio-usage"
+
+
+@pytest.fixture(params=["dir_fd", "dir_fd+quota", "paths"])
 def storage(request: pytest.FixtureRequest, tmp_path: Path) -> LocalStorage:
     root = tmp_path / "uploads"
     root.mkdir()
-    found = LocalStorage(root)
-    found._dir_fd = request.param == "dir_fd"  # the fallback is what Windows uses
+    found = LocalStorage(root, quota_bytes=_QUOTA if request.param == "dir_fd+quota" else None)
+    found._dir_fd = request.param != "paths"  # the fallback is what Windows uses
+    return found
+
+
+@pytest.fixture(params=["plain", "quota"])
+def dir_fd_storage(request: pytest.FixtureRequest, tmp_path: Path) -> LocalStorage:
+    root = tmp_path / "uploads"
+    root.mkdir()
+    found = LocalStorage(root, quota_bytes=_QUOTA if request.param == "quota" else None)
+    found._dir_fd = True
     return found
 
 
 @pytest.fixture
-def dir_fd_storage(tmp_path: Path) -> LocalStorage:
+def quota_storage(tmp_path: Path) -> LocalStorage:
     root = tmp_path / "uploads"
     root.mkdir()
-    found = LocalStorage(root)
-    found._dir_fd = True
-    return found
+    return LocalStorage(root, quota_bytes=_QUOTA)
 
 
 class _Held:
@@ -57,11 +70,15 @@ class _Held:
         self.kwargs: dict[str, Any] = {}
         self.result: object = None
         self.closes: list[tuple[int, bool]] = []
+        self.loop_thread = threading.get_ident()
         real_close = os.close
 
         def close(fd: int) -> None:
-            # Numbers are reused: count closes from the start, made outside the held call.
-            if self.started.is_set() and threading.get_ident() != self.worker:
+            # Numbers are reused: count closes from the start, made outside the held call;
+            # once it is done, only the caller's (the quota's own threads reuse numbers too).
+            thread = threading.get_ident()
+            outside = self.started.is_set() and thread != self.worker
+            if outside and (self.running or thread == self.loop_thread):
                 self.closes.append((fd, self.running))
             real_close(fd)
 
@@ -122,7 +139,29 @@ async def _next(chunks: AsyncIterator[bytes]) -> bytes:
 
 
 def _files(storage: LocalStorage) -> list[Path]:
-    return [path for path in storage._root.rglob("*") if path.is_file()]
+    """Files under the root, without the quota's root-level control files."""
+    root = storage._root
+    return [
+        path
+        for path in root.rglob("*")
+        if path.is_file() and not (path.parent == root and path.name.startswith(".faststudio-"))
+    ]
+
+
+def _ledger(storage: LocalStorage) -> int:
+    ledger = storage._root / _LEDGER
+    return int(ledger.read_text(encoding="ascii")) if ledger.exists() else 0
+
+
+def _assert_accounted(storage: LocalStorage) -> None:
+    """No temporary file remains; with a quota, no reservation and an exact ledger."""
+    files = _files(storage)
+    assert [path for path in files if path.name.startswith(".")] == []
+    quota = storage._quota
+    if quota is None or not storage._dir_fd:
+        return
+    assert quota._open == set()
+    assert _ledger(storage) == sum(path.lstat().st_size for path in files)
 
 
 @pytest.mark.parametrize("step", ["write", "fsync"])
@@ -134,8 +173,10 @@ async def test_a_cancelled_save_closes_the_file_only_after_the_worker_is_done(
         monkeypatch.setattr(storage_module, "_write_all", held.wrap(storage_module._write_all))
         chunks = _one_then_wait(b"late bytes")
     else:
-        monkeypatch.setattr(os, "fsync", held.wrap(os.fsync))
-        chunks = _one(b"late bytes")
+        data = b"late bytes"  # the quota's ledger fsyncs too: match the stored file by size
+        stored = held.wrap(os.fsync, lambda fd: os.fstat(fd).st_size == len(data))
+        monkeypatch.setattr(os, "fsync", stored)
+        chunks = _one(data)
     task = asyncio.create_task(storage.save(new_key("a.txt"), chunks))
     await held.wait_started()
     fd = held.args[0]
@@ -150,6 +191,7 @@ async def test_a_cancelled_save_closes_the_file_only_after_the_worker_is_done(
     assert held.closes_of(fd) == [False]  # once, after the call was done
     assert other.read_bytes() == b""
     assert _files(storage) == []
+    _assert_accounted(storage)
 
 
 async def test_a_cancelled_rename_keeps_the_directory_open_until_the_worker_is_done(
@@ -157,16 +199,21 @@ async def test_a_cancelled_rename_keeps_the_directory_open_until_the_worker_is_d
 ) -> None:
     storage = dir_fd_storage
     held = _Held(monkeypatch)
-    monkeypatch.setattr(os, "rename", held.wrap(os.rename))
+    # The quota's ledger is renamed into place too: hold the stored file's rename.
+    stored = held.wrap(os.rename, lambda _src, dst, **_: dst != _LEDGER)
+    monkeypatch.setattr(os, "rename", stored)
     task = asyncio.create_task(storage.save(new_key("a.txt"), _one(b"1")))
     await held.wait_started()
     dir_fd = held.kwargs["src_dir_fd"]
     await _cancel(task)
+    assert not task.done()  # with a quota, the rename runs in its commit
     held.release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
     await held.wait_finished()
     assert held.closes_of(dir_fd) == [False]
+    assert len(_files(storage)) == 1  # renamed before the cancellation took effect: kept
+    _assert_accounted(storage)  # and counted
 
 
 async def test_a_cancelled_temporary_open_closes_what_it_opened(
@@ -188,6 +235,7 @@ async def test_a_cancelled_temporary_open_closes_what_it_opened(
     assert isinstance(held.result, int)
     assert held.closes_of(held.result) == [False]
     assert _files(storage) == []  # the temporary file is removed once it exists
+    _assert_accounted(storage)  # and its reservation is given back
 
 
 async def test_a_failing_close_of_a_late_temporary_file_still_removes_it(
@@ -214,6 +262,7 @@ async def test_a_failing_close_of_a_late_temporary_file_still_removes_it(
     assert task.cancelled()
     assert held.closes_of(held.result) == [False]
     assert _files(storage) == []
+    _assert_accounted(storage)
 
 
 @pytest.mark.parametrize("ending", ["cancel", "timeout"])
@@ -270,6 +319,7 @@ async def test_a_cancelled_directory_open_closes_what_it_opened(
     await held.wait_finished()
     assert isinstance(held.result, int)
     assert held.closes_of(held.result) == [False]
+    _assert_accounted(storage)
 
 
 @pytest.mark.parametrize("outcome", ["opened", "missing"])
@@ -344,3 +394,80 @@ async def test_closing_the_chunks_during_a_read_waits_for_the_read(
     await held.wait_finished()
     assert held.closes_of(fd) == [False]
     assert chunks._fd is None
+
+
+# ----------------------------------------------------------------------------- the upload quota
+
+
+async def test_a_save_cancelled_during_its_reservation_ends_after_the_give_back(
+    quota_storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = quota_storage
+    quota = storage._quota
+    assert quota is not None
+    held = _Held(monkeypatch)
+    monkeypatch.setattr(quota, "_write", held.wrap(quota._write))  # the reservation's ledger
+    task = asyncio.create_task(storage.save(new_key("a.txt"), _one_then_wait(b"x" * 10)))
+    await held.wait_started()
+    await _cancel(task)
+    assert not task.done()  # the give-back waits for the reservation in flight
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    await held.wait_finished()
+    assert _files(storage) == []
+    assert _ledger(storage) == 0
+    _assert_accounted(storage)
+
+
+async def test_a_give_back_is_finished_before_a_cancelled_save_ends(
+    quota_storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = quota_storage
+    quota = storage._quota
+    assert quota is not None
+
+    async def failing() -> AsyncIterator[bytes]:
+        yield b"x" * 10
+        raise ValueError
+
+    held = _Held(monkeypatch)
+    give_back = held.wrap(quota._write, lambda _root_fd, usage: usage == 0)
+    monkeypatch.setattr(quota, "_write", give_back)
+    task = asyncio.create_task(storage.save(new_key("a.txt"), failing()))
+    await held.wait_started()
+    await _cancel(task)
+    assert not task.done()  # never detached: the save ends with its reservation given back
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):  # the cancellation still propagates
+        await task
+    assert task.cancelled()
+    await held.wait_finished()
+    assert _ledger(storage) == 0
+    _assert_accounted(storage)
+
+
+async def test_a_cancelled_delete_ends_after_the_ledger_is_lowered(
+    quota_storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = quota_storage
+    quota = storage._quota
+    assert quota is not None
+    key = new_key("a.txt")
+    await storage.save(key, _one(b"x" * 10))
+    assert _ledger(storage) == 10
+    held = _Held(monkeypatch)
+    lowered = held.wrap(quota._write, lambda _root_fd, usage: usage == 0)
+    monkeypatch.setattr(quota, "_write", lowered)
+    task = asyncio.create_task(storage.delete(key))
+    await held.wait_started()
+    await _cancel(task)
+    assert not task.done()
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await held.wait_finished()
+    assert _files(storage) == []
+    assert _ledger(storage) == 0
+    _assert_accounted(storage)
