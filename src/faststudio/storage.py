@@ -22,18 +22,19 @@ import contextvars
 import errno
 import functools
 import importlib
+import logging
 import os
 import re
 import secrets
 import stat
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, Protocol, Self, TypeVar, cast, runtime_checkable
+from typing import Literal, Protocol, Self, TypeVar, cast, runtime_checkable
 
 from faststudio._files import KEY_PATTERN, RASTER_TYPES, SCRIPT_TYPES, TYPES
 from faststudio.exceptions import ConfigurationError, FastStudioError
@@ -48,6 +49,7 @@ _CHUNK_SIZE = 64 * 1024
 
 _UploadKind = Literal["file", "image"]
 _T = TypeVar("_T")
+_logger = logging.getLogger("faststudio")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -221,13 +223,18 @@ async def _in_thread(
         raise
 
 
-async def _run_to_end(work: Coroutine[Any, Any, None]) -> None:
+async def _run_to_end(work: Awaitable[None]) -> None:
     """Run `work` to its end, even when cancelled meanwhile; then raise the cancellation.
 
-    Unlike ``asyncio.shield``, the caller never goes on while `work` still
-    runs detached: a cancelled save ends only once its reservation is given
-    back, so the ledger is exact when it returns and no give-back is lost when
-    the loop stops. `work` is a give-back, which takes bounded time.
+    Unlike ``asyncio.shield``, `work` is not detached from the caller: a
+    cancelled save ends only once its give-back has run, so the ledger is
+    exact when the save returns. The wait is bounded per waiter: the
+    give-back queues behind the in-process lock (each waiter ahead of it
+    takes up to the 2 s lock retry), then takes up to that retry itself plus
+    a rescan. If the loop is torn down while the give-back still waits for
+    the in-process lock, its bytes stay counted (an over-count, the safe
+    direction) until a rescan. An error `work` raises after a cancellation is
+    logged by type only and the cancellation is raised.
     """
     task = asyncio.ensure_future(work)
     cancelled: asyncio.CancelledError | None = None
@@ -237,6 +244,11 @@ async def _run_to_end(work: Coroutine[Any, Any, None]) -> None:
         except asyncio.CancelledError as exc:  # anyio repeats it: keep waiting
             cancelled = exc
     if cancelled is not None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            _logger.error(
+                "an upload quota give-back failed after a cancellation: %s",
+                type(error).__name__,
+            )
         raise cancelled
     task.result()
 
@@ -417,6 +429,8 @@ class _Quota:
         """Give back what a failed or cancelled save reserved; never raises."""
         try:
             async with self._async_lock():
+                # Defensive: `_release` uses no descriptor of the caller's; this keeps
+                # the give-back running to its end in this task, like the save.
                 await _in_thread(functools.partial(self._release, reservation))
         except (OSError, StorageUnavailable):
             # Left counted until the next rescan: over-counting is the safe direction.

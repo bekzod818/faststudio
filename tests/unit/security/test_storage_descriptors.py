@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import gc
+import logging
 import os
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -471,3 +473,77 @@ async def test_a_cancelled_delete_ends_after_the_ledger_is_lowered(
     assert _files(storage) == []
     assert _ledger(storage) == 0
     _assert_accounted(storage)
+
+
+async def test_a_save_cancelled_during_its_temporary_open_waits_for_the_give_back(
+    quota_storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = quota_storage
+    quota = storage._quota
+    assert quota is not None
+    locked, unlock = threading.Event(), threading.Event()
+
+    def hold_state() -> None:  # a worker in the middle of a rescan or an fsync
+        with quota._state:
+            locked.set()
+            assert unlock.wait(10), "never unlocked"
+
+    holder = threading.Thread(target=hold_state)
+    holder.start()
+    try:
+        assert await asyncio.to_thread(locked.wait, 10)
+        held = _Held(monkeypatch)
+        temporary = held.wrap(os.open, lambda _path, flags, *_, **__: bool(flags & os.O_EXCL))
+        monkeypatch.setattr(os, "open", temporary)
+        task = asyncio.create_task(storage.save(new_key("a.txt"), _one(b"1")))
+        await held.wait_started()
+        task.cancel()
+        held.release.set()
+        await held.wait_finished()
+        await _cancel(task)  # cancelled again while the give-back waits for `_state`
+        assert not task.done()  # never detached: the save waits for its give-back
+    finally:
+        unlock.set()
+        await asyncio.to_thread(holder.join, 10)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    assert _files(storage) == []
+    _assert_accounted(storage)
+
+
+async def test_a_give_back_error_after_a_cancellation_is_logged_not_lost(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def give_back() -> None:
+        started.set()
+        await go.wait()
+        raise RuntimeError("/srv/host/secret-path")  # host text: never logged
+
+    try:
+        task = asyncio.create_task(storage_module._run_to_end(give_back()))
+        await started.wait()
+        await _cancel(task)
+        assert not task.done()
+        with caplog.at_level(logging.ERROR, logger="faststudio"):
+            go.set()
+            with pytest.raises(asyncio.CancelledError):  # the cancellation still wins
+                await task
+        del task
+        gc.collect()
+        for _ in range(3):
+            await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(None)
+    assert unhandled == []  # retrieved: no "Task exception was never retrieved"
+    records = [r for r in caplog.records if r.name == "faststudio"]
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "RuntimeError" in message
+    assert "secret" not in message
+    assert records[0].exc_info is None
