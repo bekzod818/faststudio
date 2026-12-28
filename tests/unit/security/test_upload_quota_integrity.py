@@ -22,8 +22,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,6 +53,18 @@ def on_disk(root: Path) -> int:
     total = 0
     for path in root.rglob("*"):
         if path.parent == root and path.name.startswith(".faststudio-"):
+            continue
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            total += info.st_size
+    return total
+
+
+def stored_bytes(root: Path) -> int:
+    """Bytes of the stored files only: no temporary file, so a rename is never counted twice."""
+    total = 0
+    for path in root.glob("*/*"):
+        if path.name.startswith("."):
             continue
         info = path.lstat()
         if stat.S_ISREG(info.st_mode):
@@ -508,14 +521,187 @@ def test_a_commit_while_the_give_back_waits_for_the_lock(
     reservation = quota.begin("d", "t")
     quota._reserve(reservation, 10)
     flock = quota._flock
+    first = [True]
 
     def commit_meanwhile(fd: int) -> None:
-        quota.commit(reservation, lambda: None)  # the cancelled save's rename finishes first
+        if first[0]:  # the give-back's lock: the cancelled save's rename finishes first
+            first[0] = False
+            quota.commit(reservation, lambda: None)
         flock(fd)
 
     monkeypatch.setattr(quota, "_flock", commit_meanwhile)
     quota._release(reservation)
     assert ledger(root) == 10  # not given back: the file was renamed into place
+
+
+async def test_a_too_deep_tree_fails_the_rescan_closed(root: Path) -> None:
+    storage = LocalStorage(root, quota_bytes=10**6)
+    deep = root
+    for _ in range(storage_module._MAX_SCAN_DEPTH + 1):
+        deep /= "d"
+    deep.mkdir(parents=True)
+    with pytest.raises(StorageUnavailable) as caught:
+        await storage.save(new_key("a.txt"), chunks(b"x"))
+    assert not isinstance(caught.value, StorageFull)
+    assert temp_files(root) == []
+
+
+async def test_a_tree_at_the_depth_cap_is_counted(root: Path) -> None:
+    storage = LocalStorage(root, quota_bytes=10**6)
+    deep = root
+    for _ in range(storage_module._MAX_SCAN_DEPTH):
+        deep /= "d"
+    deep.mkdir(parents=True)
+    (deep / "f").write_bytes(b"f" * 9)
+    await storage.save(new_key("a.txt"), chunks(b"x"))
+    assert ledger(root) == 10
+
+
+# The event loop never waits for a lock that a worker thread holds across I/O.
+
+
+async def _max_tick_gap(work: Callable[[], Awaitable[object]]) -> float:
+    """The longest the loop went without running a 5 ms ticker while `work` ran."""
+    gaps: list[float] = []
+    stop = asyncio.Event()
+
+    async def ticker() -> None:
+        last = time.monotonic()
+        while not stop.is_set():
+            await asyncio.sleep(0.005)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    task = asyncio.create_task(ticker())
+    try:
+        await work()
+    finally:
+        stop.set()
+        await task
+    return max(gaps)
+
+
+async def test_the_loop_keeps_running_during_a_slow_rescan(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = LocalStorage(root, quota_bytes=10**6)
+    await storage.save(new_key("a.txt"), chunks(b"x"))
+    tree_size = storage_module._tree_size
+    scanning = threading.Event()
+
+    def slow_tree_size(*args: Any) -> int:
+        scanning.set()
+        time.sleep(0.5)  # a large root: the lock is held all along
+        return tree_size(*args)
+
+    monkeypatch.setattr(storage_module, "_tree_size", slow_tree_size)
+    (root / LEDGER).unlink()
+
+    async def two_saves() -> None:
+        first = asyncio.create_task(storage.save(new_key("b.txt"), chunks(b"y")))
+        await asyncio.to_thread(scanning.wait, 10)
+        # Starting another save (its reservation is registered on the loop) and
+        # failing one (its give-back error path runs on the loop) must not wait.
+        second = asyncio.create_task(storage.save(new_key("c.txt"), chunks(b"z")))
+        await asyncio.gather(first, second)
+
+    assert await _max_tick_gap(two_saves) < 0.2
+    assert ledger(root) == 3
+
+
+async def test_the_give_back_error_path_never_waits_for_the_io_lock(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quota = LocalStorage(root, quota_bytes=10**6)._quota
+    assert quota is not None
+    reservation = quota.begin("d", "t")
+
+    def failing(reservation: object) -> None:
+        raise StorageUnavailable
+
+    monkeypatch.setattr(quota, "_release", failing)
+    held, done = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with quota._state:  # a worker in the middle of an fsync or a rescan
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        held.wait(10)
+        started = time.monotonic()
+        await quota.release(reservation)
+        other = quota.begin("d", "u")
+        elapsed = time.monotonic() - started
+    finally:
+        done.set()
+        holder.join()
+    assert elapsed < 0.1
+    assert reservation.closed
+    assert quota._open == {other}
+
+
+async def test_a_save_cancelled_while_opening_its_file_is_given_back(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = LocalStorage(root, quota_bytes=10**6)
+    quota = storage._quota
+    assert quota is not None
+    real_open = os.open
+    opening, go = threading.Event(), threading.Event()
+
+    def slow_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if isinstance(path, str) and path.startswith(".tmp-"):
+            opening.set()
+            go.wait(10)
+            raise OSError(5, "never opened")  # creates nothing
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", slow_open)
+    task = asyncio.create_task(storage.save(new_key("a.txt"), chunks(b"x")))
+    await asyncio.to_thread(opening.wait, 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    go.set()
+    assert quota._open == set()
+    assert on_disk(root) == 0
+
+
+async def test_a_rename_is_never_missed_by_another_process_rescanning(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rename into place runs under the cross-process lock, like a reservation."""
+    storage = LocalStorage(root, quota_bytes=10**6)
+    quota = storage._quota
+    assert quota is not None
+    seen: list[bool] = []
+    commit = quota.commit
+
+    def checking(reservation: Any, rename: Callable[[], None]) -> None:
+        def locked_rename() -> None:
+            fcntl = storage_module._FCNTL
+            assert fcntl is not None
+            fd = os.open(root / LOCK, os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    seen.append(True)  # held by the commit: a rescan would wait
+                else:
+                    seen.append(False)
+            finally:
+                os.close(fd)
+            rename()
+
+        commit(reservation, locked_rename)
+
+    monkeypatch.setattr(quota, "commit", checking)
+    await storage.save(new_key("a.txt"), chunks(b"x"))
+    assert seen == [True]
 
 
 # --------------------------------------------------------------------------- processes
@@ -577,7 +763,7 @@ def test_several_processes_never_pass_the_quota(tmp_path: Path) -> None:
     def watch() -> None:  # the bytes on disk, sampled while the uploads run
         while not stop.is_set():
             with contextlib.suppress(OSError):  # files come and go while scanning
-                peak[0] = max(peak[0], on_disk(root))
+                peak[0] = max(peak[0], stored_bytes(root))
             time.sleep(0.002)
 
     watcher = threading.Thread(target=watch)

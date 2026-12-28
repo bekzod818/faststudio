@@ -501,3 +501,21 @@ def held_lock(root: Path) -> Iterator[None]:
         yield
     finally:
         os.close(fd)  # closing releases the lock
+
+
+async def test_without_a_quota_a_failed_open_is_raised_as_before(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_open = os.open
+
+    def refusing(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        if isinstance(path, str) and path.startswith(".tmp-"):
+            raise PermissionError(13, "refused")
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", refusing)
+    with pytest.raises(PermissionError):
+        await LocalStorage(root).save(new_key("a.txt"), chunks(b"x"))
+    monkeypatch.undo()
+    assert on_disk(root) == 0
+    assert dot_files(root) == []

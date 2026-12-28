@@ -101,6 +101,7 @@ def main(argv: list[str]) -> int:
     barrier = Path(barrier_dir)
     storage = LocalStorage(root, quota_bytes=int(quota))
     if mode == "race":
+        # Patched on the class in this process only: any rescan fails the worker.
         storage_module._Quota._rescan = _no_rescan  # type: ignore[method-assign,assignment]
     (barrier / f"ready-{os.getpid()}").touch()
     _wait_for(barrier / "start")

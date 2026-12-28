@@ -1012,8 +1012,26 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
   until it is removed.
 - **One host.** All processes must run on one host; several hosts sharing
   one network filesystem are not supported (`flock` is unreliable there).
-- **Not on Windows.** The quota needs `fcntl`: `quota_bytes` raises
-  `ConfigurationError` where it is missing.
+- **Not on Windows.** The quota needs `fcntl` and directory-relative opens
+  (`dir_fd`, `O_NOFOLLOW`): `quota_bytes` raises `ConfigurationError` where
+  they are missing.
+- **Cost.** Each 64 KiB piece takes one `flock` and one rewrite of the
+  count file with `fsync`, and these are serialized across all uploads on
+  the host; finishing a file takes one more lock. This is the price of an
+  exact count; measure it on your disk if uploads are large and frequent.
+- **Everything under the root counts.** Files under the root that are not
+  stored keys (anything `keys()` does not list, such as files you put
+  there yourself) count against the quota and are never removed by
+  `pruneuploads`. Keep the root for FastStudio's uploads only.
+- **Turning the quota off and on.** A `LocalStorage` without `quota_bytes`
+  never updates the count file, so files written while the quota was off
+  (or by another writer without it) are missing from the count. Delete
+  `root/.faststudio-usage` after running without the quota: the next upload
+  rebuilds it from the files on disk.
+- **Not fair allocation.** Uploads reserve piece by piece, so several large
+  uploads running near the quota can all be refused, even though one of
+  them alone would fit. The quota protects the disk; it does not share
+  space between uploads.
 - **Slow uploads hold their reservation** until they end or time out. One
   admin account runs one upload at a time per worker process, so it holds
   at most the largest `max_bytes` per worker. Set a request body timeout

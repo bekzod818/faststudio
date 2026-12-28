@@ -295,6 +295,8 @@ _LEDGER_PATTERN = re.compile(rb"[0-9]{1,20}\n?")
 _LEDGER_READ = 64
 #: Tries to open or exclusively create the lock file while processes race to create it.
 _CREATE_ATTEMPTS = 100
+#: Deepest directory a rescan descends into; deeper trees fail closed (``503``).
+_MAX_SCAN_DEPTH = 64
 _CONTROL_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK if _DIR_FD else 0
 
 
@@ -312,6 +314,7 @@ def _pieces(chunk: bytes) -> Iterator[bytes]:
 class _Reservation:
     """What one save reserved; its temporary file is skipped by this process's rescans."""
 
+    quota: _Quota
     directory: str
     temp: str
     amount: int = 0
@@ -325,8 +328,10 @@ class _Quota:
     Every change happens under the lock: an `asyncio.Lock` in the process plus
     ``flock`` on the lock file across processes, retried for a bounded time.
     The lock is held for one read, add and write only, never while bytes move
-    over the network. ``_state`` guards this process's open reservations and is
-    taken after ``flock``, or alone.
+    over the network. ``_state`` is taken after ``flock`` (or alone) by worker
+    threads only, and may be held across file I/O; the event loop never takes
+    it. ``_registry`` guards the set of open reservations and is never held
+    across I/O, so the loop may take it.
     """
 
     def __init__(self, root: Path, limit: int, fcntl: ModuleType) -> None:
@@ -335,6 +340,7 @@ class _Quota:
         self._fcntl = fcntl
         self._open: set[_Reservation] = set()
         self._state = threading.Lock()
+        self._registry = threading.Lock()
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -347,8 +353,9 @@ class _Quota:
 
     # ------------------------------------------------------------- reservations
     def begin(self, directory: str, temp: str) -> _Reservation:
-        reservation = _Reservation(directory, temp)
-        with self._state:
+        """Register a save's reservation (on the loop: takes only `_registry`)."""
+        reservation = _Reservation(self, directory, temp)
+        with self._registry:
             self._open.add(reservation)
         return reservation
 
@@ -368,8 +375,12 @@ class _Quota:
             reservation.amount += size
 
     def commit(self, reservation: _Reservation, rename: Callable[[], None]) -> None:
-        """Rename the written file into place; its bytes stay counted (in a thread)."""
-        with self._state:
+        """Rename the written file into place; its bytes stay counted (in a thread).
+
+        Under the cross-process lock, so a rescan in another process never lists
+        the directory halfway through the rename.
+        """
+        with self._locked():
             if reservation.closed:  # given back after a cancelled save: keep nothing
                 return
             rename()
@@ -382,8 +393,7 @@ class _Quota:
                 await asyncio.to_thread(self._release, reservation)
         except (OSError, StorageUnavailable):
             # Left counted until the next rescan: over-counting is the safe direction.
-            with self._state:
-                self._close(reservation)
+            self._close(reservation)
 
     def _release(self, reservation: _Reservation) -> None:
         with self._state:
@@ -400,8 +410,9 @@ class _Quota:
             self._write(root_fd, max(0, usage - reservation.amount))
 
     def _close(self, reservation: _Reservation) -> None:
-        reservation.closed = True
-        self._open.discard(reservation)
+        with self._registry:
+            reservation.closed = True
+            self._open.discard(reservation)
 
     async def deleting(self, delete: Callable[[int], int | None]) -> None:
         """Run `delete(root_fd)` under the lock; lower the usage by the size it returns."""
@@ -506,8 +517,10 @@ class _Quota:
         so are this process's temporary files, counted by their reservations.
         Another process's upload counts by its bytes on disk.
         """
-        skip = {(r.directory, r.temp) for r in self._open}
-        return _tree_size(root_fd, (), skip) + sum(r.amount for r in self._open)
+        with self._registry:  # a snapshot: never held across the walk
+            skip = {(r.directory, r.temp) for r in self._open}
+            reserved = sum(r.amount for r in self._open)
+        return _tree_size(root_fd, (), skip) + reserved
 
 
 def _closed(reservation: _Reservation) -> bool:
@@ -555,6 +568,9 @@ def _open_or_create(root_fd: int, name: str, flags: int, *, create: bool) -> int
 
 
 def _tree_size(dir_fd: int, path: tuple[str, ...], skip: set[tuple[str, str]]) -> int:
+    if len(path) > _MAX_SCAN_DEPTH:
+        msg = "the upload root is nested too deeply to count"
+        raise StorageUnavailable(msg)
     total = 0
     with os.scandir(dir_fd) as entries:
         for entry in entries:
@@ -614,6 +630,7 @@ class LocalStorage:
             msg = f"LocalStorage: {os.fspath(root)!r} is not an existing directory."
             raise ConfigurationError(msg)
         limit = _check_quota(quota_bytes)
+        self._quota_bytes = limit
         self._root = path.resolve()
         self._dir_fd = _DIR_FD
         self._quota = (
@@ -621,9 +638,9 @@ class LocalStorage:
         )
 
     def __repr__(self) -> str:
-        if self._quota is None:
+        if self._quota_bytes is None:
             return f"LocalStorage({os.fspath(self._root)!r})"
-        return f"LocalStorage({os.fspath(self._root)!r}, quota_bytes={self._quota._limit})"
+        return f"LocalStorage({os.fspath(self._root)!r}, quota_bytes={self._quota_bytes})"
 
     # ------------------------------------------------------------------ public
     async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:
@@ -635,8 +652,7 @@ class LocalStorage:
         open_dir = functools.partial(self._open_dir, directory, create=True)
         dir_fd = await _in_thread(open_dir, discard=os.close)
         temp = f"{_TEMP_PREFIX}{secrets.token_hex(8)}"
-        quota = self._quota
-        reservation = None if quota is None else quota.begin(directory, temp)
+        reservation = None if self._quota is None else self._quota.begin(directory, temp)
 
         def rename() -> None:
             os.rename(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -651,25 +667,30 @@ class LocalStorage:
                 finally:
                     _unlink_quietly(temp, dir_fd)
 
-            fd = await _in_thread(open_temp, discard=discard_temp)
+            try:
+                fd = await _in_thread(open_temp, discard=discard_temp)
+            except BaseException:  # failed or cancelled: the reservation is given back
+                if reservation is not None:
+                    await asyncio.shield(reservation.quota.release(reservation))
+                raise
             try:
                 try:
                     async for chunk in chunks:
                         for piece in _pieces(chunk):  # reserved before it is written
-                            if quota is not None and reservation is not None:
-                                await quota.reserve(reservation, len(piece))
+                            if reservation is not None:
+                                await reservation.quota.reserve(reservation, len(piece))
                             await _in_thread(functools.partial(_write_all, fd, piece))
                     await _in_thread(functools.partial(os.fsync, fd))
                 finally:
                     os.close(fd)
-                if quota is not None and reservation is not None:
-                    await asyncio.to_thread(quota.commit, reservation, rename)
+                if reservation is not None:
+                    await asyncio.to_thread(reservation.quota.commit, reservation, rename)
                 else:
                     await _in_thread(rename)
             except BaseException:  # nothing may remain: not even the temporary file
                 _unlink_quietly(temp, dir_fd)
-                if quota is not None and reservation is not None:
-                    await asyncio.shield(quota.release(reservation))
+                if reservation is not None:
+                    await asyncio.shield(reservation.quota.release(reservation))
                 raise
         finally:
             os.close(dir_fd)
