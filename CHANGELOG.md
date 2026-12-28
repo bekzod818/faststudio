@@ -86,10 +86,12 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   shares the count, kept in `root/.faststudio-usage` under a short
   `flock` on `root/.faststudio-quota.lock`: each piece of at most 64 KiB is
   reserved before it is written, so concurrent uploads never pass the
-  quota, and a failed or cancelled upload gives its reservation back.
+  quota, and a failed or cancelled upload gives its reservation back
+  before it ends.
   Deletes through FastStudio (replacing or clearing a file, deleting a
   record, `faststudio pruneuploads`) lower it. A missing or unparseable
   count is rebuilt from the files on disk; delete the file to force that.
+  The rebuild descends at most 64 directories (deeper is a `503`).
   A quota lock still busy after 2 seconds is a `503`. Needs `fcntl`
   (`ConfigurationError` on Windows); one host only (no network filesystem
   shared by several hosts). The new `faststudio.storage.StorageFull`

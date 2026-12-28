@@ -1009,7 +1009,9 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
   example after removing files by hand: until then such files still count
   (the safe direction), as do temporary files left by a crash. A link or a
   directory planted at either name is never followed; uploads answer `503`
-  until it is removed.
+  until it is removed. The rebuild descends at most 64 directories deep:
+  a deeper tree under the root (FastStudio itself writes only one level)
+  answers `503` until it is flattened or moved out of the root.
 - **One host.** All processes must run on one host; several hosts sharing
   one network filesystem are not supported (`flock` is unreliable there).
 - **Not on Windows.** The quota needs `fcntl` and directory-relative opens
