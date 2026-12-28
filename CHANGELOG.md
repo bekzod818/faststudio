@@ -113,12 +113,6 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - a disabled select looks disabled, like other fields
     ([#134](https://github.com/bekzod818/faststudio/issues/134)).
 
-### Security
-
-- `LocalStorage` closes a file descriptor only after the worker thread using
-  it is done when a download or an upload is cancelled
-  ([GHSA-5mxm-5x9j-5x2q](https://github.com/bekzod818/faststudio/security/advisories/GHSA-5mxm-5x9j-5x2q)).
-
 ### Documentation
 
 - [Performance](docs/performance.md): a baseline for lists, search, filters,
@@ -150,6 +144,14 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 - A v1.0.1 compat snapshot (`tests/compat/v1_0_1/`) runs the v1.0.1 README
   quickstart, with no warning, and checks what its `UserAdmin` declares
   (columns, search, filters, permissions, the hidden password hash).
+
+## [1.0.2] - 2026-12-28
+
+### Security
+
+- `LocalStorage` closes a file descriptor only after the worker thread using
+  it is done when a download or an upload is cancelled
+  ([GHSA-5mxm-5x9j-5x2q](https://github.com/bekzod818/faststudio/security/advisories/GHSA-5mxm-5x9j-5x2q)).
 
 ## [1.0.1] - 2026-12-25
 
@@ -1459,7 +1461,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.2
 [1.0.1]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.1
 [1.0.0]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.0
 [0.8.0]: https://github.com/bekzod818/faststudio/releases/tag/v0.8.0
