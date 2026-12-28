@@ -10,6 +10,7 @@ cancellation is closed rather than left open.
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -189,6 +190,71 @@ async def test_a_cancelled_temporary_open_closes_what_it_opened(
     assert _files(storage) == []  # the temporary file is removed once it exists
 
 
+async def test_a_failing_close_of_a_late_temporary_file_still_removes_it(
+    storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _Held(monkeypatch)
+    temporary = held.wrap(os.open, lambda _path, flags, *_, **__: bool(flags & os.O_EXCL))
+    monkeypatch.setattr(os, "open", temporary)
+    recorded_close = os.close
+
+    def failing_close(fd: int) -> None:
+        recorded_close(fd)
+        if fd == held.result:
+            raise OSError(errno.EIO, "close failed")
+
+    monkeypatch.setattr(os, "close", failing_close)
+    task = asyncio.create_task(storage.save(new_key("a.txt"), _one(b"1")))
+    await held.wait_started()
+    await _cancel(task)
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):  # the cleanup error never replaces it
+        await task
+    await held.wait_finished()
+    assert task.cancelled()
+    assert held.closes_of(held.result) == [False]
+    assert _files(storage) == []
+
+
+@pytest.mark.parametrize("ending", ["cancel", "timeout"])
+async def test_a_failing_cleanup_never_replaces_the_cancellation(ending: str) -> None:
+    started, release = threading.Event(), threading.Event()
+    discarded: list[int] = []
+    scopes: list[asyncio.Timeout] = []
+
+    def call() -> int:
+        started.set()
+        assert release.wait(10), "never released"
+        return 7
+
+    def discard(value: int) -> None:
+        discarded.append(value)
+        raise PermissionError(errno.EACCES, "cleanup refused")
+
+    async def run() -> int:
+        async with asyncio.timeout(None) as scope:
+            scopes.append(scope)
+            return await storage_module._in_thread(call, discard=discard)
+
+    task = asyncio.create_task(run())
+    assert await asyncio.to_thread(started.wait, 10), "the worker call never started"
+    if ending == "cancel":
+        await _cancel(task)
+    else:
+        scopes[0].reschedule(asyncio.get_running_loop().time())
+        for _ in range(10):
+            await asyncio.sleep(0)
+    release.set()
+    if ending == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+    else:
+        with pytest.raises(TimeoutError):
+            await task
+    assert discarded == [7]
+
+
 async def test_a_cancelled_directory_open_closes_what_it_opened(
     dir_fd_storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -235,7 +301,8 @@ async def test_a_cancelled_read_closes_the_file_only_after_the_worker_is_done(
     key = new_key("a.txt")
     await storage.save(key, _one(b"stored"))
     chunks = await storage.open(key)
-    fd = chunks._fd  # type: ignore[attr-defined]
+    assert isinstance(chunks, storage_module._Chunks)
+    fd = chunks._fd
     held = _Held(monkeypatch)
     monkeypatch.setattr(os, "read", held.wrap(os.read, lambda read_fd, _size: read_fd == fd))
     task = asyncio.create_task(_next(chunks))
@@ -253,7 +320,7 @@ async def test_a_cancelled_read_closes_the_file_only_after_the_worker_is_done(
     finally:
         os.close(other_fd)
     assert held.closes_of(fd) == [False]
-    assert chunks._fd is None  # type: ignore[attr-defined]
+    assert chunks._fd is None
     assert [chunk async for chunk in chunks] == []
 
 
@@ -263,16 +330,17 @@ async def test_closing_the_chunks_during_a_read_waits_for_the_read(
     key = new_key("a.txt")
     await storage.save(key, _one(b"stored"))
     chunks = await storage.open(key)
-    fd = chunks._fd  # type: ignore[attr-defined]
+    assert isinstance(chunks, storage_module._Chunks)
+    fd = chunks._fd
     held = _Held(monkeypatch)
     monkeypatch.setattr(os, "read", held.wrap(os.read, lambda read_fd, _size: read_fd == fd))
     task = asyncio.create_task(_next(chunks))
     await held.wait_started()
-    await chunks.aclose()  # type: ignore[attr-defined]
+    await chunks.aclose()
     assert held.closes_of(fd) == []  # still being read
     held.release.set()
     with pytest.raises(StopAsyncIteration):  # closed: the chunk read meanwhile is dropped
         await task
     await held.wait_finished()
     assert held.closes_of(fd) == [False]
-    assert chunks._fd is None  # type: ignore[attr-defined]
+    assert chunks._fd is None
