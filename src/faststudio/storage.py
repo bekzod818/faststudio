@@ -185,9 +185,12 @@ async def _in_thread(
     waits here for the call to finish before it is raised; further
     cancellations (anyio repeats them) do not cut the wait short. The calls
     are local file system calls, which finish in bounded time, so the event
-    loop never blocks and the cancellation is only delayed by one call. A
+    loop never blocks and the cancellation is only delayed by one call. Under
+    anyio, which cancels again on every loop iteration while its scope is
+    cancelled, the wait loops until that one call returns: still bounded. A
     value the call returns after a cancellation (an opened descriptor) is
-    passed to `discard`. The executor future is not a task, so cancelling all
+    passed to `discard`; an ``OSError`` from that clean-up is dropped so the
+    cancellation always propagates. The executor future is not a task, so cancelling all
     tasks at shutdown does not detach it either.
     """
     loop = asyncio.get_running_loop()
@@ -199,7 +202,8 @@ async def _in_thread(
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait((future,))
         if discard is not None and not future.cancelled() and future.exception() is None:
-            discard(future.result())
+            with contextlib.suppress(OSError):  # cleanup: the cancellation is what matters
+                discard(future.result())
         raise
 
 
@@ -288,8 +292,10 @@ class LocalStorage:
             open_temp = functools.partial(os.open, temp, flags, 0o600, dir_fd=dir_fd)
 
             def discard_temp(opened: int) -> None:  # opened after a cancellation
-                os.close(opened)
-                _unlink_quietly(temp, dir_fd)
+                try:
+                    os.close(opened)
+                finally:
+                    _unlink_quietly(temp, dir_fd)
 
             fd = await _in_thread(open_temp, discard=discard_temp)
             try:
@@ -419,8 +425,10 @@ class LocalStorage:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
 
         def discard_temp(opened: int) -> None:  # opened after a cancellation
-            os.close(opened)
-            temp.unlink(missing_ok=True)
+            try:
+                os.close(opened)
+            finally:
+                temp.unlink(missing_ok=True)
 
         fd = await _in_thread(functools.partial(os.open, temp, flags, 0o600), discard=discard_temp)
         try:
