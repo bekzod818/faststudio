@@ -113,6 +113,12 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - a disabled select looks disabled, like other fields
     ([#134](https://github.com/bekzod818/faststudio/issues/134)).
 
+### Security
+
+- `LocalStorage` closes a file descriptor only after the worker thread using
+  it is done when a download or an upload is cancelled
+  ([GHSA-5mxm-5x9j-5x2q](https://github.com/bekzod818/faststudio/security/advisories/GHSA-5mxm-5x9j-5x2q)).
+
 ### Documentation
 
 - [Performance](docs/performance.md): a baseline for lists, search, filters,

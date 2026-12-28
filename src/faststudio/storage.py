@@ -18,15 +18,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import errno
+import functools
 import os
 import secrets
 import stat
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol, Self, cast, runtime_checkable
+from typing import Literal, Protocol, Self, TypeVar, cast, runtime_checkable
 
 from faststudio._files import KEY_PATTERN, RASTER_TYPES, SCRIPT_TYPES, TYPES
 from faststudio.exceptions import ConfigurationError, FastStudioError
@@ -40,6 +42,7 @@ _DEFAULT_UPLOAD_BYTES = 10 * 2**20
 _CHUNK_SIZE = 64 * 1024
 
 _UploadKind = Literal["file", "image"]
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -170,11 +173,51 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
+async def _in_thread(
+    call: Callable[[], _T], *, discard: Callable[[_T], object] | None = None
+) -> _T:
+    """Run `call` in a worker thread; return or raise only once the thread is done.
+
+    A system call that has started cannot be stopped: with
+    ``asyncio.to_thread``, a cancelled ``await`` ends at once while the thread
+    runs on, and the caller closes the descriptors the call uses, whose
+    numbers the next open or accept may already reuse. So a cancellation
+    waits here for the call to finish before it is raised; further
+    cancellations (anyio repeats them) do not cut the wait short. The calls
+    are local file system calls, which finish in bounded time, so the event
+    loop never blocks and the cancellation is only delayed by one call. Under
+    anyio, which cancels again on every loop iteration while its scope is
+    cancelled, the wait loops until that one call returns: still bounded. A
+    value the call returns after a cancellation (an opened descriptor) is
+    passed to `discard`; an ``OSError`` from that clean-up is dropped so the
+    cancellation always propagates. The executor future is not a task, so cancelling all
+    tasks at shutdown does not detach it either.
+    """
+    loop = asyncio.get_running_loop()
+    future = loop.run_in_executor(None, functools.partial(contextvars.copy_context().run, call))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        while not future.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait((future,))
+        if discard is not None and not future.cancelled() and future.exception() is None:
+            with contextlib.suppress(OSError):  # cleanup: the cancellation is what matters
+                discard(future.result())
+        raise
+
+
 class _Chunks:
-    """An opened file's chunks; closes the descriptor when done, aborted or dropped."""
+    """An opened file's chunks; closes the descriptor when done, aborted or dropped.
+
+    The descriptor is never closed while a read of it runs in a worker thread:
+    an ``aclose()`` during a read closes it when the read returns.
+    """
 
     def __init__(self, fd: int) -> None:
         self._fd: int | None = fd
+        self._reads = 0
+        self._close_pending = False
 
     def __aiter__(self) -> Self:
         return self
@@ -183,12 +226,15 @@ class _Chunks:
         fd = self._fd
         if fd is None:
             raise StopAsyncIteration
+        self._reads += 1
         try:
-            chunk = await asyncio.to_thread(os.read, fd, _CHUNK_SIZE)
+            chunk = await _in_thread(functools.partial(os.read, fd, _CHUNK_SIZE))
         except BaseException:
+            self._reads -= 1
             self._close()
             raise
-        if not chunk:
+        self._reads -= 1
+        if not chunk or self._close_pending:
             self._close()
             raise StopAsyncIteration
         return chunk
@@ -197,6 +243,9 @@ class _Chunks:
         self._close()
 
     def _close(self) -> None:
+        if self._reads:  # a read is running: the descriptor is closed once it returns
+            self._close_pending = True
+            return
         fd, self._fd = self._fd, None
         if fd is not None:
             with contextlib.suppress(OSError):  # cleanup: the read error is what matters
@@ -235,19 +284,31 @@ class LocalStorage:
         if not self._dir_fd:
             await self._save_by_path(directory, name, chunks)
             return
-        dir_fd = await asyncio.to_thread(self._open_dir, directory, create=True)
+        open_dir = functools.partial(self._open_dir, directory, create=True)
+        dir_fd = await _in_thread(open_dir, discard=os.close)
         temp = f"{_TEMP_PREFIX}{secrets.token_hex(8)}"
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            fd = await asyncio.to_thread(os.open, temp, flags, 0o600, dir_fd=dir_fd)
+            open_temp = functools.partial(os.open, temp, flags, 0o600, dir_fd=dir_fd)
+
+            def discard_temp(opened: int) -> None:  # opened after a cancellation
+                try:
+                    os.close(opened)
+                finally:
+                    _unlink_quietly(temp, dir_fd)
+
+            fd = await _in_thread(open_temp, discard=discard_temp)
             try:
                 try:
                     async for chunk in chunks:
-                        await asyncio.to_thread(_write_all, fd, chunk)
-                    await asyncio.to_thread(os.fsync, fd)
+                        await _in_thread(functools.partial(_write_all, fd, chunk))
+                    await _in_thread(functools.partial(os.fsync, fd))
                 finally:
                     os.close(fd)
-                await asyncio.to_thread(os.rename, temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                rename = functools.partial(
+                    os.rename, temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd
+                )
+                await _in_thread(rename)
             except BaseException:  # nothing may remain: not even the temporary file
                 _unlink_quietly(temp, dir_fd)
                 raise
@@ -257,8 +318,8 @@ class LocalStorage:
     async def open(self, key: str) -> AsyncIterator[bytes]:
         """Open `key` for reading; ``FileNotFoundError`` if it is missing or not a file."""
         directory, name = _split(key)
-        fd = await asyncio.to_thread(self._open_file, directory, name)
-        return _Chunks(fd)
+        open_file = functools.partial(self._open_file, directory, name)
+        return _Chunks(await _in_thread(open_file, discard=os.close))
 
     async def delete(self, key: str) -> None:
         """Delete `key` (missing is fine) and its directory once empty."""
@@ -362,12 +423,19 @@ class LocalStorage:
         folder = self._checked(directory)
         temp = folder / f"{_TEMP_PREFIX}{secrets.token_hex(8)}"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-        fd = await asyncio.to_thread(os.open, temp, flags, 0o600)
+
+        def discard_temp(opened: int) -> None:  # opened after a cancellation
+            try:
+                os.close(opened)
+            finally:
+                temp.unlink(missing_ok=True)
+
+        fd = await _in_thread(functools.partial(os.open, temp, flags, 0o600), discard=discard_temp)
         try:
             try:
                 async for chunk in chunks:
-                    await asyncio.to_thread(_write_all, fd, chunk)
-                await asyncio.to_thread(os.fsync, fd)
+                    await _in_thread(functools.partial(_write_all, fd, chunk))
+                await _in_thread(functools.partial(os.fsync, fd))
             finally:
                 os.close(fd)
             await asyncio.to_thread(os.replace, temp, self._checked(directory, name))
