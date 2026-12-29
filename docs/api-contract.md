@@ -147,7 +147,7 @@ declares as keys (`__mapper_args__["primary_key"]`) without the table flagging t
 | `page_size` | 1 … `max_page_size` (default `ModelAdmin.page_size`) |
 | `q` | ≤ 200 characters, no control characters, trimmed; case-insensitive *contains* across `search_fields` with bound parameters; `%`, `_` and `\` match literally; ignored if none declared |
 | `ordering` | `field` or `-field`, comma-separated, at most 5, no repeats; each must be in `sortable_fields`; an empty value is `400` (omit the parameter for the default). The primary key is appended as a tie-breaker. Default: `ModelAdmin.ordering`, else primary key |
-| `filter[field]` | `field ∈ list_filter`, of kind `boolean`, `choice` or `relation`; value `true`/`false` (boolean), a declared choice value (choice), a key of the target (relation: parsed with the foreign-key column's own type and, for an integer column, its range, as writes parse it; a value out of range is `400`), or `null` if the column is nullable |
+| `filter[field]` | `field ∈ list_filter`, of kind `boolean`, `choice` or `relation`; value `true`/`false` (boolean), a declared choice value (choice), a key of the target (relation: parsed with the foreign-key column's own type and, for an integer column, its range, as writes parse it; a decimal key in plain notation of at most 40 characters; a value out of range is `400`), or `null` if the column is nullable |
 | `filter[field][gte]`, `filter[field][lte]` | `field ∈ list_filter`, of kind `date_range`, `datetime_range` or `number_range` (ADR-0032); either bound or both, inclusive; `gte` after `lte` is `400`. `date_range`: `YYYY-MM-DD`. `datetime_range`: ISO 8601 `YYYY-MM-DDThh:mm[:ss[.ffffff]]` with an optional `Z` or `±hh:mm` offset, at most 40 characters, never a date alone; on a `DateTime(timezone=True)` column an offset is converted to UTC and no offset means UTC, on a naive column an offset is `400` (the write rules; see configuration.md, "Time zones in datetime filters"). `number_range`: plain notation `-?digits[.digits]`, at most 40 characters, no exponent; integer columns refuse fractions and values outside the column's range, `Numeric` compares exact decimals, `Float` finite floats |
 | `related_to`, `parent` | a related panel (ADR-0021), always together: `related_to=<parent identity>.<relationship>` names an entry of the parent's `ModelMeta.related` whose `target_identity` is this model, and `parent` is the parent's key. Lists only that parent's children, on top of every other rule of this list. The parent is checked like `GET /models/{parent}/items/{pk}`: no view permission on the parent model is `403`; a missing parent, one outside the parent's visibility and one the view hook refuses are all `404 not_found`. A malformed pair, an unknown parent model, or a relationship the parent does not declare as a panel of this model is `400`; the parent's view permission is checked before its panels, so an admin without it gets `403` for any relationship name |
 
@@ -497,8 +497,9 @@ for labelling a selected value after a reload (ADR-0032 §3):
 on the target, so it is parsed with the target's primary-key type, like
 `items/{pk}`; the row must be within the target's `visible_rows` and pass
 its object-level view hook (`has_view_permission(request, obj)`). A key
-that does not parse, a missing row, a row out of scope and a row the hook
-refuses are all `404 not_found`. `value` stands alone: with `page` or `q`
+that does not parse, a decimal key with more digits than the target
+column's precision or scale, a missing row, a row out of scope and a row
+the hook refuses are all `404 not_found`. `value` stands alone: with `page` or `q`
 it is `400 invalid_query`.
 
 ### Link counts

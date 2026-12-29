@@ -100,18 +100,22 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 - Relation and range list filters
   ([#141](https://github.com/bekzod818/faststudio/issues/141), ADR-0032):
-  - `list_filter` now also takes a many-to-one foreign key, named by its
-    column (`customer_id`; `FilterMeta.kind` `relation`, `filter[f]=<key>`),
-    and `Date`, `DateTime` and number columns (`date_range`,
-    `datetime_range`, `number_range`; `filter[f][gte]=` and/or
-    `filter[f][lte]=`, both inclusive). Composite foreign keys and other
+  - `list_filter` now also takes a many-to-one foreign key to a
+    single-column primary key, named by its column (`customer_id`;
+    `FilterMeta.kind` `relation`, `filter[f]=<key>`), and `Date`,
+    `DateTime` and number columns (`date_range`, `datetime_range`,
+    `number_range`; `filter[f][gte]=` and/or `filter[f][lte]=`, both
+    inclusive). A foreign key to another unique column filters by its own
+    type (a string one fails startup). Composite foreign keys and other
     columns still fail startup. Values are parsed before any SQL runs:
-    keys with the foreign-key column's own type and range, `YYYY-MM-DD` dates, ISO 8601 datetimes with
-    the write rules for offsets (converted to UTC on aware columns, refused
-    on naive ones), plain-notation numbers of at most 40 characters
-    checked against the column; anything else is `400 invalid_query`.
-    Exports take the same filters; dashboard `where` accepts relation
-    values but not ranges;
+    keys with the foreign-key column's own type and range (decimal keys
+    in plain notation of at most 40 characters), `YYYY-MM-DD` dates,
+    ISO 8601 datetimes with the write rules for offsets (converted to UTC
+    on aware columns, refused on naive ones), plain-notation numbers of at
+    most 40 characters checked against the column; anything else is
+    `400 invalid_query`. Decimal and float values compare exactly, whatever
+    the column's precision. Exports take the same filters; dashboard
+    `where` accepts relation values (as strings) but not ranges;
   - the choices endpoint answers a view-only admin for a `relation`
     filter in `list_filter` (view on the target is still needed; any other
     field stays `403`), and takes `?value=<key>` to return one choice, after the

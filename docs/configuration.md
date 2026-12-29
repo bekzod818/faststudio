@@ -695,7 +695,8 @@ class OrderAdmin(ModelAdmin, model=Order):
   shared link is labelled with one lookup; if the admin may not see that
   record, the picker shows the key itself. A key value is parsed like a
   write to the foreign-key column: with its type and, for an integer
-  column, its range. Composite foreign keys cannot be filters
+  column, its range; a decimal key is written in plain notation, like a
+  number bound. Composite foreign keys cannot be filters
   (`ConfigurationError`).
 - **Other foreign keys.** A foreign key to a unique column that is not the
   target's primary key has no relation, so it filters by its own type: an
@@ -703,7 +704,9 @@ class OrderAdmin(ModelAdmin, model=Order):
   or `Enum` foreign key keeps the kind 1.0 gave it (`choice`), and is not a
   relation. The choices endpoint answers a view-only admin only for
   `relation` filters.
-- **Ranges** take either bound or both; both are inclusive. A `from` after a
+- **Ranges** take either bound or both; both are inclusive. Decimal and
+  float bounds compare exactly with the stored value, whatever the
+  column's precision (`9.991` is above a stored `9.99`). A `from` after a
   `to` is refused. Numbers are plain notation (no exponent, at most 40
   characters), checked against the column's type: an integer column refuses
   fractions and values outside its range. In the SPA each range is a group
