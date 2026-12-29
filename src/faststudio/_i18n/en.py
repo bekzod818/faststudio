@@ -159,6 +159,25 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "query.ordering_field": "`ordering` contains a field that cannot be sorted.",
     "query.filter_choice": "A filter value is not one of the allowed choices.",
     "query.unknown_filter": "Unknown filter.",
+    "query.filter_range_bound": (
+        "A range filter takes `filter[field][gte]` and `filter[field][lte]`."
+    ),
+    "query.filter_not_range": "Only range filters take `[gte]` or `[lte]`.",
+    "query.filter_range_order": "A range filter's `gte` must not be after its `lte`.",
+    "query.filter_number": (
+        "A number filter value must be a plain number (digits, an optional `-` and "
+        "decimal point, at most 40 characters) within the field's range."
+    ),
+    "query.filter_date": "A date filter value must be a date as `YYYY-MM-DD`.",
+    "query.filter_datetime": (
+        "A datetime filter value must be an ISO 8601 date and time, "
+        "`YYYY-MM-DDThh:mm[:ss[.ffffff]]`, with an optional `Z` or `+hh:mm` offset."
+    ),
+    "query.filter_offset": (
+        "This field stores local times: send the datetime filter value without a UTC offset."
+    ),
+    "query.filter_relation": "A filter value is not a valid key of the related model.",
+    "query.choices_value": "`value` cannot be combined with `page` or `q`.",
     "query.format": "`format` must be `csv` or `xlsx`.",
     "query.related_pair": "`related_to` and `parent` must be given together.",
     "query.related_format": "`related_to` must be `<model identity>.<relationship>`.",

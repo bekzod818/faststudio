@@ -68,7 +68,7 @@ code with `faststudio.has_perm(request, "articles.publish")`.
 
 | Grant | API | Admin UI |
 |---|---|---|
-| `view` | list and retrieve | The model appears in the sidebar; its records are read-only ("Editing … is disabled."). |
+| `view` | list and retrieve; the choices of its `relation` list filters (ADR-0032 §3) | The model appears in the sidebar; its records are read-only ("Editing … is disabled."). |
 | `edit` | implies `view`; `PATCH` | The edit form and Save. |
 | `create` + `view` | `POST` returns the full record | "Add …"; after saving, the new record opens. |
 | `create` without `view` | `POST` → `201` with a **minimal row**: the primary key and the submitted fields only (no labels, no server-generated values) | Nothing: the model is not listed, so creating is API-only. |
@@ -89,7 +89,9 @@ models:
 - foreign-key and many-to-many fields pointing to it show the **key instead
   of the label**, and are **read-only** for that admin (writing them is
   refused like any read-only field, so nobody can probe which keys exist);
-- its choices (the dropdowns) answer `403`;
+- its choices (the dropdowns, and the pickers of `relation` list filters)
+  answer `403`. The filters still work on keys: they compare a key the
+  admin already sees;
 - delete confirmations leave out its links. Deleting still removes them:
   deleting needs only the delete permission on the record's own model;
 - related panels (`ModelAdmin.related`) of its children are absent. A panel
@@ -161,7 +163,9 @@ class ArticleAdmin(ModelAdmin, model=Article):
 ```
 
 Object-level checks (`obj`) run on retrieve, edit and delete. **They do not
-filter lists or choices**: to hide rows, use `visible_rows` (below).
+filter lists or choices**: to hide rows, use `visible_rows` (below). The one
+exception is the choices endpoint's `value` lookup (the label of a selected
+filter value): it applies the target's view hook, and a hidden row is `404`.
 
 ### Row-level visibility
 

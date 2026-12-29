@@ -6,11 +6,10 @@ import enum
 import logging
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +17,7 @@ from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
+from faststudio.query._keys import parse_key
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
@@ -143,52 +143,6 @@ def encode_pk(value: object) -> str:
     if isinstance(value, Decimal) and value.is_finite():
         return decimal_text(value)  # the same text as the key's value in fields (#144)
     return str(value)
-
-
-_ASCII_INT = re.compile(r"-?[0-9]{1,19}")
-_INT64 = (-(2**63), 2**63 - 1)
-
-
-def parse_int_key(raw: str, low: int | None, high: int | None) -> int:
-    """Parse an ASCII integer within the column's range (64-bit when unknown)."""
-    if not _ASCII_INT.fullmatch(raw):
-        raise ValueError(raw)
-    value = int(raw)
-    lower = _INT64[0] if low is None else low
-    upper = _INT64[1] if high is None else high
-    if not lower <= value <= upper:
-        raise ValueError(raw)
-    return value
-
-
-def _parse_decimal(raw: str) -> Decimal:
-    number = Decimal(raw)
-    if not number.is_finite():
-        raise ValueError(raw)
-    return number
-
-
-_PK_PARSERS: dict[str, Callable[[str], object]] = {
-    "uuid": UUID,
-    "decimal": _parse_decimal,
-    "date": date.fromisoformat,
-    "datetime": datetime.fromisoformat,
-    "string": str,
-    "text": str,
-}
-
-
-def parse_key(
-    field_type: str, raw: str, *, low: int | None = None, high: int | None = None
-) -> object | None:
-    """Parse a key of `field_type` from text; None if it cannot be a valid key."""
-    try:
-        if field_type == "integer":
-            return parse_int_key(raw, low, high)
-        parser = _PK_PARSERS.get(field_type)
-        return parser(raw) if parser is not None else None
-    except (ValueError, InvalidOperation):
-        return None
 
 
 def _parse_part(registered: RegisteredModel, field: str, raw: str) -> object | None:

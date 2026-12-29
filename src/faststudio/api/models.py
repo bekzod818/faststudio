@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import ColumnElement, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,14 +17,27 @@ from faststudio.api._many import link_counts
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import encode_pk, format_label, relation_labels, to_row
+from faststudio.api._serialize import (
+    encode_pk,
+    format_label,
+    parse_pk,
+    relation_labels,
+    to_row,
+)
 from faststudio.api.actions import action_allowed
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.dashboard import visible_widgets
 from faststudio.api.errors import ApiError
 from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
-from faststudio.query._list import children_criterion, choices_statements, list_statements
+from faststudio.introspection._filters import filter_kind
+from faststudio.query._keys import fits_numeric
+from faststudio.query._list import (
+    children_criterion,
+    choices_statements,
+    label_statement,
+    list_statements,
+)
 from faststudio.query._params import parse_choices_params, parse_list_params
 from faststudio.registry import RegisteredModel
 from faststudio.schemas._meta import build_models_meta, build_widgets_meta
@@ -262,13 +277,19 @@ async def choices(
 ) -> ChoicesResponse:
     """Return options for a relation field whose target model is registered.
 
-    Choices are for forms: they need create or edit on this model, and view on
-    the target (else 403; A1).
+    Forms need create or edit on this model; a `relation` filter in
+    `list_filter` needs only view (ADR-0032 §3). A view-only admin asking
+    about any other field gets 403, so names are not probed. View on the
+    target is always needed (else 403; A1). `value` returns one choice, after
+    the target's scope and its object-level view hook (404 otherwise).
     """
     if not (
         await allowed(request, registered, "create") or await allowed(request, registered, "edit")
     ):
-        raise ApiError(403, "forbidden")
+        spec = registered.field_specs.get(field) if field in registered.list_filter else None
+        if spec is None or filter_kind(spec) != "relation":
+            raise ApiError(403, "forbidden")
+        await require(request, registered, "view")
     registry = get_context(request).registry
     spec = registered.field_specs.get(field)
     many = registered.many_to_many.get(field)
@@ -282,13 +303,14 @@ async def choices(
         raise ApiError(404, "not_found")
     if target.identity not in await viewable(request):
         raise ApiError(403, "forbidden")
-    page, q = parse_choices_params(
+    page, q, value = parse_choices_params(
         request.query_params.multi_items(),
         max_list_offset=get_context(request).settings.max_list_offset,
     )
-    page_query, count_query = choices_statements(
-        target, q, page, await Scope(request).where(target)
-    )
+    criterion = await Scope(request).where(target)
+    if value is not None:
+        return await _one_choice(request, session, target, value, criterion)
+    page_query, count_query = choices_statements(target, q, page, criterion)
     total = (await session.execute(count_query)).scalar_one()
     result = await session.execute(page_query)
     return ChoicesResponse(
@@ -297,4 +319,37 @@ async def choices(
             for pk, label in result.all()
         ],
         total=total,
+    )
+
+
+async def _one_choice(
+    request: Request,
+    session: AsyncSession,
+    target: RegisteredModel,
+    value: str,
+    criterion: ColumnElement[bool],
+) -> ChoicesResponse:
+    """Return the choice of one key of `target`, checked like `retrieve_item` (ADR-0032 §3).
+
+    A missing key, a row outside the scope and a row the view hook refuses are
+    the same 404, so the lookup is no oracle on keys. A decimal key the
+    target's column cannot hold (more digits than its precision or scale)
+    is a 404 before any SQL: bound with the column's type it would be
+    rounded onto another key or overflow in the driver.
+    """
+    spec = target.field_specs.get(target.pk_field)
+    if spec is not None and spec.type == "decimal":
+        key = parse_pk(target, value)
+        if isinstance(key, Decimal) and not fits_numeric(key, spec.precision, spec.scale):
+            raise ApiError(404, "not_found")
+    obj = await load_or_404(session, target, value, criterion)
+    if not await allowed(request, target, "view", obj):
+        raise ApiError(404, "not_found")
+    pk = getattr(obj, target.pk_field)
+    row = (await session.execute(label_statement(target, [pk], criterion))).first()
+    if row is None:  # pragma: no cover - deleted since it was loaded
+        raise ApiError(404, "not_found")
+    return ChoicesResponse(
+        items=[ChoiceMeta(value=encode_pk(row[0]), label=format_label(row[0], row[1]))],
+        total=1,
     )

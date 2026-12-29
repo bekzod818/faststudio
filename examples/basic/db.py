@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -66,9 +66,16 @@ def _demo_rows() -> list[Base]:
             priority=1,
             status=Status.PUBLISHED,
             category_id=1,
+            due=date(2026, 2, 1),
             tags=[tags[0], tags[1]],
         ),
-        Task(title="Review book prices", priority=2, estimate=Decimal("1.50"), tags=[tags[2]]),
+        Task(
+            title="Review book prices",
+            priority=2,
+            estimate=Decimal("1.50"),
+            due=date(2026, 3, 1),
+            tags=[tags[2]],
+        ),
     ]
     stock: list[Base] = [
         StockLevel(product_id=p, warehouse=w, quantity=q) for p, w, q in STOCK_LEVELS

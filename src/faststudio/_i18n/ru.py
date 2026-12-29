@@ -171,6 +171,25 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "query.ordering_field": "`ordering` содержит поле, по которому нельзя сортировать.",
     "query.filter_choice": "Значение фильтра не входит в число допустимых.",
     "query.unknown_filter": "Неизвестный фильтр.",
+    "query.filter_range_bound": (
+        "Фильтр по диапазону принимает `filter[field][gte]` и `filter[field][lte]`."
+    ),
+    "query.filter_not_range": "`[gte]` и `[lte]` принимают только фильтры по диапазону.",
+    "query.filter_range_order": "`gte` фильтра по диапазону не должен быть больше `lte`.",
+    "query.filter_number": (
+        "Значение числового фильтра должно быть обычным числом (цифры, необязательные `-`"
+        " и десятичная точка, не более 40 символов) в пределах диапазона поля."
+    ),
+    "query.filter_date": "Значение фильтра по дате должно быть датой в виде `YYYY-MM-DD`.",
+    "query.filter_datetime": (
+        "Значение фильтра по дате и времени должно быть датой и временем ISO 8601, "
+        "`YYYY-MM-DDThh:mm[:ss[.ffffff]]`, с необязательным смещением `Z` или `+hh:mm`."
+    ),
+    "query.filter_offset": (
+        "Это поле хранит местное время: передайте значение фильтра без смещения от UTC."
+    ),
+    "query.filter_relation": "Значение фильтра не является допустимым ключом связанной модели.",
+    "query.choices_value": "`value` нельзя сочетать с `page` или `q`.",
     "query.format": "`format` должен быть `csv` или `xlsx`.",
     "query.related_pair": "`related_to` и `parent` должны передаваться вместе.",
     "query.related_format": "`related_to` должен иметь вид `<model identity>.<relationship>`.",

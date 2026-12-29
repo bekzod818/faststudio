@@ -168,6 +168,13 @@ export const en = {
       "Only the first {count} {name} can be paged through. Search or filter to find the rest.",
     searchInvalid: "Search contains invalid characters.",
     searchTooLong: "Search is limited to {count} characters.",
+    filters: "Filters",
+    clearAllFilters: "Clear filters",
+    from: "From",
+    to: "To",
+    apply: "Apply",
+    applyFilter: "Apply {field}",
+    rangeOrder: "“From” must not be after “To”.",
   },
   actions: {
     action: "Action",

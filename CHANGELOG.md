@@ -98,6 +98,48 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   (a `StorageUnavailable`, so existing handlers still catch it) lets a host
   storage report its own quota the same way.
 
+- Relation and range list filters
+  ([#141](https://github.com/bekzod818/faststudio/issues/141), ADR-0032):
+  - `list_filter` now also takes a many-to-one foreign key to a
+    single-column primary key, named by its column (`customer_id`;
+    `FilterMeta.kind` `relation`, `filter[f]=<key>`), and `Date`,
+    `DateTime` and number columns (`date_range`, `datetime_range`,
+    `number_range`; `filter[f][gte]=` and/or `filter[f][lte]=`, both
+    inclusive). A foreign key to another unique column filters by its own
+    type (a string one fails startup). Composite foreign keys and other
+    columns still fail startup. Values are parsed before any SQL runs:
+    keys with the foreign-key column's own type and range (decimal keys
+    in plain notation of at most 40 characters), `YYYY-MM-DD` dates,
+    ISO 8601 datetimes with the write rules for offsets (converted to UTC
+    on aware columns, refused on naive ones), plain-notation numbers of at
+    most 40 characters checked against the column; anything else is
+    `400 invalid_query`. Decimal and float values compare exactly, whatever
+    the column's precision. Exports take the same filters; dashboard
+    `where` accepts relation values (as strings) but not ranges;
+  - the choices endpoint answers a view-only admin for a `relation`
+    filter in `list_filter` (view on the target is still needed; any other
+    field stays `403`), and takes `?value=<key>` to return one choice, after the
+    target's scope and view hook (`404` otherwise);
+  - the SPA renders them next to the boolean and choice selects: a relation
+    is the form's searchable picker (with "Empty" for a nullable column; a
+    key restored from a link is labelled with one `?value=` lookup, or
+    shown as is when that is refused), and a range is a fieldset of
+    "From" and "To" inputs (date, date and time to the minute, or a
+    number) applied with its Apply button or Enter. Datetime bounds carry
+    the browser's offset on aware columns and none on naive ones; "To" is
+    the end of the chosen minute. Values are checked before they are sent
+    (a "from" after "to" is explained next to the fields), a refused filter
+    shows the server's message, filters live in the URL (reload, back and
+    forward, shared links) and exports use them; "Clear filters" removes
+    them all and keeps the search. A relation whose target is not
+    registered or viewable has no control;
+  - examples/basic filters products by category, created-at and price, and
+    tasks by due date;
+  - docs: [List filters](docs/configuration.md#list-filters) with a time
+    zone table, and how indexed filters narrow a search on a large table
+    ([Performance](docs/performance.md#narrowing-a-search-with-filters));
+    #150 stays open.
+
 ### Fixed
 
 - Lists no longer make the whole page scroll sideways on narrow screens

@@ -9,8 +9,6 @@ import type { FieldMeta, ModelMeta, Row } from "@/api/contract.gen";
 import { useList, useMeta } from "@/api/hooks";
 import { PageHeading } from "@/app/PageHeading";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
 import {
   Table,
   TableBody,
@@ -30,17 +28,16 @@ import { isProtectedAccount } from "@/features/record/account";
 import { ProtectedBadge } from "@/features/record/ProtectedBadge";
 import { inSentence, routes } from "@/features/model/routes";
 import { useI18n } from "@/i18n/locale";
-import type { Translator } from "@/i18n/translate";
 import { NoAccessPage } from "@/pages/NoAccessPage";
 
 import { CellValue } from "./cells";
 import { EmptyState } from "./EmptyState";
 import { isNumeric } from "./fields";
+import { ListFilters } from "./ListFilters";
 import { Pagination } from "./Pagination";
 import {
+  activeFilterCount,
   effectiveOrdering,
-  filterValue,
-  filterValues,
   lastReachablePage,
   nextOrdering,
   parseListQuery,
@@ -156,7 +153,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
     });
   };
   const [sortKey] = effectiveOrdering(query.ordering, model);
-  const filtered = query.q !== "" || Object.keys(query.filters).length > 0;
+  const filtered = query.q !== "" || activeFilterCount(query) > 0;
 
   return (
     <section className="flex flex-col gap-4">
@@ -198,37 +195,13 @@ export function ListPage({ model }: { model: ModelMeta }) {
             }}
           />
         )}
-        {model.list_filter.map((filter) => {
-          const field = model.fields.find((f) => f.name === filter.field);
-          const id = `filter-${filter.field}`;
-          return (
-            <div key={filter.field} className="flex flex-col gap-1">
-              <Label htmlFor={id}>{field?.label ?? filter.field}</Label>
-              <NativeSelect
-                id={id}
-                value={filterValue(query, filter.field)}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  const others = Object.entries(query.filters).filter(
-                    ([name]) => name !== filter.field,
-                  );
-                  update({
-                    filters: Object.fromEntries(
-                      value === "" ? others : [...others, [filter.field, value]],
-                    ),
-                  });
-                }}
-              >
-                <option value="">{t("common.all")}</option>
-                {filterValues(model, filter.field).map((value) => (
-                  <option key={value} value={value}>
-                    {filterLabel(filter.kind, filter.choices, value, t)}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-          );
-        })}
+        <ListFilters
+          model={model}
+          query={query}
+          onChange={(changes) => {
+            update(changes);
+          }}
+        />
       </div>
 
       {runner.dialog}
@@ -261,6 +234,10 @@ export function ListPage({ model }: { model: ModelMeta }) {
       ) : list.isError && list.data === undefined ? (
         <div role="alert" className="flex flex-col items-start gap-2">
           <p>{t("list.loadFailed", { name: plural })}</p>
+          {list.error instanceof ApiError && list.error.code === "invalid_query" && (
+            // The server's message names the refused parameter, never its value.
+            <p className="text-sm text-muted-foreground">{list.error.message}</p>
+          )}
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => void list.refetch()}>
               {t("common.tryAgain")}
@@ -450,17 +427,6 @@ export function ListPage({ model }: { model: ModelMeta }) {
       )}
     </section>
   );
-}
-
-function filterLabel(
-  kind: "boolean" | "choice",
-  choices: { value: string; label: string }[],
-  value: string,
-  t: Translator["t"],
-): string {
-  if (value === "null") return t("common.empty");
-  if (kind === "boolean") return value === "true" ? t("common.yes") : t("common.no");
-  return choices.find((choice) => choice.value === value)?.label ?? value;
 }
 
 function SortIcon({ direction }: { direction: "ascending" | "descending" | undefined }) {

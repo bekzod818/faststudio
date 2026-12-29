@@ -85,6 +85,33 @@ On MySQL no index serves `LIKE '%text%'` (a `FULLTEXT` index answers a
 different query), so search on a large MySQL table reads every row; keep its
 `search_fields` few.
 
+## Narrowing a search with filters
+
+Since 1.1, `list_filter` takes foreign keys, dates, datetimes and numbers
+([List filters](configuration.md#list-filters)). On an indexed column such a
+filter narrows the rows before the search runs, because the database can
+combine the index with the search condition:
+
+```python
+class OrderAdmin(ModelAdmin, model=Order):
+    search_fields = ("customer", "email")
+    list_filter = ("status", "customer_id", "created_at")  # customer_id, created_at indexed
+```
+
+- A date range on an indexed `created_at` (`filter[created_at][gte]=...`)
+  or a customer filter (`filter[customer_id]=42`, on the foreign key's
+  index) is the cheap way to search a very large table: the search then
+  reads only that month's or that customer's rows.
+- The filter does not make the search itself cheaper. A `LIKE '%term%'`
+  still reads every row the filter leaves, so a wide range on a large table
+  is as slow as no filter. Index the columns you filter on: PostgreSQL does
+  not index a foreign-key column for you (MySQL's InnoDB does, for a
+  declared foreign-key constraint).
+- The count (`total`) runs the same conditions, so it gets the same help.
+
+This is not the fix for slow search on large tables (#150), which stays
+open for v1.2; the trigram indexes above remain the way on PostgreSQL.
+
 ## Setup
 
 The table has 1,000,000 orders with an `id` primary key, an index on

@@ -16,6 +16,8 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
+    Float,
+    Numeric,
     Select,
     String,
     and_,
@@ -28,7 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import InstrumentedAttribute, load_only, raiseload
 
-from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
+from faststudio.query._params import CHOICES_PAGE_SIZE, Bounds, ListParams
 from faststudio.registry import RegisteredModel, label_field
 
 
@@ -68,14 +70,44 @@ def search_condition(
     return or_(*(column.ilike(pattern, escape="\\") for column in targets))
 
 
+#: Bind types without a precision, for comparisons that must be exact: a
+#: parameter of the column's own `NUMERIC(10, 2)` or `REAL` type would be cast
+#: to it (asyncpg does), rounding `9.991` to `9.99` or overflowing in the
+#: driver. Unconstrained `NUMERIC` and double precision hold every parsed
+#: value (at most 40 characters, no exponent) exactly enough.
+_EXACT_BIND_TYPES = {"decimal": Numeric, "float": Float}
+
+
+def _bound(registered: RegisteredModel, name: str, value: object) -> object:
+    """`value` as a bound parameter that compares exactly with the column."""
+    spec = registered.field_specs[name]
+    value_type = spec.relation.value_type if spec.relation is not None else spec.type
+    exact = _EXACT_BIND_TYPES.get(value_type)
+    return value if exact is None else literal(value, exact())
+
+
 def filter_conditions(
     registered: RegisteredModel, filters: Mapping[str, object]
 ) -> list[ColumnElement[bool]]:
-    """`field = value` (or `IS NULL`) per validated `list_filter` value, combined by the caller."""
+    """One condition per validated `list_filter` entry, combined by the caller.
+
+    `field = value` or `IS NULL`; for `Bounds`, `field >= gte` and/or
+    `field <= lte` (ADR-0032 §2). Values are bound parameters of the
+    column's own type, except decimals and floats, which bind without a
+    precision so the comparison is exact (`_EXACT_BIND_TYPES`).
+    """
     conditions: list[ColumnElement[bool]] = []
     for name, value in filters.items():
         column = attribute(registered, name)
-        conditions.append(column.is_(None) if value is None else column == value)
+        if isinstance(value, Bounds):
+            parts = [] if value.gte is None else [column >= _bound(registered, name, value.gte)]
+            if value.lte is not None:
+                parts.append(column <= _bound(registered, name, value.lte))
+            conditions.append(and_(*parts))
+        elif value is None:
+            conditions.append(column.is_(None))
+        else:
+            conditions.append(column == _bound(registered, name, value))
     return conditions
 
 

@@ -157,6 +157,27 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "query.ordering_field": "`ordering` da saralab boʻlmaydigan maydon bor.",
     "query.filter_choice": "Filtr qiymati ruxsat etilgan variantlardan biri emas.",
     "query.unknown_filter": "Nomaʼlum filtr.",
+    "query.filter_range_bound": (
+        "Oraliq filtri `filter[field][gte]` va `filter[field][lte]` ni qabul qiladi."
+    ),
+    "query.filter_not_range": "`[gte]` yoki `[lte]` ni faqat oraliq filtrlari qabul qiladi.",
+    "query.filter_range_order": (
+        "Oraliq filtrining `gte` qiymati `lte` dan keyin boʻlmasligi kerak."
+    ),
+    "query.filter_number": (
+        "Son filtri qiymati oddiy son boʻlishi kerak (raqamlar, ixtiyoriy `-` va oʻnlik "
+        "nuqta, koʻpi bilan 40 belgi) va maydon oraligʻida boʻlishi kerak."
+    ),
+    "query.filter_date": "Sana filtri qiymati `YYYY-MM-DD` koʻrinishidagi sana boʻlishi kerak.",
+    "query.filter_datetime": (
+        "Sana va vaqt filtri qiymati ISO 8601 sana va vaqti boʻlishi kerak, "
+        "`YYYY-MM-DDThh:mm[:ss[.ffffff]]`, ixtiyoriy `Z` yoki `+hh:mm` siljishi bilan."
+    ),
+    "query.filter_offset": (
+        "Bu maydon mahalliy vaqtni saqlaydi: filtr qiymatini UTC siljishisiz yuboring."
+    ),
+    "query.filter_relation": "Filtr qiymati bogʻliq modelning yaroqli kaliti emas.",
+    "query.choices_value": "`value` ni `page` yoki `q` bilan birga berib boʻlmaydi.",
     "query.format": "`format` `csv` yoki `xlsx` boʻlishi kerak.",
     "query.related_pair": "`related_to` va `parent` birga berilishi kerak.",
     "query.related_format": (

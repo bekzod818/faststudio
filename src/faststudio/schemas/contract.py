@@ -164,10 +164,21 @@ class FieldMeta(_Contract):
 
 
 class FilterMeta(_Contract):
-    """A list filter. Boolean filters have no choices (true/false/null)."""
+    """A list filter (ADR-0032). Clients skip a `kind` they do not know.
+
+    - `boolean`: `filter[f]=true|false` (no choices);
+    - `choice`: `filter[f]=<choice value>`, one of `choices`;
+    - `relation`: `filter[f]=<target key>`; the target is the field's
+      `FieldMeta.relation`, its values come from the choices endpoint;
+    - `date_range`, `datetime_range`, `number_range`: `filter[f][gte]=` and/or
+      `filter[f][lte]=`, both inclusive.
+
+    `null` (no value) is accepted by `boolean`, `choice` and `relation` filters
+    on nullable fields. `choices` is empty for every kind but `choice`.
+    """
 
     field: str
-    kind: Literal["boolean", "choice"]
+    kind: Literal["boolean", "choice", "relation", "date_range", "datetime_range", "number_range"]
     choices: list[ChoiceMeta]
 
 

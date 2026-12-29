@@ -42,6 +42,8 @@ export const queryKeys = {
   choices: (identity: string, field: string, q: string) => ["choices", identity, field, q] as const,
   choicePages: (identity: string, field: string, q: string) =>
     ["choices", identity, field, q, "pages"] as const,
+  choiceLabel: (identity: string, field: string, value: string) =>
+    ["choices", identity, field, { value }] as const,
   links: (identity: string, pk: string) => ["links", identity, pk] as const,
   widget: (id: string) => ["dashboard", id] as const,
 };
@@ -200,6 +202,38 @@ export function useChoices(identity: string, field: string, q: string, enabled: 
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * The label of one key of a relation filter (`?value=`, ADR-0032 §3), to
+ * show a value restored from the URL. Undefined while loading, and when the
+ * server answers `404` (missing, out of scope or hidden: the caller shows the
+ * key itself, which the URL already holds).
+ */
+export function useChoiceLabel(identity: string, field: string, value: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.choiceLabel(identity, field, value),
+    queryFn: ({ signal }) =>
+      api.get<ChoicesResponse>(choicesPath(identity, field), { params: { value }, signal }),
+    enabled,
+    staleTime: 30_000,
+    // The one item is the answer for this key, whatever its spelling: the
+    // server sends its canonical form (`7` for `007`).
+    select: (data) => data.items[0]?.label,
+  });
+}
+
+/** Remember a label the user just chose, so the lookup above needs no request. */
+export function seedChoiceLabel(
+  queryClient: QueryClient,
+  identity: string,
+  field: string,
+  value: string,
+  label: string,
+): void {
+  const data: ChoicesResponse = { items: [{ value, label }], total: 1 };
+  queryClient.setQueryData(queryKeys.choiceLabel(identity, field, value), data);
 }
 
 function choicesPath(identity: string, field: string): string {

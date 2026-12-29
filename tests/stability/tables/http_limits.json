@@ -32,6 +32,8 @@
   },
   "list": {
     "choices_page_size": 20,
+    "filter_datetime_max_length": 40,
+    "filter_number_max_length": 40,
     "label_max_length": 200,
     "last_page_with_defaults": 400,
     "max_list_offset_default": 10000,

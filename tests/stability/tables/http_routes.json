@@ -168,6 +168,8 @@
       "name": "export_items",
       "parsed_query": [
         "filter[<field>]",
+        "filter[<field>][gte]",
+        "filter[<field>][lte]",
         "format",
         "ordering",
         "q"
@@ -192,7 +194,8 @@
       "name": "choices",
       "parsed_query": [
         "page",
-        "q"
+        "q",
+        "value"
       ],
       "path": "/api/v1/models/{identity}/fields/{field}/choices",
       "path_params": [
@@ -237,6 +240,8 @@
       "name": "list_items",
       "parsed_query": [
         "filter[<field>]",
+        "filter[<field>][gte]",
+        "filter[<field>][lte]",
         "ordering",
         "page",
         "page_size",

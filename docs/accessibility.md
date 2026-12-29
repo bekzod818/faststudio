@@ -53,7 +53,13 @@ The checks that can be automated run in the E2E suite on every pull request
     it;
   - the relation and many-to-many pickers follow the ARIA combobox pattern:
     `aria-expanded`, `aria-controls`, `aria-activedescendant` with the arrow
-    keys, Enter to choose, Escape to close.
+    keys, Enter to choose, Escape to close (the list's relation filters
+    too);
+  - a list's range filters are `fieldset`s named by their `legend`, with
+    labelled "From" and "To" inputs; Enter applies them; a value that cannot
+    be sent is announced (`role="alert"`) and linked to its inputs with
+    `aria-describedby` and `aria-invalid`, and focus moves to the first
+    one. Clearing a filter keeps focus with the filters.
 - **Errors**: a form that fails validation moves focus to the first invalid
   field; each field's error is linked with `aria-describedby` and
   `aria-invalid`; summary errors use `role="alert"`.

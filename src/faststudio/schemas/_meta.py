@@ -9,6 +9,7 @@ from faststudio._i18n import Text, localize, translate
 from faststudio.auth.guard import AccountGuard
 from faststudio.dashboard import Chart, Metric
 from faststudio.introspection._fields import FieldSpec, JsonValue, Relation
+from faststudio.introspection._filters import filter_kind
 from faststudio.introspection._many import ManyToManyField
 from faststudio.registry import RegisteredModel, Registry
 from faststudio.schemas.contract import (
@@ -191,9 +192,13 @@ def _choices(spec: FieldSpec) -> list[ChoiceMeta] | None:
 
 
 def _filter_meta(field: str, spec: FieldSpec) -> FilterMeta:
-    if spec.type == "boolean":
-        return FilterMeta(field=field, kind="boolean", choices=[])
-    return FilterMeta(field=field, kind="choice", choices=_choices(spec) or [])
+    """`choices` is filled for `choice` only; a relation's target is in its `FieldMeta`."""
+    kind = filter_kind(spec)
+    if kind is None:  # pragma: no cover - refused at register()
+        msg = f"list_filter: {field!r} has no filter kind"
+        raise AssertionError(msg)
+    choices = (_choices(spec) or []) if kind == "choice" else []
+    return FilterMeta(field=field, kind=kind, choices=choices)
 
 
 def hidden_target(relation: Relation, registry: Registry, visible: frozenset[str] | None) -> bool:

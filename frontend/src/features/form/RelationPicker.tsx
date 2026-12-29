@@ -1,17 +1,23 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
+import type { ChoiceMeta } from "@/api/contract.gen";
 import { useChoices } from "@/api/hooks";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/i18n/locale";
 import { cn } from "@/lib/utils";
 
 const SEARCH_DELAY_MS = 250;
+const NO_OPTIONS: readonly ChoiceMeta[] = [];
 
 /**
  * Searchable picker for a foreign key (WAI-ARIA combobox with a listbox).
  * Options come from `/models/{identity}/fields/{field}/choices`; the value is
  * the target's primary key as a string.
+ *
+ * Also the list's relation filter (ADR-0032 §3): `leading` options (such as
+ * "Empty") come before the choices, and a value changed from outside (the
+ * back button) shows `initialLabel`, or the key until a label arrives.
  */
 export function RelationPicker({
   id,
@@ -25,6 +31,8 @@ export function RelationPicker({
   invalid = false,
   describedBy,
   inputRef,
+  placeholder,
+  leading = NO_OPTIONS,
   onChange,
 }: {
   id: string;
@@ -34,22 +42,51 @@ export function RelationPicker({
   field: string;
   value: string;
   initialLabel: string | undefined;
+  /** Shows the clear button (a nullable field, or a filter that can be removed). */
   nullable: boolean;
   disabled?: boolean;
   invalid?: boolean;
   describedBy?: string | undefined;
-  inputRef?: (element: HTMLElement | null) => void;
-  onChange: (value: string) => void;
+  inputRef?: ((element: HTMLElement | null) => void) | undefined;
+  placeholder?: string | undefined;
+  /** Options shown before the choices while nothing is typed. */
+  leading?: readonly ChoiceMeta[];
+  /** The chosen key and its label ("" when cleared). */
+  onChange: (value: string, label: string) => void;
 }) {
   const listId = useId();
   const [label, setLabel] = useState(initialLabel ?? value);
   const [text, setText] = useState(label);
+  // What the props were last time, and the key the user chose here: a change
+  // of `value` to anything else came from outside and brings its own label.
+  const [seen, setSeen] = useState({ value, initialLabel });
+  const [chosen, setChosen] = useState<string | null>(null);
+  if (seen.value !== value || seen.initialLabel !== initialLabel) {
+    setSeen({ value, initialLabel });
+    if (value !== chosen) {
+      const next = value === "" ? "" : (initialLabel ?? value);
+      setChosen(null);
+      setLabel(next);
+      setText(next);
+    }
+  }
+  const box = useRef<HTMLInputElement | null>(null);
+  const attach = useCallback(
+    (element: HTMLInputElement | null) => {
+      box.current = element;
+      inputRef?.(element);
+    },
+    [inputRef],
+  );
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const choices = useChoices(identity, field, query, open);
-  const items = choices.data?.items ?? [];
+  const found = choices.data?.items ?? [];
+  // Leading options belong to the unfiltered list: shown while nothing is typed.
+  const searching = query !== "" || (text !== label && text.trim() !== "");
+  const items = searching ? found : [...leading, ...found];
 
   useEffect(() => {
     if (!open) return;
@@ -74,9 +111,10 @@ export function RelationPicker({
     if (item === undefined) return;
     setLabel(item.label);
     setText(item.label);
+    setChosen(item.value);
     setOpen(false);
     setActive(-1);
-    onChange(item.value);
+    onChange(item.value, item.label);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -106,7 +144,7 @@ export function RelationPicker({
     <div className="relative">
       <div className="flex items-center gap-1">
         <Input
-          ref={inputRef}
+          ref={attach}
           id={id}
           role="combobox"
           autoComplete="off"
@@ -117,6 +155,7 @@ export function RelationPicker({
           aria-invalid={invalid}
           aria-describedby={describedBy}
           disabled={disabled}
+          placeholder={placeholder}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -140,7 +179,10 @@ export function RelationPicker({
             onClick={() => {
               setLabel("");
               setText("");
-              onChange("");
+              setChosen("");
+              onChange("", "");
+              // The button goes away: keep the keyboard where it was.
+              box.current?.focus();
             }}
           >
             <X aria-hidden className="size-4" />
@@ -186,8 +228,8 @@ export function RelationPicker({
                 ? t("common.couldNotLoadOptions")
                 : items.length === 0
                   ? t("common.noMatches")
-                  : choices.data.total > items.length
-                    ? t("form.showingNarrow", { shown: items.length, total: choices.data.total })
+                  : choices.data.total > found.length
+                    ? t("form.showingNarrow", { shown: found.length, total: choices.data.total })
                     : ""}
           </p>
         )}
