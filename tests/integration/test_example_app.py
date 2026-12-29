@@ -201,6 +201,8 @@ async def test_the_example_speaks_three_languages(database_url: str) -> None:
                 name = field["name"]
                 default = "SKU" if name == "sku" else humanize(name, strip_id=name.endswith("_id"))
                 assert field["label"] == default, (model["identity"], name)
+                for choice in field["choices"] or ():  # `choice_labels` (ADR-0033)
+                    assert choice["label"] == humanize(choice["value"]), (name, choice)
         assert [m["name_plural"] for m in metas["ru"]["models"]] == [
             "Пользователи",
             "Категории",
@@ -221,6 +223,10 @@ async def test_the_example_speaks_three_languages(database_url: str) -> None:
                 for field, other in zip(model["fields"], translated["fields"], strict=True):
                     if field["label"] not in {"ID", "SKU"}:
                         assert other["label"] != field["label"], (locale, field["name"])
+                    pairs = zip(field["choices"] or (), other["choices"] or (), strict=True)
+                    for choice, translated_choice in pairs:
+                        assert translated_choice["value"] == choice["value"]  # wire unchanged
+                        assert translated_choice["label"] != choice["label"], (locale, choice)
 
 
 @pytest.mark.usefixtures("secret")
