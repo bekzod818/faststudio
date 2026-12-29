@@ -17,6 +17,8 @@ from faststudio.query._keys import fits_numeric
         ("-12.50", 10, 2, True),
         ("0", 10, 2, True),
         ("0.00", 10, 2, True),
+        ("0.00", 4, 0, True),  # a zero has no significant digits
+        ("-0.000", 5, None, True),
         ("99999999.99", 10, 2, True),
         ("100000000", 10, 2, False),  # nine integer digits: overflow
         ("12.501", 10, 2, False),  # finer than the scale: rounded

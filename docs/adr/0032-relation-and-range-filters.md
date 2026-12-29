@@ -203,9 +203,13 @@ match, and is refused with `400 invalid_query`. The choices endpoint's
 the target's primary-key type.
 
 **§1, precedence (clarification).** Where table rows overlap, the 1.0 kinds
-come first and are unchanged. A Boolean or Enum column keeps
-`boolean`/`choice` even if it is a foreign key. A field with an adapter is a
-filter only through the adapter's `supports` and never gets a range kind.
+come first and are unchanged. A Boolean or Enum column is never a
+`relation`, even if it is a foreign key; it keeps its 1.0 kind. Because a
+foreign key's field type is `foreign_key`, that kind is `choice` (with no
+declared choices) for both. An Enum foreign key fails `register()` in 1.0;
+that is a bug, fixed separately (#172), and the fix must keep `choice`. A
+field with an adapter is a filter only through the adapter's `supports` and
+never gets a range kind.
 
 Contract impact: none beyond §"Public API added". `schema_version` stays
 "1".

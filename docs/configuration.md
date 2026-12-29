@@ -706,7 +706,10 @@ class OrderAdmin(ModelAdmin, model=Order):
   `relation` filters.
 - **Ranges** take either bound or both; both are inclusive. Decimal and
   float bounds compare exactly with the stored value, whatever the
-  column's precision (`9.991` is above a stored `9.99`). A `from` after a
+  column's precision (`9.991` is above a stored `9.99`). A single-precision
+  float column (`Float(24)`, PostgreSQL `REAL`, MySQL `FLOAT`) stores an
+  approximation: a stored `0.1` is slightly above `0.1`, so `to 0.1` leaves
+  it out. A `from` after a
   `to` is refused. Numbers are plain notation (no exponent, at most 40
   characters), checked against the column's type: an integer column refuses
   fractions and values outside its range. In the SPA each range is a group
