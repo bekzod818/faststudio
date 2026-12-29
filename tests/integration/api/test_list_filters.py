@@ -385,7 +385,16 @@ async def test_choices_value_unknown_is_404(api: httpx.AsyncClient, value: str) 
 
 @pytest.mark.parametrize(
     "value",
-    ["1E+999999", "100000000", "1" * 41, "NaN", "12.501", "12.500000000000000000000000000001"],
+    [
+        "1E+999999",
+        "100000000",
+        "1" * 41,
+        "NaN",
+        "12.501",
+        "12.500000000000000000000000000001",
+        "0E+999999",
+        "0E-999999",
+    ],
 )
 async def test_choices_value_of_a_decimal_key_never_fails(
     api: httpx.AsyncClient, value: str

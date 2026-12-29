@@ -53,8 +53,8 @@ def fits_numeric(value: Decimal, precision: int | None, scale: int | None) -> bo
     if not isinstance(exponent, int):  # pragma: no cover - parse_key refuses NaN and Infinity
         return False
     significant = "".join(map(str, digits)).rstrip("0")
-    if not significant:  # a zero, however many fraction digits it is written with
-        return True
+    if not significant:  # a zero fits, unless written with an exponent no driver binds
+        return abs(exponent) <= _MAX_UNCONSTRAINED_DIGITS
     exponent += len(digits) - len(significant)  # trailing zeros moved into the exponent
     fraction = max(0, -exponent)
     integer = max(0, len(significant) + exponent)

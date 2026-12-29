@@ -19,6 +19,10 @@ from faststudio.query._keys import fits_numeric
         ("0.00", 10, 2, True),
         ("0.00", 4, 0, True),  # a zero has no significant digits
         ("-0.000", 5, None, True),
+        ("0E+999999", 10, 2, False),  # a zero with an exponent no driver binds
+        ("0E-999999", None, None, False),
+        ("0E+1000", None, None, True),
+        ("0E-1001", 10, 2, False),
         ("99999999.99", 10, 2, True),
         ("100000000", 10, 2, False),  # nine integer digits: overflow
         ("12.501", 10, 2, False),  # finer than the scale: rounded
