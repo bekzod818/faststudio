@@ -148,9 +148,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   by key (`items/{pk}` with `GET`, `PATCH`, `DELETE`, `links`, `password`
   and `files/{field}`, a related panel's `parent`, and `actions/{name}`),
   like a missing key. On PostgreSQL such a key was rounded onto another row
-  (`items/12.501` reached the `12.50` row) or failed with a `500`; on
-  SQLite a zero with a huge exponent reached the zero row. Equal keys in
-  another form (`12.5` for `12.50`) still find the row
+  (`items/12.501` reached the `12.50` row) or failed with a `500`. A zero
+  with a huge exponent (`0E+999999`), which failed on PostgreSQL, is now
+  refused the same way on every database. Equal keys in another form
+  (`12.5` for `12.50`) still find the row
   ([#173](https://github.com/bekzod818/faststudio/issues/173)).
 - Lists no longer make the whole page scroll sideways on narrow screens
   (320 CSS pixels, WCAG 1.4.10): visually hidden text in table cells now

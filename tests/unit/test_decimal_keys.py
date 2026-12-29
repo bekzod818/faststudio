@@ -97,3 +97,12 @@ def test_every_decimal_part_of_a_composite_key_is_checked() -> None:
 @pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity", "sNaN", "abc", ""])
 def test_non_finite_and_unparseable_keys_stay_unparsed(raw: str) -> None:
     assert parse_key_string(PRICED, raw) is None
+
+
+@pytest.mark.parametrize(
+    "raw", ["1" * 1001, "1" + "0" * 1000, "0." + "0" * 1000 + "1", "-" + "9" * 1001]
+)
+def test_a_key_past_1000_digits_on_either_side_never_fits(raw: str) -> None:
+    """Only an unconstrained Numeric on SQLite stores one; no URL addresses it."""
+    assert not _fits(UNBOUNDED, raw)
+    assert not _fits(PRICED, raw)

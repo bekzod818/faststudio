@@ -194,6 +194,7 @@ def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
     `raw` back, so a row has exactly one key string (ADR-0020 §2). A decimal
     part also accepts the ``str()`` text that 1.0.0 sent (``1E+4`` next to
     ``10000``, #144), so earlier URLs and audit keys still resolve.
+    Callers that bind the key also check `key_fits` (#173).
     """
     fields = registered.pk_fields
     if len(fields) == 1:
