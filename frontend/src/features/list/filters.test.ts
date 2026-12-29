@@ -148,6 +148,17 @@ describe("validBound", () => {
     expect(validBound(kind, field, raw)).toBe(ok);
   });
 
+  it("refuses an aware bound whose UTC instant is outside years 1-9999, as the server", () => {
+    expect(validBound("datetime_range", aware, "0001-01-01T00:30+01:00")).toBe(false);
+    expect(validBound("datetime_range", aware, "9999-12-31T23:30-01:00")).toBe(false);
+    expect(validBound("datetime_range", aware, "0001-01-01T01:00+01:00")).toBe(true);
+    expect(validBound("datetime_range", aware, "9999-12-31T22:59:59.999999-01:00")).toBe(true);
+    expect(validBound("datetime_range", aware, "0001-01-01T00:00")).toBe(true); // UTC
+    expect(validBound("datetime_range", aware, "9999-12-31T23:59:59.999999Z")).toBe(true);
+    // Naive columns compare the wall clock: no conversion, so no overflow.
+    expect(validBound("datetime_range", naive, "0001-01-01T00:00")).toBe(true);
+  });
+
   it("caps datetimes at 40 characters", () => {
     expect(validBound("datetime_range", aware, "2026-01-06T09:00:59.999999+05:00")).toBe(true);
     expect(validBound("datetime_range", aware, `2026-01-06T09:00${" ".repeat(30)}`)).toBe(false);
@@ -189,6 +200,28 @@ describe("boundsInOrder", () => {
     expect(
       boundsInOrder("datetime_range", { gte: "2026-01-06T10:00", lte: "2026-01-06T09:59" }),
     ).toBe(false);
+  });
+
+  it("compares datetimes to the microsecond far from 1970 too", () => {
+    // Microseconds since 1970 pass 2^53 after the year 2255: not a float compare.
+    expect(
+      boundsInOrder("datetime_range", {
+        gte: "9999-12-31T23:59:59.999999",
+        lte: "9999-12-31T23:59:59.999998",
+      }),
+    ).toBe(false);
+    expect(
+      boundsInOrder("datetime_range", {
+        gte: "0001-01-01T00:00:00.000001",
+        lte: "0001-01-01T00:00",
+      }),
+    ).toBe(false);
+    expect(
+      boundsInOrder("datetime_range", {
+        gte: "9999-12-31T23:59:59.999998",
+        lte: "9999-12-31T23:59:59.999999",
+      }),
+    ).toBe(true);
   });
 
   it("accepts a single bound", () => {
@@ -271,5 +304,35 @@ describe("validRelationValue", () => {
     expect(validRelationValue(owner, "ann")).toBe(true);
     expect(validRelationValue(owner, "a\u0000b")).toBe(false);
     expect(validRelationValue(owner, "")).toBe(false);
+  });
+
+  it("keeps integer keys within the column's range", () => {
+    const small = testField({
+      name: "team_id",
+      type: "foreign_key",
+      min_value: -32768,
+      max_value: 32767,
+      relation: { target_identity: "teams", target_field: "id", value_type: "integer" },
+    });
+    expect(validRelationValue(small, "32767")).toBe(true);
+    expect(validRelationValue(small, "-32768")).toBe(true);
+    expect(validRelationValue(small, "32768")).toBe(false);
+    expect(validRelationValue(small, "-32769")).toBe(false);
+  });
+
+  it("takes decimal keys in plain notation of at most 40 characters, as the server", () => {
+    const lot = testField({
+      name: "lot",
+      type: "foreign_key",
+      relation: { target_identity: "lots", target_field: "ref", value_type: "decimal" },
+    });
+    expect(validRelationValue(lot, "12.5")).toBe(true);
+    expect(validRelationValue(lot, "-0.001")).toBe(true);
+    expect(validRelationValue(lot, "9".repeat(40))).toBe(true);
+    expect(validRelationValue(lot, "9".repeat(41))).toBe(false);
+    expect(validRelationValue(lot, "1E+999999")).toBe(false);
+    expect(validRelationValue(lot, "1e2")).toBe(false);
+    expect(validRelationValue(lot, "NaN")).toBe(false);
+    expect(validRelationValue(lot, "+1")).toBe(false);
   });
 });

@@ -71,8 +71,11 @@ function isValidDate(raw: string): boolean {
 }
 
 interface ParsedDateTime {
-  /** Microseconds since the epoch, as if the wall clock were UTC, minus the offset. */
-  micros: number;
+  /**
+   * Microseconds since the epoch, as if the wall clock were UTC, minus the
+   * offset. A bigint: past the year 2255 they no longer fit a float exactly.
+   */
+  micros: bigint;
   /** Offset in minutes east of UTC; null when the value has none. */
   offset: number | null;
 }
@@ -102,9 +105,14 @@ function parseDateTime(raw: string): ParsedDateTime | null {
     offset = sign * (zoneHours * 60 + zoneMinutes);
   }
   const micros =
-    (millis - (offset ?? 0) * 60_000) * 1000 + Number((fraction ?? "").padEnd(6, "0") || "0");
+    (BigInt(millis) - BigInt((offset ?? 0) * 60_000)) * 1000n +
+    BigInt((fraction ?? "").padEnd(6, "0") || "0");
   return { micros, offset };
 }
+
+/** Python's datetime range in UTC microseconds: 0001-01-01 to 9999-12-31T23:59:59.999999. */
+const MIN_MICROS = BigInt(utcMillis(1, 1, 1) ?? 0) * 1000n;
+const MAX_MICROS = BigInt(utcMillis(9999, 12, 31, 23, 59, 59) ?? 0) * 1000n + 999_999n;
 
 /** The browser's offset for a local time, as `±hh:mm`. */
 export function localOffset(date: Date): string {
@@ -155,7 +163,7 @@ export function wireToDateTimeInput(wire: string, timezoneAware: boolean): strin
   if (parsed === null) return "";
   if (!timezoneAware) return wire.slice(0, 16);
   // No offset on an aware column means UTC, as on the server.
-  return localWallClock(new Date(Math.floor(parsed.micros / 1000)));
+  return localWallClock(new Date(Number(parsed.micros / 1000n)));
 }
 
 function validNumber(field: FieldMeta, raw: string): boolean {
@@ -180,8 +188,11 @@ export function validBound(kind: RangeKind, field: FieldMeta, raw: string): bool
       return isValidDate(raw);
     case "datetime_range": {
       const parsed = parseDateTime(raw);
-      // Naive columns refuse an offset.
-      return parsed !== null && (field.timezone === true || parsed.offset === null);
+      if (parsed === null) return false;
+      // Naive columns refuse an offset. On aware ones the server converts to
+      // UTC, which must stay within years 1-9999.
+      if (field.timezone !== true) return parsed.offset === null;
+      return parsed.micros >= MIN_MICROS && parsed.micros <= MAX_MICROS;
     }
     case "number_range":
       return validNumber(field, raw);
@@ -233,7 +244,11 @@ export function validRelationValue(field: FieldMeta, raw: string): boolean {
   if (raw === "" || raw.includes("\u0000")) return false;
   switch (field.relation?.value_type) {
     case "integer":
-      return INTEGER_KEY.test(raw);
+      // Within the foreign-key column's range, as the server parses it.
+      return INTEGER_KEY.test(raw) && withinIntegerRange(field, raw);
+    case "decimal":
+      // Plain notation, like a number bound.
+      return raw.length <= MAX_NUMBER_LENGTH && NUMBER.test(raw);
     case "uuid":
       return UUID_KEY.test(raw);
     default:

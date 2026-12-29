@@ -218,7 +218,9 @@ export function useChoiceLabel(identity: string, field: string, value: string, e
       api.get<ChoicesResponse>(choicesPath(identity, field), { params: { value }, signal }),
     enabled,
     staleTime: 30_000,
-    select: (data) => data.items.find((item) => item.value === value)?.label,
+    // The one item is the answer for this key, whatever its spelling: the
+    // server sends its canonical form (`7` for `007`).
+    select: (data) => data.items[0]?.label,
   });
 }
 

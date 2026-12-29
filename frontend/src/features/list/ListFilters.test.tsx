@@ -134,6 +134,18 @@ describe("relation filters", () => {
     expect(listCalls()[0]).toEqual({ page: 1, "filter[team_id]": "7" });
   });
 
+  it("labels a key the server writes another way (007 is 7)", async () => {
+    const { labelCalls } = setup("/models/users?filter[team_id]=007", {
+      label: () =>
+        Promise.resolve<ChoicesResponse>({ items: [{ value: "7", label: "Seven" }], total: 1 }),
+    });
+    const box = await screen.findByRole("combobox", { name: "Team" });
+    await waitFor(() => {
+      expect(box).toHaveValue("Seven");
+    });
+    expect(labelCalls()).toEqual(["007"]);
+  });
+
   it("shows the key itself when the lookup is refused (404), and still filters", async () => {
     const { listCalls } = setup("/models/users?filter[team_id]=8");
     const box = await screen.findByRole("combobox", { name: "Team" });
