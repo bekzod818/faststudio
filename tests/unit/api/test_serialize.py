@@ -13,7 +13,8 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from faststudio import Admin, ModelAdmin
-from faststudio.api._serialize import encode_pk, encode_value, format_label, parse_key, parse_pk
+from faststudio.api._serialize import encode_pk, encode_value, format_label, parse_pk
+from faststudio.query._keys import parse_key
 from faststudio.registry import RegisteredModel, label_field
 from tests._stubs import StubAuthBackend
 from tests.factories.models import Country, Gauge, Team, Ticket, User
