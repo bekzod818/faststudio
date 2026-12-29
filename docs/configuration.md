@@ -1613,8 +1613,9 @@ with more than one locale (`Admin(locales=...)`), host text can be given per
 locale. These options take `faststudio.i18n.LocalizedText`, a plain `str`
 (used in every locale) or a mapping from built-in locale codes to texts:
 `Admin(title=...)`, `ModelAdmin.name`, `name_plural` and the values of
-`column_labels` and `help_texts`, `@action(label=..., confirm=...)`, and the
-`title` of dashboard widgets.
+`column_labels` and `help_texts`, the labels of `choice_labels`
+([Enum choice labels](#enum-choice-labels)), `@action(label=..., confirm=...)`,
+and the `title` of dashboard widgets.
 
 ```python
 from faststudio.actions import action
@@ -1665,6 +1666,69 @@ messages already on screen from an earlier save or request keep the
 language they were made in until the next attempt. With a single locale
 there is no switcher.
 
+### Enum choice labels
+
+An enum column's choices are labelled with their humanized member names
+(`IN_PROGRESS` is "In progress") in every language. `choice_labels` gives
+your own labels, per locale if you like (ADR-0033):
+
+```python
+import enum
+
+
+class ProductStatus(enum.Enum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
+class ProductAdmin(ModelAdmin, model=Product):
+    choice_labels = {
+        "status": {
+            ProductStatus.PUBLISHED: {
+                "en": "Published",
+                "uz": "Nashr qilingan",
+                "ru": "Опубликован",
+            },
+            "DRAFT": {"en": "Draft", "uz": "Qoralama", "ru": "Черновик"},
+            # ARCHIVED is left out: it stays "Archived" in every language.
+        },
+    }
+```
+
+- **Fields.** Each key is an enum column of the model (`sqlalchemy.Enum`,
+  also behind a `TypeDecorator`), visible (not in `exclude`).
+- **Choices.** Each inner key is an enum member, or the choice's wire
+  value: the member **name** for a Python enum (`"DRAFT"`), or the string
+  of a `sqlalchemy.Enum` declared with strings (`Enum("draft",
+  "published")`). Naming the same choice twice, once as a member and once
+  as its name, is an error. For a `StrEnum` (or any enum whose values are
+  strings), a key equal to a member's value but not to its name fails, and
+  the message names the member: the wire uses names, not values.
+- **Labels.** A plain `str` (every locale) or a mapping per locale, with
+  the same rules as `column_labels` ([Localized text](#localized-text)): at
+  most 100 characters, no control or invisible formatting characters, a
+  text for `default_locale` or `"en"`.
+- **Partial.** Choices you leave out keep their humanized name.
+- **Type annotations.** The option is typed
+  `ClassVar[Mapping[str, Mapping[enum.Enum | str, LocalizedText]]]`. A
+  mapping's key type must match exactly for mypy, so annotate the inner
+  mapping as `dict[enum.Enum | str, LocalizedText]`, not
+  `dict[ProductStatus, ...]`; an unannotated literal needs nothing.
+- **Where they show.** List cells, the record page, the form select (and
+  the `radio` widget), list filters, dashboard charts and their "Show as
+  table" view, all in the request's language.
+- **Labels only.** Wire values never change: filters
+  (`filter[status]=PUBLISHED`), writes, list and record data, exports and
+  stored data keep the member names. Exports write values, as before; only
+  their headers are localized (in `default_locale`).
+- **Refused at startup** (`ConfigurationError`): an unknown or excluded
+  field, a relationship, a field that is not an enum column, an Enum
+  **foreign key** (its values are keys of another table, so it has no
+  choices of its own), an unknown choice, an empty mapping, and a field
+  mapped by a `FieldAdapter`: an adapter's `choices` carry its labels, so a
+  field never has two sources of labels.
+
 ## `ModelAdmin` options
 
 Declare with `class UserAdmin(ModelAdmin, model=User)` and register with
@@ -1708,6 +1772,7 @@ read-only (see `docs/api-contract.md`).
 | `readonly_fields` | `()` | shown, never writable |
 | `exclude` | `()` | never shown, searched, filtered, sorted or writable; cannot appear in any other option; the primary key cannot be excluded; every attribute mapped to an excluded column must be excluded too |
 | `column_labels` | `{}` | `{field: label}` display labels; each label a str or a mapping per locale ([Localized text](#localized-text)) |
+| `choice_labels` | `{}` | `{field: {choice: label}}` labels for the choices of enum columns; a choice is an enum member or its wire value (member name, or the string of a string `Enum`); each label a str or a mapping per locale; choices left out keep their humanized name; labels only, wire values never change (see [Enum choice labels](#enum-choice-labels)) |
 | `help_texts` | `{}` | `{field: text}` help text shown under the form field, replacing the column comment; each text a str or a mapping per locale ([Localized text](#localized-text)), at most 500 characters counted before surrounding whitespace is stripped, no control or invisible formatting characters; a column comment used instead is cleaned rather than refused (control and invisible formatting characters dropped, line breaks and tabs turned into spaces, cut to 500 characters); fields as for `column_labels` (opted-in many-to-many fields included, excluded fields refused); **published to the browser** |
 | `many_to_many` | `()` | many-to-many relationships shown as editable fields; each must be a plain association table (see [Many-to-many fields](#many-to-many-fields)); unlisted relationships stay invisible |
 | `many_to_many_limits` | `{}` | most related keys per many-to-many field, default 500, 1–10 000; keys must be listed in `many_to_many` |
