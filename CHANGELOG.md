@@ -116,6 +116,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     `400 invalid_query`. Decimal and float values compare exactly, whatever
     the column's precision. Exports take the same filters; dashboard
     `where` accepts relation values (as strings) but not ranges;
+  - a `Float` foreign key to a primary key is a `relation` that accepts
+    only `null` (no float key can be parsed); `register()` logs a warning
+    when one is in `list_filter`;
   - the choices endpoint answers a view-only admin for a `relation`
     filter in `list_filter` (view on the target is still needed; any other
     field stays `403`), and takes `?value=<key>` to return one choice, after the

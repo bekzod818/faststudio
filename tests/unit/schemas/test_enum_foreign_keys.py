@@ -1,4 +1,4 @@
-"""Foreign keys of Enum and Boolean type at `register()` (#172, ADR-0032 §1 precedence).
+"""Foreign keys of Enum, Boolean and Float type at `register()` (#172, ADR-0032 §1 precedence).
 
 A foreign key's field type is `foreign_key`; its writes are validated with
 the column's own type. An Enum or Boolean foreign key keeps the filter kind
@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import enum
 import json
+import logging
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
-from sqlalchemy import Boolean, Enum, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Enum, Float, ForeignKey, Integer, String
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from faststudio import Admin, ModelAdmin
+from faststudio.introspection._filters import filter_kind
 from faststudio.registry import RegisteredModel
 from faststudio.schemas._dynamic import WriteSchema
 from faststudio.schemas._meta import build_model_meta
@@ -54,6 +56,12 @@ class Switch(_Base):
     on: Mapped[bool] = mapped_column(Boolean, primary_key=True, autoincrement=False)
 
 
+class Gauge(_Base):
+    __tablename__ = "u_gauges"
+
+    ratio: Mapped[float] = mapped_column(Float, primary_key=True)
+
+
 class Badge(_Base):
     __tablename__ = "u_badges"
 
@@ -66,6 +74,7 @@ class Badge(_Base):
     )
     letter: Mapped[str | None] = mapped_column(ForeignKey("u_letters.letter"))
     switch: Mapped[bool | None] = mapped_column(ForeignKey("u_switches.on"))
+    gauge: Mapped[float | None] = mapped_column(ForeignKey("u_gauges.ratio"))
     name: Mapped[str] = mapped_column(String(20), default="")
 
 
@@ -148,3 +157,20 @@ def test_enum_and_boolean_foreign_keys_keep_the_choice_kind(admin: Admin) -> Non
         relation = fields[name].relation
         assert relation is not None
         assert relation.value_type == ("boolean" if name == "switch" else "enum")
+
+
+def test_a_float_foreign_key_filter_warns(admin: Admin, caplog: pytest.LogCaptureFixture) -> None:
+    """Its kind stays `relation`, but no float key parses, so only `null` filters."""
+    with caplog.at_level(logging.WARNING, logger="faststudio"):
+        registered = _register(admin, list_filter=("gauge",))
+    assert filter_kind(registered.field_specs["gauge"]) == "relation"
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("'gauge'" in m and "float" in m for m in warnings), warnings
+
+
+def test_a_float_foreign_key_outside_list_filter_does_not_warn(
+    admin: Admin, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="faststudio"):
+        _register(admin, list_filter=("rank",))
+    assert not [r for r in caplog.records if "gauge" in r.getMessage()]

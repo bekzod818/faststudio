@@ -704,7 +704,11 @@ class OrderAdmin(ModelAdmin, model=Order):
   or `Enum` foreign key keeps the kind 1.0 gave it (`choice`), and is not a
   relation. The choices endpoint answers a view-only admin only for
   `relation` filters. Writes to an `Enum` foreign key take a member
-  name, like an enum field.
+  name, like an enum field. A `Float` foreign key to a primary key is a
+  `relation`, but no float key can be parsed, so its filter accepts only
+  `null` (no value) and every other value is `400` (`items/{pk}` cannot
+  address a float key either); FastStudio logs a warning at startup when
+  one is in `list_filter`. Filter on another column instead.
 - **Ranges** take either bound or both; both are inclusive. Decimal and
   float bounds compare exactly with the stored value, whatever the
   column's precision (`9.991` is above a stored `9.99`). A single-precision
