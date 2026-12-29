@@ -111,7 +111,7 @@ def test_foreign_keys_that_are_not_relations_keep_their_column_kind(make: Any) -
     picks = {
         "identity": "picks",
         "list_filter": ("shop_number", "shop_id", "tier", "toggle"),
-        "readonly_fields": ("tier",),  # an Enum foreign key has no write schema
+        "readonly_fields": ("tier",),  # as 1.0 needed (#172); filters do not need writes
     }
     admin.register(type("PickAdmin", (ModelAdmin,), picks, model=Pick))
     registry = admin._registry

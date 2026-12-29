@@ -703,7 +703,8 @@ class OrderAdmin(ModelAdmin, model=Order):
   integer one is a `number_range`, a date one a `date_range`. A `Boolean`
   or `Enum` foreign key keeps the kind 1.0 gave it (`choice`), and is not a
   relation. The choices endpoint answers a view-only admin only for
-  `relation` filters.
+  `relation` filters. Writes to an `Enum` foreign key take a member
+  name, like an enum field.
 - **Ranges** take either bound or both; both are inclusive. Decimal and
   float bounds compare exactly with the stored value, whatever the
   column's precision (`9.991` is above a stored `9.99`). A single-precision

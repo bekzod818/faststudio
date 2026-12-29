@@ -86,8 +86,8 @@ class PickAdmin(ModelAdmin, model=Pick):
     # their 1.0 kind (`choice`, as 1.0 reports them), so they are not relation
     # filters. `shop_id` is one.
     list_filter = ("tier", "toggle", "shop_id")
-    # An Enum-typed foreign key cannot be written today (its write schema has
-    # no choices), so it is read-only here; filters do not need writes.
+    # Read-only here (an Enum-typed foreign key failed `register()` otherwise
+    # before #172); filters do not need writes.
     readonly_fields = ("tier",)
 
 
