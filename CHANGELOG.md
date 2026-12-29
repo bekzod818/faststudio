@@ -106,15 +106,15 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     `datetime_range`, `number_range`; `filter[f][gte]=` and/or
     `filter[f][lte]=`, both inclusive). Composite foreign keys and other
     columns still fail startup. Values are parsed before any SQL runs:
-    keys with the key's type, `YYYY-MM-DD` dates, ISO 8601 datetimes with
+    keys with the foreign-key column's own type and range, `YYYY-MM-DD` dates, ISO 8601 datetimes with
     the write rules for offsets (converted to UTC on aware columns, refused
     on naive ones), plain-notation numbers of at most 40 characters
     checked against the column; anything else is `400 invalid_query`.
     Exports take the same filters; dashboard `where` accepts relation
     values but not ranges;
-  - the choices endpoint answers a view-only admin for a field in
-    `list_filter` (view on the target is still needed; any other field
-    stays `403`), and takes `?value=<key>` to return one choice, after the
+  - the choices endpoint answers a view-only admin for a `relation`
+    filter in `list_filter` (view on the target is still needed; any other
+    field stays `403`), and takes `?value=<key>` to return one choice, after the
     target's scope and view hook (`404` otherwise);
   - the SPA renders them next to the boolean and choice selects: a relation
     is the form's searchable picker (with "Empty" for a nullable column; a

@@ -693,8 +693,16 @@ class OrderAdmin(ModelAdmin, model=Order):
   still works on keys in the API, but the SPA shows no control for it (and
   ignores it in a link). A nullable column also offers "Empty". A key in a
   shared link is labelled with one lookup; if the admin may not see that
-  record, the picker shows the key itself. Composite foreign keys cannot be
-  filters (`ConfigurationError`).
+  record, the picker shows the key itself. A key value is parsed like a
+  write to the foreign-key column: with its type and, for an integer
+  column, its range. Composite foreign keys cannot be filters
+  (`ConfigurationError`).
+- **Other foreign keys.** A foreign key to a unique column that is not the
+  target's primary key has no relation, so it filters by its own type: an
+  integer one is a `number_range`, a date one a `date_range`. A `Boolean`
+  or `Enum` foreign key keeps the kind 1.0 gave it (`choice`), and is not a
+  relation. The choices endpoint answers a view-only admin only for
+  `relation` filters.
 - **Ranges** take either bound or both; both are inclusive. A `from` after a
   `to` is refused. Numbers are plain notation (no exponent, at most 40
   characters), checked against the column's type: an integer column refuses
