@@ -552,7 +552,17 @@ for create without view; see Authorization).
   - strings within the column length and at most 65 535 characters, no NUL;
   - integers as JSON integers or ASCII digit strings, within the column range;
   - floats: finite JSON numbers (no strings or booleans);
-  - decimals within precision/scale (strings or numbers);
+  - decimals within precision/scale (strings or numbers). A decimal must fit
+    its column's declared precision and scale exactly: no more fraction
+    digits than its scale (a `Numeric(p)` without a scale takes none), and
+    no more integer digits than p minus the scale. An unconstrained
+    `Numeric` takes at most 1000 digits on either side of the point. A zero
+    counts too, so `0E+999999` is refused. Otherwise the field gets a 422
+    `validation_error`, before any query. This applies to foreign-key and
+    many-to-many keys as well. MySQL creates an unconstrained `Numeric` as
+    `DECIMAL(10,0)`, which this check does not know yet (#179). There, MySQL
+    rounds a fraction and more than 10 integer digits fail with a `500`, so
+    declare a precision and scale on MySQL;
   - booleans: `true`/`false` only;
   - enums: member names;
   - dates and datetimes: ISO 8601 strings only (no timestamps). A naive column

@@ -244,16 +244,36 @@ async def test_dashboard_sums_use_plain_notation(api: httpx.AsyncClient) -> None
 
 
 @pytest.mark.parametrize("db", ["sqlite"], indirect=True)
-async def test_a_huge_exponent_stays_short(api: httpx.AsyncClient, sink: ListSink) -> None:
-    # An unconstrained Numeric accepts 1E+999999999 and SQLite stores it; the
-    # plain form would be a gigabyte. Responses and audit entries stay small.
+async def test_a_huge_exponent_stays_short(
+    api: httpx.AsyncClient, db: AsyncEngine, sink: ListSink
+) -> None:
+    # Writes refuse 1E+999999999 since #176 (more than 1000 digits), with a
+    # short answer and no audit entry.
     response = await api.post(
         f"{API}/models/ledger/items",
         json={"whole": "1", "unscaled": "1E+999999999"},
         headers={"x-faststudio-csrf": api.cookies["faststudio_csrftoken"], "origin": ORIGIN},
     )
-    assert len(response.content) < 4096, response.status_code
-    [event] = [e for e in sink.events if e.action == "create"]
-    assert len(repr(event.changes)) < 4096
+    assert response.status_code == 422, response.text
+    assert len(response.content) < 4096
+    assert [e for e in sink.events if e.action == "create"] == []
+    # SQLite still holds such a value when it was stored before #176 or
+    # outside the admin; the plain form would be a gigabyte. Responses and
+    # audit entries (the old value of an update) stay small.
+    async with AsyncSession(db) as session:
+        session.add(Ledger(id=4, whole=Decimal(1), unscaled=Decimal("1E+999999999")))
+        await session.commit()
+    record = await api.get(f"{API}/models/ledger/items/4")
+    assert record.status_code == 200, record.text
+    assert len(record.content) < 4096
     listed = await api.get(f"{API}/models/ledger/items")
     assert len(listed.content) < 8192
+    response = await api.patch(
+        f"{API}/models/ledger/items/4",
+        json={"unscaled": "2"},
+        headers={"x-faststudio-csrf": api.cookies["faststudio_csrftoken"], "origin": ORIGIN},
+    )
+    assert response.status_code == 200, response.text
+    [event] = [e for e in sink.events if e.action == "update"]
+    assert "unscaled" in event.changes
+    assert len(repr(event.changes)) < 4096

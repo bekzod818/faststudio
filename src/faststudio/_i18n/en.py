@@ -76,6 +76,9 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "issue.naive_datetime": "this field stores local time without a timezone",
     "issue.datetime_range": "the date and time is out of range in UTC",
     "issue.duplicate_keys": "must not contain duplicate keys",
+    "issue.decimal_fit": (
+        "must fit the column exactly: too many digits before or after the decimal point"
+    ),
     # --- Pydantic issues (`_i18n/issues.py`); English keeps Pydantic's own text
     "pydantic.missing": "Field required",
     "pydantic.extra_forbidden": "Extra inputs are not permitted",

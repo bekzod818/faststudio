@@ -43,6 +43,7 @@ from faststudio._i18n import Text
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec, enum_choices
 from faststudio.introspection._types import FieldType
+from faststudio.query._keys import fits_numeric
 from faststudio.schemas.contract import MAX_SAFE_INTEGER
 
 #: A pydantic annotation object (a "type form"; PEP 747 will give it a precise type).
@@ -154,11 +155,27 @@ def _integer(spec: FieldSpec) -> _Annotation:
     ]
 
 
+def _fits_column(precision: int | None, scale: int | None) -> Callable[[Decimal], Decimal]:
+    """Refuse a decimal its `Numeric(precision, scale)` column cannot hold exactly (#176)."""
+
+    def check(value: Decimal) -> Decimal:
+        if not fits_numeric(value, precision, scale):
+            msg = Text("issue.decimal_fit")
+            raise ValueError(msg)
+        return value
+
+    return check
+
+
 def _decimal(spec: FieldSpec) -> _Annotation:
+    # Pydantic's own checks come first and keep their issue types; the fit check
+    # catches what they miss: a fraction without a scale (PostgreSQL and MySQL
+    # round it), a zero with a huge exponent, more than 1000 digits unconstrained.
     return Annotated[
         Decimal,
         AllowInfNan(False),
         Field(max_digits=spec.precision, decimal_places=spec.scale),
+        AfterValidator(_fits_column(spec.precision, spec.scale)),
     ]
 
 
