@@ -23,7 +23,7 @@ from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._dashboard import ResolvedWidget, describe
-from faststudio._i18n import Text, scope_locale
+from faststudio._i18n import Text, scope_locale, translate
 from faststudio.api import _dashboard as numbers
 from faststudio.api._authz import resolve_permissions, viewable
 from faststudio.api._deps import DbSession
@@ -313,7 +313,8 @@ class _ChartQuery:
     async def _labels(self, spec: FieldSpec, keys: list[object]) -> dict[object, str]:
         """Return labels by wire key: enum choice labels, or foreign-key labels by list rules."""
         if spec.relation is None:
-            return {choice.value: choice.label for choice in spec.choices or ()}
+            locale = scope_locale(self.request.scope)  # `choice_labels` (ADR-0033)
+            return {choice.value: translate(choice.label, locale) for choice in spec.choices or ()}
         rows = [SimpleNamespace(**{spec.name: key}) for key in keys]
         found = await relation_labels(
             self.session,

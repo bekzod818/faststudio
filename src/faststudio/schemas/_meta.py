@@ -122,7 +122,7 @@ def build_model_meta(
         pk_fields=list(registered.pk_fields),
         list_display=list(registered.list_display),
         search_fields=list(registered.search_fields),
-        list_filter=[_filter_meta(field, specs[field]) for field in registered.list_filter],
+        list_filter=[_filter_meta(field, specs[field], locale) for field in registered.list_filter],
         ordering=[f"-{f}" if desc else f for f, desc in registered.ordering],
         sortable_fields=list(registered.sortable_fields),
         page_size=registered.page_size,
@@ -185,19 +185,20 @@ def _related_meta(
     return result
 
 
-def _choices(spec: FieldSpec) -> list[ChoiceMeta] | None:
+def _choices(spec: FieldSpec, locale: str) -> list[ChoiceMeta] | None:
+    """Choices with labels in `locale` (`choice_labels`, ADR-0033); values never change."""
     if spec.choices is None:
         return None
-    return [ChoiceMeta(value=c.value, label=c.label) for c in spec.choices]
+    return [ChoiceMeta(value=c.value, label=translate(c.label, locale)) for c in spec.choices]
 
 
-def _filter_meta(field: str, spec: FieldSpec) -> FilterMeta:
+def _filter_meta(field: str, spec: FieldSpec, locale: str) -> FilterMeta:
     """`choices` is filled for `choice` only; a relation's target is in its `FieldMeta`."""
     kind = filter_kind(spec)
     if kind is None:  # pragma: no cover - refused at register()
         msg = f"list_filter: {field!r} has no filter kind"
         raise AssertionError(msg)
-    choices = (_choices(spec) or []) if kind == "choice" else []
+    choices = (_choices(spec, locale) or []) if kind == "choice" else []
     return FilterMeta(field=field, kind=kind, choices=choices)
 
 
@@ -257,7 +258,7 @@ def _field_meta(
         max_length=spec.max_length,
         min_value=_safe_int(spec.min_value),
         max_value=_safe_int(spec.max_value),
-        choices=_choices(spec),
+        choices=_choices(spec, locale),
         relation=_relation_meta(spec.relation, registry, visible) if spec.relation else None,
         timezone=spec.timezone,
         precision=spec.precision,

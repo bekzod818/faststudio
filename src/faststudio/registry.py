@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import enum
 import inspect
 import logging
 import re
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from sqlalchemy import Column
+from sqlalchemy import Column, Enum
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import NoReferenceError
 from sqlalchemy.orm import Mapper, RelationshipDirection
@@ -40,6 +41,7 @@ from faststudio.introspection._columns import (
 )
 from faststudio.introspection._fields import (
     MAX_HELP_TEXT_LENGTH,
+    Choice,
     FieldSpec,
     build_field_spec,
     humanize,
@@ -435,6 +437,7 @@ class _Validator:
             for key, spec in field_specs.items()
         }
         field_specs = self._with_widgets(field_specs)
+        field_specs = self._choice_labels(field_specs, adapted)
         can_create = self._flag("can_create")
         can_export = self._flag("can_export")
         if can_create:
@@ -1257,6 +1260,94 @@ class _Validator:
                 option, check_localized(text, option, self._long_text, self.fail)
             )
         return MappingProxyType(result)
+
+    def _choice_labels(
+        self, specs: dict[str, FieldSpec], adapted: Mapping[str, FieldAdapter]
+    ) -> dict[str, FieldSpec]:
+        """Apply `ModelAdmin.choice_labels` to enum columns' choices (ADR-0033 §1).
+
+        Only the labels change: each choice keeps its wire value.
+        """
+        value: object = self.option("choice_labels")
+        if not isinstance(value, Mapping):
+            raise self.fail(
+                "choice_labels must be a mapping of field name to a mapping of choice to label."
+            )
+        result = dict(specs)
+        for key, labels in value.items():
+            field = self._field_name("choice_labels", key, allow_m2m=True)
+            if field in self.excluded:
+                raise self.fail(f"choice_labels: {field!r} is excluded and cannot be used here.")
+            if field in adapted:
+                raise self.fail(
+                    f"choice_labels: {field!r} uses a field adapter; its labels come from "
+                    "FieldAdapter.choices."
+                )
+            spec = specs.get(field)  # None: a many-to-many field
+            if (
+                spec is not None
+                and spec.relation is not None
+                and spec.relation.value_type == "enum"
+            ):
+                raise self.fail(
+                    f"choice_labels: {field!r} is a foreign key; its values are keys of another "
+                    "table, so it has no choices to label."
+                )
+            if spec is None or spec.type != "enum" or spec.choices is None:
+                kind = "many_to_many" if spec is None else spec.type
+                raise self.fail(f"choice_labels: {field!r} is not an enum column; it is {kind!r}.")
+            option = f"choice_labels[{field!r}]"
+            if not isinstance(labels, Mapping) or not labels:
+                raise self.fail(
+                    f"{option} must be a non-empty mapping of enum member or name to label."
+                )
+            wires = tuple(choice.value for choice in spec.choices)
+            resolved: dict[str, str] = {}
+            for choice, label in labels.items():
+                wire = self._choice_wire(option, spec, wires, choice)
+                if wire in resolved:
+                    raise self.fail(
+                        f"{option}: {wire!r} is given twice (as a member and as its name)."
+                    )
+                resolved[wire] = self._localized(f"{option}[{wire!r}]", label)
+            result[field] = dataclasses.replace(
+                spec,
+                choices=tuple(
+                    Choice(c.value, resolved.get(c.value, c.label)) for c in spec.choices
+                ),
+            )
+        return result
+
+    def _choice_wire(
+        self, option: str, spec: FieldSpec, wires: tuple[str, ...], choice: object
+    ) -> str:
+        """Return the wire value a `choice_labels` key names: a member, its name, or a string."""
+        type_ = base_type(spec.column.type)
+        enum_class = type_.enum_class if isinstance(type_, Enum) else None
+        if isinstance(choice, enum.Enum):  # before `str`: a StrEnum member is both
+            shown = f"{type(choice).__name__}.{choice.name}"
+            if enum_class is None:
+                listed = ", ".join(repr(w) for w in wires)
+                raise self.fail(
+                    f"{option}: {shown} is not one of its choices; this enum is declared "
+                    f"with strings: {listed}."
+                )
+            if not isinstance(choice, enum_class):
+                raise self.fail(f"{option}: {shown} is not a member of {enum_class.__name__}.")
+            return choice.name
+        if not isinstance(choice, str):
+            raise self.fail(f"{option}: keys must be enum members or str, got {choice!r}.")
+        if choice in wires:
+            return choice
+        if enum_class is not None:
+            for member in enum_class:
+                if member.value == choice:
+                    raise self.fail(
+                        f"{option}: {choice!r} is the value of {enum_class.__name__}."
+                        f"{member.name}; use the member or its name {member.name!r}."
+                    )
+        listed = ", ".join(repr(w) for w in wires)
+        raise self.fail(f"{option}: unknown choice {choice!r}; the choices are {listed}.")
 
     def _page_size(self) -> int:
         size: object = self.option("page_size")
