@@ -116,6 +116,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     `400 invalid_query`. Decimal and float values compare exactly, whatever
     the column's precision. Exports take the same filters; dashboard
     `where` accepts relation values (as strings) but not ranges;
+  - a `Float` foreign key to a primary key is a `relation` that accepts
+    only `null` (no float key can be parsed); `register()` logs a warning
+    when one is in `list_filter`;
   - the choices endpoint answers a view-only admin for a `relation`
     filter in `list_filter` (view on the target is still needed; any other
     field stays `403`), and takes `?value=<key>` to return one choice, after the
@@ -173,6 +176,12 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     ([#161](https://github.com/bekzod818/faststudio/issues/161));
   - a disabled select looks disabled, like other fields
     ([#134](https://github.com/bekzod818/faststudio/issues/134)).
+- `register()` no longer fails with `AssertionError` on a model whose
+  foreign-key column has an `Enum` type; `readonly_fields` or `exclude` is
+  no longer needed. Writes to the field take an enum member name, like an
+  enum field, and are refused otherwise (`422`). The field stays a
+  `foreign_key` with its `choice` list filter, as in 1.0
+  ([#172](https://github.com/bekzod818/faststudio/issues/172)).
 
 ### Documentation
 

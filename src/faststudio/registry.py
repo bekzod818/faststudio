@@ -641,7 +641,17 @@ class _Validator:
         """Refuse a `list_filter` field no filter kind covers (ADR-0032 §1)."""
         for field in list_filter:
             spec = field_specs[field]
-            if filter_kind(spec) is not None:
+            kind = filter_kind(spec)
+            relation = spec.relation if kind == "relation" else None
+            if relation is not None and relation.value_type == "float":
+                logger.warning(
+                    "%s: list_filter %r is a foreign key of float type; no float key "
+                    "can be parsed, so the filter accepts only 'null' (see "
+                    'docs/configuration.md, "Other foreign keys").',
+                    self.label,
+                    field,
+                )
+            if kind is not None:
                 continue
             if is_composite_key_part(spec):
                 raise self.fail(

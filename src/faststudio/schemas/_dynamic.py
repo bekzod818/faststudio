@@ -41,7 +41,7 @@ from sqlalchemy import Enum
 
 from faststudio._i18n import Text
 from faststudio.introspection._columns import base_type
-from faststudio.introspection._fields import FieldSpec
+from faststudio.introspection._fields import FieldSpec, enum_choices
 from faststudio.introspection._types import FieldType
 from faststudio.schemas.contract import MAX_SAFE_INTEGER
 
@@ -163,8 +163,11 @@ def _decimal(spec: FieldSpec) -> _Annotation:
 
 
 def _enum(spec: FieldSpec) -> _Annotation:
-    names = tuple(choice.value for choice in spec.choices or ())
     type_ = base_type(spec.column.type)
+    # An Enum-typed foreign key has field type `foreign_key` and no `choices`
+    # (ADR-0032 §1, precedence): its values come from the column type (#172).
+    choices = spec.choices if spec.relation is None else enum_choices(type_)
+    names = tuple(choice.value for choice in choices or ())
     # An adapter's to_python receives the choice value itself (ADR-0019 §1).
     enum_class = type_.enum_class if isinstance(type_, Enum) and spec.adapter is None else None
     convert: Callable[[str], object] = (

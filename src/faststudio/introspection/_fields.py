@@ -184,7 +184,7 @@ def build_field_spec(
         max_length=type_.length if own_type == "string" and isinstance(type_, String) else None,
         min_value=min_value,
         max_value=max_value,
-        choices=_choices(type_) if field_type == "enum" else None,
+        choices=enum_choices(type_) if field_type == "enum" else None,
         relation=Relation(target, own_type) if target is not None else None,
         timezone=bool(type_.timezone)
         if own_type == "datetime" and isinstance(type_, DateTime)
@@ -428,8 +428,13 @@ def _int_range(type_: object) -> tuple[int, int]:
     return _INT_DEFAULT_RANGE
 
 
-def _choices(type_: object) -> tuple[Choice, ...]:
-    if not isinstance(type_, Enum):  # pragma: no cover - guarded by the caller
+def enum_choices(type_: object) -> tuple[Choice, ...]:
+    """Return the choices of an ``Enum`` column type: member names, humanized labels.
+
+    Also used for the write schema of an Enum-typed foreign key (#172), whose
+    `FieldSpec.choices` stay ``None`` because its field type is ``foreign_key``.
+    """
+    if not isinstance(type_, Enum):  # pragma: no cover - guarded by the callers
         return ()
     if type_.enum_class is not None:
         names = [member.name for member in type_.enum_class]
