@@ -181,11 +181,21 @@ def test_where_accepts_relation_values(make: Any) -> None:
     assert dict(second.filters) == {"shop_id": None, "code": "AB"}
 
 
-@pytest.mark.parametrize("value", ["x", "1.5", True, "null"])
+@pytest.mark.parametrize("value", ["x", "1.5", "null"])  # True: see the next test
 def test_where_refuses_bad_relation_values(make: Any, value: str | bool) -> None:
     field = "home_shop_id"  # not nullable: "null" is refused too
     admin: Admin = make([Metric(Sale, "W", where={field: value})])
     with pytest.raises(ConfigurationError, match=r"the value is not one of the filter's"):
+        admin.register(_sale_admin(list_filter=(field,)))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("code", True), ("code", False), ("shop_id", True), ("home_shop_id", True)]
+)
+def test_where_takes_relation_keys_as_strings(make: Any, field: str, value: bool) -> None:
+    """`True` is not the key "true": refused at startup (a non-str value is, already)."""
+    admin: Admin = make([Metric(Sale, "W", where={field: value})])
+    with pytest.raises(ConfigurationError, match=r"a relation filter takes its key as a string"):
         admin.register(_sale_admin(list_filter=(field,)))
 
 

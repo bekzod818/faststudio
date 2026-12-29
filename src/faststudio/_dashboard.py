@@ -219,10 +219,16 @@ class _Resolver:
                 raise self.fail(
                     f"where: {name!r} is not in list_filter; where uses the list's filters."
                 )
-            if filter_kind(self.registered.field_specs[name]) in RANGE_KINDS:
+            kind = filter_kind(self.registered.field_specs[name])
+            if kind in RANGE_KINDS:
                 raise self.fail(
                     f"where: {name!r} is a range filter; where takes only equality "
                     "filters (boolean, choice or relation) in this version (ADR-0032)."
+                )
+            if kind == "relation" and not (value is None or isinstance(value, str)):
+                raise self.fail(
+                    f"where[{name!r}]: a relation filter takes its key as a string "
+                    "(like the list's filter[...] parameter), or None."
                 )
             raw = "null" if value is None else ("true" if value else "false")
             if isinstance(value, str):

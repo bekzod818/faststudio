@@ -717,7 +717,9 @@ class OrderAdmin(ModelAdmin, model=Order):
 - Anything else in `list_filter` (text, JSON, UUID, `Time`, uploads,
   dialect-dependent types) is a `ConfigurationError` at `register()`.
 - Exports take the same filters. Dashboard `where` accepts boolean, choice
-  and relation filters, not ranges (a `ConfigurationError`).
+  and relation filters, not ranges (a `ConfigurationError`). A relation
+  value is the key as a string (`{"customer_id": "7"}`) or `None`; `True`
+  or `False` there is a `ConfigurationError`.
 
 ### Time zones in datetime filters
 
