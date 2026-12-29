@@ -70,6 +70,16 @@
       "builtins.BaseException"
     ]
   },
+  "faststudio.storage.StorageFull": {
+    "aliases": [],
+    "mro": [
+      "faststudio.storage.StorageFull",
+      "faststudio.storage.StorageUnavailable",
+      "faststudio.exceptions.FastStudioError",
+      "builtins.Exception",
+      "builtins.BaseException"
+    ]
+  },
   "faststudio.storage.StorageUnavailable": {
     "aliases": [],
     "mro": [

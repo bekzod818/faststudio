@@ -163,7 +163,7 @@ app covering every field type:
 | `audit_log` | – | `None` | Audit log sink, e.g. `faststudio.contrib.audit.DatabaseAuditSink`. |
 | `session_store` | – | `None` | Server-side sessions, e.g. `faststudio.contrib.sessions.DatabaseSessionStore` (logout revokes copies of a cookie). |
 | `field_adapters` | – | `()` | Make other column types editable (`faststudio.fields`; `TIME` for `Time` columns). |
-| `storage` | – | `None` | Where uploaded files are kept, e.g. `faststudio.storage.LocalStorage(root)`. |
+| `storage` | – | `None` | Where uploaded files are kept, e.g. `faststudio.storage.LocalStorage(root)` (optionally with a total size, `quota_bytes=`). |
 | `dashboard` | – | `()` | Home page widgets (`faststudio.dashboard`: `Metric`, `RecentRecords`, `Chart`), at most 24. |
 | `locales` | – | `("en",)` | UI and API languages, from `"en"`, `"uz"` and `"ru"`, as a tuple; each request uses the best match for `Accept-Language` (ADR-0025). |
 | `default_locale` | – | `None` | The locale used when none matches; one of `locales`. `None` means the first. |

@@ -78,6 +78,30 @@ def test_deletes_only_old_unreferenced_files(terminal: FakeTerminal, db: str, ro
     assert event.changes["deleted"] == 1
 
 
+def test_pruning_lowers_the_quota_usage(terminal: FakeTerminal, db: str, root: Path) -> None:
+    """`pruneuploads` deletes through `Storage.delete`, so the quota's ledger follows."""
+    quota = LocalStorage(root, quota_bytes=10**6)
+
+    def store(name: str, *, days: float, size: int) -> str:
+        key = new_key(name)
+        _run(quota.save(key, _chunks(b"q" * size)))
+        when = (datetime.now(UTC) - timedelta(days=days)).timestamp()
+        os.utime(root / key, (when, when))
+        return key
+
+    old = store("old.txt", days=3, size=300)
+    recent = store("recent.txt", days=0.5, size=40)
+    held = store("held.png", days=3, size=5)
+    _hold(db, photo=held)
+    ledger = root / ".faststudio-usage"
+    assert ledger.read_text(encoding="ascii") == "345\n"
+    argv = ["pruneuploads", "--app", f"{APP}:uploads_quota", "--older-than", "1"]
+    assert cli(terminal, *argv, "--yes") == 0, terminal.text
+    assert _keys(root) == {recent, held}
+    assert old not in _keys(root)
+    assert ledger.read_text(encoding="ascii") == "45\n"
+
+
 def test_dry_run_lists_and_deletes_nothing(terminal: FakeTerminal, db: str, root: Path) -> None:
     old = _store(root, "old.txt", days=3)
     argv = ["pruneuploads", "--app", f"{APP}:uploads", "--older-than", "1", "--dry-run"]

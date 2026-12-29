@@ -358,6 +358,11 @@ def uploads() -> Admin:
     return _uploads(LocalStorage(STORAGE_ROOT))
 
 
+def uploads_quota() -> Admin:
+    """As `uploads`, with an upload quota (its ledger is in `STORAGE_ROOT`)."""
+    return _uploads(LocalStorage(STORAGE_ROOT, quota_bytes=10**6))
+
+
 class _NoKeys:
     """A storage without the optional `keys()`."""
 

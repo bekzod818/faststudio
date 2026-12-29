@@ -29,6 +29,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     ),
     "error.internal_error": "Внутренняя ошибка сервера.",
     "error.service_unavailable": "Необходимый сервис недоступен. Повторите попытку чуть позже.",
+    "error.storage_full": "Хранилище файлов заполнено.",
     "error.cross_origin": "Запрос с другого источника отклонён.",
     "error.still_referenced": "На эту запись ещё ссылаются связанные записи.",
     "error.upload_running": "Ваша загрузка ещё не завершена.",

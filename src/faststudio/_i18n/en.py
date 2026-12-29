@@ -32,6 +32,7 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "error.export_too_large": "Too many rows to export; narrow the list with search or filters.",
     "error.internal_error": "Internal server error.",
     "error.service_unavailable": "A required service is unavailable. Try again shortly.",
+    "error.storage_full": "The file storage is full.",
     "error.cross_origin": "Cross-origin request rejected.",
     "error.still_referenced": "Related records still reference this record.",
     "error.upload_running": "An upload of yours is still running.",

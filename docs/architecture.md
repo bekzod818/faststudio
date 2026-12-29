@@ -117,7 +117,7 @@ at 0.6.0). The whole list is frozen at 1.0.0 (ADR-0030 "Public API at
 | `faststudio.audit` | `AuditEvent`, `AuditSink`, `visible_events` (ADR-0016) |
 | `faststudio.sessions` | `SessionStore`, `StoredSession`, `StoreUnavailable`, `InMemorySessionStore` (ADR-0017) |
 | `faststudio.fields` | `FieldAdapter`, `TIME` (ADR-0019) |
-| `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; frozen at 0.5.0) |
+| `faststudio.storage` | `Storage`, `LocalStorage`, `Upload`, `StorageUnavailable` (ADR-0023; frozen at 0.5.0); `StorageFull` (from 1.1, ADR-0031 §4) |
 | `faststudio.dashboard` | `Metric`, `RecentRecords`, `Chart` (ADR-0024; frozen at 0.5.0) |
 | `faststudio.i18n` | `LocalizedText`, `request_locale` (ADR-0025; frozen at 0.6.0; not re-exported from `faststudio`) |
 | `faststudio.theme` | `Theme` (ADR-0026; frozen at 0.6.0; not re-exported from `faststudio`) |

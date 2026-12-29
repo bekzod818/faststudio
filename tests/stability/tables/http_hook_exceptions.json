@@ -39,6 +39,9 @@
       "StoreUnavailable from SessionStore.create, change password",
       "StoreUnavailable from SessionStore.revoke, change password"
     ],
+    "api/uploads.py:_store: isinstance StorageFull": [
+      "StorageFull from Storage.save, upload"
+    ],
     "api/uploads.py:_store: isinstance StorageUnavailable": [
       "StorageUnavailable from Storage.save, upload"
     ],
@@ -128,6 +131,12 @@
       "exception": "RateLimiterUnavailable",
       "request": "POST /api/v1/auth/login",
       "status": 200
+    },
+    "StorageFull from Storage.save, upload": {
+      "code": "storage_full",
+      "exception": "StorageFull",
+      "request": "POST /api/v1/models/books/fields/cover/upload",
+      "status": 507
     },
     "StorageUnavailable from Storage.delete, replacing a file": {
       "exception": "StorageUnavailable",

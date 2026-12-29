@@ -28,7 +28,8 @@ export type ErrorCode =
   | "rate_limited"
   | "export_too_large"
   | "internal_error"
-  | "service_unavailable";
+  | "service_unavailable"
+  | "storage_full";
 /**
  * This interface was referenced by `FastStudioContract`'s JSON-Schema
  * via the `definition` "JsonValue".

@@ -401,6 +401,8 @@ def test_hook_exceptions_cover_the_documented_behaviour() -> None:
     }
     for name in ("RateLimiterUnavailable", "StoreUnavailable", "StorageUnavailable"):
         assert (503, "service_unavailable") in by_class[name], name
+    # ADR-0031 §4: a host storage's own quota, mapped before the 503.
+    assert by_class["StorageFull"] == {(507, "storage_full")}
 
 
 def test_post_commit_failures_answer_what_happened() -> None:

@@ -4304,6 +4304,13 @@
           "has_default": false,
           "kind": "positional-or-keyword",
           "name": "root"
+        },
+        {
+          "annotation": "int | None",
+          "default": null,
+          "has_default": true,
+          "kind": "keyword-only",
+          "name": "quota_bytes"
         }
       ],
       "returns": "None"
@@ -4391,6 +4398,17 @@
     "kind": "protocol",
     "public": true,
     "see": "python_protocols"
+  },
+  "faststudio.storage.StorageFull": {
+    "aliases": [],
+    "attributes": {},
+    "bases": [
+      "faststudio.storage.StorageUnavailable"
+    ],
+    "init": null,
+    "kind": "exception",
+    "members": {},
+    "public": true
   },
   "faststudio.storage.StorageUnavailable": {
     "aliases": [],

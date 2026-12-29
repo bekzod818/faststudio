@@ -41,7 +41,7 @@ from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue
 from faststudio.schemas.contract import UploadResponse
 from faststudio.security.headers import mark_download
-from faststudio.storage import Storage, StorageUnavailable, Upload
+from faststudio.storage import Storage, StorageFull, StorageUnavailable, Upload
 
 logger = logging.getLogger("faststudio.api")
 
@@ -133,6 +133,9 @@ async def _store(request: Request, storage: Storage, upload: Upload, name: str) 
             raise _too_large(upload) from None
         if isinstance(exc, ClientDisconnect):
             raise  # answered quietly by the app's disconnect handler
+        if isinstance(exc, StorageFull):  # before its base, StorageUnavailable (ADR-0031 §4)
+            logger.warning("Upload storage full")
+            raise ApiError(507, "storage_full") from None
         if isinstance(exc, StorageUnavailable):
             logger.warning("Upload storage unavailable")
             raise ApiError(503, "service_unavailable") from None
