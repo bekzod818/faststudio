@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
-
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import ColumnElement, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +18,6 @@ from faststudio.api._scope import Scope
 from faststudio.api._serialize import (
     encode_pk,
     format_label,
-    parse_pk,
     relation_labels,
     to_row,
 )
@@ -31,7 +28,6 @@ from faststudio.api.errors import ApiError
 from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
 from faststudio.introspection._filters import filter_kind
-from faststudio.query._keys import fits_numeric
 from faststudio.query._list import (
     children_criterion,
     choices_statements,
@@ -334,14 +330,8 @@ async def _one_choice(
     A missing key, a row outside the scope and a row the view hook refuses are
     the same 404, so the lookup is no oracle on keys. A decimal key the
     target's column cannot hold (more digits than its precision or scale)
-    is a 404 before any SQL: bound with the column's type it would be
-    rounded onto another key or overflow in the driver.
+    is a 404 before any SQL (`load_or_404`, #173).
     """
-    spec = target.field_specs.get(target.pk_field)
-    if spec is not None and spec.type == "decimal":
-        key = parse_pk(target, value)
-        if isinstance(key, Decimal) and not fits_numeric(key, spec.precision, spec.scale):
-            raise ApiError(404, "not_found")
     obj = await load_or_404(session, target, value, criterion)
     if not await allowed(request, target, "view", obj):
         raise ApiError(404, "not_found")

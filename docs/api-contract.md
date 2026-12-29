@@ -103,6 +103,18 @@ Record URLs carry the primary key URL-encoded as one path segment. Keys that
 are exactly `.` or `..` are dot segments by the URL standard and cannot be
 addressed; avoid them as natural keys.
 
+A key is parsed by its column's type; a key that cannot be parsed is `404`,
+like a missing one. A decimal key (or decimal part of a composite key) that
+its `Numeric(p, s)` column cannot hold exactly is `404` too, before any
+query: more fraction digits than `s` (`12.501`), more integer digits than
+`p - s`, or an exponent no database takes (`1E+999999`, `0E+999999`; an
+unconstrained `Numeric` takes up to 1000 digits on each side of the point).
+SQLite does not enforce a `Numeric` column's precision, so a row it stored
+with more digits than the column declares (or than 1000 on an unconstrained
+`Numeric`) cannot be addressed by URL. An equal key in another form still finds the row (`12.5`
+for `12.50`). In `actions/{name}` a decimal key that does not fit is `404`,
+like a missing record (#173).
+
 A composite primary key (ADR-0020) is one opaque string, `Row.pk`, in the
 order of `ModelMeta.pk_fields`. Each part has its usual wire form, then `%`,
 `,` and `/` in it become `%25`, `%2C` and `%2F`, and the parts are joined with

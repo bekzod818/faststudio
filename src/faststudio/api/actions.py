@@ -35,7 +35,7 @@ from faststudio.api._limits import write_limit
 from faststudio.api._many import bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import Key, key_of, parse_key_string
+from faststudio.api._serialize import Key, key_fits, key_of, parse_key_string
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
 from faststudio.api.write import (
@@ -489,6 +489,8 @@ async def run_action(
     if not await action_allowed(request, registered, found):
         raise ApiError(403, "forbidden")
     keys = await _selected_keys(request, registered)
+    if not all(key_fits(registered, key) for key in keys):
+        raise ApiError(404, "not_found")  # no row can have it: a missing key, before any SQL
     scope = Scope(request)
     released: _lifecycle.Held = []
     async with writing(session, registered.identity, f"action {name}"):

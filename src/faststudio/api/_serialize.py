@@ -17,7 +17,7 @@ from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
-from faststudio.query._keys import parse_key
+from faststudio.query._keys import fits_numeric, parse_key
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
@@ -194,6 +194,7 @@ def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
     `raw` back, so a row has exactly one key string (ADR-0020 §2). A decimal
     part also accepts the ``str()`` text that 1.0.0 sent (``1E+4`` next to
     ``10000``, #144), so earlier URLs and audit keys still resolve.
+    Callers that bind the key also check `key_fits` (#173).
     """
     fields = registered.pk_fields
     if len(fields) == 1:
@@ -211,6 +212,23 @@ def parse_key_string(registered: RegisteredModel, raw: str) -> Key | None:
             return None
         key.append(value)
     return tuple(key)
+
+
+def key_fits(registered: RegisteredModel, key: Key) -> bool:
+    """Whether every decimal part of a parsed `key` is held exactly by its column.
+
+    A decimal the column cannot hold (finer than its scale, more integer
+    digits than its precision allows, or an exponent no driver binds) cannot
+    equal a stored key; bound with the column's type it would be rounded onto
+    another row or fail in the driver (#173). Callers answer it as a missing
+    key, before any SQL.
+    """
+    for field, value in zip(registered.pk_fields, key, strict=True):
+        if isinstance(value, Decimal):
+            spec = registered.field_specs[field]
+            if not fits_numeric(value, spec.precision, spec.scale):
+                return False
+    return True
 
 
 def _canonical_part(value: object, part: str) -> bool:
