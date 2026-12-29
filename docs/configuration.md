@@ -690,12 +690,20 @@ class OrderAdmin(ModelAdmin, model=Order):
   picker to appear (it may be registered after this model); the admin needs
   view permission on the target, and sees only the target rows its
   `visible_rows` allows. Without a registered or viewable target the filter
-  still works on keys, but the SPA offers no picker. Composite foreign keys
-  cannot be filters (`ConfigurationError`).
+  still works on keys in the API, but the SPA shows no control for it (and
+  ignores it in a link). A nullable column also offers "Empty". A key in a
+  shared link is labelled with one lookup; if the admin may not see that
+  record, the picker shows the key itself. Composite foreign keys cannot be
+  filters (`ConfigurationError`).
 - **Ranges** take either bound or both; both are inclusive. A `from` after a
   `to` is refused. Numbers are plain notation (no exponent, at most 40
   characters), checked against the column's type: an integer column refuses
-  fractions and values outside its range.
+  fractions and values outside its range. In the SPA each range is a group
+  of "From" and "To" inputs, applied with its Apply button or Enter; the
+  SPA checks the values first and explains a problem next to the fields.
+- The SPA keeps the applied filters in the URL, so reload, back and forward
+  and shared links keep them; "Clear filters" removes them all and keeps the
+  search.
 - **Excluded** columns cannot be filters, so a filter never reveals an
   excluded value.
 - Anything else in `list_filter` (text, JSON, UUID, `Time`, uploads,

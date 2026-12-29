@@ -116,7 +116,21 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     `list_filter` (view on the target is still needed; any other field
     stays `403`), and takes `?value=<key>` to return one choice, after the
     target's scope and view hook (`404` otherwise);
-  - the SPA skips the new filter kinds until its controls for them land;
+  - the SPA renders them next to the boolean and choice selects: a relation
+    is the form's searchable picker (with "Empty" for a nullable column; a
+    key restored from a link is labelled with one `?value=` lookup, or
+    shown as is when that is refused), and a range is a fieldset of
+    "From" and "To" inputs (date, date and time to the minute, or a
+    number) applied with its Apply button or Enter. Datetime bounds carry
+    the browser's offset on aware columns and none on naive ones; "To" is
+    the end of the chosen minute. Values are checked before they are sent
+    (a "from" after "to" is explained next to the fields), a refused filter
+    shows the server's message, filters live in the URL (reload, back and
+    forward, shared links) and exports use them; "Clear filters" removes
+    them all and keeps the search. A relation whose target is not
+    registered or viewable has no control;
+  - examples/basic filters products by category, created-at and price, and
+    tasks by due date;
   - docs: [List filters](docs/configuration.md#list-filters) with a time
     zone table, and how indexed filters narrow a search on a large table
     ([Performance](docs/performance.md#narrowing-a-search-with-filters));
