@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from faststudio import Admin, ModelAdmin, ModelUserBackend, hash_password
 from tests._databases import MYSQL_URL, POSTGRES_URL, mysql_param, postgres_param, throwaway
-from tests.factories.filter_models import Code, FilterBase, Sale, Shop
+from tests.factories.filter_models import Code, FilterBase, Lot, Sale, Shop
 from tests.factories.models import AdminUser, Base
 
 ORIGIN = "https://testserver"
@@ -40,6 +40,11 @@ class CodeAdmin(ModelAdmin, model=Code):
     list_display = ("code", "title")
 
 
+class LotAdmin(ModelAdmin, model=Lot):
+    identity = "lots"
+    list_display = ("ref", "title")
+
+
 class SaleAdmin(ModelAdmin, model=Sale):
     identity = "sales"
     list_display = ("id", "shop_id", "qty")
@@ -54,6 +59,8 @@ class SaleAdmin(ModelAdmin, model=Sale):
         "big",
         "price",
         "ratio",
+        "ratio32",
+        "lot",
         "paid",
     )
     ordering = ("id",)
@@ -97,6 +104,12 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
             [Shop(id=1, name="North"), Shop(id=2, name="South"), Shop(id=3, name="East")]
         )
         session.add_all([Code(code="AB", title="Alpha"), Code(code="CD", title="Charlie")])
+        session.add_all(
+            [
+                Lot(ref=Decimal("12.50"), title="Twelve"),
+                Lot(ref=Decimal("99999999.99"), title="Largest"),
+            ]
+        )
         await session.flush()
         for row in SALES:
             sale_id, shop, home, code, day, naive, aware, qty, price, ratio, paid = row
@@ -113,6 +126,9 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
                     big=qty * 2**32,
                     price=price,
                     ratio=ratio,
+                    # Exactly representable in single precision.
+                    ratio32=None if ratio is None else {0.1: 0.25}.get(ratio, ratio),
+                    lot=Decimal("12.50") if sale_id == 1 else None,
                     paid=paid,
                 )
             )
@@ -136,7 +152,7 @@ async def api(
 ) -> AsyncIterator[httpx.AsyncClient]:
     monkeypatch.setattr("faststudio.admin._STATIC_DIR", static_dir)
     admin = Admin(app, engine=db, auth_backend=ModelUserBackend(AdminUser), secret_key=secret_key)
-    for admin_class in (ShopAdmin, CodeAdmin, SaleAdmin):
+    for admin_class in (ShopAdmin, CodeAdmin, LotAdmin, SaleAdmin):
         admin.register(admin_class)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
@@ -174,6 +190,22 @@ async def _ids(api: httpx.AsyncClient, params: dict[str, str]) -> list[int]:
         ({"filter[price][gte]": "9.991"}, [2, 3]),
         ({"filter[ratio][gte]": "0.5"}, [2, 3]),
         ({"filter[ratio][lte]": "0"}, [5]),
+        # Bounds compare exactly, whatever the column's precision or range
+        # (bound without the column's precision, not cast to it):
+        # past Numeric(10, 2)'s range, and finer than its scale.
+        ({"filter[price][gte]": "100000000"}, []),
+        ({"filter[price][lte]": "100000000"}, [1, 2, 3, 5]),
+        ({"filter[price][gte]": "-100000000"}, [1, 2, 3, 5]),
+        ({"filter[price][lte]": "9.989"}, [5]),
+        ({"filter[price][lte]": "9.99999999"}, [1, 5]),
+        # Past single precision's range, and finer than it.
+        ({"filter[ratio32][gte]": "0.5"}, [2, 3]),
+        ({"filter[ratio32][lte]": "0.25"}, [1, 5]),
+        ({"filter[ratio32][gte]": "0.2500001"}, [2, 3]),
+        ({"filter[ratio32][gte]": "1" + "0" * 39}, []),
+        ({"filter[ratio32][lte]": "1" + "0" * 39}, [1, 2, 3, 5]),
+        ({"filter[ratio32][gte]": "-" + "1" + "0" * 38}, [1, 2, 3, 5]),
+        ({"filter[ratio][gte]": "1" + "0" * 39}, []),
     ],
 )
 async def test_number_ranges(
@@ -235,6 +267,13 @@ async def test_datetime_ranges(
         ({"filter[code]": "null"}, [3, 5]),
         ({"filter[code]": "ZZ"}, []),
         ({"filter[shop_id]": "1", "filter[qty][gte]": "2", "filter[paid]": "false"}, [2]),
+        # A decimal key compares exactly, past the column's range or scale too.
+        ({"filter[lot]": "12.50"}, [1]),
+        ({"filter[lot]": "12.5"}, [1]),
+        ({"filter[lot]": "12.501"}, []),
+        ({"filter[lot]": "100000000"}, []),
+        ({"filter[lot]": "-" + "9" * 38}, []),
+        ({"filter[lot]": "null"}, [2, 3, 4, 5]),
     ],
 )
 async def test_relation_filters(
@@ -259,6 +298,13 @@ async def test_relation_filters(
         {"filter[home_shop_id]": "null"},
         {"filter[qty][gt]": "1"},
         {"filter[note][gte]": "1"},
+        # Decimal keys: plain notation of at most 40 characters, like numbers.
+        {"filter[lot]": "1E+999999"},
+        {"filter[lot]": "1e2"},
+        {"filter[lot]": "NaN"},
+        {"filter[lot]": "Infinity"},
+        {"filter[lot]": "1" * 41},
+        {"filter[lot]": " 1"},
     ],
 )
 async def test_invalid_filters_are_400(api: httpx.AsyncClient, params: dict[str, str]) -> None:
@@ -312,6 +358,8 @@ async def test_meta_describes_the_filters(api: httpx.AsyncClient) -> None:
         "big": "number_range",
         "price": "number_range",
         "ratio": "number_range",
+        "ratio32": "number_range",
+        "lot": "relation",
         "paid": "boolean",
     }
     assert all(f["choices"] == [] for f in sales["list_filter"])
@@ -333,6 +381,24 @@ async def test_choices_value_unknown_is_404(api: httpx.AsyncClient, value: str) 
     response = await api.get(f"{API}/sales/fields/shop_id/choices", params={"value": value})
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1E+999999", "100000000", "1" * 41, "NaN", "12.501", "12.500000000000000000000000000001"],
+)
+async def test_choices_value_of_a_decimal_key_never_fails(
+    api: httpx.AsyncClient, value: str
+) -> None:
+    """A key the target column cannot hold is just not found, never a 500."""
+    response = await api.get(f"{API}/sales/fields/lot/choices", params={"value": value})
+    assert response.status_code == 404, response.text
+
+
+async def test_choices_value_of_a_decimal_key(api: httpx.AsyncClient) -> None:
+    response = await api.get(f"{API}/sales/fields/lot/choices", params={"value": "12.5"})
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["label"] == "Twelve"
 
 
 @pytest.mark.parametrize(

@@ -174,15 +174,18 @@ def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
 
 
 def _relation_value(spec: FieldSpec, raw: str) -> object:
-    """Parse a foreign-key value with the key's type, like a URL key (ADR-0032 §2).
+    """Parse a foreign-key value with the column's own type and range (ADR-0032 §2).
 
     A NUL can never be bound as PostgreSQL text, so it is refused here rather
-    than failing in the driver.
+    than failing in the driver. A decimal key takes the plain notation of
+    number bounds (no exponent, at most `MAX_FILTER_NUMBER_LENGTH`
+    characters), so its value always stays small enough to bind.
     """
     relation = spec.relation
+    plain = relation is None or relation.value_type != "decimal" or _plain_number(raw)
     value = (
         None
-        if relation is None or "\x00" in raw
+        if relation is None or not plain or "\x00" in raw
         else parse_key(relation.value_type, raw, low=spec.min_value, high=spec.max_value)
     )
     if value is None:
@@ -191,9 +194,14 @@ def _relation_value(spec: FieldSpec, raw: str) -> object:
     return value
 
 
+def _plain_number(raw: str) -> bool:
+    """Whether `raw` is a plain-notation number of at most 40 characters."""
+    return len(raw) <= MAX_FILTER_NUMBER_LENGTH and _NUMBER.fullmatch(raw) is not None
+
+
 def _number_bound(spec: FieldSpec, raw: str) -> object:
     """Parse a plain-notation number into the column's Python type and range."""
-    if len(raw) > MAX_FILTER_NUMBER_LENGTH or not _NUMBER.fullmatch(raw):
+    if not _plain_number(raw):
         raise _invalid(Text("query.filter_number"))
     if spec.type == "decimal":
         return Decimal(raw)

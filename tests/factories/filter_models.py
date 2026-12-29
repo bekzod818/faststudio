@@ -82,6 +82,15 @@ class Pair(FilterBase):
     b: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
 
 
+class Lot(FilterBase):
+    """A Numeric(10, 2) primary key: relation values of a decimal type."""
+
+    __tablename__ = "f_lots"
+
+    ref: Mapped[Decimal] = mapped_column(Numeric(10, 2), primary_key=True)
+    title: Mapped[str] = mapped_column(String(50))
+
+
 class Sale(FilterBase):
     __tablename__ = "f_sales"
     __table_args__ = (ForeignKeyConstraint(["pair_a", "pair_b"], ["f_pairs.a", "f_pairs.b"]),)
@@ -100,6 +109,9 @@ class Sale(FilterBase):
     big: Mapped[int | None] = mapped_column(BigInteger)
     price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     ratio: Mapped[float | None] = mapped_column(Float)
+    #: Single precision (PostgreSQL `REAL`, MySQL `FLOAT`).
+    ratio32: Mapped[float | None] = mapped_column(Float(24))
+    lot: Mapped[Decimal | None] = mapped_column(ForeignKey("f_lots.ref"))
     note: Mapped[str | None] = mapped_column(String(20))
     paid: Mapped[bool] = mapped_column(Boolean, default=False)
 

@@ -32,7 +32,7 @@ from tests.factories.filter_models import Code, Sale, Shop
 
 CAP = 10_000
 RANGES = ("day", "at_naive", "at_aware", "qty", "small", "big", "price", "ratio")
-RELATIONS = ("shop_id", "home_shop_id", "code")
+RELATIONS = ("shop_id", "home_shop_id", "code", "lot")
 
 
 class ShopAdmin(ModelAdmin, model=Shop):
@@ -428,6 +428,9 @@ def test_equal_bounds_are_one_inclusive_point(
         ("home_shop_id", "3", 3),
         ("code", "AB-1", "AB-1"),
         ("code", "null", None),
+        ("lot", "12.5", Decimal("12.5")),
+        ("lot", "-0.001", Decimal("-0.001")),
+        ("lot", "9" * 40, Decimal("9" * 40)),  # never matches; still a valid filter
     ],
 )
 def test_relation_values_use_the_key_type(
@@ -448,6 +451,14 @@ def test_relation_values_use_the_key_type(
         ("shop_id", "\u0661"),
         ("home_shop_id", "null"),  # not nullable
         ("code", "a\x00b"),  # never bindable as text on PostgreSQL
+        ("lot", "1E+999999"),  # decimal keys: plain notation only
+        ("lot", "1e2"),
+        ("lot", "NaN"),
+        ("lot", "-Infinity"),
+        ("lot", "9" * 41),  # at most 40 characters
+        ("lot", "+1"),
+        ("lot", "1."),
+        ("lot", "\u0661"),
     ],
 )
 def test_bad_relation_values_are_refused(sales: RegisteredModel, field: str, raw: str) -> None:

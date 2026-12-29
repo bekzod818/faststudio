@@ -35,6 +35,33 @@ def _parse_decimal(raw: str) -> Decimal:
     return number
 
 
+#: Digits a decimal of unconstrained precision may have on each side of the
+#: point: far more than any real key, far less than the databases' limits.
+_MAX_UNCONSTRAINED_DIGITS = 1000
+
+
+def fits_numeric(value: Decimal, precision: int | None, scale: int | None) -> bool:
+    """Whether a finite `value` is stored unchanged by a `Numeric(precision, scale)`.
+
+    A value with more fraction digits than `scale` would be rounded, and one
+    with more integer digits than `precision - scale` overflows, so neither
+    can equal a stored key.
+    """
+    # Not `normalize()`: it rounds to the context's 28 digits, which would
+    # make `12.500000000000000000000000000001` look like `12.5`.
+    _sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):  # pragma: no cover - parse_key refuses NaN and Infinity
+        return False
+    significant = "".join(map(str, digits)).rstrip("0")
+    exponent += len(digits) - len(significant)  # trailing zeros moved into the exponent
+    fraction = max(0, -exponent)
+    integer = max(0, len(significant) + exponent)
+    if precision is None:
+        return max(fraction, integer) <= _MAX_UNCONSTRAINED_DIGITS
+    places = scale or 0
+    return fraction <= places and integer <= precision - places
+
+
 _PK_PARSERS: dict[str, Callable[[str], object]] = {
     "uuid": UUID,
     "decimal": _parse_decimal,
