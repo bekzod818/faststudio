@@ -130,6 +130,30 @@ test.describe("examples/basic", () => {
     await expectClean(page, state);
   });
 
+  test("list filters pass axe with the picker open and a range error shown", async ({ page }) => {
+    const state = await watchSignedIn(page);
+    // Applied filters show their clear buttons (ADR-0032).
+    await page.goto(
+      "./models/products?filter[category_id]=1&filter[created_at][gte]=2026-01-06T05:00%2B05:00",
+    );
+    await expect(page.getByRole("combobox", { name: "Category" })).toHaveValue("Hardware");
+    const price = page.getByRole("group", { name: "Price" });
+    await price.getByLabel("From").fill("60");
+    await price.getByLabel("To").fill("20");
+    await price.getByLabel("To").press("Enter");
+    await expect(price.getByRole("alert")).toBeVisible();
+    for (const scheme of SCHEMES) {
+      await setScheme(page, scheme);
+      // Opened from the keyboard: the listbox and its options are in the tree.
+      await page.getByRole("combobox", { name: "Category" }).focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("option", { name: "Books" })).toBeVisible();
+      await expectAccessible(page, `list filters (${scheme})`);
+      await page.keyboard.press("Escape");
+    }
+    await expectClean(page, state);
+  });
+
   test("the confirm dialog starts on Cancel, keeps Tab inside and gives focus back", async ({
     page,
   }) => {

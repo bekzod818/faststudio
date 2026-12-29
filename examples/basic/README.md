@@ -53,9 +53,11 @@ rights and optionally reset its password), use
 
 - `app.py`: one `ModelAdmin` per model. `UserAdmin` excludes the password
   hash and disables creating users from the admin (accounts come from
-  `faststudio createadmin`); `ProductAdmin` shows search, filters, default ordering
-  and page size; `TaskAdmin` opts its `tags` relationship in with
-  `many_to_many` and caps it at 20 tags per task with `many_to_many_limits`.
+  `faststudio createadmin`); `ProductAdmin` shows search, filters (yes/no,
+  status, a category picker, and created-at and price ranges), default
+  ordering and page size; `TaskAdmin` filters by a due-date range, opts its
+  `tags` relationship in with `many_to_many` and caps it at 20 tags per task
+  with `many_to_many_limits`.
 - `StockLevelAdmin` registers a model whose primary key is
   `(product_id, warehouse)`. Each record has one key string: the warehouse
   `A/1` of product 1 is `1,A%2F1` (`%`, `,` and `/` in a part are escaped).

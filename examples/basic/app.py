@@ -121,7 +121,9 @@ class ProductAdmin(ModelAdmin, model=Product):
         "created_at",
     )
     search_fields = ("name",)
-    list_filter = ("in_stock", "status")
+    # Boolean and enum selects, a picker of categories (the foreign key, named
+    # by its column), and from/to ranges of datetimes and prices (ADR-0032).
+    list_filter = ("in_stock", "status", "category_id", "created_at", "price")
     ordering = ("id",)
     page_size = 10
     name = _t("Product", "Mahsulot", "Товар")
@@ -168,7 +170,7 @@ class TaskAdmin(ModelAdmin, model=Task):
     }
     list_display = ("id", "title", "done", "priority", "category_id")
     search_fields = ("title",)
-    list_filter = ("done", "status")
+    list_filter = ("done", "status", "due")  # `due`: a date range
     readonly_fields = ("created_at",)
     # Edited as a searchable multi-select; at most 20 tags per task.
     many_to_many = ("tags",)

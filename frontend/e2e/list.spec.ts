@@ -33,8 +33,8 @@ test("lists the first page with type-aware cells", async ({ page }) => {
 
 test("sorts, and the sort survives a reload", async ({ page }) => {
   const state = await openProducts(page);
-  await page.getByRole("button", { name: "Price" }).click();
-  await page.getByRole("button", { name: "Price" }).click();
+  await page.getByRole("button", { name: "Price", exact: true }).click();
+  await page.getByRole("button", { name: "Price", exact: true }).click();
   await expect(page).toHaveURL(/ordering=-price/);
   await expect(bodyRows(page).first()).toContainText("Gadget 30");
   await page.reload();
