@@ -28,7 +28,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import InstrumentedAttribute, load_only, raiseload
 
-from faststudio.query._params import CHOICES_PAGE_SIZE, ListParams
+from faststudio.query._params import CHOICES_PAGE_SIZE, Bounds, ListParams
 from faststudio.registry import RegisteredModel, label_field
 
 
@@ -71,11 +71,22 @@ def search_condition(
 def filter_conditions(
     registered: RegisteredModel, filters: Mapping[str, object]
 ) -> list[ColumnElement[bool]]:
-    """`field = value` (or `IS NULL`) per validated `list_filter` value, combined by the caller."""
+    """One condition per validated `list_filter` entry, combined by the caller.
+
+    `field = value` or `IS NULL`; for `Bounds`, `field >= gte` and/or
+    `field <= lte` (ADR-0032 §2). Values are bound parameters of the
+    column's own type.
+    """
     conditions: list[ColumnElement[bool]] = []
     for name, value in filters.items():
         column = attribute(registered, name)
-        conditions.append(column.is_(None) if value is None else column == value)
+        if isinstance(value, Bounds):
+            parts = [] if value.gte is None else [column >= value.gte]
+            if value.lte is not None:
+                parts.append(column <= value.lte)
+            conditions.append(and_(*parts))
+        else:
+            conditions.append(column.is_(None) if value is None else column == value)
     return conditions
 
 

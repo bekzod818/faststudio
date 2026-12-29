@@ -330,6 +330,7 @@ _NON_PROTOCOL_LOOKUPS: dict[str, dict[str, str]] = {
     "faststudio.api.models": {
         "<obj, parent.pk_field>": "host model primary key",
         "<obj, registered.pk_field>": "host model primary key",
+        "<obj, target.pk_field>": "host model primary key",
     },
     "faststudio.api.passwords": {"<obj, registered.pk_field>": "host model primary key"},
     "faststudio.api.uploads": {

@@ -1,13 +1,15 @@
-import type { ModelMeta } from "@/api/contract.gen";
+import type { FilterMeta, ModelMeta } from "@/api/contract.gen";
 import { testModel } from "@/test/fixtures";
 
 import {
   MAX_SEARCH_LENGTH,
   effectiveOrdering,
   filterValue,
+  filterValues,
   lastReachablePage,
   nextOrdering,
   parseListQuery,
+  selectFilters,
   toApiParams,
   toSearchParams,
 } from "./query";
@@ -78,6 +80,24 @@ describe("parseListQuery", () => {
     expect(
       parseListQuery(new URLSearchParams("filter[toString]=true"), tricky, CAP).filters,
     ).toEqual({});
+  });
+
+  it("skips filter kinds it does not render (forward compatibility)", () => {
+    const ranged = testModel({
+      list_filter: [
+        { field: "is_active", kind: "boolean", choices: [] },
+        { field: "team_id", kind: "relation", choices: [] },
+        { field: "created_at", kind: "datetime_range", choices: [] },
+        // A kind a newer server might add: skipped, never an error.
+        { field: "score", kind: "histogram", choices: [] } as unknown as FilterMeta,
+      ],
+    });
+    expect(selectFilters(ranged).map((f) => f.field)).toEqual(["is_active"]);
+    expect(filterValues(ranged, "team_id")).toEqual([]);
+    const search = new URLSearchParams(
+      "filter[is_active]=true&filter[team_id]=1&filter[created_at][gte]=2026-01-01T00:00",
+    );
+    expect(parseListQuery(search, ranged, CAP).filters).toEqual({ is_active: "true" });
   });
 
   it("drops a search that is too long or has control characters", () => {

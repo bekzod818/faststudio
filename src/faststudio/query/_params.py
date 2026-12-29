@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import get_args
 
 from sqlalchemy import Enum
@@ -15,6 +17,8 @@ from faststudio._i18n import Text
 from faststudio.api.errors import ApiError
 from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import FieldSpec
+from faststudio.introspection._filters import RANGE_KINDS, FilterKind, filter_kind
+from faststudio.query._keys import parse_key
 from faststudio.registry import RegisteredModel
 from faststudio.schemas.contract import ExportFormat
 
@@ -23,8 +27,31 @@ logger = logging.getLogger("faststudio.api")
 MAX_QUERY_LENGTH = 200
 MAX_ORDERING_FIELDS = 5
 CHOICES_PAGE_SIZE = 20
-_FILTER_KEY = re.compile(r"filter\[(.+)\]")
+#: The bounds of a range filter, `filter[<name>][gte]` and `filter[<name>][lte]`.
+FILTER_BOUNDS = ("gte", "lte")
+#: `filter[<name>]` or `filter[<name>][gte|lte]` (ADR-0032 §2); `fullmatch` only.
+_FILTER_KEY = re.compile(rf"filter\[([^\[\]]+)\](?:\[({'|'.join(FILTER_BOUNDS)})\])?")
 _DIGITS = re.compile(r"[0-9]{1,9}")
+#: Longest number and datetime filter bounds (ADR-0032 §2).
+MAX_FILTER_NUMBER_LENGTH = 40
+MAX_FILTER_DATETIME_LENGTH = 40
+#: Plain decimal notation: no sign but `-`, no exponent, digits on both sides of a point.
+_NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+#: ISO 8601 date and time, `T` separated, to the minute at least, at most 6
+#: fraction digits, optionally `Z` or a `+hh:mm` / `-hh:mm` offset.
+_DATETIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+    r"(?:Z|[+-][0-9]{2}:[0-9]{2})?"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Bounds:
+    """A validated range filter: inclusive bounds, `None` where a bound was not given."""
+
+    gte: object = None
+    lte: object = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,9 +152,12 @@ def _ordering(raw: str | None, registered: RegisteredModel) -> tuple[tuple[str, 
 
 
 def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
+    """Return the value of a `filter[name]` (not a range) filter."""
     spec = registered.field_specs[name]
     if raw == "null" and spec.nullable:
         return None
+    if filter_kind(spec) == "relation":
+        return _relation_value(spec, raw)
     if spec.adapter is not None:
         return _adapted_filter_value(spec, raw)
     if spec.type == "boolean":
@@ -140,6 +170,92 @@ def _filter_value(registered: RegisteredModel, name: str, raw: str) -> object:
         return raw
     msg = Text("query.filter_choice")
     raise _invalid(msg)
+
+
+def _relation_value(spec: FieldSpec, raw: str) -> object:
+    """Parse a foreign-key value with the key's type, like a URL key (ADR-0032 §2).
+
+    A NUL can never be bound as PostgreSQL text, so it is refused here rather
+    than failing in the driver.
+    """
+    relation = spec.relation
+    value = (
+        None
+        if relation is None or "\x00" in raw
+        else parse_key(relation.value_type, raw, low=spec.min_value, high=spec.max_value)
+    )
+    if value is None:
+        msg = Text("query.filter_relation")
+        raise _invalid(msg)
+    return value
+
+
+def _number_bound(spec: FieldSpec, raw: str) -> object:
+    """Parse a plain-notation number into the column's Python type and range."""
+    if len(raw) > MAX_FILTER_NUMBER_LENGTH or not _NUMBER.fullmatch(raw):
+        raise _invalid(Text("query.filter_number"))
+    if spec.type == "decimal":
+        return Decimal(raw)
+    if spec.type == "float":
+        return float(raw)  # finite: at most 40 digits, no exponent
+    value = int(raw) if "." not in raw else None
+    low, high = spec.min_value, spec.max_value
+    if value is None or (low is not None and value < low) or (high is not None and value > high):
+        raise _invalid(Text("query.filter_number"))
+    return value
+
+
+def _date_bound(_spec: FieldSpec, raw: str) -> object:
+    """Parse an ISO `YYYY-MM-DD` date."""
+    try:
+        if _DATE.fullmatch(raw):
+            return date.fromisoformat(raw)
+    except ValueError:
+        pass
+    raise _invalid(Text("query.filter_date"))
+
+
+def _datetime_bound(spec: FieldSpec, raw: str) -> object:
+    """Parse an ISO 8601 datetime, following the write rules (docs/api-contract.md).
+
+    Aware columns: an offset is converted to UTC, no offset is UTC. Naive
+    columns compare wall-clock time and refuse an offset.
+    """
+    value: datetime | None = None
+    if len(raw) <= MAX_FILTER_DATETIME_LENGTH and _DATETIME.fullmatch(raw):
+        try:
+            value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            value = None
+    if value is None:
+        raise _invalid(Text("query.filter_datetime"))
+    if not spec.timezone:
+        if value.tzinfo is not None:
+            raise _invalid(Text("query.filter_offset"))
+        return value
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise _invalid(Text("query.filter_datetime")) from None
+
+
+_BOUND_PARSERS: Mapping[FilterKind, Callable[[FieldSpec, str], object]] = {
+    "date_range": _date_bound,
+    "datetime_range": _datetime_bound,
+    "number_range": _number_bound,
+}
+
+
+def _bounds(spec: FieldSpec, kind: FilterKind, raw: Mapping[str, str]) -> Bounds:
+    """Parse a range filter's given bounds; `gte` after `lte` is refused."""
+    parse = _BOUND_PARSERS[kind]
+    gte = parse(spec, raw["gte"]) if "gte" in raw else None
+    lte = parse(spec, raw["lte"]) if "lte" in raw else None
+    if gte is not None and lte is not None and gte > lte:  # type: ignore[operator]  # same type
+        raise _invalid(Text("query.filter_range_order"))
+    return Bounds(gte=gte, lte=lte)
 
 
 def _adapted_filter_value(spec: FieldSpec, raw: str) -> object:
@@ -202,16 +318,34 @@ def parse_list_params(
 
 
 def _filters(values: Mapping[str, str], registered: RegisteredModel) -> dict[str, object]:
+    """Return validated filters by name: a value (or None), or `Bounds` for a range.
+
+    Names come only from `list_filter`. A range kind takes only `[gte]` and
+    `[lte]` keys, every other kind only the plain key (ADR-0032 §2).
+    """
     filters: dict[str, object] = {}
+    ranges: dict[str, tuple[FieldSpec, FilterKind, dict[str, str]]] = {}
     for key, raw in values.items():
         match = _FILTER_KEY.fullmatch(key)
         if match is None:
             continue
-        name = match.group(1)
+        name, bound = match.groups()
         if name not in registered.list_filter:
             msg = Text("query.unknown_filter")
             raise _invalid(msg)
-        filters[name] = _filter_value(registered, name, raw)
+        spec = registered.field_specs[name]
+        kind = filter_kind(spec)
+        range_kind = kind if kind in RANGE_KINDS else None
+        if bound is None:
+            if range_kind is not None:
+                raise _invalid(Text("query.filter_range_bound"))
+            filters[name] = _filter_value(registered, name, raw)
+        elif range_kind is None:
+            raise _invalid(Text("query.filter_not_range"))
+        else:
+            ranges.setdefault(name, (spec, range_kind, {}))[2][bound] = raw
+    for name, (spec, kind, raw_bounds) in ranges.items():
+        filters[name] = _bounds(spec, kind, raw_bounds)
     return filters
 
 
@@ -262,8 +396,15 @@ def _related(related_to: str | None, parent: str | None) -> tuple[str, str, str]
 
 def parse_choices_params(
     items: Sequence[tuple[str, str]], *, max_list_offset: int
-) -> tuple[int, str | None]:
-    """Validate `page` and `q` for the choices endpoint."""
-    values = _single(items, {"page", "q"}, allow_filters=False)
+) -> tuple[int, str | None, str | None]:
+    """Validate `page`, `q` and `value` for the choices endpoint.
+
+    `value` asks for one choice, the label of a selected key (ADR-0032 §3),
+    so it stands alone: with `page` or `q` it is refused. It is returned as
+    given; the route parses it with the target's key type.
+    """
+    values = _single(items, {"page", "q", "value"}, allow_filters=False)
+    if "value" in values and ("page" in values or "q" in values):
+        raise _invalid(Text("query.choices_value"))
     page = _page(values.get("page"), page_size=CHOICES_PAGE_SIZE, max_list_offset=max_list_offset)
-    return page, parse_search(values.get("q"))
+    return page, parse_search(values.get("q")), values.get("value")

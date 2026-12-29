@@ -544,7 +544,7 @@
     },
     "FilterMeta": {
       "additionalProperties": false,
-      "description": "A list filter. Boolean filters have no choices (true/false/null).",
+      "description": "A list filter (ADR-0032). Clients skip a `kind` they do not know.\n\n- `boolean`: `filter[f]=true|false` (no choices);\n- `choice`: `filter[f]=<choice value>`, one of `choices`;\n- `relation`: `filter[f]=<target key>`; the target is the field's\n  `FieldMeta.relation`, its values come from the choices endpoint;\n- `date_range`, `datetime_range`, `number_range`: `filter[f][gte]=` and/or\n  `filter[f][lte]=`, both inclusive.\n\n`null` (no value) is accepted by `boolean`, `choice` and `relation` filters\non nullable fields. `choices` is empty for every kind but `choice`.",
       "properties": {
         "choices": {
           "items": {
@@ -558,7 +558,11 @@
         "kind": {
           "enum": [
             "boolean",
-            "choice"
+            "choice",
+            "relation",
+            "date_range",
+            "datetime_range",
+            "number_range"
           ],
           "type": "string"
         }

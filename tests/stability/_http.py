@@ -573,6 +573,9 @@ def endpoint_reads(endpoint: Callable[..., object]) -> dict[str, object]:
                     query.update(typing.cast("list[str]", allowlist["names"]))
                     if allowlist["filters"]:
                         query.add("filter[<field>]")
+                        query.update(
+                            f"filter[<field>][{bound}]" for bound in query_params.FILTER_BOUNDS
+                        )
                 if isinstance(node.func, ast.Name):
                     if node.func.id not in functions:
                         _check_foreign_call(endpoint.__module__, node.func.id)
@@ -992,6 +995,8 @@ def limits_table() -> dict[str, Any]:
             "max_list_offset_default": _default(Admin, "max_list_offset"),
             "max_list_offset_range": [1, config.MAX_LIST_OFFSET_LIMIT],
             "choices_page_size": query_params.CHOICES_PAGE_SIZE,
+            "filter_number_max_length": query_params.MAX_FILTER_NUMBER_LENGTH,
+            "filter_datetime_max_length": query_params.MAX_FILTER_DATETIME_LENGTH,
             "label_max_length": MAX_LABEL_LENGTH,
             "unsupported_value_max_length": MAX_UNSUPPORTED_LENGTH,
         },

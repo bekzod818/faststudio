@@ -666,7 +666,17 @@ async def parses_in_another_module(
 def test_the_known_parser_pattern_is_read() -> None:
     assert endpoint_reads(reads_the_list_parser) == {
         "body": [],
-        "query": ["filter[<field>]", "ordering", "page", "page_size", "parent", "q", "related_to"],
+        "query": [
+            "filter[<field>]",
+            "filter[<field>][gte]",
+            "filter[<field>][lte]",
+            "ordering",
+            "page",
+            "page_size",
+            "parent",
+            "q",
+            "related_to",
+        ],
     }
 
 

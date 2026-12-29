@@ -3,7 +3,7 @@
 // metadata so a hand-edited link never produces a 400 from the server.
 
 import type { QueryParams } from "@/api/client";
-import type { ModelMeta } from "@/api/contract.gen";
+import type { FilterMeta, ModelMeta } from "@/api/contract.gen";
 import { hasForbiddenCharacters } from "@/lib/text";
 
 export const MAX_SEARCH_LENGTH = 200;
@@ -61,9 +61,22 @@ function parseOrdering(raw: string | null, model: ModelMeta): string[] {
   return ordering;
 }
 
+/** A list filter this UI renders as a select: `boolean` or `choice`. */
+export type SelectFilter = FilterMeta & { kind: "boolean" | "choice" };
+
+/**
+ * Filters with a kind this UI renders. Other kinds (and kinds a newer server
+ * adds) are skipped, as docs/api-contract.md "Forward compatibility" asks.
+ */
+export function selectFilters(model: ModelMeta): SelectFilter[] {
+  return model.list_filter.filter(
+    (f): f is SelectFilter => f.kind === "boolean" || f.kind === "choice",
+  );
+}
+
 /** Values the server accepts for a filter, as strings. */
 export function filterValues(model: ModelMeta, field: string): string[] {
-  const filter = model.list_filter.find((f) => f.field === field);
+  const filter = selectFilters(model).find((f) => f.field === field);
   if (filter === undefined) return [];
   const values =
     filter.kind === "boolean" ? ["true", "false"] : filter.choices.map((choice) => choice.value);

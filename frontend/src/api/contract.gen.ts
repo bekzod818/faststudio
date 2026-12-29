@@ -399,7 +399,17 @@ export interface UploadMeta {
   max_bytes: number;
 }
 /**
- * A list filter. Boolean filters have no choices (true/false/null).
+ * A list filter (ADR-0032). Clients skip a `kind` they do not know.
+ *
+ * - `boolean`: `filter[f]=true|false` (no choices);
+ * - `choice`: `filter[f]=<choice value>`, one of `choices`;
+ * - `relation`: `filter[f]=<target key>`; the target is the field's
+ *   `FieldMeta.relation`, its values come from the choices endpoint;
+ * - `date_range`, `datetime_range`, `number_range`: `filter[f][gte]=` and/or
+ *   `filter[f][lte]=`, both inclusive.
+ *
+ * `null` (no value) is accepted by `boolean`, `choice` and `relation` filters
+ * on nullable fields. `choices` is empty for every kind but `choice`.
  *
  * This interface was referenced by `FastStudioContract`'s JSON-Schema
  * via the `definition` "FilterMeta".
@@ -407,7 +417,7 @@ export interface UploadMeta {
 export interface FilterMeta {
   choices: ChoiceMeta[];
   field: string;
-  kind: "boolean" | "choice";
+  kind: "boolean" | "choice" | "relation" | "date_range" | "datetime_range" | "number_range";
 }
 /**
  * Actions the signed-in admin may take on a model (ADR-0011 §5).

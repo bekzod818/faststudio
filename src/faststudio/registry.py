@@ -35,7 +35,6 @@ from faststudio.fields import FieldAdapter
 from faststudio.introspection._columns import (
     base_type,
     canonical_column,
-    is_filterable,
     is_text,
     mapped_columns,
 )
@@ -48,6 +47,7 @@ from faststudio.introspection._fields import (
     looks_sensitive,
     matching_adapter,
 )
+from faststudio.introspection._filters import filter_kind, is_composite_key_part
 from faststudio.introspection._many import (
     DEFAULT_MAX_RELATED_ITEMS,
     MAX_RELATED_ITEMS_LIMIT,
@@ -402,15 +402,10 @@ class _Validator:
                 )
         list_filter = self._fields("list_filter", visible_only=True)
         for field in list_filter:
-            if field in adapted:
-                if "filter" not in adapted[field].supports:
-                    raise self.fail(
-                        f"list_filter: {field!r} uses a field adapter that does not "
-                        "support filters (FieldAdapter.supports)."
-                    )
-            elif not is_filterable(visible[field]):
+            if field in adapted and "filter" not in adapted[field].supports:
                 raise self.fail(
-                    f"list_filter: {field!r} must be a boolean or enum column in this version."
+                    f"list_filter: {field!r} uses a field adapter that does not "
+                    "support filters (FieldAdapter.supports)."
                 )
         self._warn_sensitive(visible)
         readonly_entries = self._fields("readonly_fields", visible_only=True, allow_m2m=True)
@@ -471,6 +466,7 @@ class _Validator:
             )
             for key, spec in field_specs.items()
         }
+        self._check_list_filter(list_filter, field_specs)
         writable_many = [
             ManyKeys(
                 name=field.name,
@@ -637,6 +633,25 @@ class _Validator:
                 "readonly; set can_create = False or give them a default.",
                 self.label,
                 ", ".join(repr(k) for k in blocked),
+            )
+
+    def _check_list_filter(
+        self, list_filter: Sequence[str], field_specs: Mapping[str, FieldSpec]
+    ) -> None:
+        """Refuse a `list_filter` field no filter kind covers (ADR-0032 §1)."""
+        for field in list_filter:
+            spec = field_specs[field]
+            if filter_kind(spec) is not None:
+                continue
+            if is_composite_key_part(spec):
+                raise self.fail(
+                    f"list_filter: {field!r} is part of a composite foreign key, which "
+                    "cannot be a filter (ADR-0020)."
+                )
+            raise self.fail(
+                f"list_filter: {field!r} must be a boolean or enum column, a foreign key "
+                "to a single-column primary key, or a date, datetime or number column; "
+                f"it is {spec.type!r}."
             )
 
     def _check_readonly_aliases(

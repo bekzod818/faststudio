@@ -349,7 +349,12 @@ def test_spa_config_is_not_covered() -> None:
 
 @pytest.mark.parametrize(
     ("location", "values"),
-    [("FieldType", None), ("WidgetMeta.kind", "kind"), ("Plain.kind", "kind")],
+    [
+        ("FieldType", None),
+        ("WidgetMeta.kind", "kind"),
+        ("FilterMeta.kind", "kind"),
+        ("Plain.kind", "kind"),
+    ],
 )
 def test_only_declared_open_response_enums_take_new_values(
     location: str, values: str | None

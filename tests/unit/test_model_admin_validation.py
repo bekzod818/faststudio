@@ -268,9 +268,20 @@ def test_search_fields_must_be_text(admin: Admin, field: str) -> None:
     _assert_rejected(admin, "search_fields.*text", search_fields=[field])
 
 
-@pytest.mark.parametrize("field", ["email", "bio", "login_count", "created_at", "team_id"])
-def test_list_filter_must_be_boolean_or_enum(admin: Admin, field: str) -> None:
+@pytest.mark.parametrize("field", ["email", "bio", "handle", "full_name"])
+def test_list_filter_refuses_text_columns(admin: Admin, field: str) -> None:
     _assert_rejected(admin, "list_filter.*boolean or enum", list_filter=[field])
+
+
+def test_list_filter_takes_numbers_dates_and_foreign_keys(admin: Admin) -> None:
+    """Widened in 1.1 (ADR-0032 §1): number and datetime ranges, relations."""
+    admin.register(_admin_class(list_filter=["login_count", "created_at", "team_id", "id"]))
+    assert admin._registry.get("users").list_filter == (
+        "login_count",
+        "created_at",
+        "team_id",
+        "id",
+    )
 
 
 @pytest.mark.parametrize("entry", ["", "-", "--email", "-nope", "+email", 1, None])

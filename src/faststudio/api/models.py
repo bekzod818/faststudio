@@ -22,7 +22,12 @@ from faststudio.api.dashboard import visible_widgets
 from faststudio.api.errors import ApiError
 from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
-from faststudio.query._list import children_criterion, choices_statements, list_statements
+from faststudio.query._list import (
+    children_criterion,
+    choices_statements,
+    label_statement,
+    list_statements,
+)
 from faststudio.query._params import parse_choices_params, parse_list_params
 from faststudio.registry import RegisteredModel
 from faststudio.schemas._meta import build_models_meta, build_widgets_meta
@@ -262,13 +267,18 @@ async def choices(
 ) -> ChoicesResponse:
     """Return options for a relation field whose target model is registered.
 
-    Choices are for forms: they need create or edit on this model, and view on
-    the target (else 403; A1).
+    Forms need create or edit on this model; a `list_filter` field needs only
+    view (ADR-0032 §3). A view-only admin asking about any other field gets
+    403 before the field is looked up, so names are not probed. View on the
+    target is always needed (else 403; A1). `value` returns one choice, after
+    the target's scope and its object-level view hook (404 otherwise).
     """
     if not (
         await allowed(request, registered, "create") or await allowed(request, registered, "edit")
     ):
-        raise ApiError(403, "forbidden")
+        if field not in registered.list_filter:
+            raise ApiError(403, "forbidden")
+        await require(request, registered, "view")
     registry = get_context(request).registry
     spec = registered.field_specs.get(field)
     many = registered.many_to_many.get(field)
@@ -282,13 +292,14 @@ async def choices(
         raise ApiError(404, "not_found")
     if target.identity not in await viewable(request):
         raise ApiError(403, "forbidden")
-    page, q = parse_choices_params(
+    page, q, value = parse_choices_params(
         request.query_params.multi_items(),
         max_list_offset=get_context(request).settings.max_list_offset,
     )
-    page_query, count_query = choices_statements(
-        target, q, page, await Scope(request).where(target)
-    )
+    criterion = await Scope(request).where(target)
+    if value is not None:
+        return await _one_choice(request, session, target, value, criterion)
+    page_query, count_query = choices_statements(target, q, page, criterion)
     total = (await session.execute(count_query)).scalar_one()
     result = await session.execute(page_query)
     return ChoicesResponse(
@@ -297,4 +308,29 @@ async def choices(
             for pk, label in result.all()
         ],
         total=total,
+    )
+
+
+async def _one_choice(
+    request: Request,
+    session: AsyncSession,
+    target: RegisteredModel,
+    value: str,
+    criterion: ColumnElement[bool],
+) -> ChoicesResponse:
+    """Return the choice of one key of `target`, checked like `retrieve_item` (ADR-0032 §3).
+
+    A missing key, a row outside the scope and a row the view hook refuses are
+    the same 404, so the lookup is no oracle on keys.
+    """
+    obj = await load_or_404(session, target, value, criterion)
+    if not await allowed(request, target, "view", obj):
+        raise ApiError(404, "not_found")
+    pk = getattr(obj, target.pk_field)
+    row = (await session.execute(label_statement(target, [pk], criterion))).first()
+    if row is None:  # pragma: no cover - deleted since it was loaded
+        raise ApiError(404, "not_found")
+    return ChoicesResponse(
+        items=[ChoiceMeta(value=encode_pk(row[0]), label=format_label(row[0], row[1]))],
+        total=1,
     )

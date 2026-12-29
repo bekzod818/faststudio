@@ -50,10 +50,11 @@ referred to it. Titles, descriptions and response defaults are ignored.
   to accept unknown values only for some sets, so a new value is allowed
   exactly there (`OPEN_RESPONSE_ENUMS`): ``FieldType``, ``ErrorCode`` (a new
   code for a new failure mode, handled by its HTTP status), the widget
-  ``kind`` (a new ``WidgetData`` member too), ``chart_kind``, ``bucket`` and
-  ``aggregate``. Every other response enum is closed: a new value there (for
-  example a third ``export_formats`` entry or a new action ``placement``)
-  is rejected until api-contract.md declares the set open.
+  ``kind`` (a new ``WidgetData`` member too), ``chart_kind``, ``bucket``,
+  ``aggregate`` and ``FilterMeta.kind`` (ADR-0032). Every other response
+  enum is closed: a new value there (for example a third ``export_formats``
+  entry or a new action ``placement``) is rejected until api-contract.md
+  declares the set open and it is listed here.
   ``ValidationIssue.type`` and ``UploadMeta.accept`` are plain strings in the
   schema, so they need no entry.
 
@@ -100,6 +101,8 @@ OPEN_RESPONSE_ENUMS = frozenset(
         "WidgetMeta.bucket",
         "WidgetMeta.aggregate",
         "WidgetData",
+        # Declared open by ADR-0030 §2; new kinds since 1.1 (ADR-0032).
+        "FilterMeta.kind",
     }
 )
 

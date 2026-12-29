@@ -19,6 +19,7 @@ from faststudio.api.errors import ApiError
 from faststudio.dashboard import Chart, Metric, RecentRecords
 from faststudio.exceptions import ConfigurationError
 from faststudio.introspection._fields import FieldSpec
+from faststudio.introspection._filters import RANGE_KINDS, filter_kind
 
 # The list filter's own parser, so `where` accepts exactly the `?filter[...]` values.
 from faststudio.query._params import _filter_value
@@ -217,6 +218,11 @@ class _Resolver:
             if name not in self.registered.list_filter:
                 raise self.fail(
                     f"where: {name!r} is not in list_filter; where uses the list's filters."
+                )
+            if filter_kind(self.registered.field_specs[name]) in RANGE_KINDS:
+                raise self.fail(
+                    f"where: {name!r} is a range filter; where takes only equality "
+                    "filters (boolean, choice or relation) in this version (ADR-0032)."
                 )
             raw = "null" if value is None else ("true" if value else "false")
             if isinstance(value, str):

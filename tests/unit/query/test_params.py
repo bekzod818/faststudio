@@ -73,9 +73,24 @@ def test_defaults(all_types: RegisteredModel) -> None:
 
 
 def test_choices_params() -> None:
-    assert parse_choices_params([("page", "2"), ("q", " x ")], max_list_offset=CAP) == (2, "x")
+    assert parse_choices_params([("page", "2"), ("q", " x ")], max_list_offset=CAP) == (
+        2,
+        "x",
+        None,
+    )
     with pytest.raises(ApiError):
         parse_choices_params([("page_size", "5")], max_list_offset=CAP)
+
+
+def test_choices_value_stands_alone() -> None:
+    """`value` (ADR-0032 §3) is passed on as given; with `page` or `q` it is refused."""
+    assert parse_choices_params([("value", " 7 ")], max_list_offset=CAP) == (1, None, " 7 ")
+    for other in (("page", "1"), ("q", "x")):
+        with pytest.raises(ApiError) as exc_info:
+            parse_choices_params([("value", "7"), other], max_list_offset=CAP)
+        assert exc_info.value.message == "`value` cannot be combined with `page` or `q`."
+    with pytest.raises(ApiError):
+        parse_choices_params([("value", "7"), ("value", "8")], max_list_offset=CAP)
 
 
 # A page is reachable iff its OFFSET, (page - 1) * page_size, is < max_list_offset.
@@ -123,7 +138,7 @@ def test_default_page_size_uses_the_models_setting(all_types: RegisteredModel) -
 
 
 def test_choices_pages_stop_at_the_offset_cap() -> None:
-    assert parse_choices_params([("page", "500")], max_list_offset=CAP) == (500, None)
+    assert parse_choices_params([("page", "500")], max_list_offset=CAP) == (500, None, None)
     with pytest.raises(ApiError) as exc_info:
         parse_choices_params([("page", "501")], max_list_offset=CAP)
     assert "last reachable page" in exc_info.value.message

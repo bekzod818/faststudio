@@ -156,6 +156,13 @@ about stability, not about perfect naming (plan §5).
   `LocalStorage(quota_bytes)`, `StorageFull`, the error code
   `storage_full` (as an `error:` and a `contract:` item) and the hook
   scenario of a `StorageFull` raised by a host storage.
+  M79 (1.1, ADR-0032) added 2 items, each with a row of its own: the
+  length caps of number and datetime filter bounds. Its other additions
+  are not items of their own: the `FilterMeta.kind` values `relation`,
+  `date_range`, `datetime_range` and `number_range` (an inline enum,
+  declared open; see `contract:FilterMeta.kind`), and the query parameters
+  `filter[<field>][gte]`, `filter[<field>][lte]` and the choices endpoint's
+  `value` (pinned in `tests/stability/tables/http_routes.json`).
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -166,7 +173,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1181, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1183, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -302,6 +309,8 @@ Totals: keep 1181, document 36, fix 11, rename 0, make private 0.
 | Item | Verdict | Notes |
 |---|---|---|
 | `limit:*` | keep | Covered where api-contract.md documents them; security limits tighten only under ADR-0029 §1.8. |
+| `limit:list.filter_datetime_max_length` | keep | New in 1.1 (M79, ADR-0032 §2): a `datetime_range` bound is at most 40 characters (`400 invalid_query` beyond). A length limit: it may only loosen in 1.x. |
+| `limit:list.filter_number_max_length` | keep | New in 1.1 (M79, ADR-0032 §2): a `number_range` bound is at most 40 characters, plain notation, no exponent (`400 invalid_query` beyond). A length limit: it may only loosen in 1.x. |
 | `limit:model_admin.help_text_max_length` | keep | New in M69 (ADR-0030 §5): 500 characters per `help_texts` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
 | `limit:model_admin.label_max_length` | keep | New in M69 (ADR-0030 §5): 100 characters per label, `name` or `name_plural` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
 | `limit:uploads.token_max_length` | keep | Not covered: upload tokens are opaque (ADR-0029 §1.3), so their length cap stays an internal guard. |
@@ -353,7 +362,7 @@ Totals: keep 1181, document 36, fix 11, rename 0, make private 0.
 | `contract:ActionMeta.placement` | document | Closed enum in a response; a new placement would need `/api/v2`. Declared open. Migration: none; api-contract.md now says clients skip an action whose `placement` they do not know. |
 | `contract:ActionRequest.pks` | keep | No `maxItems`: the cap is per `Admin` and published as `MetaResponse.max_action_keys`. |
 | `contract:FieldMeta.help_text` | keep | Meaning unchanged; from 0.8 its source is `ModelAdmin.help_texts`, then the column comment (ADR-0030 §5). Many-to-many fields can now carry it too. |
-| `contract:FilterMeta.kind` | document | Closed enum (`boolean`, `choice`); range and date filters are likely. Declared open. Migration: none; api-contract.md now says clients skip a list filter whose `kind` they do not know. |
+| `contract:FilterMeta.kind` | document | Closed enum (`boolean`, `choice`); range and date filters are likely. Declared open. Migration: none; api-contract.md now says clients skip a list filter whose `kind` they do not know. 1.1 (M79, ADR-0032) adds `relation`, `date_range`, `datetime_range` and `number_range`; the contract baseline check treats the set as open. |
 | `contract:ModelMeta.export_formats` | document | Closed enum (`csv`, `xlsx`); ADR-0011 already calls more formats additive. Declared open. Migration: none; api-contract.md now says clients ignore an export format they do not know. |
 | `contract:SpaConfig*` | keep | Not covered: the SPA config block ships with the SPA (ADR-0029 §1.2). |
 | `contract:SpaConfig.login_notice` | keep | New in 1.1 (M76, ADR-0031 §1); not covered, like the rest of `SpaConfig`. Absent without a notice. |

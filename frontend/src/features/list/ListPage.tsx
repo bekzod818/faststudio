@@ -44,9 +44,11 @@ import {
   lastReachablePage,
   nextOrdering,
   parseListQuery,
+  selectFilters,
   toApiParams,
   toSearchParams,
   type ListQuery,
+  type SelectFilter,
 } from "./query";
 import { SearchBox } from "./SearchBox";
 
@@ -198,7 +200,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
             }}
           />
         )}
-        {model.list_filter.map((filter) => {
+        {selectFilters(model).map((filter) => {
           const field = model.fields.find((f) => f.name === filter.field);
           const id = `filter-${filter.field}`;
           return (
@@ -453,7 +455,7 @@ export function ListPage({ model }: { model: ModelMeta }) {
 }
 
 function filterLabel(
-  kind: "boolean" | "choice",
+  kind: SelectFilter["kind"],
   choices: { value: string; label: string }[],
   value: string,
   t: Translator["t"],
