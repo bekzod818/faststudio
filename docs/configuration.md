@@ -665,6 +665,66 @@ attribute, or when two writable attributes map to the same column.
 In production create the engine with `hide_parameters=True` so that any
 SQLAlchemy error logged by your application never contains row values.
 
+## List filters
+
+`list_filter` names columns the list can be filtered on. The column decides
+the kind of filter (`FilterMeta.kind` in `/meta`, ADR-0032):
+
+| Column | Kind | The list offers | Query parameters |
+|---|---|---|---|
+| `Boolean` | `boolean` | Yes / No (and empty, if nullable) | `filter[f]=true`, `false` or `null` |
+| `Enum`, or a field adapter with choices | `choice` | the choices | `filter[f]=<choice value>` or `null` |
+| many-to-one foreign key to a single-column primary key | `relation` | a searchable picker of the target's records | `filter[f]=<target key>` or `null` |
+| `Date` | `date_range` | from / to dates | `filter[f][gte]=YYYY-MM-DD`, `filter[f][lte]=...` |
+| `DateTime` | `datetime_range` | from / to date and time | `filter[f][gte]=<ISO 8601>`, `filter[f][lte]=...` |
+| `Integer`, `SmallInteger`, `BigInteger`, `Numeric`, `Float` | `number_range` | from / to numbers | `filter[f][gte]=<number>`, `filter[f][lte]=...` |
+
+```python
+class OrderAdmin(ModelAdmin, model=Order):
+    list_filter = ("status", "customer_id", "created_at", "total")
+```
+
+- **Relations** are named by the foreign-key column (`customer_id`), not by
+  the relationship (`customer`). The picker lists the target model's records
+  through the choices endpoint, so the target must be registered for the
+  picker to appear (it may be registered after this model); the admin needs
+  view permission on the target, and sees only the target rows its
+  `visible_rows` allows. Without a registered or viewable target the filter
+  still works on keys, but the SPA offers no picker. Composite foreign keys
+  cannot be filters (`ConfigurationError`).
+- **Ranges** take either bound or both; both are inclusive. A `from` after a
+  `to` is refused. Numbers are plain notation (no exponent, at most 40
+  characters), checked against the column's type: an integer column refuses
+  fractions and values outside its range.
+- **Excluded** columns cannot be filters, so a filter never reveals an
+  excluded value.
+- Anything else in `list_filter` (text, JSON, UUID, `Time`, uploads,
+  dialect-dependent types) is a `ConfigurationError` at `register()`.
+- Exports take the same filters. Dashboard `where` accepts boolean, choice
+  and relation filters, not ranges (a `ConfigurationError`).
+
+### Time zones in datetime filters
+
+Datetime filters follow the same rules as writes (api-contract.md,
+"Writes"). The SPA's inputs have minute precision; for "to" it sends the
+end of the chosen minute (`hh:mm:59.999999`), so every row in that minute
+is kept.
+
+| Column | Value sent with an offset (`...T09:00+05:00`) | Value sent without one (`...T09:00`) | What the SPA sends |
+|---|---|---|---|
+| `DateTime(timezone=True)` | converted to UTC (`04:00Z`) and compared as an instant | taken as UTC | the browser's local time **with** its offset, so "09:00" in Tashkent matches rows stored as `04:00Z` |
+| `DateTime` (naive) | refused (`400 invalid_query`) | compared as stored, wall-clock time | the typed time as-is, no offset |
+
+Around daylight-saving changes the offset tells the instants apart: in
+Berlin, 02:30 on 2026-10-25 happens twice, as `02:30+02:00` (00:30 UTC) and
+`02:30+01:00` (01:30 UTC). The SPA sends the offset the browser uses for the
+chosen local time. SQLite and MySQL `DATETIME` store no offset: for a
+`DateTime(timezone=True)` column, values are written in UTC (see "Writes"),
+and filters compare in UTC too.
+
+In a hand-written URL, encode the `+` of an offset as `%2B`: a raw `+` in a
+query string means a space, and the value is then refused.
+
 ## Many-to-many fields
 
 List a `relationship()` in `ModelAdmin.many_to_many` to edit it as a field (a
@@ -1131,7 +1191,10 @@ Checks:
 must be in the model's `list_filter`, and each value is one that filter
 accepts, as in `?filter[field]=value`: an enum member's name (the value the
 API sends, e.g. `"PAID"` for `Status.PAID`), `True`/`False` (or `"true"` /
-`"false"`) for booleans, `None` (or `"null"`) for "empty" on a nullable field.
+`"false"`) for booleans, the target's key as a string for a foreign key
+(`"42"`), `None` (or `"null"`) for "empty" on a nullable field. Range
+filters (dates, datetimes, numbers) cannot be used in `where` yet
+(`ConfigurationError`).
 
 **Permissions and scope.** An admin sees a widget only if they may view its
 model (permission and `has_view_permission` without an object), exactly like
@@ -1610,7 +1673,7 @@ read-only (see `docs/api-contract.md`).
 | `icon` | `None` | sidebar icon, one of: `box`, `building-2`, `calendar-days`, `credit-card`, `database`, `file`, `file-text`, `folder`, `globe`, `image`, `key`, `mail`, `map-pin`, `message-square`, `package`, `settings`, `shopping-cart`, `tag`, `user`, `users`. Other names show the default `database` icon |
 | `list_display` | PK + next 4 visible columns | columns shown in the list |
 | `search_fields` | `()` | string/text columns only (not enums), case-insensitive contains |
-| `list_filter` | `()` | boolean or enum columns |
+| `list_filter` | `()` | boolean, enum, foreign-key, date, datetime and number columns (see [List filters](#list-filters)) |
 | `ordering` | `()` | default sort, e.g. `["-created_at", "email"]` |
 | `page_size` | `25` (or `max_page_size` if smaller) | 1 … `Admin(max_page_size=...)`; an explicit larger value is an error |
 | `readonly_fields` | `()` | shown, never writable |
