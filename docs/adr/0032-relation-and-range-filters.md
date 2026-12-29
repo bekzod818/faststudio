@@ -177,3 +177,35 @@ The contract baseline test allows each of these as additive.
 - **Ranges in dashboard `where`.** Deferred: `where` is checked at startup
   against static values, and ranges there need a design for "last 30
   days".
+
+## Erratum (M79, 2026-12-29)
+
+Approved by the maintainer on 2026-12-29 (this PR), after the M79 architect
+review.
+
+**§1, relation row.** "Many-to-one foreign key to a registered model" is
+replaced by "many-to-one foreign key to a single-column primary key". The
+target does not need to be registered. `register()` cannot check it,
+because the target may be registered later, and checking it would make
+startup depend on registration order. The target is resolved per request,
+like `FieldMeta.relation`. If the target is not registered, or the admin may
+not view it, the filter still works on key values (`filter[f]=<key>`), but
+the SPA offers no picker (the choices endpoint answers 404 or 403 as
+before). This changes nothing for security: the filter compares a visible
+column of rows the admin may already see (§2).
+
+**§2, relation values.** "Parsed with the target's primary-key type, like
+the item route" is replaced by "parsed with the foreign-key column's own
+type and, for integer columns, its range, as writes parse it". That is the
+type the comparison binds. A value outside the column's range could never
+match, and is refused with `400 invalid_query`. The choices endpoint's
+`value` parameter is an item lookup on the target, so it still parses with
+the target's primary-key type.
+
+**§1, precedence (clarification).** Where table rows overlap, the 1.0 kinds
+come first and are unchanged. A Boolean or Enum column keeps
+`boolean`/`choice` even if it is a foreign key. A field with an adapter is a
+filter only through the adapter's `supports` and never gets a range kind.
+
+Contract impact: none beyond §"Public API added". `schema_version` stays
+"1".
