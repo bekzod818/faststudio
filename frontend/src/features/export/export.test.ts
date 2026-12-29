@@ -1,6 +1,12 @@
 import { exportUrl, toExportParams } from "./export";
 
-const query = { page: 3, q: "red shoe", ordering: ["-price", "id"], filters: { in_stock: "true" } };
+const query = {
+  page: 3,
+  q: "red shoe",
+  ordering: ["-price", "id"],
+  filters: { in_stock: "true" },
+  ranges: {},
+};
 
 describe("toExportParams", () => {
   it("keeps the list's search, ordering and filters and drops the page", () => {
@@ -13,7 +19,9 @@ describe("toExportParams", () => {
   });
 
   it("sends only the format for an unfiltered first page", () => {
-    expect(toExportParams({ page: 1, q: "", ordering: [], filters: {} }, "csv")).toEqual({
+    expect(
+      toExportParams({ page: 1, q: "", ordering: [], filters: {}, ranges: {} }, "csv"),
+    ).toEqual({
       format: "csv",
     });
   });

@@ -169,6 +169,13 @@ export const uz = {
       "Faqat dastlabki {count} ta yozuvni sahifalab koʻrish mumkin ({name}). Qolganlarini qidiruv yoki filtrlar bilan toping.",
     searchInvalid: "Qidiruvda yaroqsiz belgilar bor.",
     searchTooLong: "Qidiruv koʻpi bilan {count} ta belgidan iborat boʻlishi mumkin.",
+    filters: "Filtrlar",
+    clearAllFilters: "Filtrlarni tozalash",
+    from: "Dan",
+    to: "Gacha",
+    apply: "Qoʻllash",
+    applyFilter: "Qoʻllash: {field}",
+    rangeOrder: "«Dan» qiymati «Gacha» qiymatidan katta boʻlmasligi kerak.",
   },
   actions: {
     action: "Amal",

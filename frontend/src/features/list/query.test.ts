@@ -1,8 +1,9 @@
 import type { FilterMeta, ModelMeta } from "@/api/contract.gen";
-import { testModel } from "@/test/fixtures";
+import { testField, testModel } from "@/test/fixtures";
 
 import {
   MAX_SEARCH_LENGTH,
+  activeFilterCount,
   effectiveOrdering,
   filterValue,
   filterValues,
@@ -10,6 +11,7 @@ import {
   nextOrdering,
   parseListQuery,
   selectFilters,
+  shownFilters,
   toApiParams,
   toSearchParams,
 } from "./query";
@@ -41,7 +43,7 @@ describe("lastReachablePage", () => {
 
 describe("parseListQuery", () => {
   it("defaults to page 1 with nothing applied", () => {
-    expect(parse("")).toEqual({ page: 1, q: "", ordering: [], filters: {} });
+    expect(parse("")).toEqual({ page: 1, q: "", ordering: [], filters: {}, ranges: {} });
   });
 
   it("reads valid values", () => {
@@ -52,6 +54,7 @@ describe("parseListQuery", () => {
       q: "ann",
       ordering: ["-email", "id"],
       filters: { is_active: "false", status: "DONE" },
+      ranges: {},
     });
   });
 
@@ -87,17 +90,18 @@ describe("parseListQuery", () => {
       list_filter: [
         { field: "is_active", kind: "boolean", choices: [] },
         { field: "team_id", kind: "relation", choices: [] },
-        { field: "created_at", kind: "datetime_range", choices: [] },
         // A kind a newer server might add: skipped, never an error.
         { field: "score", kind: "histogram", choices: [] } as unknown as FilterMeta,
       ],
     });
     expect(selectFilters(ranged).map((f) => f.field)).toEqual(["is_active"]);
-    expect(filterValues(ranged, "team_id")).toEqual([]);
+    expect(shownFilters(ranged).map((f) => f.field)).toEqual(["is_active", "team_id"]);
+    expect(filterValues(ranged, "team_id")).toEqual([]); // not a select
     const search = new URLSearchParams(
-      "filter[is_active]=true&filter[team_id]=1&filter[created_at][gte]=2026-01-01T00:00",
+      "filter[is_active]=true&filter[score]=1&filter[score][gte]=1",
     );
     expect(parseListQuery(search, ranged, CAP).filters).toEqual({ is_active: "true" });
+    expect(parseListQuery(search, ranged, CAP).ranges).toEqual({});
   });
 
   it("drops a search that is too long or has control characters", () => {
@@ -136,7 +140,9 @@ describe("toSearchParams / toApiParams", () => {
   it("round-trips and omits defaults", () => {
     const query = parse("page=2&q=ann&ordering=-email&filter[status]=DONE");
     expect(parseListQuery(toSearchParams(query), model, CAP)).toEqual(query);
-    expect(toSearchParams({ page: 1, q: "", ordering: [], filters: {} }).toString()).toBe("");
+    expect(
+      toSearchParams({ page: 1, q: "", ordering: [], filters: {}, ranges: {} }).toString(),
+    ).toBe("");
   });
 
   it("builds API parameters", () => {
@@ -170,5 +176,112 @@ describe("ordering helpers", () => {
   it("falls back to the model ordering", () => {
     expect(effectiveOrdering([], model)).toEqual(["-id"]);
     expect(effectiveOrdering(["email"], model)).toEqual(["email"]);
+  });
+});
+
+describe("relation and range filters (ADR-0032)", () => {
+  const filtered = testModel({
+    list_filter: [
+      { field: "team_id", kind: "relation", choices: [] },
+      { field: "owner_id", kind: "relation", choices: [] },
+      { field: "due", kind: "date_range", choices: [] },
+      { field: "created_at", kind: "datetime_range", choices: [] },
+      { field: "stamped", kind: "datetime_range", choices: [] },
+      { field: "price", kind: "number_range", choices: [] },
+      { field: "qty", kind: "number_range", choices: [] },
+    ],
+    fields: [
+      ...testModel().fields,
+      testField({
+        // A target that is not registered (or not viewable): no picker.
+        name: "owner_id",
+        type: "foreign_key",
+        relation: { target_identity: null, target_field: null, value_type: "integer" },
+      }),
+      testField({ name: "due", type: "date" }),
+      testField({ name: "created_at", type: "datetime", timezone: true }),
+      testField({ name: "stamped", type: "datetime", timezone: false }),
+      testField({ name: "price", type: "decimal" }),
+      testField({ name: "qty", type: "integer", min_value: 0, max_value: 100 }),
+    ],
+  });
+  const read = (search: string) => parseListQuery(new URLSearchParams(search), filtered, CAP);
+
+  it("shows relation filters only with a target to pick from", () => {
+    expect(shownFilters(filtered).map((f) => f.field)).toEqual([
+      "team_id",
+      "due",
+      "created_at",
+      "stamped",
+      "price",
+      "qty",
+    ]);
+    expect(read("filter[owner_id]=3").filters).toEqual({});
+  });
+
+  it("reads relation keys of the target's type, and null when nullable", () => {
+    expect(read("filter[team_id]=7").filters).toEqual({ team_id: "7" });
+    expect(read("filter[team_id]=null").filters).toEqual({ team_id: "null" });
+    expect(read("filter[team_id]=abc").filters).toEqual({});
+    expect(read("filter[team_id][gte]=1").filters).toEqual({});
+  });
+
+  it("reads range bounds and drops invalid ones", () => {
+    const query = read(
+      "filter[due][gte]=2026-01-01&filter[due][lte]=2026-01-31" +
+        "&filter[created_at][gte]=2026-01-06T09:00%2B05:00" +
+        "&filter[price][lte]=12.50&filter[qty][gte]=1.5&filter[stamped][gte]=2026-01-06T09:00Z",
+    );
+    expect(query.ranges).toEqual({
+      due: { gte: "2026-01-01", lte: "2026-01-31" },
+      created_at: { gte: "2026-01-06T09:00+05:00" },
+      price: { lte: "12.50" },
+    });
+    expect(query.filters).toEqual({});
+  });
+
+  it("drops a raw `+` (decoded as a space) and a bound without its kind", () => {
+    expect(read("filter[created_at][gte]=2026-01-06T09:00+05:00").ranges).toEqual({});
+    expect(read("filter[due]=2026-01-01&filter[due][from]=2026-01-01").ranges).toEqual({});
+  });
+
+  it("drops a range whose from is after its to", () => {
+    expect(read("filter[price][gte]=10&filter[price][lte]=2").ranges).toEqual({});
+    expect(
+      read(
+        "filter[created_at][gte]=2026-01-06T10:00%2B05:00&filter[created_at][lte]=2026-01-06T04:30Z",
+      ).ranges,
+    ).toEqual({});
+  });
+
+  it("round-trips through the URL, encoding the offset's `+`", () => {
+    const query = read(
+      "q=ann&filter[team_id]=7&filter[created_at][gte]=2026-01-06T09:00%2B05:00" +
+        "&filter[created_at][lte]=2026-01-06T18:00:59.999999%2B05:00&filter[price][gte]=-1",
+    );
+    const search = toSearchParams(query);
+    expect(search.toString()).toBe(
+      "q=ann&filter%5Bteam_id%5D=7" +
+        "&filter%5Bcreated_at%5D%5Bgte%5D=2026-01-06T09%3A00%2B05%3A00" +
+        "&filter%5Bcreated_at%5D%5Blte%5D=2026-01-06T18%3A00%3A59.999999%2B05%3A00" +
+        "&filter%5Bprice%5D%5Bgte%5D=-1",
+    );
+    expect(parseListQuery(new URLSearchParams(search.toString()), filtered, CAP)).toEqual(query);
+  });
+
+  it("builds API parameters with one key per bound", () => {
+    expect(
+      toApiParams(read("filter[team_id]=null&filter[due][lte]=2026-01-31&filter[qty][gte]=0")),
+    ).toEqual({
+      page: 1,
+      "filter[team_id]": "null",
+      "filter[due][lte]": "2026-01-31",
+      "filter[qty][gte]": "0",
+    });
+  });
+
+  it("counts applied filters", () => {
+    expect(activeFilterCount(read(""))).toBe(0);
+    expect(activeFilterCount(read("filter[team_id]=7&filter[due][gte]=2026-01-01"))).toBe(2);
   });
 });

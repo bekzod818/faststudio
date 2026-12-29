@@ -121,4 +121,106 @@ describe("RelationPicker", () => {
     await userEvent.keyboard("{End}{Enter}");
     expect(screen.getByTestId("value")).toHaveTextContent("3");
   });
+
+  it("moves focus back to the box after clearing", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("button", { name: "Clear Team" }));
+    expect(screen.getByRole("combobox", { name: "Team" })).toHaveFocus();
+  });
+
+  it("offers leading options before the choices while not searching", async () => {
+    const get = vi.fn(() => Promise.resolve<ChoicesResponse>({ items: TEAMS, total: 3 }));
+    const onChange = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ApiProvider client={fakeClient({ get: get as unknown as ApiClient["get"] })}>
+          <label htmlFor="team">Team</label>
+          <RelationPicker
+            id="team"
+            label="Team"
+            identity="users"
+            field="team_id"
+            value=""
+            initialLabel={undefined}
+            nullable
+            placeholder="All"
+            leading={[{ value: "null", label: "Empty" }]}
+            onChange={onChange}
+          />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    const box = screen.getByRole("combobox", { name: "Team" });
+    expect(box).toHaveAttribute("placeholder", "All");
+    await userEvent.click(box);
+    await screen.findByRole("option", { name: "Core" });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Empty",
+      "Core",
+      "Docs",
+      "Infra",
+    ]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith("null", "Empty");
+  });
+
+  it("follows a value changed from outside, and a label that arrives later", async () => {
+    const get = vi.fn(() => Promise.resolve<ChoicesResponse>({ items: TEAMS, total: 3 }));
+    function Outside() {
+      const [state, setState] = useState<{ value: string; label: string | undefined }>({
+        value: "1",
+        label: "Core",
+      });
+      return (
+        <>
+          <label htmlFor="team">Team</label>
+          <RelationPicker
+            id="team"
+            label="Team"
+            identity="users"
+            field="team_id"
+            value={state.value}
+            initialLabel={state.label}
+            nullable
+            onChange={(value) => {
+              setState((s) => ({ ...s, value }));
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setState({ value: "9", label: undefined });
+            }}
+          >
+            outside
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setState((s) => ({ ...s, label: "Nine" }));
+            }}
+          >
+            label
+          </button>
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ApiProvider client={fakeClient({ get: get as unknown as ApiClient["get"] })}>
+          <Outside />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    const box = screen.getByRole("combobox", { name: "Team" });
+    // A choice of the user's own keeps its label.
+    await userEvent.click(box);
+    await userEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    expect(box).toHaveValue("Docs");
+    // A value from outside (back button) shows its key until its label arrives.
+    await userEvent.click(screen.getByRole("button", { name: "outside" }));
+    expect(box).toHaveValue("9");
+    await userEvent.click(screen.getByRole("button", { name: "label" }));
+    expect(box).toHaveValue("Nine");
+  });
 });

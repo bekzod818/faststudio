@@ -52,7 +52,13 @@ describe("exportUrl", () => {
     const url = exportUrl(
       "/admin/api/v1",
       "users",
-      { page: 3, q: "ann & co", ordering: ["-email", "id"], filters: { is_active: "true" } },
+      {
+        page: 3,
+        q: "ann & co",
+        ordering: ["-email", "id"],
+        filters: { is_active: "true" },
+        ranges: {},
+      },
       "xlsx",
     );
     const [path, search] = url.split("?");
@@ -66,7 +72,12 @@ describe("exportUrl", () => {
   });
 
   it("escapes the identity", () => {
-    const url = exportUrl("/a", "a/b", { page: 1, q: "", ordering: [], filters: {} }, "csv");
+    const url = exportUrl(
+      "/a",
+      "a/b",
+      { page: 1, q: "", ordering: [], filters: {}, ranges: {} },
+      "csv",
+    );
     expect(url).toBe("/a/models/a%2Fb/export?format=csv");
   });
 });
