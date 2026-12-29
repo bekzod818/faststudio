@@ -151,7 +151,9 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   (`items/12.501` reached the `12.50` row) or failed with a `500`. A zero
   with a huge exponent (`0E+999999`), which failed on PostgreSQL, is now
   refused the same way on every database. Equal keys in another form
-  (`12.5` for `12.50`) still find the row
+  (`12.5` for `12.50`) still find the row. On SQLite, which does not
+  enforce the precision, a row stored with more digits than its column
+  declares is no longer reachable by URL
   ([#173](https://github.com/bekzod818/faststudio/issues/173)).
 - Lists no longer make the whole page scroll sideways on narrow screens
   (320 CSS pixels, WCAG 1.4.10): visually hidden text in table cells now

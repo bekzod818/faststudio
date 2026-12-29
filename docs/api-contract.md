@@ -109,8 +109,9 @@ its `Numeric(p, s)` column cannot hold exactly is `404` too, before any
 query: more fraction digits than `s` (`12.501`), more integer digits than
 `p - s`, or an exponent no database takes (`1E+999999`, `0E+999999`; an
 unconstrained `Numeric` takes up to 1000 digits on each side of the point).
-Such a key, which only an unconstrained `Numeric` on SQLite can store, cannot
-be addressed by URL. An equal key in another form still finds the row (`12.5`
+SQLite does not enforce a `Numeric` column's precision, so a row it stored
+with more digits than the column declares (or than 1000 on an unconstrained
+`Numeric`) cannot be addressed by URL. An equal key in another form still finds the row (`12.5`
 for `12.50`). In `actions/{name}` a decimal key that does not fit is `404`,
 like a missing record (#173).
 
