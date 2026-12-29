@@ -39,10 +39,11 @@ MAX_FILTER_DATETIME_LENGTH = 40
 _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 #: ISO 8601 date and time, `T` separated, to the minute at least, at most 6
-#: fraction digits, optionally `Z` or a `+hh:mm` / `-hh:mm` offset.
+#: fraction digits, optionally `Z` or a `+hh:mm` / `-hh:mm` offset. Hours are
+#: 00-23 here: Python 3.14's `fromisoformat` would read `24:00` as the next day.
 _DATETIME = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
-    r"(?:Z|[+-][0-9]{2}:[0-9]{2})?"
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    r"(?::[0-5][0-9](?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?"
 )
 
 

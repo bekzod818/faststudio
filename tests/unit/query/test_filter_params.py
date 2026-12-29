@@ -343,7 +343,9 @@ def test_naive_columns_refuse_offsets(sales: RegisteredModel, raw: str) -> None:
         "2026-03-01T10",
         "2026-03-01T1:15",
         "2026-03-01T10:15:1",
-        "2026-03-01T24:00",
+        "2026-03-01T24:00",  # Python 3.14 alone would read the next day's midnight
+        "2026-03-01T24:00:00",
+        "2026-03-01T23:59:60",  # no leap seconds
         "2026-03-01T10:60",
         "2026-02-30T10:00",
         "2026-03-01T10:15:00.1234567",
