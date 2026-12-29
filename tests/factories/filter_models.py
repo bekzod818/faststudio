@@ -6,6 +6,7 @@ MySQL without the rest of the factory models.
 
 from __future__ import annotations
 
+import enum
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Enum,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
@@ -29,12 +31,37 @@ class FilterBase(DeclarativeBase):
     pass
 
 
+class Grade(enum.Enum):
+    GOLD = "gold"
+    SILVER = "silver"
+
+
 class Shop(FilterBase):
     __tablename__ = "f_shops"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(50))
     level: Mapped[int] = mapped_column(Integer, default=0)
+    #: A unique non-key column: a foreign key to it is not a relation.
+    number: Mapped[int | None] = mapped_column(Integer, unique=True)
+
+
+class Tier(FilterBase):
+    """An Enum primary key: a foreign key to it is an Enum column too."""
+
+    __tablename__ = "f_tiers"
+
+    grade: Mapped[Grade] = mapped_column(Enum(Grade), primary_key=True)
+    title: Mapped[str] = mapped_column(String(50))
+
+
+class Toggle(FilterBase):
+    """A Boolean primary key: a foreign key to it is a Boolean column too."""
+
+    __tablename__ = "f_toggles"
+
+    on: Mapped[bool] = mapped_column(Boolean, primary_key=True, autoincrement=False)
+    title: Mapped[str] = mapped_column(String(50))
 
 
 class Code(FilterBase):
@@ -75,3 +102,17 @@ class Sale(FilterBase):
     ratio: Mapped[float | None] = mapped_column(Float)
     note: Mapped[str | None] = mapped_column(String(20))
     paid: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Pick(FilterBase):
+    """Foreign keys that are not relations, or not only relations."""
+
+    __tablename__ = "f_picks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    #: Enum- and Boolean-typed foreign keys keep their 1.0 filter kind.
+    tier: Mapped[Grade | None] = mapped_column(ForeignKey("f_tiers.grade"))
+    toggle: Mapped[bool | None] = mapped_column(ForeignKey("f_toggles.on"))
+    #: A foreign key to a unique non-key column filters by its own type.
+    shop_number: Mapped[int | None] = mapped_column(ForeignKey("f_shops.number"))
+    shop_id: Mapped[int | None] = mapped_column(ForeignKey("f_shops.id"))

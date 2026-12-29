@@ -22,6 +22,7 @@ from faststudio.api.dashboard import visible_widgets
 from faststudio.api.errors import ApiError
 from faststudio.api.export import export_allowed
 from faststudio.auth.capabilities import ALL
+from faststudio.introspection._filters import filter_kind
 from faststudio.query._list import (
     children_criterion,
     choices_statements,
@@ -267,16 +268,17 @@ async def choices(
 ) -> ChoicesResponse:
     """Return options for a relation field whose target model is registered.
 
-    Forms need create or edit on this model; a `list_filter` field needs only
-    view (ADR-0032 §3). A view-only admin asking about any other field gets
-    403 before the field is looked up, so names are not probed. View on the
+    Forms need create or edit on this model; a `relation` filter in
+    `list_filter` needs only view (ADR-0032 §3). A view-only admin asking
+    about any other field gets 403, so names are not probed. View on the
     target is always needed (else 403; A1). `value` returns one choice, after
     the target's scope and its object-level view hook (404 otherwise).
     """
     if not (
         await allowed(request, registered, "create") or await allowed(request, registered, "edit")
     ):
-        if field not in registered.list_filter:
+        spec = registered.field_specs.get(field) if field in registered.list_filter else None
+        if spec is None or filter_kind(spec) != "relation":
             raise ApiError(403, "forbidden")
         await require(request, registered, "view")
     registry = get_context(request).registry

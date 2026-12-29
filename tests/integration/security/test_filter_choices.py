@@ -35,7 +35,7 @@ from tests.factories.auth_models import (
     PermBackend,
     user_permissions,
 )
-from tests.factories.filter_models import FilterBase, Sale, Shop
+from tests.factories.filter_models import FilterBase, Grade, Pick, Sale, Shop, Tier, Toggle
 
 ORIGIN = "https://testserver"
 API = "/admin/api/v1"
@@ -63,18 +63,40 @@ class ShopAdmin(ModelAdmin, model=Shop):
         return await super().has_view_permission(request, obj)
 
 
+class TierAdmin(ModelAdmin, model=Tier):
+    identity = "tiers"
+    list_display = ("grade", "title")
+
+
+class ToggleAdmin(ModelAdmin, model=Toggle):
+    identity = "toggles"
+    list_display = ("on", "title")
+
+
 class SaleAdmin(ModelAdmin, model=Sale):
     identity = "sales"
     list_display = ("id", "shop_id")
     list_filter = ("shop_id", "qty")
 
 
+class PickAdmin(ModelAdmin, model=Pick):
+    identity = "picks"
+    list_display = ("id", "tier", "toggle")
+    # `tier` and `toggle` are foreign keys of Enum and Boolean type: they keep
+    # their 1.0 kind (`choice`, as 1.0 reports them), so they are not relation
+    # filters. `shop_id` is one.
+    list_filter = ("tier", "toggle", "shop_id")
+    # An Enum-typed foreign key cannot be written today (its write schema has
+    # no choices), so it is read-only here; filters do not need writes.
+    readonly_fields = ("tier",)
+
+
 USERS: dict[str, tuple[str, ...]] = {
     "root": (),
-    "viewer": ("sales.view", "shops.view"),
+    "viewer": ("sales.view", "shops.view", "picks.view", "tiers.view", "toggles.view"),
     "blind_viewer": ("sales.view",),  # cannot view shops
     "shop_viewer": ("shops.view",),  # cannot view sales
-    "editor": ("sales.edit", "shops.view"),
+    "editor": ("sales.edit", "shops.view", "picks.edit", "tiers.view", "toggles.view"),
     "creator": ("sales.create", "shops.view"),  # create without view (API only)
     "nobody": (),
 }
@@ -108,6 +130,7 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
                 Shop(id=3, name="East", level=0),  # out of scope
             ]
         )
+        session.add_all([Tier(grade=Grade.GOLD, title="Gold"), Toggle(on=True, title="On")])
         await session.flush()
         session.add_all(
             [
@@ -150,8 +173,8 @@ SignIn = Callable[[str], Awaitable[Client]]
 @pytest.fixture
 async def sign_in(app: FastAPI, db: AsyncEngine, secret_key: str) -> AsyncIterator[SignIn]:
     admin = Admin(app, engine=db, auth_backend=PermBackend(), secret_key=secret_key)
-    admin.register(ShopAdmin)
-    admin.register(SaleAdmin)
+    for admin_class in (ShopAdmin, TierAdmin, ToggleAdmin, SaleAdmin, PickAdmin):
+        admin.register(admin_class)
     async with AsyncExitStack() as stack:
 
         async def _sign_in(username: str) -> Client:
@@ -197,15 +220,34 @@ async def test_view_is_enough_for_a_filter_field(sign_in: SignIn) -> None:
     assert [row["pk"] for row in own_list["items"]] == ["1", "2"]
 
 
-@pytest.mark.parametrize("field", ["home_shop_id", "code", "nope", "qty", "id", "shop"])
+@pytest.mark.parametrize("field", ["home_shop_id", "code", "nope", "id", "shop"])
 async def test_view_only_users_get_403_outside_list_filter(sign_in: SignIn, field: str) -> None:
     """Not an oracle on field names: a field outside `list_filter` is 403, as in 1.0."""
     viewer = await sign_in("viewer")
-    if field == "qty":  # in list_filter but not a relation: nothing to choose
-        assert (await viewer.get(f"/models/sales/fields/{field}/choices")).status_code == 404
-        return
     _forbidden(await viewer.get(f"/models/sales/fields/{field}/choices"))
     _forbidden(await viewer.get(f"/models/sales/fields/{field}/choices", value="1"))
+
+
+@pytest.mark.parametrize(
+    ("model", "field"), [("sales", "qty"), ("picks", "tier"), ("picks", "toggle")]
+)
+async def test_view_only_users_get_403_for_filters_that_are_not_relations(
+    sign_in: SignIn, model: str, field: str
+) -> None:
+    """Least privilege: view opens the choices of `relation` filters only.
+
+    `tier` (an Enum foreign key) and `toggle` (a Boolean one) keep their 1.0
+    kind, so their choices stay a form feature (create or edit).
+    """
+    viewer = await sign_in("viewer")
+    _forbidden(await viewer.get(f"/models/{model}/fields/{field}/choices"))
+    _forbidden(await viewer.get(f"/models/{model}/fields/{field}/choices", value="1"))
+    # A relation filter on the same model stays open to the viewer.
+    assert (await viewer.get("/models/picks/fields/shop_id/choices")).status_code == 200
+    editor = await sign_in("editor")
+    if model == "picks":
+        response = await editor.get(f"/models/picks/fields/{field}/choices")
+        assert response.status_code == 200, response.text
 
 
 async def test_the_target_view_permission_is_still_required(sign_in: SignIn) -> None:
@@ -286,6 +328,12 @@ async def test_meta_lists_the_filter_for_viewers(sign_in: SignIn) -> None:
     assert [(f["field"], f["kind"]) for f in sales["list_filter"]] == [
         ("shop_id", "relation"),
         ("qty", "number_range"),
+    ]
+    picks = next(m for m in meta["models"] if m["identity"] == "picks")
+    assert [(f["field"], f["kind"]) for f in picks["list_filter"]] == [
+        ("tier", "choice"),
+        ("toggle", "choice"),  # as 1.0 reports a Boolean-typed foreign key
+        ("shop_id", "relation"),
     ]
     shop = next(f for f in sales["fields"] if f["name"] == "shop_id")
     assert shop["relation"]["target_identity"] == "shops"

@@ -14,7 +14,7 @@ from faststudio.introspection._filters import FILTER_KINDS, RANGE_KINDS
 from faststudio.schemas._meta import build_model_meta
 from faststudio.schemas.contract import FilterMeta
 from tests._stubs import StubAuthBackend
-from tests.factories.filter_models import Code, Sale, Shop
+from tests.factories.filter_models import Code, Pick, Sale, Shop
 from tests.factories.models import Gadget, User
 
 KINDS = {
@@ -97,6 +97,34 @@ def test_boolean_and_enum_filters_are_unchanged(make: Any) -> None:
     assert [(f.field, f.kind) for f in users] == [("is_active", "boolean"), ("role", "choice")]
     gadgets = build_model_meta(registry.get("gadgets"), registry).list_filter
     assert [(f.field, f.kind) for f in gadgets] == [("flag", "boolean"), ("kind", "choice")]
+
+
+def test_foreign_keys_that_are_not_relations_keep_their_column_kind(make: Any) -> None:
+    """ADR-0032 erratum: only a foreign key to a single-column primary key is a relation.
+
+    `shop_number` points at the unique non-key column `f_shops.number`, so it
+    has no relation and filters by its own type. Enum- and Boolean-typed
+    foreign keys keep their 1.0 kind (§1 precedence).
+    """
+    admin: Admin = make()
+    admin.register(type("ShopAdmin", (ModelAdmin,), {"identity": "shops"}, model=Shop))
+    picks = {
+        "identity": "picks",
+        "list_filter": ("shop_number", "shop_id", "tier", "toggle"),
+        "readonly_fields": ("tier",),  # an Enum foreign key has no write schema
+    }
+    admin.register(type("PickAdmin", (ModelAdmin,), picks, model=Pick))
+    registry = admin._registry
+    meta = build_model_meta(registry.get("picks"), registry)
+    assert [(f.field, f.kind) for f in meta.list_filter] == [
+        ("shop_number", "number_range"),
+        ("shop_id", "relation"),
+        ("tier", "choice"),
+        ("toggle", "choice"),
+    ]
+    fields = {f.name: f for f in meta.fields}
+    assert fields["shop_number"].relation is None
+    assert fields["shop_id"].relation is not None
 
 
 @pytest.mark.parametrize(
