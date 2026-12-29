@@ -165,12 +165,18 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   in a `Numeric(p)` column without a scale was rounded (a foreign key
   `12.501` was stored as `13`, another row), and a zero with a huge
   exponent (`0E+999999`) failed with a `500`. An unconstrained `Numeric`
-  takes at most 1000 digits on either side of the point. Inputs Pydantic
+  takes at most 1000 digits on either side of the point. MySQL creates it
+  as `DECIMAL(10,0)`, so there a fraction is still rounded and more than 10
+  integer digits still fail until
+  [#179](https://github.com/bekzod818/faststudio/issues/179); declare
+  `Numeric(p, s)` on MySQL. Inputs Pydantic
   already refused keep their issue types (`decimal_max_places`,
   `decimal_max_digits`, `decimal_whole_digits`). On SQLite, which does not
   enforce the precision, this changes what is accepted: a fraction in a
   `Numeric(p)` column without a scale, and digits past the declared
-  precision, are now refused. Rows already stored that way stay editable:
+  precision, are now refused, and a foreign key that did not fit, refused
+  before with issue type `foreign_key`, is now `value_error`. Rows already
+  stored that way stay editable:
   the SPA sends only changed fields, and a value that is not sent is not
   checked ([#176](https://github.com/bekzod818/faststudio/issues/176)).
 - Lists no longer make the whole page scroll sideways on narrow screens
