@@ -77,6 +77,9 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "issue.naive_datetime": "это поле хранит местное время без часового пояса",
     "issue.datetime_range": "дата и время в UTC выходят за допустимый диапазон",
     "issue.duplicate_keys": "не должно содержать повторяющихся ключей",
+    "issue.decimal_fit": (
+        "должно точно помещаться в столбец: слишком много цифр до или после десятичного разделителя"
+    ),
     "pydantic.missing": "Обязательное поле",
     "pydantic.extra_forbidden": "Дополнительные поля не допускаются",
     "pydantic.string_too_short": {

@@ -73,6 +73,9 @@ MESSAGES: dict[str, str | dict[str, str]] = {
     "issue.naive_datetime": "bu maydon mahalliy vaqtni vaqt mintaqasisiz saqlaydi",
     "issue.datetime_range": "sana va vaqt UTC boʻyicha ruxsat etilgan oraliqdan tashqarida",
     "issue.duplicate_keys": "takrorlangan kalitlar boʻlmasligi kerak",
+    "issue.decimal_fit": (
+        "ustunga aniq sigʻishi kerak: oʻnli ajratgichdan oldin yoki keyin raqamlar juda koʻp"
+    ),
     "pydantic.missing": "Majburiy maydon",
     "pydantic.extra_forbidden": "Qoʻshimcha maydonlarga ruxsat berilmaydi",
     "pydantic.string_too_short": {

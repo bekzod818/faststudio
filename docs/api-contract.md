@@ -552,7 +552,13 @@ for create without view; see Authorization).
   - strings within the column length and at most 65 535 characters, no NUL;
   - integers as JSON integers or ASCII digit strings, within the column range;
   - floats: finite JSON numbers (no strings or booleans);
-  - decimals within precision/scale (strings or numbers);
+  - decimals within precision/scale (strings or numbers). A decimal must fit
+    its column exactly: no more fraction digits than its scale (a Numeric(p)
+    without a scale takes none), no more integer digits than p minus the
+    scale, and at most 1000 digits on either side of the point on an
+    unconstrained Numeric. A zero counts too, so 0E+999999 is refused.
+    Otherwise the field gets a 422 validation_error, before any query. This
+    applies to foreign-key and many-to-many keys as well;
   - booleans: `true`/`false` only;
   - enums: member names;
   - dates and datetimes: ISO 8601 strings only (no timestamps). A naive column
