@@ -3609,6 +3609,13 @@
         "default": false,
         "has_default": true
       },
+      "choice_labels": {
+        "annotation": "ClassVar[Mapping[str, Mapping[enum.Enum | str, LocalizedText]]]",
+        "default": {
+          "mappingproxy": {}
+        },
+        "has_default": true
+      },
       "column_labels": {
         "annotation": "ClassVar[Mapping[str, LocalizedText]]",
         "default": {

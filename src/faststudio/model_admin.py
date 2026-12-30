@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, ClassVar, cast
@@ -70,6 +71,15 @@ class ModelAdmin:
     #: of locale to text, at most 500 characters. Replaces the column comment,
     #: which is used otherwise. Published to every user who can see the model.
     help_texts: ClassVar[Mapping[str, LocalizedText]] = MappingProxyType({})
+    #: Labels for the choices of enum columns (ADR-0033), e.g.
+    #: ``{"status": {Status.DRAFT: {"en": "Draft", "uz": "Qoralama"}}}``. Keys are
+    #: enum members or their wire values (the member name, or the string of a
+    #: string ``sqlalchemy.Enum``); each label is a str or a mapping of locale to
+    #: text, as in ``column_labels``. Choices left out keep their humanized name.
+    #: Labels only: filters, writes and exports keep the member names.
+    choice_labels: ClassVar[Mapping[str, Mapping[enum.Enum | str, LocalizedText]]] = (
+        MappingProxyType({})
+    )
     #: Many-to-many relationships shown as editable fields, e.g. ``("tags",)``.
     #: Each must be a ``relationship()`` over a plain association table (two
     #: foreign keys to the single-column primary keys, no custom join
@@ -194,6 +204,7 @@ OPTION_NAMES: frozenset[str] = frozenset(
         "exclude",
         "column_labels",
         "help_texts",
+        "choice_labels",
         "many_to_many",
         "many_to_many_limits",
         "related",

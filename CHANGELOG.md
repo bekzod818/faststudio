@@ -143,6 +143,31 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     ([Performance](docs/performance.md#narrowing-a-search-with-filters));
     #150 stays open.
 
+- `ModelAdmin.choice_labels`: labels for the choices of enum columns, one
+  string or one per locale
+  ([#143](https://github.com/bekzod818/faststudio/issues/143), ADR-0033):
+  - `{field: {choice: label}}`, where a choice is an enum member or its
+    wire value (the member name, or the string of a string
+    `sqlalchemy.Enum`); labels follow the `column_labels` rules (at most
+    100 characters, no control or invisible formatting characters, a text
+    for `default_locale` or `"en"`). Choices left out keep their humanized
+    name;
+  - `register()` refuses an unknown, excluded or non-enum field, a
+    relationship, an Enum foreign key (it has no choices of its own), a
+    field mapped by a `FieldAdapter` (its `choices` carry the labels), an
+    unknown choice, the same choice given as a member and as its name, and
+    a `StrEnum` value used instead of the member name (the message names
+    the member);
+  - `/meta` field and filter choices (`ChoiceMeta.label`) and dashboard
+    chart points are in the request's language, so list cells, the record
+    page, form selects, filters and charts with their "Show as table" view
+    show them. No contract change. Wire values never change: filters,
+    writes, list data, exports and stored data keep the member names;
+  - examples/basic labels its `Status` and `Role` choices in English,
+    Uzbek and Russian;
+  - docs: [Enum choice labels](docs/configuration.md#enum-choice-labels)
+    and the [languages guide](docs/i18n.md#enum-choices).
+
 ### Fixed
 
 - A decimal primary key that its `Numeric(p, s)` column cannot hold exactly

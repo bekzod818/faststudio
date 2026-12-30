@@ -163,6 +163,10 @@ about stability, not about perfect naming (plan §5).
   declared open; see `contract:FilterMeta.kind`), and the query parameters
   `filter[<field>][gte]`, `filter[<field>][lte]` and the choices endpoint's
   `value` (pinned in `tests/stability/tables/http_routes.json`).
+  M80 (1.1, ADR-0033) added 1 item, with a row of its own:
+  `ModelAdmin.choice_labels`. Its labels use the existing
+  `label_max_length` cap; `ChoiceMeta.label` is unchanged in shape and
+  now follows the request locale.
 
 `tests/stability/test_audit.py` checks:
 - that every pinned item has exactly one deciding row, and no tie;
@@ -173,7 +177,7 @@ about stability, not about perfect naming (plan §5).
 
 <!-- audit:begin -->
 
-Totals: keep 1183, document 36, fix 11, rename 0, make private 0.
+Totals: keep 1184, document 36, fix 11, rename 0, make private 0.
 
 ## Python names (py)
 
@@ -234,6 +238,7 @@ Totals: keep 1183, document 36, fix 11, rename 0, make private 0.
 | `py:faststudio.fields.*` | keep | `TIME`'s converter functions are private; its behaviour is covered. |
 | `py:faststudio.i18n.*` | keep | |
 | `py:faststudio.model_admin.ModelAdmin*` | keep | Option names follow the `*_fields`, `has_*_permission` and `can_*` patterns; `exclude` keeps its Django name. |
+| `py:faststudio.model_admin.ModelAdmin.choice_labels` | keep | New in 1.1 (M80, ADR-0033): labels for enum choices, a str or a text per locale; keys are members or wire values, checked at `register()`. Labels only: wire values do not change. |
 | `py:faststudio.model_admin.ModelAdmin.help_texts` | keep | New in 0.8 (maintainer decision 2026-12-24, ADR-0030 §5): opt-in per-field form help text, beats the column comment; at most 500 characters, checked at `register()`. |
 | `py:faststudio.security.rate_limit.*` | keep | Covered paths are the top-level re-exports (module not public). |
 | `py:faststudio.security.rate_limit.RateLimiterUnavailable` | fix | Same base inconsistency. Migration: `RateLimiterUnavailable` now also subclasses `FastStudioError`; nothing to change unless a broad `except FastStudioError` in your limiter should not catch it. |
@@ -312,7 +317,7 @@ Totals: keep 1183, document 36, fix 11, rename 0, make private 0.
 | `limit:list.filter_datetime_max_length` | keep | New in 1.1 (M79, ADR-0032 §2): a `datetime_range` bound is at most 40 characters (`400 invalid_query` beyond). A length limit: it may only loosen in 1.x. |
 | `limit:list.filter_number_max_length` | keep | New in 1.1 (M79, ADR-0032 §2): a `number_range` bound is at most 40 characters, plain notation, no exponent (`400 invalid_query` beyond). A length limit: it may only loosen in 1.x. |
 | `limit:model_admin.help_text_max_length` | keep | New in M69 (ADR-0030 §5): 500 characters per `help_texts` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
-| `limit:model_admin.label_max_length` | keep | New in M69 (ADR-0030 §5): 100 characters per label, `name` or `name_plural` text, counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
+| `limit:model_admin.label_max_length` | keep | New in M69 (ADR-0030 §5): 100 characters per label, `name` or `name_plural` text (from 1.1 also each `choice_labels` text, M80), counted before stripping, refused at `register()`. A length limit: it may only loosen in 1.x. |
 | `limit:uploads.token_max_length` | keep | Not covered: upload tokens are opaque (ADR-0029 §1.3), so their length cap stays an internal guard. |
 | `header:*` | keep | Security headers and the download CSP may tighten under ADR-0029 §1.8. |
 

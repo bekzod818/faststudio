@@ -606,6 +606,7 @@ _LOOKUP_FEEDS: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
                 "can_delete",
                 "can_edit",
                 "can_export",
+                "choice_labels",
                 "column_labels",
                 "exclude",
                 "export_fields",

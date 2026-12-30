@@ -39,8 +39,9 @@ rights and optionally reset its password), use
 - Languages: the admin runs in English, Uzbek and Russian
   (`Admin(locales=LOCALES)`). The first visit follows the browser's
   language; the switcher in the account bar changes it. Model names, column
-  labels and dashboard titles are given per locale with `_t(en, uz, ru)`;
-  the English texts are the labels FastStudio would derive anyway. See the
+  labels, enum choices (`choice_labels`) and dashboard titles are given per
+  locale with `_t(en, uz, ru)`; the English texts are the labels FastStudio
+  would derive anyway. See the
   [languages guide](../../docs/i18n.md).
 - Theme (`theme()` in `app.py`, passed as `Admin(theme=...)`): a teal
   primary color for each mode (`#0f766e` on light, `#2dd4bf` on dark; each

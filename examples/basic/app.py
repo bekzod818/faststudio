@@ -11,6 +11,7 @@ overrides it) and is filled with demo data on first start.
 
 from __future__ import annotations
 
+import enum
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from examples.basic.db import create_or_update_admin, create_tables, seed_demo_d
 from examples.basic.models import (
     Category,
     Product,
+    Status,
     StockLevel,
     Tag,
     Task,
@@ -72,6 +74,13 @@ _NAME = _t("Name", "Nomi", "Название")
 _CREATED_AT = _t("Created at", "Yaratilgan vaqti", "Создано")
 _STATUS = _t("Status", "Holati", "Статус")
 _CATEGORY = _t("Category", "Toifa", "Категория")
+# Enum choices per locale (ADR-0033). Only labels: filters, writes and exports
+# keep the member names (`PUBLISHED`).
+_STATUS_LABELS: dict[enum.Enum | str, LocalizedText] = {
+    Status.DRAFT: _t("Draft", "Qoralama", "Черновик"),
+    Status.PUBLISHED: _t("Published", "Nashr qilingan", "Опубликован"),
+    Status.ARCHIVED: _t("Archived", "Arxivlangan", "В архиве"),
+}
 
 
 class UserAdmin(ModelAdmin, model=User):
@@ -141,6 +150,9 @@ class ProductAdmin(ModelAdmin, model=Product):
         "photo": _t("Photo", "Rasm", "Фото"),
         "manual": _t("Manual", "Qoʻllanma", "Инструкция"),
     }
+    choice_labels: ClassVar[dict[str, dict[enum.Enum | str, LocalizedText]]] = {
+        "status": _STATUS_LABELS
+    }
     related = ("stock_levels",)
     # Export buttons on the list (CSV; Excel with `faststudio[excel]`).
     can_export = True
@@ -171,6 +183,9 @@ class TaskAdmin(ModelAdmin, model=Task):
     list_display = ("id", "title", "done", "priority", "category_id")
     search_fields = ("title",)
     list_filter = ("done", "status", "due")  # `due`: a date range
+    choice_labels: ClassVar[dict[str, dict[enum.Enum | str, LocalizedText]]] = {
+        "status": _STATUS_LABELS
+    }
     readonly_fields = ("created_at",)
     # Edited as a searchable multi-select; at most 20 tags per task.
     many_to_many = ("tags",)
@@ -212,6 +227,14 @@ class TaskAssignmentAdmin(ModelAdmin, model=TaskAssignment):
     }
     list_display = ("task_id", "user_id", "role")
     list_filter = ("role",)
+    # A member name works as a key too.
+    choice_labels: ClassVar[dict[str, dict[enum.Enum | str, LocalizedText]]] = {
+        "role": {
+            "OWNER": _t("Owner", "Egasi", "Владелец"),
+            "REVIEWER": _t("Reviewer", "Tekshiruvchi", "Рецензент"),
+            "WATCHER": _t("Watcher", "Kuzatuvchi", "Наблюдатель"),
+        },
+    }
 
 
 def dashboard() -> list[Metric | RecentRecords | Chart]:
