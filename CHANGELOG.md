@@ -12,7 +12,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 1.1 is additive: it removes and deprecates nothing, `schema_version` stays
 `"1"`, and every new control is off by default. An app that runs on 1.0
-runs unchanged; see [docs/upgrading.md](docs/upgrading.md#10x--11).
+runs on 1.1 without code changes; [docs/upgrading.md](docs/upgrading.md#10x--11)
+lists what looks or behaves differently.
 
 ### Added
 
