@@ -108,7 +108,9 @@ like a missing one. A decimal key (or decimal part of a composite key) that
 its `Numeric(p, s)` column cannot hold exactly is `404` too, before any
 query: more fraction digits than `s` (`12.501`), more integer digits than
 `p - s`, or an exponent no database takes (`1E+999999`, `0E+999999`; an
-unconstrained `Numeric` takes up to 1000 digits on each side of the point).
+unconstrained `Numeric` takes up to 1000 digits on each side of the point,
+and on MySQL and MariaDB, which create it as `DECIMAL(10,0)`, what
+`Numeric(10, 0)` takes; see Values).
 SQLite does not enforce a `Numeric` column's precision, so a row it stored
 with more digits than the column declares (or than 1000 on an unconstrained
 `Numeric`) cannot be addressed by URL. An equal key in another form still finds the row (`12.5`
@@ -559,10 +561,17 @@ for create without view; see Authorization).
     `Numeric` takes at most 1000 digits on either side of the point. A zero
     counts too, so `0E+999999` is refused. Otherwise the field gets a 422
     `validation_error`, before any query. This applies to foreign-key and
-    many-to-many keys as well. MySQL creates an unconstrained `Numeric` as
-    `DECIMAL(10,0)`, which this check does not know yet (#179). There, MySQL
-    rounds a fraction and more than 10 integer digits fail with a `500`, so
-    declare a precision and scale on MySQL;
+    many-to-many keys as well. MySQL and MariaDB create an unconstrained
+    `Numeric` (one without a precision) as `DECIMAL(10,0)`, so there it is
+    checked, and published in `/meta`, as `Numeric(10, 0)`: no fraction and
+    at most 10 integer digits, with the issue types a declared
+    `Numeric(10, 0)` gets (#179; before 1.1.1, MySQL rounded the fraction and
+    refused the eleventh digit only in the database). FastStudio takes the
+    database from the engine its sessions use for the model at `register()`.
+    When it cannot tell (a `session_maker` without a `bind` or `binds` for
+    the model, or a `get_bind()` that fails there), such a column is checked
+    as unconstrained and a startup warning says so: on MySQL, bind the
+    session maker or declare a precision and scale;
   - booleans: `true`/`false` only;
   - enums: member names;
   - dates and datetimes: ISO 8601 strings only (no timestamps). A naive column
@@ -835,7 +844,7 @@ clients render unknown values with the type's default widget.
 | `choices` | enums: `[{value, label}]`, value = member name, label humanized (`IN_PROGRESS` → "In progress"); adapted fields: the adapter's `(value, label)` pairs |
 | `relation` | single-column many-to-one foreign keys **to the target table's single-column primary key** only: `{target_identity, target_field, value_type}`; `target_identity` is `null` when the target model is not registered. Composite foreign keys and foreign keys to non-key columns are plain values. A foreign key to a table missing from the metadata is a `ConfigurationError`. |
 | `timezone` | `DateTime(timezone=True)` → `true`; other datetimes (adapted ones included) `false`; non-datetimes `null` |
-| `precision`, `scale` | `decimal` fields only |
+| `precision`, `scale` | `decimal` fields only: the column's own, except that an unconstrained `Numeric` on MySQL and MariaDB gives `10` and `0` (`DECIMAL(10,0)`, see Values) |
 | `help_text` | `ModelAdmin.help_texts` in the request locale, else the column `comment` (many-to-many fields: `help_texts` only); **published to the browser** |
 | `upload` | file and image fields: `{max_bytes, accept}` from `Upload` (ADR-0023); `null` otherwise |
 | `widget` | `ModelAdmin.widgets` hint (ADR-0019): `textarea`, `email`, `url`, `tel`, `color`, `radio`, `code`, or `null` for the type's default; clients treat unknown values as `null` |
