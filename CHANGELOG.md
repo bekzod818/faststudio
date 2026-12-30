@@ -8,12 +8,14 @@ While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes. From 1.0, the
 stability promise and the deprecation policy in `docs/stability.md` apply.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-30
 
 1.1 is additive: it removes and deprecates nothing, `schema_version` stays
 `"1"`, and every new control is off by default. An app that runs on 1.0
 runs on 1.1 without code changes; [docs/upgrading.md](docs/upgrading.md#10x--11)
 lists what looks or behaves differently.
+From 1.1.0, 1.0 gets security fixes only, until 2027-06-30
+([SECURITY.md](SECURITY.md)).
 
 ### Added
 
@@ -1607,7 +1609,8 @@ see [docs/upgrading.md](docs/upgrading.md#02x--03).
   (`E2EUser` -> "E2E users", previously "E2 E users").
 
 
-[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/bekzod818/faststudio/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/bekzod818/faststudio/releases/tag/v1.1.0
 [1.0.2]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.2
 [1.0.1]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.1
 [1.0.0]: https://github.com/bekzod818/faststudio/releases/tag/v1.0.0
