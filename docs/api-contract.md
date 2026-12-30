@@ -577,7 +577,7 @@ for create without view; see Authorization).
   `422` with `type: "foreign_key"`. A decimal value that fits the
   foreign-key column but not the target's key column (more fraction digits
   than the target's scale, or more integer digits than its precision
-  allows) gets the same `422`, before any query, as it cannot equal a
+  allows) gets the same `422`, without querying the target, as it cannot equal a
   stored key (#181). When the target model has
   `visible_rows`, a new or changed value must also be a row the admin may see
   (same `422`); sending back the stored value is never refused for that.

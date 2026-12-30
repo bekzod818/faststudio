@@ -6,7 +6,9 @@ rounded it onto the `12.50` row on PostgreSQL (then the insert failed at the
 database's constraint), and a value with more integer digits than the target
 allows overflowed in the driver. Such a value is a 422 `foreign_key`, like a
 missing key, before any query on the target, and nothing is stored (SQLite
-here runs with foreign keys off, so the check is the only guard).
+here runs with foreign keys off, so the check is the only guard). SQLite
+compares without rounding, so there only the no-query test fails without the
+fix; the PostgreSQL params are the regression tests for the rounding.
 
 Runs on SQLite, and on PostgreSQL when its throwaway URL is set
 (tests/_databases.py). MySQL refuses a foreign key between `DECIMAL` columns

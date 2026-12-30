@@ -261,7 +261,7 @@ async def _check_relations(
     sending back the stored value never fails because its target has since
     left the admin's scope. A new value outside the scope is 422 `foreign_key`,
     the same answer as a missing one. So is a value the target key column
-    cannot hold exactly, before any query (#181).
+    cannot hold exactly, refused without querying the target (#181).
     """
     issues: list[Issue] = []
     for name, value in values.items():

@@ -12,6 +12,14 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ### Fixed
 
+- A foreign-key value that fits its own `Numeric` column but not the
+  target's key column (for example `12.501` in a `Numeric(14, 4)` foreign
+  key pointing at a `Numeric(10, 2)` key) is refused with `422`
+  `foreign_key`, like a missing key, without querying the target. On
+  PostgreSQL the existence check rounded it onto another row, so the write
+  failed at the database's constraint with a `409`, and a value with too
+  many integer digits for the target was a `500`
+  ([#181](https://github.com/bekzod818/faststudio/issues/181)).
 - The form's decimal check matches the server's (#176), so the error shows
   before submitting instead of as a 422: a `Numeric(p)` field without a
   scale takes no fraction digits, a zero written with an exponent beyond
