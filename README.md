@@ -27,7 +27,7 @@ filtering and editing your data. No Node.js required: the UI ships pre-built
 inside the Python wheel.
 
 <p align="center">
-  <img alt="The products list in FastStudio: search, filters, sortable columns and pagination" src="https://raw.githubusercontent.com/bekzod818/faststudio/main/docs/assets/screenshot-list.png" width="860">
+  <img alt="The products list in FastStudio: search, filters, sortable columns and pagination" src="https://raw.githubusercontent.com/bekzod818/faststudio/v1.1.0/docs/assets/screenshot-list.png" width="860">
 </p>
 
 ## Features
@@ -64,7 +64,7 @@ inside the Python wheel.
 - Light and dark mode, responsive layout, accessible components.
 
 <p align="center">
-  <img alt="Signing in to the examples/rbac admin, searching the articles, publishing a draft with an action and reading the audit log" src="https://raw.githubusercontent.com/bekzod818/faststudio/main/docs/assets/demo-rbac.gif" width="720">
+  <img alt="Signing in to the examples/rbac admin, searching the articles, publishing a draft with an action and reading the audit log" src="https://raw.githubusercontent.com/bekzod818/faststudio/v1.1.0/docs/assets/demo-rbac.gif" width="720">
   <br><sub><code>examples/rbac</code>: search, a bulk action with confirmation, and the audit log
   (recorded with <code>scripts/record_demo_gif.py</code>).</sub>
 </p>
@@ -142,8 +142,8 @@ step, and [`examples/basic`](https://github.com/bekzod818/faststudio/blob/main/e
 app covering every field type:
 
 <p align="center">
-  <img alt="Editing a product: typed inputs, a related-record picker and a JSON field" src="https://raw.githubusercontent.com/bekzod818/faststudio/main/docs/assets/screenshot-form.png" width="420">
-  <img alt="The products list in dark mode with an active filter" src="https://raw.githubusercontent.com/bekzod818/faststudio/main/docs/assets/screenshot-list-dark.png" width="420">
+  <img alt="Editing a product: typed inputs, a related-record picker and a JSON field" src="https://raw.githubusercontent.com/bekzod818/faststudio/v1.1.0/docs/assets/screenshot-form.png" width="420">
+  <img alt="The products list in dark mode with an active filter" src="https://raw.githubusercontent.com/bekzod818/faststudio/v1.1.0/docs/assets/screenshot-list-dark.png" width="420">
 </p>
 
 ## Configuration

@@ -18,7 +18,8 @@ Releases and the dates they end, filled in as minors ship:
 
 | Release | Released | Security fixes end |
 |---|---|---|
-| 1.0 | 2026-12-25 | 6 months after 1.1 ships |
+| 1.1 | 2026-12-30 | 6 months after 1.2 ships |
+| 1.0 | 2026-12-25 | 2027-06-30 (6 months after 1.1.0); 1.0.x gets security fixes only from 1.1.0 |
 | 0.8 | 2026-12-24 | ended 2026-12-25 with 1.0.0; no 0.8.x patches were made (upgrade to 1.0) |
 
 Fixes for an earlier minor ship from its `release/1.N` branch. Embargoed
