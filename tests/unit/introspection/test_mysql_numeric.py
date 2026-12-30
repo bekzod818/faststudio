@@ -20,6 +20,11 @@ import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
 from sqlalchemy import Float, ForeignKey, Integer, Numeric, String, Table, create_engine
+from sqlalchemy.dialects.mysql.base import MySQLDialect
+from sqlalchemy.dialects.mysql.mariadb import MariaDBDialect
+from sqlalchemy.dialects.postgresql.base import PGDialect
+from sqlalchemy.dialects.sqlite.base import SQLiteDialect
+from sqlalchemy.engine import Dialect, Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.schema import CreateTable
@@ -34,6 +39,25 @@ MYSQL_ASYNC_URL = "mysql+aiomysql://user:pass@127.0.0.1:1/never_test"
 MARIADB_ASYNC_URL = "mariadb+aiomysql://user:pass@127.0.0.1:1/never_test"
 POSTGRES_ASYNC_URL = "postgresql+asyncpg://user:pass@127.0.0.1:1/never_test"
 SQLITE_ASYNC_URL = "sqlite+aiosqlite://"
+
+
+def _driver(url: str) -> None:
+    """Engines here never connect, but SQLAlchemy imports the URL's driver.
+
+    The drivers come with the dev group, not with FastStudio, so the
+    lowest-dependencies CI job has none: there these tests are skipped.
+    """
+    pytest.importorskip(url.split("://", 1)[0].partition("+")[2])
+
+
+def _async_engine(url: str) -> AsyncEngine:
+    _driver(url)
+    return create_async_engine(url)
+
+
+def _sync_engine(url: str) -> Engine:
+    _driver(url)
+    return create_engine(url)
 
 
 class MnBase(DeclarativeBase):
@@ -163,14 +187,13 @@ def test_stored_bounds_default_to_the_declared_ones() -> None:
     assert _bounds(rebuilt) == (10, 2)
 
 
-@pytest.mark.parametrize(
-    "url", ["mysql+pymysql://", "mariadb+pymysql://", "postgresql+psycopg2://", "sqlite://"]
-)
-def test_sqlalchemy_emits_numeric_without_a_precision(url: str) -> None:
-    """The DDL the rule relies on: MySQL and MariaDB then make it `DECIMAL(10,0)`."""
-    engine = create_engine(url)  # never connects
-    ddl = str(CreateTable(HOOKS).compile(dialect=engine.dialect))
-    engine.dispose()
+@pytest.mark.parametrize("dialect", [MySQLDialect, MariaDBDialect, PGDialect, SQLiteDialect])
+def test_sqlalchemy_emits_numeric_without_a_precision(dialect: type[Dialect]) -> None:
+    """The DDL the rule relies on: MySQL and MariaDB then make it `DECIMAL(10,0)`.
+
+    Driver-free dialects, so this runs on the SQLAlchemy floor too.
+    """
+    ddl = str(CreateTable(HOOKS).compile(dialect=dialect()))
     for field in ("free", "scale_only", "peg_ref"):
         assert f"{field} NUMERIC," in ddl, ddl
     assert "whole NUMERIC(12)," in ddl
@@ -184,7 +207,7 @@ def test_sqlalchemy_emits_numeric_without_a_precision(url: str) -> None:
 async def test_register_reads_the_dialect_of_an_async_engine(
     app: FastAPI, secret_key: str, url: str
 ) -> None:
-    engine = create_async_engine(url)
+    engine = _async_engine(url)
     try:
         pegs, hooks = _register(_admin(app, secret_key, engine=engine))
     finally:
@@ -196,7 +219,7 @@ async def test_register_reads_the_dialect_of_an_async_engine(
 
 def test_register_reads_the_dialect_of_a_sync_engine(app: FastAPI, secret_key: str) -> None:
     """A sync engine runs behind a wrapper that keeps the host dialect's name (ADR-0027)."""
-    engine = create_engine("mysql+pymysql://user:pass@127.0.0.1:1/never_test")
+    engine = _sync_engine("mysql+pymysql://user:pass@127.0.0.1:1/never_test")
     try:
         pegs, hooks = _register(_admin(app, secret_key, engine=engine))
     finally:
@@ -210,7 +233,7 @@ def test_register_reads_the_dialect_of_a_sync_engine(app: FastAPI, secret_key: s
 async def test_register_keeps_other_dialects_unconstrained(
     app: FastAPI, secret_key: str, url: str
 ) -> None:
-    engine = create_async_engine(url)
+    engine = _async_engine(url)
     try:
         pegs, hooks = _register(_admin(app, secret_key, engine=engine))
     finally:
@@ -221,7 +244,7 @@ async def test_register_keeps_other_dialects_unconstrained(
 
 async def test_register_follows_a_session_makers_binds(app: FastAPI, secret_key: str) -> None:
     """Each model takes the dialect its sessions use: `binds` before `bind`."""
-    on_mysql = create_async_engine(MYSQL_ASYNC_URL)
+    on_mysql = _async_engine(MYSQL_ASYNC_URL)
     on_sqlite = create_async_engine(SQLITE_ASYNC_URL)
     maker = async_sessionmaker(bind=on_sqlite, binds={Peg: on_mysql})
     try:
@@ -294,7 +317,7 @@ async def test_a_failing_bind_lookup_is_an_unknown_dialect(
 
 @pytest.fixture
 async def mysql_engine() -> Any:
-    engine = create_async_engine(MYSQL_ASYNC_URL)
+    engine = _async_engine(MYSQL_ASYNC_URL)
     yield engine
     await engine.dispose()
 
