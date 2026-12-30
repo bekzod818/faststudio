@@ -30,7 +30,10 @@ const MAX_TEXT = 65_535;
 const INTEGER = /^-?[0-9]{1,19}$/u;
 // No overlapping repetitions: linear even on long hostile input.
 const FLOAT = /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?$/u;
-const DECIMAL = /^[-+]?([0-9]*)(?:\.([0-9]*))?$/u;
+// Plain or exponent notation; requests may use either (docs/api-contract.md).
+const DECIMAL = /^[-+]?([0-9]*)(?:\.([0-9]*))?(?:[eE]([-+]?[0-9]+))?$/u;
+/** The server's `_MAX_UNCONSTRAINED_DIGITS`: digits on each side of the point. */
+const MAX_UNCONSTRAINED_DIGITS = 1000n;
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const LOCAL_DATETIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -80,22 +83,71 @@ function parseInteger(text: string, field: FieldMeta): Parsed {
   return ok(Number.isSafeInteger(number) ? number : big.toString());
 }
 
+/** Drop trailing zeros in linear time (`/0+$/` is quadratic on "1000…0001"). */
+function withoutTrailingZeros(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") {
+    end -= 1;
+  }
+  return digits.slice(0, end);
+}
+
+/**
+ * The server's `fits_numeric` (query/_keys.py, #176): whether a
+ * `Numeric(precision, scale)` column stores the value unchanged. Digits are
+ * counted without leading zeros and without trailing zeros ("12.50" has one
+ * fraction digit); exponents use BigInt, so a huge one cannot overflow.
+ */
 function parseDecimal(text: string, field: FieldMeta): Parsed {
   const match = DECIMAL.exec(text);
-  if (match === null || !/[0-9]/u.test(text)) return error(translate().t("form.errors.decimal"));
-  // Count digits like pydantic: no leading zeros ("0.5" has no whole digits)
-  // and no trailing zeros after the point ("1.50" has one decimal place).
-  const whole = (match[1] ?? "").replace(/^0+/u, "");
-  const fraction = (match[2] ?? "").replace(/0+$/u, "");
-  if (field.scale !== null && fraction.length > field.scale) {
-    return error(translate().t("form.errors.places", { count: String(field.scale) }));
+  const whole = match?.[1] ?? "";
+  const point = match?.[2] ?? "";
+  if (match === null || whole.length + point.length === 0) {
+    return error(translate().t("form.errors.decimal"));
   }
-  if (field.precision !== null) {
-    // Same rule as the server: at most precision - scale digits before the point.
-    const wholeLimit = field.precision - (field.scale ?? 0);
-    if (whole.length > wholeLimit || whole.length + fraction.length > field.precision) {
-      return error(translate().t("form.errors.digits", { count: wholeLimit }));
+  // Like Python's Decimal.as_tuple(): all digits, the exponent of the last one.
+  let exponent = BigInt(match[3] ?? "0") - BigInt(point.length);
+  const digits = `${whole}${point}`.replace(/^0+/u, "");
+  const significant = withoutTrailingZeros(digits);
+  if (significant === "") {
+    // A zero fits, unless written with an exponent no driver binds.
+    return (exponent < 0n ? -exponent : exponent) <= MAX_UNCONSTRAINED_DIGITS
+      ? ok(text)
+      : error(translate().t("form.errors.decimal"));
+  }
+  exponent += BigInt(digits.length - significant.length); // trailing zeros into the exponent
+  const fraction = exponent < 0n ? -exponent : 0n;
+  const integerDigits = BigInt(significant.length) + exponent;
+  const integer = integerDigits > 0n ? integerDigits : 0n;
+  if (field.precision === null) {
+    // Writes also check pydantic's decimal_places, which a scale alone sets.
+    if (field.scale !== null && fraction > BigInt(field.scale)) {
+      return error(translate().t("form.errors.places", { count: String(field.scale) }));
     }
+    if (fraction > MAX_UNCONSTRAINED_DIGITS) {
+      return error(
+        translate().t("form.errors.places", { count: String(MAX_UNCONSTRAINED_DIGITS) }),
+      );
+    }
+    if (integer > MAX_UNCONSTRAINED_DIGITS) {
+      return error(
+        translate().t("form.errors.digits", { count: String(MAX_UNCONSTRAINED_DIGITS) }),
+      );
+    }
+    return ok(text);
+  }
+  // No scale (or scale 0) means no fraction digits, as on the server.
+  const places = field.scale ?? 0;
+  if (fraction > BigInt(places)) {
+    return error(
+      places === 0
+        ? translate().t("form.errors.wholeNumber")
+        : translate().t("form.errors.places", { count: String(places) }),
+    );
+  }
+  const wholeLimit = field.precision - places;
+  if (integer > BigInt(wholeLimit)) {
+    return error(translate().t("form.errors.digits", { count: wholeLimit }));
   }
   return ok(text);
 }

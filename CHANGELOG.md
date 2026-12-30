@@ -10,6 +10,16 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+### Fixed
+
+- The form's decimal check matches the server's (#176), so the error shows
+  before submitting instead of as a 422: a `Numeric(p)` field without a
+  scale takes no fraction digits, a zero written with an exponent beyond
+  ±1000 is refused, and an unconstrained decimal is limited to 1000 digits
+  on either side of the point. Exponent notation such as `1E+4`, which
+  writes already accept, is now accepted in the form and checked the same
+  way ([#180](https://github.com/bekzod818/faststudio/issues/180)).
+
 ## [1.1.0] - 2026-12-30
 
 1.1 is additive: it removes and deprecates nothing, `schema_version` stays
