@@ -642,9 +642,9 @@ class _Validator:
             self.dialect_name = name
             if name is None and self.dialect_of is not None:
                 logger.warning(
-                    "%s: cannot tell which database %s is stored in (no bind for it at "
-                    "register()), so a Numeric column without a precision is "
-                    "checked as unconstrained. MySQL and MariaDB store it as "
+                    "%s: cannot tell which database %s is stored in (no bind for it, "
+                    "or get_bind() failed, at register()), so a Numeric column without a "
+                    "precision is checked as unconstrained. MySQL and MariaDB store it as "
                     "DECIMAL(10,0) and round what does not fit: there, declare "
                     "Numeric(precision, scale), or bind the session maker.",
                     self.label,
@@ -1053,6 +1053,7 @@ class _Validator:
     @staticmethod
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:
         """Describe the target primary key, so each sent key is validated like it."""
+        # No dialect (#179): `_many._KEY_TYPES` refuses decimal target keys at register().
         return build_field_spec(
             "key",
             link.target_pk,

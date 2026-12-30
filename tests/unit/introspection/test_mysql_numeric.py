@@ -2,10 +2,12 @@
 
 SQLAlchemy creates a `Numeric` without a precision as plain `NUMERIC` there,
 and the server turns that into `DECIMAL(10,0)`. So at `register()` the field
-spec takes `(10, 0)` when the model's engine is MySQL or MariaDB, and the
-exact-fit check (`fits_numeric`) refuses a fraction or an eleventh integer
-digit. PostgreSQL and SQLite keep the column unconstrained. No database is
-contacted: creating an engine does not connect.
+spec's private stored bounds take `(10, 0)` when the model's engine is MySQL
+or MariaDB, and the exact-fit check (`fits_numeric`) refuses a fraction or an
+eleventh integer digit with `value_error`. The published `precision` and
+`scale` (`/meta`, Pydantic's digit checks, dashboard rounding) stay as
+declared. PostgreSQL and SQLite keep the column unconstrained. No database
+is contacted: creating an engine does not connect.
 """
 
 from __future__ import annotations
@@ -23,7 +25,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.schema import CreateTable
 
 from faststudio import Admin, ModelAdmin
-from faststudio.api._dashboard import mean, normalize
 from faststudio.api._serialize import key_fits, parse_key_string
 from faststudio.introspection._fields import FieldSpec, build_field_spec
 from faststudio.registry import RegisteredModel
@@ -74,7 +75,7 @@ class HookAdmin(ModelAdmin, model=Hook):
     identity = "hooks"
 
 
-#: (precision, scale) of each `Hook` decimal field on MySQL and MariaDB.
+#: Stored (precision, scale) of each `Hook` decimal field on MySQL and MariaDB.
 ON_MYSQL = {
     "free": (10, 0),
     "scale_only": (10, 0),  # `NUMERIC` without a precision drops the scale too
@@ -83,7 +84,7 @@ ON_MYSQL = {
     "wide": (30, 4),
     "peg_ref": (10, 0),  # the foreign key's own column type is the target's
 }
-#: The same fields elsewhere: as declared.
+#: The same fields elsewhere, and the published bounds everywhere: as declared.
 AS_DECLARED = {
     "free": (None, None),
     "scale_only": (None, 2),
@@ -105,6 +106,12 @@ def _admin(app: FastAPI, secret_key: str, **options: Any) -> Admin:
 
 
 def _bounds(spec: FieldSpec) -> tuple[int | None, int | None]:
+    """The stored bounds, which the exact-fit check uses."""
+    return spec.stored_precision, spec.stored_scale
+
+
+def _published(spec: FieldSpec) -> tuple[int | None, int | None]:
+    """The declared bounds: `/meta`, Pydantic's digit checks, dashboard rounding."""
     return spec.precision, spec.scale
 
 
@@ -123,6 +130,7 @@ def test_mysql_specs_take_the_stored_precision(dialect: str, field: str) -> None
     column = HOOKS.c[field]
     spec = build_field_spec(field, column, label=None, readonly=False, dialect=lambda: dialect)
     assert _bounds(spec) == ON_MYSQL[field]
+    assert _published(spec) == AS_DECLARED[field]
 
 
 @pytest.mark.parametrize("dialect", [None, "postgresql", "sqlite", "mssql", "oracle"])
@@ -131,6 +139,7 @@ def test_other_dialects_keep_the_declared_precision(dialect: str | None, field: 
     column = HOOKS.c[field]
     spec = build_field_spec(field, column, label=None, readonly=False, dialect=lambda: dialect)
     assert _bounds(spec) == AS_DECLARED[field]
+    assert _published(spec) == AS_DECLARED[field]
 
 
 @pytest.mark.parametrize("field", ["floating", "not_decimal"])
@@ -138,7 +147,20 @@ def test_floats_never_get_a_precision(field: str) -> None:
     column = HOOKS.c[field]
     spec = build_field_spec(field, column, label=None, readonly=False, dialect=lambda: "mysql")
     assert spec.type == "float"
-    assert _bounds(spec) == (None, None)
+    assert _bounds(spec) == _published(spec) == (None, None)
+
+
+def test_stored_bounds_default_to_the_declared_ones() -> None:
+    """A spec built without stored bounds is never checked looser than it declares."""
+    spec = build_field_spec("scaled", HOOKS.c.scaled, label=None, readonly=False)
+    rebuilt = FieldSpec(
+        **{
+            name: getattr(spec, name)
+            for name in FieldSpec.__dataclass_fields__
+            if name not in {"stored_precision", "stored_scale"}
+        }
+    )
+    assert _bounds(rebuilt) == (10, 2)
 
 
 @pytest.mark.parametrize(
@@ -169,6 +191,7 @@ async def test_register_reads_the_dialect_of_an_async_engine(
         await engine.dispose()
     assert _bounds(pegs.field_specs["ref"]) == (10, 0)
     assert {f: _bounds(hooks.field_specs[f]) for f in ON_MYSQL} == ON_MYSQL
+    assert {f: _published(hooks.field_specs[f]) for f in AS_DECLARED} == AS_DECLARED
 
 
 def test_register_reads_the_dialect_of_a_sync_engine(app: FastAPI, secret_key: str) -> None:
@@ -180,6 +203,7 @@ def test_register_reads_the_dialect_of_a_sync_engine(app: FastAPI, secret_key: s
         engine.dispose()
     assert _bounds(pegs.field_specs["ref"]) == (10, 0)
     assert {f: _bounds(hooks.field_specs[f]) for f in ON_MYSQL} == ON_MYSQL
+    assert {f: _published(hooks.field_specs[f]) for f in AS_DECLARED} == AS_DECLARED
 
 
 @pytest.mark.parametrize("url", [POSTGRES_ASYNC_URL, SQLITE_ASYNC_URL])
@@ -297,31 +321,46 @@ async def test_mysql_route_keys_must_fit_decimal_10_0(
 
 @pytest.mark.parametrize("field", ["free", "peg_ref"])
 @pytest.mark.parametrize(
-    ("value", "kind"),
+    "value",
     [
-        ("12.5", "decimal_max_places"),  # MySQL would round it (a foreign key onto 13)
-        ("0.001", "decimal_max_places"),
-        ("10000000000", "decimal_max_digits"),  # an eleventh integer digit overflows
-        ("0E+999999", "value_error"),
+        "12.5",  # MySQL would round it (a foreign key onto another row)
+        "0.001",
+        "10000000000",  # an eleventh integer digit overflows
+        "-10000000000",
+        "0E+999999",
+        "1E+999999",
+        "1" * 1001,
     ],
 )
 async def test_mysql_writes_refuse_what_decimal_10_0_cannot_hold(
-    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, *, field: str, value: str, kind: str
+    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, field: str, value: str
 ) -> None:
-    """Refused with the issue types of a declared `Numeric(10, 0)` (`declared`)."""
+    """Every refusal is a `value_error`, as for the other fit failures (#176)."""
     _pegs, hooks = _register(_admin(app, secret_key, engine=mysql_engine))
-    for name in (field, "declared"):
-        with pytest.raises(ValidationError) as caught:
-            hooks.create_schema.model_validate({name: value})
-        assert [(e["loc"], e["type"]) for e in caught.value.errors()] == [((name,), kind)]
+    with pytest.raises(ValidationError) as caught:
+        hooks.create_schema.model_validate({field: value})
+    assert [(e["loc"], e["type"]) for e in caught.value.errors()] == [((field,), "value_error")]
     assert hooks.create_schema.model_validate({field: "9999999999"}) is not None
 
 
-@pytest.mark.parametrize(("dialect", "expected"), [("mysql", "12"), ("sqlite", "12.5")])
-def test_dashboard_averages_round_to_the_stored_scale(dialect: str, expected: str) -> None:
-    """On MySQL the column holds whole numbers, so its average is rounded to one."""
-    spec = build_field_spec(
-        "free", HOOKS.c.free, label=None, readonly=False, dialect=lambda: dialect
-    )
-    average = mean(spec, Decimal(25), 2)
-    assert normalize("avg", spec, average) == expected
+@pytest.mark.parametrize("value", ["12.5", "10000000000"])
+async def test_a_declared_scale_without_a_precision_is_whole_on_mysql(
+    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, value: str
+) -> None:
+    """`Numeric(scale=2)` is plain `NUMERIC` too: `DECIMAL(10,0)` takes no fraction."""
+    _pegs, hooks = _register(_admin(app, secret_key, engine=mysql_engine))
+    with pytest.raises(ValidationError) as caught:
+        hooks.create_schema.model_validate({"scale_only": value})
+    assert [e["type"] for e in caught.value.errors()] == ["value_error"]
+
+
+@pytest.mark.parametrize("value", ["12.5", "10000000000"])
+async def test_other_dialects_still_take_what_mysql_refuses(
+    app: FastAPI, secret_key: str, value: str
+) -> None:
+    engine = create_async_engine(SQLITE_ASYNC_URL)
+    try:
+        _pegs, hooks = _register(_admin(app, secret_key, engine=engine))
+    finally:
+        await engine.dispose()
+    assert hooks.create_schema.model_validate({"free": value}) is not None

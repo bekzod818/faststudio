@@ -1,5 +1,33 @@
 # Upgrading
 
+## 1.1.0 → 1.1.1
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** 1.1.1 is a patch release: it fixes bugs and
+adds, renames, deprecates and removes nothing.
+
+### Check these if they apply to you
+
+- **MySQL or MariaDB and a `Numeric` without a precision.** These databases
+  create such a column as `DECIMAL(10,0)`. A create or update body with a
+  fraction or more than 10 integer digits for it (a plain field or a
+  foreign key) is now a `422 validation_error` with issue type
+  `value_error`, before any query. Before, MySQL rounded the fraction
+  (`12.5` was stored as `13`) and refused an eleventh digit only in the
+  database. A record key in a URL or an action that such a column cannot
+  hold is a `404`, like a missing record. `/meta` is unchanged: the field's
+  `precision` and `scale` stay `null`
+  ([#179](https://github.com/bekzod818/faststudio/issues/179)).
+- **A new startup warning** names a model that has such a column when
+  FastStudio cannot tell which database the model is stored in: a
+  `session_maker` without a `bind` or `binds` for it, or a `get_bind()`
+  that fails at `register()`. The column is then checked as unconstrained,
+  as in 1.1.0. Bind the session maker to the engine, or declare
+  `Numeric(precision, scale)`.
+
 ## 1.0.x → 1.1
 
 ```bash
@@ -78,9 +106,10 @@ runtime dependency. The metadata `schema_version` stays `"1"`.
   the admin page sends only the fields that changed, and a value that is
   not sent is not checked.
 - **MySQL and an unconstrained `Numeric`.** MySQL creates it as
-  `DECIMAL(10,0)`, so a fraction there is still rounded and more than 10
-  integer digits still fail
-  ([#179](https://github.com/bekzod818/faststudio/issues/179)). Declare
+  `DECIMAL(10,0)`, so in 1.1.0 a fraction there is still rounded and more
+  than 10 integer digits still fail
+  ([#179](https://github.com/bekzod818/faststudio/issues/179)). Fixed in
+  1.1.1 (see [1.1.0 → 1.1.1](#110--111)); on 1.1.0, declare
   `Numeric(p, s)` on MySQL.
 - **An `Enum` foreign-key column** no longer fails `register()` with
   `AssertionError`: you can drop the `readonly_fields` or `exclude` entry

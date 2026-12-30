@@ -74,12 +74,6 @@ UNFIT = [
     ("free", "1" * 1001),
     *[(field, value) for field in FIELDS for value in ("0E+999999", "0E-999999")],
 ]
-#: On MySQL an unconstrained `Numeric` is checked as the `DECIMAL(10, 0)` it
-#: is (#179), so Pydantic's digit check refuses these first, as for `scaled`.
-UNFIT_ON_MYSQL = {
-    ("free", "1E+999999"): "decimal_max_digits",
-    ("free", "1" * 1001): "decimal_max_digits",
-}
 #: Values Pydantic refused before #176, with its issue type (unchanged).
 PYDANTIC = [
     ("scaled", "12.501", "decimal_max_places"),
@@ -196,11 +190,8 @@ async def test_values_the_column_holds_are_created_and_updated(
 async def test_values_the_column_cannot_hold_are_refused(
     api: httpx.AsyncClient, db: AsyncEngine, field: str, value: str
 ) -> None:
-    kind = "value_error"
-    if db.dialect.name == "mysql":
-        kind = UNFIT_ON_MYSQL.get((field, value), kind)
-    _refused(await _create(api, field, value), field, kind)
-    _refused(await _update(api, field, value), field, kind)
+    _refused(await _create(api, field, value), field, "value_error")
+    _refused(await _update(api, field, value), field, "value_error")
     assert await _rows(db) == {1: STORED}
 
 

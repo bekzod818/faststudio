@@ -2,12 +2,11 @@
 
 MySQL creates it as `DECIMAL(10,0)`: a fraction was rounded (`12.5` stored
 as `13`) and an eleventh integer digit failed in the database. There, both
-are now a 422 `validation_error` on writes, with the issue types of a
-declared `Numeric(10, 0)`, and a 404 for a record key, before any SQL.
-PostgreSQL and SQLite store such a column unconstrained, and keep accepting
-both. Runs on SQLite, and on PostgreSQL /
-MySQL when their throwaway URLs are set (tests/_databases.py); with
-`-p tests._sync_engines` on the sync drivers too.
+are now a 422 `validation_error` (issue type `value_error`) on writes and a
+404 for a record key, before any SQL; `/meta` is unchanged. PostgreSQL and
+SQLite store such a column unconstrained, and keep accepting both. Runs on
+SQLite, and on PostgreSQL / MySQL when their throwaway URLs are set
+(tests/_databases.py); with `-p tests._sync_engines` on the sync drivers too.
 """
 
 from __future__ import annotations
@@ -56,6 +55,7 @@ class Hook(UnBase):
 
 class PegAdmin(ModelAdmin, model=Peg):
     identity = "pegs"
+    actions = ("delete_selected",)
 
 
 class HookAdmin(ModelAdmin, model=Hook):
@@ -65,15 +65,9 @@ class HookAdmin(ModelAdmin, model=Hook):
 
 #: The seeded hook, as stored.
 STORED = {"title": "one", "free": Decimal(7), "peg_ref": Decimal(13)}
-#: Values `DECIMAL(10,0)` cannot hold, with the issue type a declared
-#: `Numeric(10, 0)` gets; PostgreSQL and SQLite store them as sent.
-UNFIT_ON_MYSQL = {
-    "12.5": "decimal_max_places",
-    "0.001": "decimal_max_places",
-    "10000000000": "decimal_max_digits",
-    "-10000000000": "decimal_max_digits",
-    "13.4": "decimal_max_places",
-}
+#: Values `DECIMAL(10,0)` cannot hold: a `value_error` on MySQL and MariaDB,
+#: like the other fit failures (#176); PostgreSQL and SQLite store them as sent.
+UNFIT_ON_MYSQL = ["12.5", "0.001", "10000000000", "-10000000000", "13.4"]
 
 
 @pytest.fixture(params=["sqlite", postgres_param("postgres"), mysql_param("mysql")])
@@ -145,7 +139,7 @@ def _refused(response: httpx.Response, field: str, kind: str) -> None:
     assert [(issue["loc"], issue["type"]) for issue in error["details"]] == [([field], kind)]
 
 
-@pytest.mark.parametrize("value", sorted(UNFIT_ON_MYSQL))
+@pytest.mark.parametrize("value", UNFIT_ON_MYSQL)
 async def test_a_plain_field_holds_what_the_database_stores(
     api: httpx.AsyncClient, db: AsyncEngine, value: str
 ) -> None:
@@ -154,8 +148,8 @@ async def test_a_plain_field_holds_what_the_database_stores(
     )
     updated = await api.patch(f"{API}/hooks/items/1", json={"free": value}, headers=_headers(api))
     if _on_mysql(db):
-        _refused(created, "free", UNFIT_ON_MYSQL[value])
-        _refused(updated, "free", UNFIT_ON_MYSQL[value])
+        _refused(created, "free", "value_error")
+        _refused(updated, "free", "value_error")
         assert await _hooks(db) == {1: STORED}
     else:
         assert created.status_code == 201, created.text
@@ -177,7 +171,7 @@ async def test_a_foreign_key_never_lands_on_another_row(
         f"{API}/hooks/items/1", json={"peg_ref": value}, headers=_headers(api)
     )
     # No such peg on PostgreSQL and SQLite; MySQL could never store the value.
-    kind = UNFIT_ON_MYSQL[value] if _on_mysql(db) else "foreign_key"
+    kind = "value_error" if _on_mysql(db) else "foreign_key"
     _refused(created, "peg_ref", kind)
     _refused(updated, "peg_ref", kind)
     assert await _hooks(db) == {1: STORED}
@@ -217,13 +211,13 @@ async def test_keys_decimal_10_0_holds_are_found_everywhere(
     assert response.status_code == 200, response.text
 
 
-async def test_meta_publishes_the_stored_precision(api: httpx.AsyncClient, db: AsyncEngine) -> None:
+async def test_meta_publishes_the_declared_precision(api: httpx.AsyncClient) -> None:
+    """`/meta` is the same on every database: no precision, no scale (#179 changes neither)."""
     meta = (await api.get("/admin/api/v1/meta")).json()
     hooks = next(m for m in meta["models"] if m["identity"] == "hooks")
     fields = {f["name"]: f for f in hooks["fields"]}
-    expected = [10, 0] if _on_mysql(db) else [None, None]
     for name in ("free", "peg_ref"):
-        assert [fields[name]["precision"], fields[name]["scale"]] == expected
+        assert [fields[name]["precision"], fields[name]["scale"]] == [None, None]
 
 
 @pytest.mark.parametrize(
@@ -243,3 +237,30 @@ async def test_filters_compare_exactly(
     response = await api.get(f"{API}/hooks/items", params=params)
     assert response.status_code == 200, response.text
     assert [int(row["pk"]) for row in response.json()["items"]] == ids
+
+
+async def _pegs(db: AsyncEngine) -> list[Decimal]:
+    async with AsyncSession(db) as session:
+        return sorted((await session.scalars(select(Peg.ref))).all())
+
+
+@pytest.mark.parametrize("key", ["12.5", "12.000001", "10000000000"])
+async def test_an_action_key_the_column_cannot_hold_is_a_missing_record(
+    api: httpx.AsyncClient, db: AsyncEngine, key: str
+) -> None:
+    """On MySQL `12.5` is refused before any SQL; elsewhere no such peg exists."""
+    response = await api.post(
+        f"{API}/pegs/actions/delete_selected", json={"pks": [key]}, headers=_headers(api)
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "not_found"
+    response = await api.post(
+        f"{API}/pegs/actions/delete_selected", json={"pks": ["12", key]}, headers=_headers(api)
+    )
+    assert response.status_code == 404, response.text  # all or nothing
+    assert await _pegs(db) == [12, 13, 9999999999]
+    response = await api.post(
+        f"{API}/pegs/actions/delete_selected", json={"pks": ["12.0"]}, headers=_headers(api)
+    )
+    assert response.status_code == 200, response.text
+    assert await _pegs(db) == [13, 9999999999]

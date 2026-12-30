@@ -1244,9 +1244,7 @@ when the admin may not view the target model or row.
 fields are ints (a decimal string beyond ±(2**53 − 1)); averages of integers
 are floats. `Numeric` fields give decimal strings at the column's scale
 (averages rounded half to even; a `Numeric` column without a scale gives
-averages to 28 significant digits; on MySQL and MariaDB a `Numeric` without
-a precision is `DECIMAL(10,0)`, so its scale is 0); `Float` fields give
-floats. Minimums and
+averages to 28 significant digits); `Float` fields give floats. Minimums and
 maximums of dates and datetimes are their API strings. Over no rows, a sum is
 0 (`0.0`, or `"0.00"` at the column's scale) and the others are `null`. The
 results are the same on PostgreSQL, MySQL and SQLite (averages are computed

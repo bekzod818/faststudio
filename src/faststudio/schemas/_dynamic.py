@@ -156,7 +156,11 @@ def _integer(spec: FieldSpec) -> _Annotation:
 
 
 def _fits_column(precision: int | None, scale: int | None) -> Callable[[Decimal], Decimal]:
-    """Refuse a decimal its `Numeric(precision, scale)` column cannot hold exactly (#176)."""
+    """Refuse a decimal its `Numeric(precision, scale)` column cannot hold exactly (#176).
+
+    Called with the stored bounds, which on MySQL and MariaDB are `(10, 0)`
+    for a `Numeric` without a precision (#179).
+    """
 
     def check(value: Decimal) -> Decimal:
         if not fits_numeric(value, precision, scale):
@@ -170,12 +174,14 @@ def _fits_column(precision: int | None, scale: int | None) -> Callable[[Decimal]
 def _decimal(spec: FieldSpec) -> _Annotation:
     # Pydantic's own checks come first and keep their issue types; the fit check
     # catches what they miss: a fraction without a scale (PostgreSQL and MySQL
-    # round it), a zero with a huge exponent, more than 1000 digits unconstrained.
+    # round it), a zero with a huge exponent, more than 1000 digits unconstrained,
+    # and on MySQL and MariaDB what `DECIMAL(10,0)` cannot hold for an
+    # unconstrained Numeric (the stored bounds, #179). Its issues are `value_error`.
     return Annotated[
         Decimal,
         AllowInfNan(False),
         Field(max_digits=spec.precision, decimal_places=spec.scale),
-        AfterValidator(_fits_column(spec.precision, spec.scale)),
+        AfterValidator(_fits_column(spec.stored_precision, spec.stored_scale)),
     ]
 
 

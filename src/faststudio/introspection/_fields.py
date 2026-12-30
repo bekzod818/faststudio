@@ -111,6 +111,18 @@ class FieldSpec:
     widget: str | None = None
     #: `ModelAdmin.uploads` (ADR-0023): set exactly when `type` is `file` or `image`.
     upload: Upload | None = None
+    #: What the column stores, for the exact-fit check (`query._keys.fits_numeric`)
+    #: only: the declared ``precision`` and ``scale`` (the default), except
+    #: `(10, 0)` for a `Numeric` without a precision on MySQL and MariaDB
+    #: (`numeric_bounds`, #179). Never published: `/meta` keeps the declared ones.
+    stored_precision: int | None = None
+    stored_scale: int | None = None
+
+    def __post_init__(self) -> None:
+        """Default the stored bounds to the declared ones (never looser than them)."""
+        if self.stored_precision is None and self.stored_scale is None:
+            object.__setattr__(self, "stored_precision", self.precision)
+            object.__setattr__(self, "stored_scale", self.scale)
 
 
 def build_field_spec(
@@ -143,7 +155,8 @@ def build_field_spec(
             ``None`` falls back to the column's own flag.
         dialect: Returns the dialect name of the model's engine, or None if it
             is unknown. Called only for a decimal without a precision, whose
-            stored precision depends on it (`numeric_bounds`).
+            stored precision depends on it (`numeric_bounds`); it sets only
+            the stored bounds, never the published ``precision``/``scale``.
 
     """
     for fk in column.foreign_keys:
@@ -179,6 +192,11 @@ def build_field_spec(
     publish_default = not unsupported and not looks_sensitive(key)
     min_value, max_value = _int_range(type_) if own_type == "integer" else (None, None)
     precision, scale = (
+        (type_.precision, type_.scale)
+        if own_type == "decimal" and isinstance(type_, Numeric)
+        else (None, None)
+    )
+    stored_precision, stored_scale = (
         numeric_bounds(type_, dialect)
         if own_type == "decimal" and isinstance(type_, Numeric)
         else (None, None)
@@ -206,6 +224,8 @@ def build_field_spec(
         scale=scale,
         help_text=comment_help_text(column.comment),
         column=column,
+        stored_precision=stored_precision,
+        stored_scale=stored_scale,
     )
 
 
@@ -215,11 +235,13 @@ def numeric_bounds(
     """Return the precision and scale a `Numeric` column stores on the model's database.
 
     The declared ones, except for a `Numeric` without a precision on MySQL
-    and MariaDB, which store it as `DECIMAL(10,0)` (#179). There the
-    exact-fit check (`query._keys.fits_numeric`) and `/meta` use `(10, 0)`,
-    so a fraction or an eleventh integer digit is refused instead of being
-    rounded or failing in the driver. Elsewhere, and when the dialect is
-    unknown, such a column stays unconstrained.
+    and MariaDB: SQLAlchemy creates it as plain `NUMERIC`, which they store
+    as `DECIMAL(10,0)` (#179). Only the exact-fit check uses the result
+    (`FieldSpec.stored_precision`, `FieldSpec.stored_scale`), so there a
+    fraction or an eleventh integer digit is a `value_error` instead of
+    being rounded or refused by the database; `/meta` and Pydantic's own
+    digit checks keep the declared bounds. Elsewhere, and when the dialect
+    is unknown, such a column stays unconstrained.
     """
     if type_.precision is None and dialect is not None:
         stored = _UNCONSTRAINED_NUMERIC.get(dialect() or "")

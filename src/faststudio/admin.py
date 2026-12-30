@@ -814,7 +814,12 @@ def _dialect_name(maker: async_sessionmaker[Any], mapper: Mapper[Any]) -> str | 
     request, leaves the dialect unknown (#179).
     """
     try:
-        name: object = maker().get_bind(mapper=mapper).dialect.name
+        session = maker()
+        try:
+            name: object = session.get_bind(mapper=mapper).dialect.name
+        finally:
+            # Never connected (`get_bind` opens nothing), so a sync close has no I/O.
+            session.sync_session.close()
     except Exception as exc:  # host code (session class, get_bind): any failure means unknown
         # The type only: a message could carry a database URL.
         logger.debug(
