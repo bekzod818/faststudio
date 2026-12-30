@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Table,
     UniqueConstraint,
@@ -120,6 +122,13 @@ class _Dated(_Base):
     day: Mapped[datetime.date] = mapped_column(Date, primary_key=True)
 
 
+class _Priced(_Base):
+    """A decimal key: never a many-to-many target, so #179 needs no M2M path."""
+
+    __tablename__ = "edge_priced"
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), primary_key=True)
+
+
 class _Pair(_Base):
     __tablename__ = "edge_pair"
     k1: Mapped[int] = mapped_column(primary_key=True)
@@ -166,6 +175,12 @@ _dated = Table(
     Column("a_id", ForeignKey("edge_a.id"), primary_key=True),
     Column("day", ForeignKey("edge_dated.day"), primary_key=True),
 )
+_priced = Table(
+    "edge_priced_links",
+    _Base.metadata,
+    Column("a_id", ForeignKey("edge_a.id"), primary_key=True),
+    Column("price", ForeignKey("edge_priced.price"), primary_key=True),
+)
 _pairs = Table(
     "edge_pairs",
     _Base.metadata,
@@ -192,6 +207,7 @@ _A.third_bs = relationship(
     secondaryjoin=_B.id == _third_fk.c.b_id,
 )
 _A.days = relationship(_Dated, secondary=_dated)
+_A.prices = relationship(_Priced, secondary=_priced)
 _A.pairs = relationship(_Pair, secondary=_pairs)
 configure_mappers()
 
@@ -209,6 +225,7 @@ def test_unique_constraint_or_index_counts_as_unique_pair() -> None:
         ("loose_bs", "must be foreign keys"),
         ("third_bs", "another foreign key"),
         ("days", r"target primary key type \(date\) is not supported"),
+        ("prices", r"target primary key type \(decimal\) is not supported"),
         ("pairs", "more than one column pair"),
     ],
 )
