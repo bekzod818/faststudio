@@ -139,6 +139,9 @@ after one warm-up upload each, one run per cell):
 | NFSv4.2 | 16 | 0.42 | 11.82 | 468 | 22 | 7 of 160 |
 | NFSv4.2 | 32 | 2.01 | 31.42 | 306 | 20 | 23 of 320 |
 
+The p95 columns are over the uploads that answered `201`; a `503` answer
+waited at least the 2-second lock retry and is left out.
+
 No upload answered `507` (the quota was far from full), and with the quota
 the count file equalled the bytes on disk after every run, the refused
 uploads included. Read the numbers as indicative: each cell ran once, the

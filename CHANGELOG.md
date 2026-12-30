@@ -152,11 +152,13 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     100 characters, no control or invisible formatting characters, a text
     for `default_locale` or `"en"`). Choices left out keep their humanized
     name;
-  - `register()` refuses an unknown, excluded or non-enum field, a
-    relationship, an Enum foreign key (it has no choices of its own), a
+  - `register()` refuses an option or inner value that is not a mapping, a
+    field name that is not a `str`, an unknown, excluded or non-enum
+    field, a relationship, an Enum foreign key (it has no choices of its own), a
     field mapped by a `FieldAdapter` (its `choices` carry the labels), an
-    empty inner mapping, an unknown choice (a member of another enum
-    included), the same choice given as a member and as its name, and a
+    empty inner mapping, a key that is neither an enum member nor a `str`,
+    an unknown choice (a member of another enum included), a member key on
+    a `sqlalchemy.Enum` declared with strings, the same choice given as a member and as its name, and a
     member's value used instead of its name, for a `StrEnum` or any enum
     whose values are strings (the message names the member);
   - `/meta` field and filter choices (`ChoiceMeta.label`) and dashboard

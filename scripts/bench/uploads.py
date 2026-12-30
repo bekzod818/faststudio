@@ -77,6 +77,7 @@ STORE = "faststudio-bench-store"
 #: Control files of the quota in the root (docs/configuration.md, "Upload quota").
 USAGE_FILE = ".faststudio-usage"
 LOCK_FILE = ".faststudio-quota.lock"
+CONTROL_PREFIX = ".faststudio-"  # every root-level name the quota's rescan skips
 TIMEOUT = 300.0
 
 
@@ -282,7 +283,7 @@ def bytes_on_disk(store: Path) -> tuple[int, int]:
     total = files = 0
     for directory, _, names in os.walk(store):
         for name in names:
-            if Path(directory) == store and (name in {USAGE_FILE, LOCK_FILE}):
+            if Path(directory) == store and name.startswith(CONTROL_PREFIX):
                 continue
             stat = os.lstat(Path(directory, name))
             total += stat.st_size
