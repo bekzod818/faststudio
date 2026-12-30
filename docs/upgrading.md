@@ -1,5 +1,154 @@
 # Upgrading
 
+## 1.0.x → 1.1
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** 1.1 adds options and fixes bugs; it
+deprecates, renames and removes nothing, and every new option is off by
+default ([Stability and support](stability.md)). An app that runs on 1.0
+starts on 1.1 with the same routes, session cookie, database schema and
+settings, the same supported Python versions (3.11 to 3.14) and no new
+runtime dependency. The metadata `schema_version` stays `"1"`.
+
+### Visible in every app
+
+- **The admin looks a little different** (WCAG 2.2 AA,
+  [Accessibility](accessibility.md#conformance-statement)). The look is not
+  covered by the stability promise, so check any screenshots or visual
+  tests you keep:
+  - field borders (inputs, selects, text areas, comboboxes) are darker,
+    with a new `--fs-input` token; `--fs-border` stays for dividers;
+  - a bar chart's "Other" bar uses a new `--fs-chart-other` token;
+  - a disabled select looks disabled, like other fields;
+  - the sign-in and re-authentication errors use the bordered error style
+    of the rest of the admin;
+  - lists no longer make the whole page scroll sideways on narrow screens.
+
+  A custom `Theme` keeps working: it sets the primary color, logo, favicon
+  and font, and none of these tokens.
+- **The admin behaves a little differently for keyboard and screen-reader
+  users.** If you test the admin's pages with your own browser tests,
+  check these:
+  - every page has its own browser tab title, `<page> · <admin title>`;
+  - after an in-app navigation, focus moves to the new page's heading;
+  - a "Skip to main content" link is the first focusable element;
+  - "Save changes" is always enabled: saving an unchanged form shows "No
+    changes to save." and sends no request;
+  - a dialog that holds a form, such as "Set password", focuses its first
+    field;
+  - each dashboard "Show as table" button's name ends with its chart's
+    title.
+- **Rows carry `account_protected`.** List and item rows gain
+  `account_protected`, which is `false` unless you turn on protected
+  accounts. A custom API client must ignore fields it does not know
+  ([API contract](api-contract.md#forward-compatibility)).
+- **A decimal that its `Numeric` column cannot hold exactly is refused.**
+  These are bug fixes:
+  - a record key in a URL that its `Numeric(p, s)` column cannot hold
+    (`12.501` or `123456789` on `Numeric(10, 2)`) is `404 not_found`
+    before any query, on every route that loads a record by key. On
+    PostgreSQL such a key reached another row (`items/12.501` the `12.50`
+    row) or failed with `500`. Equal keys in another form (`12.5` for
+    `12.50`) still find the row;
+  - a create or update body with such a decimal (plain fields, foreign keys
+    and many-to-many keys) is `422 validation_error`, issue type
+    `value_error`, before any query. On PostgreSQL and MySQL a fraction in
+    a `Numeric(p)` column without a scale was rounded, which could store a
+    foreign key to another row, and a zero with a huge exponent
+    (`0E+999999`) failed with `500`. Inputs refused before keep their
+    issue types (`decimal_max_places`, `decimal_max_digits`,
+    `decimal_whole_digits`).
+- **An upload refused with a `429` that is not FastStudio's busy-upload
+  answer** (from a proxy in front of the admin, for example) is no longer
+  retried by the admin page: the page shows the message, and the file can
+  be chosen again.
+
+### Check these if they apply to you
+
+- **SQLite and `Numeric` columns.** SQLite does not enforce a column's
+  precision, so the decimal fixes above change what is accepted there: a
+  fraction in a `Numeric(p)` column without a scale, and digits past the
+  declared precision, are now refused, and a foreign key that does not fit
+  is refused with issue type `value_error` instead of `foreign_key`. A row
+  already stored with more digits than its column declares is no longer
+  reachable by its key in a URL. Other rows stored that way stay editable:
+  the admin page sends only the fields that changed, and a value that is
+  not sent is not checked.
+- **MySQL and an unconstrained `Numeric`.** MySQL creates it as
+  `DECIMAL(10,0)`, so a fraction there is still rounded and more than 10
+  integer digits still fail
+  ([#179](https://github.com/bekzod818/faststudio/issues/179)). Declare
+  `Numeric(p, s)` on MySQL.
+- **An `Enum` foreign-key column** no longer fails `register()` with
+  `AssertionError`: you can drop the `readonly_fields` or `exclude` entry
+  you added to work around it. Writes to the field take an enum member
+  name and refuse anything else (`422`); its list filter stays a `choice`
+  filter.
+- **A custom `AccountGuard`** needs no change: without the new optional
+  `protected_accounts` member, no account is protected
+  ([auth.md](auth.md#protected-accounts-in-your-own-backend)).
+- **Custom API clients** that read `/meta` meet new `FilterMeta.kind`
+  values (`relation`, `date_range`, `datetime_range`, `number_range`) and
+  new error codes (`409 protected_account`, `507 storage_full`) only once
+  the matching option is turned on. Handle an unknown kind by ignoring the
+  filter and an unknown code by its HTTP status
+  ([API contract](api-contract.md#forward-compatibility)).
+
+### New in 1.1, all opt-in
+
+| Feature | Turn it on | Read |
+|---|---|---|
+| Plain text above the sign-in form (demo credentials, a legal notice), per locale | `Admin(login_notice="...")` | [configuration.md](configuration.md) (the `login_notice` row) |
+| Protected accounts: shared logins whose password, sessions, row and links cannot be changed through the admin (`409 protected_account`) | `DatabaseAuthBackend(..., protected_usernames=("viewer",))`, `ModelUserBackend(..., protected_usernames=...)`, `FlagAccountGuard(protected=...)` | [auth.md](auth.md#protected-accounts) |
+| Per-client rate limits on writes and exports (`429 rate_limited` with `Retry-After`) | `Admin(write_rate_limiter=..., export_rate_limiter=...)` | [configuration.md](configuration.md#write-and-export-limits) |
+| A total size for uploaded files (`507 storage_full`) | `LocalStorage(root, quota_bytes=...)` | [configuration.md](configuration.md#upload-quota) |
+| List filters on many-to-one foreign keys, and from / to ranges on `Date`, `DateTime` and number columns | name the column in `list_filter` | [configuration.md](configuration.md#list-filters) |
+| Labels for enum choices, per locale | `ModelAdmin.choice_labels = {"status": {Status.DONE: "Done"}}` | [configuration.md](configuration.md#enum-choice-labels), [i18n.md](i18n.md#enum-choices) |
+
+### Before you turn things on
+
+- **Sign-in notice:** it is public. Anyone who can load the sign-in page
+  reads it, so never put secrets in it.
+- **Protected accounts:** the CLI is not refused
+  (`faststudio changepassword` is how an operator recovers such an
+  account), and neither is editing the permissions of a group a protected
+  account belongs to: give shared accounts no group permissions they
+  should not use ([auth.md](auth.md#protected-accounts)). Once a guard can
+  protect anyone, `/meta` asks it about every signed-in user, so a guard
+  that fails makes the whole SPA answer `500`
+  ([auth.md](auth.md#protected-accounts-in-your-own-backend)).
+- **Rate limits:** the client is `request.client.host`, as for sign-in.
+  Behind a reverse proxy, configure trusted proxy headers
+  (`uvicorn --proxy-headers --forwarded-allow-ips=...`); without them
+  every visitor is the proxy and shares one budget. Clients behind one NAT
+  share a budget too, so size the limits for that. With several workers,
+  pass a shared limiter such as `RedisRateLimiter`, with its own `prefix`
+  for each limiter ([Redis and Valkey](configuration.md#redis-and-valkey)).
+- **Upload quota:** it needs `fcntl` (`quota_bytes` raises
+  `ConfigurationError` on Windows), and every process must run on one
+  host: several hosts sharing one network filesystem are not supported.
+  Keep the root for FastStudio's uploads only, since everything under it
+  counts. Each 64 KiB piece of an upload takes one lock and one `fsync`,
+  which caps the host's total upload rate
+  ([measured](performance.md#upload-quota)); measure it on your disk if
+  uploads are large and frequent. Set a
+  request body timeout at your proxy, so a stalled upload does not hold
+  its reserved bytes for long
+  ([Deploying with uploads](configuration.md#deploying-with-uploads)).
+- **List filters:** a relation filter's picker appears only when the target
+  model is registered and the admin may view it. A datetime range on a
+  naive column refuses a value with an offset
+  ([Time zones in datetime filters](configuration.md#time-zones-in-datetime-filters)).
+  On a large table, index the filtered columns
+  ([Performance](performance.md#narrowing-a-search-with-filters)).
+- **Enum choice labels:** filters, writes, list and record data, exports
+  and stored data keep the member names; only the labels change. For
+  mypy, annotate the inner mapping as `dict[enum.Enum | str,
+  LocalizedText]`, or leave the literal unannotated.
+
 ## 0.8.x → 1.0
 
 ```bash

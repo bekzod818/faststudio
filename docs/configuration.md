@@ -1090,9 +1090,10 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
   deleting a record and `faststudio pruneuploads`.
 - The count lives in `root/.faststudio-usage`, changed under a short lock
   on `root/.faststudio-quota.lock` (an `flock`, held for one update and
-  never while bytes move). A lock still busy after 2 seconds answers
-  `503 service_unavailable`. Both files are created on first use and
-  skipped by `keys()` and `pruneuploads`.
+  never while bytes move). For an upload, a lock still busy after 2
+  seconds answers `503 service_unavailable`; a delete that cannot take it
+  removes nothing and is logged (`pruneuploads` reports it). Both files
+  are created on first use and skipped by `keys()` and `pruneuploads`.
 - When the count file is missing or does not hold a plain number, it is
   rebuilt from the files on disk. Delete it to force a rebuild, for
   example after removing files by hand: until then such files still count
@@ -1109,7 +1110,12 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
 - **Cost.** Each 64 KiB piece takes one `flock` and one rewrite of the
   count file with `fsync`, and these are serialized across all uploads on
   the host; finishing a file takes one more lock. This is the price of an
-  exact count; measure it on your disk if uploads are large and frequent.
+  exact count: it caps the host's total upload rate (about 50 MiB/s on
+  ext4 and 20–30 MiB/s on NFS in the
+  [benchmark](performance.md#upload-quota)), and many concurrent uploads
+  can wait past the 2-second lock retry and answer `503`, most of all on a
+  network filesystem. Measure it on your disk if uploads are large and
+  frequent.
 - **Everything under the root counts.** Files under the root that are not
   stored keys (anything `keys()` does not list, such as files you put
   there yourself) count against the quota and are never removed by

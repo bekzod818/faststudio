@@ -112,6 +112,66 @@ class OrderAdmin(ModelAdmin, model=Order):
 This is not the fix for slow search on large tables (#150), which stays
 open for v1.2; the trigram indexes above remain the way on PostgreSQL.
 
+## Upload quota
+
+`LocalStorage(quota_bytes=)` keeps an exact count of the bytes under its
+root (ADR-0031 §4): each 64 KiB piece of an upload takes one `flock` and
+one rewrite of the count file with `fsync`, serialized across every upload
+on the host. That puts a ceiling on the host's **total** upload rate,
+whatever the number of uploads in flight. Measured with
+`scripts/bench/uploads.py` (FastStudio 1.1.0.dev0, uvicorn with 4 worker
+processes over one storage root, 10 MiB uploads sent over loopback from 4
+client processes, 10 measured uploads per concurrent upload (`--runs 10`)
+after one warm-up upload each, one run per cell):
+
+| Filesystem | Concurrent uploads | p95 s, no quota | p95 s, quota | MiB/s, no quota | MiB/s, quota | `503`, quota |
+|---|---:|---:|---:|---:|---:|---:|
+| APFS (internal SSD) | 1 | 0.04 | 0.10 | 381 | 145 | 0 |
+| APFS | 4 | 0.05 | 0.55 | 908 | 166 | 0 |
+| APFS | 16 | 0.15 | 1.36 | 1403 | 177 | 0 |
+| APFS | 32 | 0.30 | 3.23 | 1260 | 171 | 0 |
+| ext4 (Docker Desktop VM) | 1 | 0.10 | 0.45 | 129 | 32 | 0 |
+| ext4 | 4 | 0.10 | 1.73 | 425 | 50 | 0 |
+| ext4 | 16 | 0.41 | 6.04 | 589 | 47 | 0 |
+| ext4 | 32 | 1.05 | 9.17 | 624 | 56 | 1 of 320 |
+| NFSv4.2 (one host, same VM) | 1 | 0.11 | 0.40 | 114 | 27 | 0 |
+| NFSv4.2 | 4 | 0.16 | 1.73 | 313 | 33 | 0 |
+| NFSv4.2 | 16 | 0.42 | 11.82 | 468 | 22 | 7 of 160 |
+| NFSv4.2 | 32 | 2.01 | 31.42 | 306 | 20 | 23 of 320 |
+
+The p95 columns are over the uploads that answered `201`; a `503` answer
+waited at least the 2-second lock retry and is left out.
+
+No upload answered `507` (the quota was far from full), and with the quota
+the count file equalled the bytes on disk after every run, the refused
+uploads included. Read the numbers as indicative: each cell ran once, the
+ext4 numbers varied about 2× between runs, ext4 ran on a virtual disk, the
+NFS server and client shared one VM (no network latency), and loopback
+clients send far faster than browsers, so lock contention is a worst case.
+
+What this means:
+
+- With the quota, plan for a total upload rate of tens of MiB/s on a local
+  disk and about 20–30 MiB/s on NFS. A client on a 100 Mbit/s link sends a
+  piece about every 5 ms, against about 0.4 ms per count update on APFS
+  and 1–2 ms on ext4 here, so a few concurrent admin uploads barely
+  notice the quota.
+- On NFS each count update took 2–3 ms here, and with 16 or more uploads
+  in flight some of them waited longer than the lock's 2-second retry and
+  answered `503 service_unavailable` (4–7 %; on ext4, 1 of 320 at 32).
+  Prefer a local disk for a quota'd root, or keep concurrent uploads low.
+
+To run it again (it starts its own server on loopback and removes its
+files when it ends):
+
+```bash
+uv run python scripts/bench/uploads.py --root /path/on/the/disk/to/test \
+  --runs 10 --json uploads.json
+```
+
+Reserving in larger blocks, which would raise the ceiling, is tracked in
+[#184](https://github.com/bekzod818/faststudio/issues/184).
+
 ## Setup
 
 The table has 1,000,000 orders with an `id` primary key, an index on
