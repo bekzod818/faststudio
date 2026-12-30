@@ -121,7 +121,8 @@ on the host. That puts a ceiling on the host's **total** upload rate,
 whatever the number of uploads in flight. Measured with
 `scripts/bench/uploads.py` (FastStudio 1.1.0.dev0, uvicorn with 4 worker
 processes over one storage root, 10 MiB uploads sent over loopback from 4
-client processes, 10 uploads per concurrent client, one run per cell):
+client processes, 10 measured uploads per concurrent upload (`--runs 10`)
+after one warm-up upload each, one run per cell):
 
 | Filesystem | Concurrent uploads | p95 s, no quota | p95 s, quota | MiB/s, no quota | MiB/s, quota | `503`, quota |
 |---|---:|---:|---:|---:|---:|---:|
@@ -149,12 +150,24 @@ What this means:
 
 - With the quota, plan for a total upload rate of tens of MiB/s on a local
   disk and about 20–30 MiB/s on NFS. A client on a 100 Mbit/s link sends a
-  piece about every 5 ms, against about 0.2–0.3 ms per count update on a
-  local disk, so a few concurrent admin uploads barely notice the quota.
-- On a network filesystem each count update costs over 1 ms, and with 16 or
-  more uploads in flight some of them wait longer than the lock's 2-second
-  retry and answer `503 service_unavailable` (4–7 % here). Prefer a local
-  disk for a quota'd root, or keep concurrent uploads low.
+  piece about every 5 ms, against about 0.4 ms per count update on APFS
+  and 1–2 ms on ext4 here, so a few concurrent admin uploads barely
+  notice the quota.
+- On NFS each count update took 2–3 ms here, and with 16 or more uploads
+  in flight some of them waited longer than the lock's 2-second retry and
+  answered `503 service_unavailable` (4–7 %; on ext4, 1 of 320 at 32).
+  Prefer a local disk for a quota'd root, or keep concurrent uploads low.
+
+To run it again (it starts its own server on loopback and removes its
+files when it ends):
+
+```bash
+uv run python scripts/bench/uploads.py --root /path/on/the/disk/to/test \
+  --runs 10 --json uploads.json
+```
+
+Reserving in larger blocks, which would raise the ceiling, is tracked in
+[#184](https://github.com/bekzod818/faststudio/issues/184).
 
 ## Setup
 

@@ -250,6 +250,13 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   again (`scripts/bench/lists.py`, not part of the package), and trigram
   indexes for search on large PostgreSQL tables, which took search from
   ~504 ms to ~33 ms at p95 ([#150](https://github.com/bekzod818/faststudio/issues/150)).
+- [Performance](docs/performance.md#upload-quota): the cost of the upload
+  quota, measured before 1.1.0 (`scripts/bench/uploads.py`): with
+  `quota_bytes`, the host's total upload rate peaked at about 170 MiB/s on
+  APFS, 50 MiB/s on ext4 and 20–30 MiB/s on NFS, and with 16 or more
+  concurrent uploads on NFS 4–7 % answered `503`; the count stayed exact.
+  Reserving in larger blocks is tracked in
+  [#184](https://github.com/bekzod818/faststudio/issues/184).
 - [Comparison](docs/comparison.md) with SQLAdmin 0.34.0 and Starlette-Admin
   1.0.5; every feature of theirs it lists links to their docs or source.
 - A demo GIF of `examples/rbac` in the README, recorded with Playwright by
@@ -266,7 +273,8 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   the Playwright suite (`frontend/e2e/a11y.spec.ts`).
 - [v1.1 plan](docs/plans/v1.1.md) with ADR-0031 (controls for public
   deployments), ADR-0032 (relation and range list filters) and ADR-0033
-  (localized labels for enum choices), all Proposed. The accessibility
+  (localized labels for enum choices), all Accepted, with errata
+  (ADR-0031 M76 and M81, ADR-0032 M79, ADR-0033 M81). The accessibility
   page links each finding left for a later release to its issue.
 
 ### Tests

@@ -109,9 +109,11 @@ architect review.
 §1 "Startup checks" lists fewer refusals than `register()` makes since
 M80 (`_choice_labels` and `_choice_wire` in `faststudio/registry.py`,
 pinned by `tests/unit/test_choice_labels.py`). The list is read as
-follows. No public name changes, nothing that §1 allows is refused, and
-every addition fails at startup with `ConfigurationError`, the safe
-direction.
+follows. No public name changes. Nothing §1 names as allowed (member
+keys, wire-value keys, partial coverage, enums behind a `TypeDecorator`)
+is refused: the additions settle cases §1 left open, before any release
+shipped the option. Every addition fails at startup with
+`ConfigurationError`, the safe direction.
 
 **§1, the field.** "The field must be an enum column of the model" also
 refuses, each with its own message:
@@ -135,8 +137,7 @@ labels nothing and is most likely a mistake.
   its choices are the strings, and the message lists them.
 - A `str` key is first matched against the wire values (member names).
   Only a key that matches none of them is compared with the members'
-  values. So a key that is one member's name and another member's value
-  names the first member.
+  values.
 - The value hint applies to every Python enum whose member has that value,
   not only to a `StrEnum`: a `str` key equal to a member's `.value` but to
   no member name fails, and the message names the member and its name.

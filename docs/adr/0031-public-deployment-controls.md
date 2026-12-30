@@ -1,7 +1,8 @@
 # ADR-0031: Controls for public deployments
 
 - Status: Accepted (2026-12-25, maintainer approval of PR #162 at
-  `e528723`, after the M74 architect review, docs/plans/v1.1.md)
+  `e528723`, after the M74 architect review, docs/plans/v1.1.md);
+  erratum M76, amendment M81, see the end
 - Date: 2026-12-25
 - Issues: #135, #136, #137, #138
 
@@ -380,9 +381,13 @@ and the refused path.
   T15 and configuration.md already state. No option, name, status or
   bound changes; each limit fails closed or over-counts, the safe
   direction.
-  1. **A busy lock.** The 2-second bounded retry on the quota lock ends in
-     `503 service_unavailable` for reservations, give-backs and deletes. A
-     filesystem where `flock` fails outright also answers `503`.
+  1. **A busy lock.** For an upload (a reservation, or the commit that
+     finishes the file), the 2-second bounded retry on the quota lock ends
+     in `503 service_unavailable`, as does a filesystem where `flock` fails
+     outright. A give-back that cannot take the lock over-counts (item 4).
+     A delete that cannot take it removes nothing: the file and its count
+     stay, the write's clean-up and the upload route log it, and
+     `pruneuploads` reports it.
   2. **Rescan depth.** The rescan descends at most 64 directories. A deeper
      tree under the root fails it closed with `503`, never under-counted
      and never an unbounded walk. FastStudio itself writes one level.
@@ -413,7 +418,8 @@ and the refused path.
      finishing a file takes one more lock. The M81 benchmark (plan §4,
      docs/performance.md "Upload quota") measured a ceiling on the host's
      total upload rate of about 170 MiB/s on APFS, 50 MiB/s on ext4 and
-     20–30 MiB/s on NFS, and on NFS 4–7 % `503` answers with 16 or more
-     concurrent uploads (the 2-second lock retry). The count stayed exact
+     20–30 MiB/s on NFS, and `503` answers from the 2-second lock retry:
+     4–7 % on NFS with 16 or more concurrent uploads, and 1 of 320 on ext4
+     at 32. The count stayed exact
      in every run. The maintainer kept §4 unchanged for 1.1; reserving in
      larger blocks is tracked in #184 (v1.2).

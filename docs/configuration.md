@@ -1090,8 +1090,9 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
   deleting a record and `faststudio pruneuploads`.
 - The count lives in `root/.faststudio-usage`, changed under a short lock
   on `root/.faststudio-quota.lock` (an `flock`, held for one update and
-  never while bytes move). A lock still busy after 2 seconds answers
-  `503 service_unavailable`. Both files are created on first use and
+  never while bytes move). For an upload, a lock still busy after 2
+  seconds answers `503 service_unavailable`; a delete that cannot take it
+  removes nothing and is logged. Both files are created on first use and
   skipped by `keys()` and `pruneuploads`.
 - When the count file is missing or does not hold a plain number, it is
   rebuilt from the files on disk. Delete it to force a rebuild, for
