@@ -73,7 +73,7 @@ API = "/admin/api/v1"
 UPLOAD = f"{API}/models/files/fields/attachment/upload"
 QUOTA = 2**50  # 1 PiB: never reached, so 507 must not happen
 STORE = "faststudio-bench-store"
-#: Control files of the quota in the root (docs/configuration.md, "Upload quota").
+#: The quota's count file in the root (docs/configuration.md, "Upload quota").
 USAGE_FILE = ".faststudio-usage"
 CONTROL_PREFIX = ".faststudio-"  # every root-level name the quota's rescan skips
 TIMEOUT = 300.0

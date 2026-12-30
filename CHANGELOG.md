@@ -10,6 +10,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+1.1 is additive: it removes and deprecates nothing, `schema_version` stays
+`"1"`, and every new control is off by default. An app that runs on 1.0
+runs unchanged; see [docs/upgrading.md](docs/upgrading.md#10x--11).
+
 ### Added
 
 - `Admin(login_notice=...)`: plain text above the sign-in form, such as
