@@ -83,6 +83,15 @@ function parseInteger(text: string, field: FieldMeta): Parsed {
   return ok(Number.isSafeInteger(number) ? number : big.toString());
 }
 
+/** Drop trailing zeros in linear time (`/0+$/` is quadratic on "1000…0001"). */
+function withoutTrailingZeros(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") {
+    end -= 1;
+  }
+  return digits.slice(0, end);
+}
+
 /**
  * The server's `fits_numeric` (query/_keys.py, #176): whether a
  * `Numeric(precision, scale)` column stores the value unchanged. Digits are
@@ -99,7 +108,7 @@ function parseDecimal(text: string, field: FieldMeta): Parsed {
   // Like Python's Decimal.as_tuple(): all digits, the exponent of the last one.
   let exponent = BigInt(match[3] ?? "0") - BigInt(point.length);
   const digits = `${whole}${point}`.replace(/^0+/u, "");
-  const significant = digits.replace(/0+$/u, "");
+  const significant = withoutTrailingZeros(digits);
   if (significant === "") {
     // A zero fits, unless written with an exponent no driver binds.
     return (exponent < 0n ? -exponent : exponent) <= MAX_UNCONSTRAINED_DIGITS

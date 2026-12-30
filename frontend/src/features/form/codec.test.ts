@@ -251,6 +251,15 @@ describe("fromFormValue", () => {
       });
     });
 
+    it("checks a long run of zeros in linear time", () => {
+      // A regex like /0+$/ retries from every zero: quadratic, so this took minutes.
+      const raw = `1${"0".repeat(1_000_000)}1`;
+      const started = performance.now();
+      const parsed = fromFormValue(decimal(null, null), raw, "create");
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(parsed.kind).toBe("error");
+    });
+
     it("refuses malformed exponents and mantissas", () => {
       for (const raw of ["e5", "1e", "1E+", ".e1", "1E1.5", "1EE1", "Infinity", "NaN", "1_000"]) {
         expect(fromFormValue(decimal(null, null), raw, "create")).toEqual({
