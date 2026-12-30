@@ -8,6 +8,8 @@ While in `0.x`, minor releases may contain breaking changes; they are always
 listed under **Changed** or **Removed** with migration notes. From 1.0, the
 stability promise and the deprecation policy in `docs/stability.md` apply.
 
+## [Unreleased]
+
 ## [1.1.0] - 2026-12-30
 
 1.1 is additive: it removes and deprecates nothing, `schema_version` stays
