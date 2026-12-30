@@ -27,6 +27,14 @@ adds, renames, deprecates and removes nothing.
   that fails at `register()`. The column is then checked as unconstrained,
   as in 1.1.0. Bind the session maker to the engine, or declare
   `Numeric(precision, scale)`.
+- **A foreign key whose target key has a smaller precision or scale.** A
+  value that fits the foreign-key column but not the target's key column
+  (`12.501` in a `Numeric(14, 4)` foreign key pointing at a
+  `Numeric(10, 2)` key) is now a `422 validation_error` with issue type
+  `foreign_key`, like a missing key, without querying the target. Before,
+  PostgreSQL answered `409` or `500`. A client that handled those statuses
+  for this case gets the `422` now
+  ([#181](https://github.com/bekzod818/faststudio/issues/181)).
 
 ## 1.0.x → 1.1
 

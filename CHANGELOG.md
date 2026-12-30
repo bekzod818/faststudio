@@ -17,20 +17,22 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 - On MySQL and MariaDB, a `Numeric` column without a precision is checked
   as the `DECIMAL(10,0)` the database creates: a fraction or more than 10
   integer digits in a create or update body (plain fields and foreign keys)
-  is a `422` `value_error` before any query, instead of being rounded or
-  failing in the database, and a record key in a URL or an action that
-  cannot fit is a `404`. `/meta` is unchanged. FastStudio takes the database
-  from the engine the session maker binds the model to at `register()`;
-  when it cannot tell, the column stays unconstrained and a startup warning
-  says so. PostgreSQL, SQLite and `Numeric(p, s)` columns are unchanged
+  is a `422 validation_error` (issue type `value_error`) before any query,
+  instead of being rounded or failing in the database, and a record key in
+  a URL or an action that cannot fit is a `404`. `/meta` is unchanged.
+  FastStudio takes the database from the engine the session maker binds
+  the model to at `register()`; when it cannot tell, the column stays
+  unconstrained and a startup warning says so. PostgreSQL, SQLite and
+  `Numeric(p, s)` columns are unchanged
   ([#179](https://github.com/bekzod818/faststudio/issues/179)).
 - A foreign-key value that fits its own `Numeric` column but not the
   target's key column (for example `12.501` in a `Numeric(14, 4)` foreign
-  key pointing at a `Numeric(10, 2)` key) is refused with `422`
-  `foreign_key`, like a missing key, without querying the target. On
-  PostgreSQL the existence check rounded it onto another row, so the write
-  failed at the database's constraint with a `409`, and a value with too
-  many integer digits for the target was a `500`
+  key pointing at a `Numeric(10, 2)` key) is refused with
+  `422 validation_error` (issue type `foreign_key`), like a missing key,
+  without querying the target. On PostgreSQL the existence check rounded
+  it onto another row, so the write failed at the database's constraint
+  with a `409`, and a value with too many integer digits for the target
+  was a `500`
   ([#181](https://github.com/bekzod818/faststudio/issues/181)).
 - The form's decimal check matches the server's (#176), so the error shows
   before submitting instead of as a 422: a `Numeric(p)` field without a
