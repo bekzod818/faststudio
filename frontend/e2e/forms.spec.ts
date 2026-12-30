@@ -70,6 +70,11 @@ test("validates in the browser before sending", async ({ page }) => {
   await expect(page.getByText("Enter a whole number.")).toBeVisible();
   await expect(page.getByText("Use at most 2 decimal places.")).toBeVisible();
   await expect(page.getByLabel("Title")).toBeFocused();
+  // Exponent notation gets the server's fit check too (#180): 1E+4 is 10000,
+  // five digits before the point of a Numeric(6, 2).
+  await page.getByLabel("Estimate").fill("1E+4");
+  await page.getByRole("button", { name: "Create task" }).click();
+  await expect(page.getByText("Use at most 4 digits before the decimal point.")).toBeVisible();
   expect(posted).toBe(false);
   await expectClean(page, state);
 });
