@@ -183,6 +183,116 @@ describe("fromFormValue", () => {
     expect(fromFormValue(fraction, "1.50", "create").kind).toBe("error");
   });
 
+  // The server's `fits_numeric` cases (tests/unit/query/test_keys.py, #176),
+  // applied in the browser so the error shows before submitting (#180).
+  describe("fit to the column, as the server checks it", () => {
+    const decimal = (precision: number | null, scale: number | null) =>
+      f({ name: "d", type: "decimal", precision, scale });
+
+    it.each<[string, number | null, number | null, boolean]>([
+      ["12.5", 10, 2, true],
+      ["12.50", 10, 2, true],
+      ["-12.50", 10, 2, true],
+      ["0", 10, 2, true],
+      ["0.00", 10, 2, true],
+      ["0.00", 4, 0, true], // a zero has no significant digits
+      ["-0.000", 5, null, true],
+      ["0E+999999", 10, 2, false], // a zero with an exponent no driver binds
+      ["0E-999999", null, null, false],
+      ["0E+1000", null, null, true],
+      ["0E-1001", 10, 2, false],
+      ["0." + "0".repeat(1001), null, null, false], // the zero's exponent is -1001
+      ["99999999.99", 10, 2, true],
+      ["100000000", 10, 2, false], // nine integer digits: overflow
+      ["12.501", 10, 2, false], // finer than the scale: rounded
+      ["12.500000000000000000000000000001", 10, 2, false], // past 28 digits too
+      ["1200", 4, 0, true],
+      ["12000", 4, 0, false],
+      ["0.001", 4, 3, true],
+      ["1E+4", 10, 2, true], // either notation is accepted on writes
+      ["1e4", 10, 2, true],
+      ["1.25E+1", 4, 1, true], // 12.5
+      ["1.255E+1", 4, 1, false], // 12.55
+      ["1E+999999", 10, 2, false],
+      ["1E-999999", 10, 2, false],
+      ["1E+99999999999999999999999", null, null, false],
+      ["7", 5, null, true], // no scale: integers only
+      ["7.0", 5, null, true], // trailing zeros do not count
+      ["7.5", 5, null, false],
+      ["7.5", 5, 0, false],
+      ["75E-1", 5, null, false],
+      ["99999", 5, null, true],
+      ["100000", 5, null, false],
+      ["1".repeat(1000), null, null, true], // unconstrained: bounded only by sanity
+      ["1".repeat(1001), null, null, false],
+      ["1".repeat(1000) + "0".repeat(1), null, null, false],
+      ["1E+999999", null, null, false],
+      ["0." + "1".repeat(1000), null, null, true],
+      ["0." + "1".repeat(1001), null, null, false],
+    ])("%s in Numeric(%s, %s) fits: %s", (raw, precision, scale, fits) => {
+      expect(fromFormValue(decimal(precision, scale), raw, "create").kind).toBe(
+        fits ? "value" : "error",
+      );
+    });
+
+    it("keeps pydantic's decimal_places when a scale comes without a precision", () => {
+      const scaleOnly = decimal(null, 2);
+      expect(fromFormValue(scaleOnly, "12.50", "create").kind).toBe("value");
+      expect(fromFormValue(scaleOnly, "12.501", "create")).toEqual({
+        kind: "error",
+        message: "Use at most 2 decimal places.",
+      });
+    });
+
+    it("sends the text as typed", () => {
+      expect(fromFormValue(decimal(10, 2), "1E+4", "create")).toEqual({
+        kind: "value",
+        value: "1E+4",
+      });
+    });
+
+    it("checks a long run of zeros in linear time", () => {
+      // A regex like /0+$/ retries from every zero: quadratic, so this took minutes.
+      const raw = `1${"0".repeat(1_000_000)}1`;
+      const started = performance.now();
+      const parsed = fromFormValue(decimal(null, null), raw, "create");
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(parsed.kind).toBe("error");
+    });
+
+    it("refuses malformed exponents and mantissas", () => {
+      for (const raw of ["e5", "1e", "1E+", ".e1", "1E1.5", "1EE1", "Infinity", "NaN", "1_000"]) {
+        expect(fromFormValue(decimal(null, null), raw, "create")).toEqual({
+          kind: "error",
+          message: "Enter a number such as 12.50.",
+        });
+      }
+    });
+
+    it("says why a value does not fit", () => {
+      const error = (message: string) => ({ kind: "error", message });
+      expect(fromFormValue(decimal(5, null), "7.5", "create")).toEqual(
+        error("Enter a whole number."),
+      );
+      expect(fromFormValue(decimal(5, 0), "7.5", "create")).toEqual(error("Enter a whole number."));
+      expect(fromFormValue(decimal(5, null), "123456", "create")).toEqual(
+        error("Use at most 5 digits before the decimal point."),
+      );
+      expect(fromFormValue(decimal(10, 2), "12.501", "create")).toEqual(
+        error("Use at most 2 decimal places."),
+      );
+      expect(fromFormValue(decimal(null, null), "1".repeat(1001), "create")).toEqual(
+        error("Use at most 1000 digits before the decimal point."),
+      );
+      expect(fromFormValue(decimal(null, null), "1E-1001", "create")).toEqual(
+        error("Use at most 1000 decimal places."),
+      );
+      expect(fromFormValue(decimal(10, 2), "0E+999999", "create")).toEqual(
+        error("Enter a number such as 12.50."),
+      );
+    });
+  });
+
   it("accepts only declared enum values", () => {
     const e = f({ name: "e", type: "enum", choices: [{ value: "A", label: "A" }] });
     expect(fromFormValue(e, "A", "create")).toEqual({ kind: "value", value: "A" });
