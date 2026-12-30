@@ -49,7 +49,6 @@ import secrets
 import shutil
 import socket
 import subprocess  # nosec B404
-import sys
 import tempfile
 import time
 from collections import Counter
@@ -76,7 +75,6 @@ QUOTA = 2**50  # 1 PiB: never reached, so 507 must not happen
 STORE = "faststudio-bench-store"
 #: Control files of the quota in the root (docs/configuration.md, "Upload quota").
 USAGE_FILE = ".faststudio-usage"
-LOCK_FILE = ".faststudio-quota.lock"
 CONTROL_PREFIX = ".faststudio-"  # every root-level name the quota's rescan skips
 TIMEOUT = 300.0
 
@@ -385,13 +383,14 @@ def run_cell(
 def filesystem(path: Path) -> str:
     """The filesystem type and source of `path`, as the OS reports it."""
     path = path.resolve()
-    if sys.platform.startswith("linux"):
+    mounts = Path("/proc/mounts")  # Linux; a runtime check, so mypy sees both paths
+    if mounts.is_file():
         best = ("", "?", "?")
-        for line in Path("/proc/mounts").read_text(encoding="utf-8").splitlines():
-            source, mount, kind, *_ = line.split()
-            inside = path == Path(mount) or Path(mount) in path.parents
-            if inside and len(mount) > len(best[0]):
-                best = (mount, kind, source)
+        for line in mounts.read_text(encoding="utf-8").splitlines():
+            source, mountpoint, kind, *_ = line.split()
+            inside = path == Path(mountpoint) or Path(mountpoint) in path.parents
+            if inside and len(mountpoint) > len(best[0]):
+                best = (mountpoint, kind, source)
         return f"{best[1]} ({best[2]} on {best[0]})"
     df = shutil.which("df")
     mount = shutil.which("mount")

@@ -158,9 +158,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
     field mapped by a `FieldAdapter` (its `choices` carry the labels), an
     empty inner mapping, a key that is neither an enum member nor a `str`,
     an unknown choice (a member of another enum included), a member key on
-    a `sqlalchemy.Enum` declared with strings, the same choice given as a member and as its name, and a
-    member's value used instead of its name, for a `StrEnum` or any enum
-    whose values are strings (the message names the member);
+    a `sqlalchemy.Enum` declared with strings, the same choice given as a
+    member and as its name, and a member's value used instead of its name,
+    for a `StrEnum` or any enum whose values are strings (the message
+    names the member);
   - `/meta` field and filter choices (`ChoiceMeta.label`) and dashboard
     chart points are in the request's language, so list cells, the record
     page, form selects, filters and charts with their "Show as table" view
