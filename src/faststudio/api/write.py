@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, select, true
+from sqlalchemy import ColumnElement, Numeric, select, true
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import DataError, IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,8 +42,11 @@ from faststudio.auth.guard import (
     _refusal_code,
 )
 from faststudio.auth.permissions import cached_permissions
+from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import Relation
+from faststudio.introspection._types import value_type
 from faststudio.query._files import key_stored_statement
+from faststudio.query._keys import fits_numeric
 from faststudio.query._list import attribute
 from faststudio.query._many import (
     INSERT_CHUNK_SIZE,
@@ -227,6 +231,20 @@ def _minimal_row(
     return to_row(registered, obj, list(values), {}, many=keys)
 
 
+def _target_holds(relation: Relation, value: object) -> bool:
+    """Whether the relation's target key column holds a decimal `value` exactly (#181).
+
+    The foreign-key column's own fit check (#176) uses its own precision and
+    scale; a target key with a smaller scale would round the value onto
+    another row, and one with fewer integer digits would overflow in the
+    driver, when the existence check binds it with the target's type.
+    """
+    if not isinstance(value, Decimal) or value_type(relation.target) != "decimal":
+        return True
+    type_ = base_type(relation.target.type)  # a `Numeric`, as `value_type` said "decimal"
+    return not isinstance(type_, Numeric) or fits_numeric(value, type_.precision, type_.scale)
+
+
 async def _check_relations(
     session: AsyncSession,
     registry: Registry,
@@ -242,12 +260,16 @@ async def _check_relations(
     visibility (ADR-0014) applies only to a value that changes: on an update,
     sending back the stored value never fails because its target has since
     left the admin's scope. A new value outside the scope is 422 `foreign_key`,
-    the same answer as a missing one.
+    the same answer as a missing one. So is a value the target key column
+    cannot hold exactly, before any query (#181).
     """
     issues: list[Issue] = []
     for name, value in values.items():
         relation = registered.field_specs[name].relation
         if relation is None or value is None:
+            continue
+        if not _target_holds(relation, value):
+            issues.append(Issue(loc=[name], msg=Text("issue.foreign_key"), type="foreign_key"))
             continue
         target = registry.target_of(relation.target)
         changed = obj is None or getattr(obj, name) != value
