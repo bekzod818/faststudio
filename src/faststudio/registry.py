@@ -14,7 +14,7 @@ import inspect
 import logging
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -120,6 +120,9 @@ _MODEL_ADMIN_HOOKS: frozenset[str] = frozenset(
     for name, value in vars(ModelAdmin).items()
     if not name.startswith("_") and _helper_kind(value) is not None
 )
+#: Returns the dialect name of the engine a model's sessions use, or None if unknown.
+_DialectLookup = Callable[[Mapper[Any]], str | None]
+
 #: Public names on a subclass that never get the helper-name warning (ADR-0030, decision 4).
 _NOT_HELPERS: frozenset[str] = _MODEL_ADMIN_HOOKS | OPTION_NAMES | frozenset(PERMISSION_HOOKS)
 # Options FastStudio deliberately does not support, with the closest alternative.
@@ -339,8 +342,13 @@ class _Validator:
         *,
         locales: Sequence[str] = ("en",),
         default_locale: str = "en",
+        dialect_of: _DialectLookup | None = None,
     ) -> None:
         self.cls = admin_class
+        self.dialect_of = dialect_of
+        #: The model's dialect name, looked up once and only if a field needs it.
+        self.dialect_name: str | None = None
+        self.dialect_looked_up = False
         self.adapters = tuple(adapters)
         self.locales = tuple(locales)
         self.default_locale = default_locale
@@ -612,6 +620,7 @@ class _Validator:
                 managed=self._is_managed(column, siblings),
                 adapters=self._adapters_for(column),
                 primary_key=self._is_key(column),
+                dialect=self._dialect,
             )
         except NoReferenceError as exc:
             raise self.fail(
@@ -619,6 +628,29 @@ class _Validator:
             ) from exc
         except ConfigurationError as exc:  # a failing FieldAdapter.accepts
             raise self.fail(str(exc)) from exc
+
+    def _dialect(self) -> str | None:
+        """Return the dialect name of the model's engine, None if unknown (#179).
+
+        Looked up on the first unconstrained `Numeric`, whose stored precision
+        depends on it. Unknown, such a column is checked as unconstrained: one
+        warning, since MySQL and MariaDB would round what does not fit.
+        """
+        if not self.dialect_looked_up:
+            self.dialect_looked_up = True
+            name = None if self.dialect_of is None else self.dialect_of(self.mapper)
+            self.dialect_name = name
+            if name is None and self.dialect_of is not None:
+                logger.warning(
+                    "%s: cannot tell which database %s is stored in (no bind for it, "
+                    "or get_bind() failed, at register()), so a Numeric column without a "
+                    "precision is checked as unconstrained. MySQL and MariaDB store it as "
+                    "DECIMAL(10,0) and round what does not fit: there, declare "
+                    "Numeric(precision, scale), or bind the session maker.",
+                    self.label,
+                    self.mapper.class_.__name__,
+                )
+        return self.dialect_name
 
     def _warn_create_blocked(self, field_specs: Mapping[str, FieldSpec]) -> None:
         """Warn if the database needs a value that no create request can supply."""
@@ -1021,6 +1053,7 @@ class _Validator:
     @staticmethod
     def _target_key_spec(link: ManyToManyLink) -> FieldSpec:
         """Describe the target primary key, so each sent key is validated like it."""
+        # No dialect (#179): `_many._KEY_TYPES` refuses decimal target keys at register().
         return build_field_spec(
             "key",
             link.target_pk,
@@ -1373,11 +1406,15 @@ def resolve_model_admin(
     adapters: Sequence[FieldAdapter] = (),
     locales: Sequence[str] = ("en",),
     default_locale: str = "en",
+    dialect_of: _DialectLookup | None = None,
 ) -> RegisteredModel:
     """Validate ``admin_class`` and return its resolved configuration.
 
     `LocalizedText` options resolve to one text per locale in `locales`
-    (`Label`); their `str` value is the `default_locale` text.
+    (`Label`); their `str` value is the `default_locale` text. `dialect_of`
+    names the database of the model's engine, which decides what a `Numeric`
+    without a precision stores (#179); without it, such a column is
+    unconstrained.
     """
     if (
         not isinstance(admin_class, type)
@@ -1397,7 +1434,13 @@ def resolve_model_admin(
         msg = f"{label}: {model!r} is not a mapped SQLAlchemy class."
         raise ConfigurationError(msg)
     return _Validator(
-        admin_class, mapper, max_page_size, adapters, locales=locales, default_locale=default_locale
+        admin_class,
+        mapper,
+        max_page_size,
+        adapters,
+        locales=locales,
+        default_locale=default_locale,
+        dialect_of=dialect_of,
     ).resolve()
 
 

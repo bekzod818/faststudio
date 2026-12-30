@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
 import multiprocessing
@@ -14,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Mapper, sessionmaker
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -402,6 +403,7 @@ class Admin:
             adapters=self._field_adapters,
             locales=self._settings.locales,
             default_locale=self._settings.default_locale,
+            dialect_of=functools.partial(_dialect_name, self._session_maker),
         )
         guard = self._capabilities.account_guard
         if guard is not None:
@@ -800,6 +802,31 @@ def _warn_sqlmodel_async_session(maker: async_sessionmaker[Any]) -> None:
         "instead, or an async_sessionmaker of SQLAlchemy's AsyncSession (docs/sqlmodel.md).",
         maker.class_.__qualname__,
     )
+
+
+def _dialect_name(maker: async_sessionmaker[Any], mapper: Mapper[Any]) -> str | None:
+    """Return the dialect name of the engine `maker`'s sessions use for `mapper`, or None.
+
+    Resolved as FastStudio's queries resolve it (`get_bind`: the maker's
+    `binds`, then its `bind`, or the session class's own `get_bind`), on a
+    session that is never used: creating one and choosing its bind open no
+    connection. A maker without a bind, or a `get_bind` that fails outside a
+    request, leaves the dialect unknown (#179).
+    """
+    try:
+        session = maker()
+        try:
+            name: object = session.get_bind(mapper=mapper).dialect.name
+        finally:
+            # Never connected (`get_bind` opens nothing), so a sync close has no I/O.
+            session.sync_session.close()
+    except Exception as exc:  # host code (session class, get_bind): any failure means unknown
+        # The type only: a message could carry a database URL.
+        logger.debug(
+            "no bind for %s at register() (%s)", mapper.class_.__name__, type(exc).__name__
+        )
+        return None
+    return name if isinstance(name, str) else None
 
 
 def _resolve_session_maker(

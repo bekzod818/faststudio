@@ -226,7 +226,8 @@ def key_fits(registered: RegisteredModel, key: Key) -> bool:
     for field, value in zip(registered.pk_fields, key, strict=True):
         if isinstance(value, Decimal):
             spec = registered.field_specs[field]
-            if not fits_numeric(value, spec.precision, spec.scale):
+            # The stored bounds: `(10, 0)` for an unconstrained Numeric on MySQL (#179).
+            if not fits_numeric(value, spec.stored_precision, spec.stored_scale):
                 return False
     return True
 

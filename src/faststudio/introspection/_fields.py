@@ -7,7 +7,7 @@ import math
 import re
 import unicodedata
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -55,6 +55,10 @@ _INT_DEFAULT_RANGE = (-(2**31), 2**31 - 1)
 MAX_HELP_TEXT_LENGTH = 500
 #: Control, invisible formatting (bidi overrides, zero-width) and lone surrogates.
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
+#: What a `Numeric` without a precision stores, by dialect name, where that is
+#: not unconstrained: SQLAlchemy creates it as plain `NUMERIC` (dropping any
+#: scale), and MySQL and MariaDB make that `DECIMAL(10,0)` (#179).
+_UNCONSTRAINED_NUMERIC: Mapping[str, tuple[int, int]] = {"mysql": (10, 0), "mariadb": (10, 0)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +111,18 @@ class FieldSpec:
     widget: str | None = None
     #: `ModelAdmin.uploads` (ADR-0023): set exactly when `type` is `file` or `image`.
     upload: Upload | None = None
+    #: What the column stores, for the exact-fit check (`query._keys.fits_numeric`)
+    #: only: the declared ``precision`` and ``scale`` (the default), except
+    #: `(10, 0)` for a `Numeric` without a precision on MySQL and MariaDB
+    #: (`numeric_bounds`, #179). Never published: `/meta` keeps the declared ones.
+    stored_precision: int | None = None
+    stored_scale: int | None = None
+
+    def __post_init__(self) -> None:
+        """Default the stored bounds to the declared ones (never looser than them)."""
+        if self.stored_precision is None and self.stored_scale is None:
+            object.__setattr__(self, "stored_precision", self.precision)
+            object.__setattr__(self, "stored_scale", self.scale)
 
 
 def build_field_spec(
@@ -119,6 +135,7 @@ def build_field_spec(
     managed: bool = False,
     adapters: Sequence[FieldAdapter] = (),
     primary_key: bool | None = None,
+    dialect: Callable[[], str | None] | None = None,
 ) -> FieldSpec:
     """Describe ``column`` mapped at attribute ``key``.
 
@@ -136,6 +153,10 @@ def build_field_spec(
         primary_key: The column is one of the mapper's key columns. The mapper may
             declare a key the table does not flag (`__mapper_args__["primary_key"]`);
             ``None`` falls back to the column's own flag.
+        dialect: Returns the dialect name of the model's engine, or None if it
+            is unknown. Called only for a decimal without a precision, whose
+            stored precision depends on it (`numeric_bounds`); it sets only
+            the stored bounds, never the published ``precision``/``scale``.
 
     """
     for fk in column.foreign_keys:
@@ -170,6 +191,16 @@ def build_field_spec(
     type_ = base_type(column.type)
     publish_default = not unsupported and not looks_sensitive(key)
     min_value, max_value = _int_range(type_) if own_type == "integer" else (None, None)
+    precision, scale = (
+        (type_.precision, type_.scale)
+        if own_type == "decimal" and isinstance(type_, Numeric)
+        else (None, None)
+    )
+    stored_precision, stored_scale = (
+        numeric_bounds(type_, dialect)
+        if own_type == "decimal" and isinstance(type_, Numeric)
+        else (None, None)
+    )
     return FieldSpec(
         name=key,
         label=label or humanize(key, strip_id=target is not None),
@@ -189,11 +220,34 @@ def build_field_spec(
         timezone=bool(type_.timezone)
         if own_type == "datetime" and isinstance(type_, DateTime)
         else None,
-        precision=type_.precision if own_type == "decimal" and isinstance(type_, Numeric) else None,
-        scale=type_.scale if own_type == "decimal" and isinstance(type_, Numeric) else None,
+        precision=precision,
+        scale=scale,
         help_text=comment_help_text(column.comment),
         column=column,
+        stored_precision=stored_precision,
+        stored_scale=stored_scale,
     )
+
+
+def numeric_bounds(
+    type_: Numeric[Any], dialect: Callable[[], str | None] | None
+) -> tuple[int | None, int | None]:
+    """Return the precision and scale a `Numeric` column stores on the model's database.
+
+    The declared ones, except for a `Numeric` without a precision on MySQL
+    and MariaDB: SQLAlchemy creates it as plain `NUMERIC`, which they store
+    as `DECIMAL(10,0)` (#179). Only the exact-fit check uses the result
+    (`FieldSpec.stored_precision`, `FieldSpec.stored_scale`), so there a
+    fraction or an eleventh integer digit is a `value_error` instead of
+    being rounded or refused by the database; `/meta` and Pydantic's own
+    digit checks keep the declared bounds. Elsewhere, and when the dialect
+    is unknown, such a column stays unconstrained.
+    """
+    if type_.precision is None and dialect is not None:
+        stored = _UNCONSTRAINED_NUMERIC.get(dialect() or "")
+        if stored is not None:
+            return stored
+    return type_.precision, type_.scale
 
 
 def comment_help_text(comment: str | None) -> str | None:
