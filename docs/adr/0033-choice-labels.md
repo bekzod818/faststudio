@@ -1,7 +1,8 @@
 # ADR-0033: Localized labels for enum choices
 
 - Status: Accepted (2026-12-25, maintainer approval of PR #162 at
-  `e528723`, after the M74 architect review, docs/plans/v1.1.md)
+  `e528723`, after the M74 architect review, docs/plans/v1.1.md);
+  erratum M81, see the end
 - Date: 2026-12-25
 - Issue: #143
 
@@ -99,3 +100,47 @@ class ProductAdmin(ModelAdmin, model=Product):
 - **Labels on the Python enum**, through a `__faststudio_labels__` hook.
   Rejected: it reaches into host model code, and the same enum may need
   different labels in two admins.
+
+## Erratum (M81, 2026-12-30)
+
+Approved by the maintainer on 2026-12-30 (the M81 PR), after the M81
+architect review.
+
+§1 "Startup checks" lists fewer refusals than `register()` makes since
+M80 (`_choice_labels` and `_choice_wire` in `faststudio/registry.py`,
+pinned by `tests/unit/test_choice_labels.py`). The list is read as
+follows. No public name changes, nothing that §1 allows is refused, and
+every addition fails at startup with `ConfigurationError`, the safe
+direction.
+
+**§1, the field.** "The field must be an enum column of the model" also
+refuses, each with its own message:
+- an unknown field, and a key that is not a `str`;
+- a field in `exclude`, as for `column_labels` and `help_texts`;
+- a relationship, and a many-to-many field;
+- an Enum **foreign key**. Its values are keys of another table, so it
+  has no choices of its own; since #172 it is a `foreign_key` field, not
+  an `enum` one. A foreign key of another type is "not an enum column".
+
+An enum behind a `TypeDecorator` is an enum column and is accepted.
+
+**§1, the shape.** The option must be a mapping, and each field's value
+must be a **non-empty** mapping. An empty inner mapping is refused: it
+labels nothing and is most likely a mistake.
+
+**§1, key matching.** In addition to the rules listed:
+- A key must be an enum member or a `str`; anything else is refused.
+- A member of another enum class is refused ("not a member of").
+- A member key on a `sqlalchemy.Enum` declared with strings is refused:
+  its choices are the strings, and the message lists them.
+- A `str` key is first matched against the wire values (member names).
+  Only a key that matches none of them is compared with the members'
+  values. So a key that is one member's name and another member's value
+  names the first member.
+- The value hint applies to every Python enum whose member has that value,
+  not only to a `StrEnum`: a `str` key equal to a member's `.value` but to
+  no member name fails, and the message names the member and its name.
+- A member given once as itself and once as its name is refused for every
+  Python enum, `StrEnum` included.
+
+Contract impact: none. `schema_version` stays "1".

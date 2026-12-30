@@ -155,9 +155,10 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   - `register()` refuses an unknown, excluded or non-enum field, a
     relationship, an Enum foreign key (it has no choices of its own), a
     field mapped by a `FieldAdapter` (its `choices` carry the labels), an
-    unknown choice, the same choice given as a member and as its name, and
-    a `StrEnum` value used instead of the member name (the message names
-    the member);
+    empty inner mapping, an unknown choice (a member of another enum
+    included), the same choice given as a member and as its name, and a
+    member's value used instead of its name, for a `StrEnum` or any enum
+    whose values are strings (the message names the member);
   - `/meta` field and filter choices (`ChoiceMeta.label`) and dashboard
     chart points are in the request's language, so list cells, the record
     page, form selects, filters and charts with their "Show as table" view

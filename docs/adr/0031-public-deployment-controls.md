@@ -374,3 +374,46 @@ and the refused path.
      example, an update of a guarded row asks once to refuse and once for
      the response's `account_protected` flag, because a rename may make the
      row protected.
+
+- **Amendment (M81, approved by the maintainer on 2026-12-30, the M81 PR):** §4 "Limits,
+  documented" is extended with the limits the M78 implementation has and
+  T15 and configuration.md already state. No option, name, status or
+  bound changes; each limit fails closed or over-counts, the safe
+  direction.
+  1. **A busy lock.** The 2-second bounded retry on the quota lock ends in
+     `503 service_unavailable` for reservations, give-backs and deletes. A
+     filesystem where `flock` fails outright also answers `503`.
+  2. **Rescan depth.** The rescan descends at most 64 directories. A deeper
+     tree under the root fails it closed with `503`, never under-counted
+     and never an unbounded walk. FastStudio itself writes one level.
+  3. **Cancelled saves wait for their give-back.** A failed or cancelled
+     save gives its reservation back before it ends: a cancelled save
+     waits for the give-back (a repeated cancellation does not cut the
+     wait short) and then re-raises the cancellation. The wait is bounded
+     per waiter: queued behind the in-process lock, up to the 2-second
+     lock retry, plus a rescan. An error the give-back raises after a
+     cancellation is logged by exception type only.
+  4. **Give-backs left counted.** A give-back that cannot take the lock,
+     and one still waiting for the in-process lock when the event loop is
+     torn down, leave their bytes counted until the next rescan
+     (an over-count). Delete the ledger to force a rescan.
+  5. **Turning the quota off and on.** A `LocalStorage` without
+     `quota_bytes` never updates the ledger, so files written meanwhile
+     (or by another writer without the quota) are missing from it. The
+     docs say to delete the ledger after any run without the quota.
+     FastStudio does not detect this (a storage without a quota touches no
+     file under the root but its own uploads, as in 1.0).
+  6. **Everything under the root counts.** Files that are not stored keys
+     count against the quota and are never removed by `pruneuploads`.
+  7. **Not fair allocation.** Uploads reserve piece by piece, so several
+     large uploads near the quota can each be refused when together they
+     would pass it, even if one alone would fit.
+  8. **Cost.** Each 64 KiB piece takes one `flock` and one rewrite of the
+     ledger with `fsync`, serialized across the host's uploads, and
+     finishing a file takes one more lock. The M81 benchmark (plan §4,
+     docs/performance.md "Upload quota") measured a ceiling on the host's
+     total upload rate of about 170 MiB/s on APFS, 50 MiB/s on ext4 and
+     20–30 MiB/s on NFS, and on NFS 4–7 % `503` answers with 16 or more
+     concurrent uploads (the 2-second lock retry). The count stayed exact
+     in every run. The maintainer kept §4 unchanged for 1.1; reserving in
+     larger blocks is tracked in #184 (v1.2).

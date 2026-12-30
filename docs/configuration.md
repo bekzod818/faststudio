@@ -1109,7 +1109,11 @@ storage = LocalStorage("/srv/uploads", quota_bytes=2 * 2**30)  # 2 GiB
 - **Cost.** Each 64 KiB piece takes one `flock` and one rewrite of the
   count file with `fsync`, and these are serialized across all uploads on
   the host; finishing a file takes one more lock. This is the price of an
-  exact count; measure it on your disk if uploads are large and frequent.
+  exact count: it caps the host's total upload rate (about 50 MiB/s on
+  ext4 and 20–30 MiB/s on NFS in the
+  [benchmark](performance.md#upload-quota)), and on a network filesystem
+  many concurrent uploads can wait past the 2-second lock retry and answer
+  `503`. Measure it on your disk if uploads are large and frequent.
 - **Everything under the root counts.** Files under the root that are not
   stored keys (anything `keys()` does not list, such as files you put
   there yourself) count against the quota and are never removed by
