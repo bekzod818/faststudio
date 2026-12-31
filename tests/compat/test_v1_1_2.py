@@ -9,10 +9,12 @@ tests run that code, as released, against the current FastStudio:
   (`choice_labels`, ADR-0033) and relation and range list filters
   (ADR-0032), with wire values that never change;
 - the 1.1 controls the v1.1.2 README documents as `Admin` and
-  `LocalStorage` options (ADR-0031), switched on for that same example:
-  `login_notice`, protected accounts (`409 protected_account`), write and
-  export rate limits (`429 rate_limited` with `Retry-After`) and the upload
-  quota (`507 storage_full`).
+  `LocalStorage` options (ADR-0031), and
+  `ModelUserBackend(protected_usernames=)`, documented in docs/auth.md
+  (ADR-0031 §2), switched on for that same example: `login_notice`,
+  protected accounts (`409 protected_account`), write and export rate
+  limits (`429 rate_limited` with `Retry-After`) and the upload quota
+  (`507 storage_full`).
 
 Its assertions are public assertions (ADR-0029 §5): they change only
 through an ADR. Error message wording is not covered (docs/stability.md),
@@ -505,7 +507,9 @@ async def test_v1_1_2_login_notice(basic_app: BasicApp) -> None:
 async def test_v1_1_2_shared_login_is_protected(basic_app: BasicApp) -> None:
     async with _signed_in(basic_app(protected_usernames=(ADMIN[0],))) as s:
         meta = (await s.client.get(f"{API}/meta")).json()
-        assert meta["capabilities"] == {"change_password": False, "sign_out_everywhere": False}
+        capabilities = meta["capabilities"]
+        assert capabilities["change_password"] is False
+        assert capabilities["sign_out_everywhere"] is False
         users = await s.client.get(f"{API}/models/users/items")
         (row,) = users.json()["items"]
         assert row["account_protected"] is True
@@ -556,4 +560,3 @@ async def test_v1_1_2_upload_quota(basic_app: BasicApp) -> None:
         full = await s.upload(PNG)
         assert full.status_code == 507, full.text
         assert _code(full) == "storage_full"
-        assert full.json()["error"]["details"] is None

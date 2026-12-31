@@ -18,8 +18,9 @@ From v1.0.1 the README's quickstart is the same; its configuration table
 gained `login_notice`, `write_rate_limiter`, `export_rate_limiter` and
 `LocalStorage(quota_bytes=)` (ADR-0031). The test runs the quickstart
 unchanged and checks that it emits no warning, exercises what 1.1 added to
-`examples/basic`, and runs that example with those documented options
-switched on: it wraps the module's `Admin`, `ModelUserBackend` and
+`examples/basic`, and runs that example with those documented options,
+and `ModelUserBackend(protected_usernames=)`, documented in docs/auth.md
+(ADR-0031 §2), switched on: it wraps the module's `Admin`, `ModelUserBackend` and
 `LocalStorage` names, and does not change its code.
 
 The only change from the tag: every `examples.basic.` occurrence in
