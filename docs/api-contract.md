@@ -596,8 +596,10 @@ for create without view; see Authorization).
   querying the target, as it cannot equal a stored key: a decimal with more
   fraction digits than the target's scale or more integer digits than its
   precision allows (#181), an integer outside the target's portable integer
-  range (16, 32 or 64 bits, as for `min_value`/`max_value`) or `Numeric`
-  digits, or a string longer than the target's `String(n)` (#191). A
+  range (16, 32 or 64 bits, as for `min_value`/`max_value`; for MySQL's
+  `UNSIGNED` types, the unsigned range of the same width) or `Numeric`
+  digits, a decimal that is not a whole number within an integer key's
+  range, or a string longer than the target's `String(n)` (#191). A
   registered target's unconstrained `Numeric()` key counts as the
   `DECIMAL(10,0)` that MySQL and MariaDB store (#179). When the target model has
   `visible_rows`, a new or changed value must also be a row the admin may see

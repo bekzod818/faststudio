@@ -21,6 +21,8 @@ from faststudio.introspection._fields import int_range
 
 _ASCII_INT = re.compile(r"-?[0-9]{1,19}")
 _INT64 = (-(2**63), 2**63 - 1)
+#: Digits of the widest integer key, `BIGINT UNSIGNED` (2**64 - 1).
+_INT_DIGITS = 20
 
 
 def parse_int_key(raw: str, low: int | None, high: int | None) -> int:
@@ -71,7 +73,15 @@ def fits_numeric(value: Decimal, precision: int | None, scale: int | None) -> bo
     return fraction <= places and integer <= precision - places
 
 
-def holds(
+def _int_bounds(type_: Integer) -> tuple[int, int]:
+    """Return the portable range of an integer type; unsigned of the same width if `UNSIGNED`."""
+    low, high = int_range(type_)
+    if getattr(type_, "unsigned", False) is True:  # MySQL and MariaDB integer types
+        return 0, 2 * high + 1
+    return low, high
+
+
+def column_holds(
     type_: TypeEngine[Any],
     value: object,
     *,
@@ -82,19 +92,27 @@ def holds(
     A key column that cannot hold a value has no row with it, and binding the
     value with the column's type would overflow in the driver (asyncpg binds
     with the column's type) or fail on insert. Checked: an integer against an
-    integer type's portable range (the bounds of its field spec) or a
-    `Numeric`'s digits; a decimal against a `Numeric`'s digits; a string
-    against a `String`'s length (an `Enum` takes only its choices). `stored`
-    is the `(precision, scale)` a registered column stores, which on MySQL
-    and MariaDB is `(10, 0)` for an unconstrained `Numeric` (#179); without
-    it the declared ones apply. Any other pair holds: it is compared without
-    overflow or rounding, or the database refuses it.
+    integer type's portable range (the bounds of its field spec; for MySQL's
+    `UNSIGNED` types, the unsigned range of the same width) or a `Numeric`'s
+    digits; a decimal against a `Numeric`'s digits, or against an integer
+    type's range as a whole number; a string against a `String`'s length (an
+    `Enum` takes only its choices). `stored` is the `(precision, scale)` a
+    registered column stores, which on MySQL and MariaDB is `(10, 0)` for an
+    unconstrained `Numeric` (#179); without it the declared ones apply. Any
+    other pair holds: it is compared without overflow or rounding, or the
+    database refuses it.
     """
-    column_type = base_type(type_)
     if isinstance(value, bool):
         return True
-    if isinstance(value, int) and isinstance(column_type, Integer):
-        low, high = int_range(column_type)
+    column_type = base_type(type_)
+    if isinstance(value, int | Decimal) and isinstance(column_type, Integer):
+        low, high = _int_bounds(column_type)
+        if isinstance(value, Decimal):
+            # A whole number of at most 20 digits first: `int()` of `1E+999999999`
+            # would build a billion-digit integer.
+            if not fits_numeric(value, _INT_DIGITS, 0):
+                return False
+            value = int(value)
         return low <= value <= high
     if (
         isinstance(value, int | Decimal)

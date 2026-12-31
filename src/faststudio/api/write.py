@@ -43,7 +43,7 @@ from faststudio.auth.guard import (
 from faststudio.auth.permissions import cached_permissions
 from faststudio.introspection._fields import Relation
 from faststudio.query._files import key_stored_statement
-from faststudio.query._keys import holds
+from faststudio.query._keys import column_holds
 from faststudio.query._list import attribute
 from faststudio.query._many import (
     INSERT_CHUNK_SIZE,
@@ -243,7 +243,7 @@ def _target_holds(registry: Registry, relation: Relation, value: object) -> bool
     A registered target's stored bounds apply (MySQL's `DECIMAL(10,0)`, #179).
     """
     stored = _key_bounds(registry, relation.target)
-    return holds(relation.target.type, value, stored=stored)
+    return column_holds(relation.target.type, value, stored=stored)
 
 
 async def _check_relations(
@@ -315,7 +315,8 @@ async def _visible_keys(
     keys = [
         key
         for key in keys
-        if holds(link.target_pk.type, key, stored=stored) and holds(link.remote_fk.type, key)
+        if column_holds(link.target_pk.type, key, stored=stored)
+        and column_holds(link.remote_fk.type, key)
     ]
     target = registry.target_of(link.target_pk)
     column: ColumnElement[Any] | InstrumentedAttribute[Any]

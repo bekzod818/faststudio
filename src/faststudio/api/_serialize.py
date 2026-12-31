@@ -17,7 +17,7 @@ from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
-from faststudio.query._keys import fits_numeric, holds, parse_key
+from faststudio.query._keys import column_holds, fits_numeric, parse_key
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
@@ -258,7 +258,7 @@ def queryable_keys(target: RegisteredModel, keys: Iterable[object]) -> list[obje
     """
     column = target.fields[target.pk_field]
     stored = stored_key_bounds(target)
-    return sorted((key for key in keys if holds(column.type, key, stored=stored)), key=repr)
+    return sorted((key for key in keys if column_holds(column.type, key, stored=stored)), key=repr)
 
 
 def format_label(pk: object, label: object) -> str:

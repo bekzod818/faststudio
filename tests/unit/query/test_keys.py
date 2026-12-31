@@ -1,4 +1,4 @@
-"""`fits_numeric` and `holds`: whether a key can equal a stored value (M79, #191)."""
+"""`fits_numeric` and `column_holds`: whether a key can equal a stored value (M79, #191)."""
 
 from __future__ import annotations
 
@@ -19,9 +19,10 @@ from sqlalchemy import (
     Text,
     Uuid,
 )
+from sqlalchemy.dialects import mysql
 from sqlalchemy.types import TypeDecorator, TypeEngine
 
-from faststudio.query._keys import fits_numeric, holds
+from faststudio.query._keys import column_holds, fits_numeric
 
 
 @pytest.mark.parametrize(
@@ -61,7 +62,7 @@ def test_fits_numeric(raw: str, precision: int | None, scale: int | None, expect
     assert fits_numeric(Decimal(raw), precision, scale) is expected
 
 
-# --------------------------------------------------------------------------- holds (#191)
+# --------------------------------------------------------------------------- column_holds (#191)
 
 
 class _Wrapped(TypeDecorator[int]):
@@ -97,8 +98,32 @@ class _Wrapped(TypeDecorator[int]):
         (String(5), "äöüßé", True),  # characters, not bytes
         (String(), "x" * 10_000, True),
         (Text(), "x" * 10_000, True),
+        # MySQL and MariaDB `UNSIGNED`: the unsigned range of the same width.
+        (mysql.SMALLINT(unsigned=True), 2**16 - 1, True),
+        (mysql.SMALLINT(unsigned=True), 2**16, False),
+        (mysql.SMALLINT(unsigned=True), -1, False),
+        (mysql.INTEGER(unsigned=True), 3_000_000_000, True),
+        (mysql.INTEGER(unsigned=True), 2**32 - 1, True),
+        (mysql.INTEGER(unsigned=True), 2**32, False),
+        (mysql.INTEGER(unsigned=True), -1, False),
+        (mysql.BIGINT(unsigned=True), 2**63, True),
+        (mysql.BIGINT(unsigned=True), 2**64 - 1, True),
+        (mysql.BIGINT(unsigned=True), 2**64, False),
+        (mysql.INTEGER(), 2**31, False),
+        # TINYINT and MEDIUMINT have no portable range: 32 bits, never narrower than stored.
+        (mysql.TINYINT(), 2**31 - 1, True),
+        (mysql.TINYINT(unsigned=True), 2**32 - 1, True),
+        (mysql.MEDIUMINT(unsigned=True), -1, False),
+        # A decimal against an integer key: a whole number within the range.
+        (Integer(), Decimal("2"), True),
+        (Integer(), Decimal("1.0"), True),
+        (Integer(), Decimal("2E+1"), True),
+        (Integer(), Decimal("1.5"), False),
+        (Integer(), Decimal("2147483648"), False),
+        (Integer(), Decimal("1E+40"), False),
+        (Integer(), Decimal("1E+999999999"), False),  # never expanded to an int
+        (mysql.INTEGER(unsigned=True), Decimal("3000000000.0"), True),
         # Compared without overflow or rounding, or refused by the database: not checked.
-        (Integer(), Decimal("1E+40"), True),
         (Integer(), "12", True),
         (String(2), 12345, True),
         (Enum("first", "second", name="fit_enum"), "first", True),
@@ -108,12 +133,12 @@ class _Wrapped(TypeDecorator[int]):
         (Boolean(), True, True),
     ],
 )
-def test_holds(type_: TypeEngine[Any], value: object, expected: bool) -> None:
-    assert holds(type_, value) is expected
+def test_column_holds(type_: TypeEngine[Any], value: object, expected: bool) -> None:
+    assert column_holds(type_, value) is expected
 
 
-def test_booleans_are_not_integers() -> None:
-    assert holds(SmallInteger(), True) is True
+def test_booleans_are_not_range_checked() -> None:
+    assert column_holds(SmallInteger(), True) is True
 
 
 @pytest.mark.parametrize(
@@ -125,11 +150,11 @@ def test_booleans_are_not_integers() -> None:
         ((None, None), Decimal("12.5"), True),
     ],
 )
-def test_holds_takes_the_stored_bounds(
+def test_column_holds_takes_the_stored_bounds(
     stored: tuple[int | None, int | None], value: object, expected: bool
 ) -> None:
-    assert holds(Numeric(), value, stored=stored) is expected
+    assert column_holds(Numeric(), value, stored=stored) is expected
 
 
 def test_the_stored_bounds_apply_only_to_decimals() -> None:
-    assert holds(Integer(), 2**31, stored=(None, None)) is False
+    assert column_holds(Integer(), 2**31, stored=(None, None)) is False

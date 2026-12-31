@@ -50,6 +50,7 @@ from sqlalchemy import (
     insert,
     select,
 )
+from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.schema import CreateTable, DropTable
@@ -139,6 +140,17 @@ class Mark(FitBase):
     name: Mapped[str] = mapped_column(String(20))
 
 
+class Unit(FitBase):
+    """An `INT UNSIGNED` key on MySQL (0 to 2**32 - 1); a plain int4 elsewhere."""
+
+    __tablename__ = "fit_units"
+
+    id: Mapped[int] = mapped_column(
+        mysql.INTEGER(unsigned=True), primary_key=True, autoincrement=False
+    )
+    name: Mapped[str] = mapped_column(String(20))
+
+
 class Badge(FitBase):
     """An int4 key, linked through an int8 association column."""
 
@@ -179,6 +191,9 @@ class Entry(FitBase):
     code_ref: Mapped[str | None] = mapped_column(String(20), ForeignKey(Code.code))
     bin_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey(Bin.id))
     peg_ref: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), ForeignKey(Peg.ref))
+    #: A decimal pointing at an int4 key: only whole numbers within int4 can match.
+    share_ref: Mapped[Decimal | None] = mapped_column(Numeric(12, 1), ForeignKey(Slot.id))
+    unit_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey(Unit.id))
     tags: Mapped[list[Tag]] = relationship(secondary=entry_tags)
     marks: Mapped[list[Mark]] = relationship(secondary=entry_marks)
     badges: Mapped[list[Badge]] = relationship(secondary=entry_badges)
@@ -212,11 +227,24 @@ class MarkAdmin(ModelAdmin, model=Mark):
     identity = "fit-marks"
 
 
+class UnitAdmin(ModelAdmin, model=Unit):
+    identity = "fit-units"
+
+
 class BadgeAdmin(ModelAdmin, model=Badge):
     identity = "fit-badges"
 
 
-RELATIONS = ("price_ref", "slot_id", "tiny_id", "code_ref", "bin_id", "peg_ref")
+RELATIONS = (
+    "price_ref",
+    "slot_id",
+    "tiny_id",
+    "code_ref",
+    "bin_id",
+    "peg_ref",
+    "share_ref",
+    "unit_id",
+)
 
 
 class EntryAdmin(ModelAdmin, model=Entry):
@@ -233,6 +261,7 @@ ADMINS = (
     PegAdmin,
     TagAdmin,
     MarkAdmin,
+    UnitAdmin,
     BadgeAdmin,
     EntryAdmin,
 )
@@ -243,6 +272,8 @@ TARGETS = {
     "code_ref": "fit_codes",
     "bin_id": "fit_bins",
     "peg_ref": "fit_pegs",
+    "share_ref": "fit_slots",
+    "unit_id": "fit_units",
     "tags": "fit_tags",
     "marks": "fit_marks",
     "badges": "fit_badges",
@@ -255,10 +286,14 @@ VALID: dict[str, Any] = {
     "code_ref": "ab",
     "bin_id": 9,
     "peg_ref": "12.0000",
+    "share_ref": "7.0",
+    "unit_id": 6,
     "tags": [5],
     "marks": ["ab"],
     "badges": [4],
 }
+#: A key above int4 that MySQL's `INT UNSIGNED` holds (seeded on MySQL only).
+BIG_UNIT = 3_000_000_000
 #: Values each foreign-key column holds and its target key cannot.
 UNFIT: list[tuple[str, Any]] = [
     ("price_ref", 1_000_000_000),  # ten integer digits; `Numeric(10, 2)` holds eight
@@ -271,6 +306,11 @@ UNFIT: list[tuple[str, Any]] = [
     ("tiny_id", -(2**15) - 1),
     ("code_ref", "abcdef"),  # six characters; the key has five
     ("bin_id", 2**31),  # a target that is not registered
+    ("share_ref", "1.5"),  # a fraction: no integer key equals it
+    ("share_ref", "7.5"),
+    ("share_ref", "3000000000"),  # beyond int4
+    ("share_ref", "-3000000000.0"),
+    ("unit_id", 2**32),  # beyond `INT UNSIGNED` (and int4 elsewhere)
 ]
 #: Keys each many-to-many target holds and its association column cannot.
 UNFIT_LINKS: list[tuple[str, Any]] = [
@@ -287,6 +327,8 @@ STORED: dict[str, Any] = {
     "code_ref": "cd",
     "bin_id": 10,
     "peg_ref": Decimal(13),
+    "share_ref": Decimal("8.0"),
+    "unit_id": 5,
 }
 #: Stored values the target keys cannot hold (written outside the admin).
 WIDE: dict[str, Any] = {
@@ -296,6 +338,8 @@ WIDE: dict[str, Any] = {
     "tiny_id": 2**20,
     "code_ref": "toolong",
     "bin_id": 2**40,
+    "share_ref": Decimal("1.5"),
+    "unit_id": 2**33,
 }
 
 
@@ -337,6 +381,9 @@ async def db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[As
         session.add_all([Peg(ref=Decimal(12), name="peg 12"), Peg(ref=Decimal(13), name="peg 13")])
         session.add_all([Tag(id=5, name="tag 5"), Tag(id=2**40, name="tag 2**40")])
         session.add_all([Mark(code="ab", name="mark ab"), Mark(code="abcdefgh", name="mark 8")])
+        session.add_all([Unit(id=5, name="unit 5"), Unit(id=6, name="unit 6")])
+        if engine.dialect.name == "mysql":
+            session.add(Unit(id=BIG_UNIT, name="unit big"))
         session.add_all([Badge(id=4, name="badge 4")])
         await session.flush()
         session.add(Entry(**STORED))  # id 1
@@ -529,7 +576,15 @@ async def test_stored_values_the_target_cannot_hold_are_listed_without_a_label(
     response = await api.get(API)
     assert response.status_code == 200, response.text
     rows = {row["pk"]: row for row in response.json()["items"]}
-    assert set(rows["1"]["labels"]) == {"price_ref", "slot_id", "tiny_id", "code_ref", "peg_ref"}
+    assert set(rows["1"]["labels"]) == {
+        "price_ref",
+        "slot_id",
+        "tiny_id",
+        "code_ref",
+        "peg_ref",
+        "share_ref",
+        "unit_id",
+    }
     assert rows["2"]["labels"] == {}
     response = await api.get(f"{API}/2")
     assert response.status_code == 200, response.text
@@ -549,3 +604,31 @@ async def test_stored_link_keys_the_target_cannot_hold_are_their_own_labels(
     body = response.json()
     assert body["data"]["badges"] == [4, 2**40]
     assert body["many_labels"]["badges"] == {"4": "badge 4", str(2**40): str(2**40)}
+
+
+@pytest.mark.parametrize("value", ["7", "7.0", "70E-1"])
+async def test_a_whole_decimal_finds_its_integer_key(
+    api: httpx.AsyncClient, db: AsyncEngine, value: str
+) -> None:
+    """A `Numeric(12, 1)` foreign key pointing at an `Integer` key (#191)."""
+    response = await _create(api, "share_ref", value)
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["share_ref"] == "7.0"
+    assert response.json()["labels"]["share_ref"] == "slot 7"
+
+
+@pytest.mark.parametrize("db", [mysql_param("mysql")], indirect=True)
+async def test_an_unsigned_key_above_int4_is_written_and_labelled_on_mysql(
+    api: httpx.AsyncClient, db: AsyncEngine
+) -> None:
+    """MySQL's `INT UNSIGNED` holds up to 2**32 - 1: such keys keep working as in 1.1.1."""
+    response = await _create(api, "unit_id", BIG_UNIT)
+    assert response.status_code == 201, response.text
+    assert response.json()["labels"]["unit_id"] == "unit big"
+    response = await _update(api, "unit_id", BIG_UNIT)
+    assert response.status_code == 200, response.text
+    assert response.json()["labels"]["unit_id"] == "unit big"
+    response = await api.get(API)
+    assert response.status_code == 200, response.text
+    labels = {row["pk"]: row["labels"].get("unit_id") for row in response.json()["items"]}
+    assert labels == {"1": "unit big", "2": "unit big"}

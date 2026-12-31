@@ -16,26 +16,34 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   column is refused with `422 validation_error` (issue type `foreign_key`),
   like a missing key, without querying the target, for every key type, not
   only decimals (#181): an integer outside the target key's portable range
-  (16, 32 or 64 bits) or `Numeric` digits, or a string longer than the
+  (16, 32 or 64 bits; the unsigned range of the same width for MySQL's
+  `UNSIGNED` types) or `Numeric` digits, a decimal that is not a whole
+  number within an integer key's range, or a string longer than the
   target's `String(n)`. On PostgreSQL, a `BigInteger` foreign-key value
   beyond int4 pointing at an `Integer` key (or beyond int2 at a
   `SmallInteger` key) overflowed in the existence check: a `500`. A
   registered target's stored bounds apply, so on MySQL and MariaDB a value
   with a fraction for an unconstrained `Numeric()` key is refused the same
-  way before any query
+  way before any query. SQLite, which does not enforce these types, could
+  match such a value against a target row stored outside the admin; it is
+  now refused the same way (see
+  [docs/upgrading.md](docs/upgrading.md#111--112))
   ([#191](https://github.com/bekzod818/faststudio/issues/191)).
 - A many-to-many key that the target holds but the association table's
   column cannot (an integer beyond an `Integer` link column's range, a
   string longer than its `String(n)`) is refused with
   `422 validation_error` (issue type `foreign_key`) before the insert. On
   PostgreSQL the insert failed with a `500`; on MySQL it was a `422`
-  with issue type `database`
+  with issue type `database`. SQLite, which does not enforce these types,
+  stored such keys; they are now refused the same way (see
+  [docs/upgrading.md](docs/upgrading.md#111--112))
   ([#191](https://github.com/bekzod818/faststudio/issues/191)).
 - Lists, records, exports and dashboards no longer fail with a `500` on
   PostgreSQL when a stored foreign-key or many-to-many value (written
   outside the admin, with no database foreign key) is wider than the
   target's key column: the label lookup leaves it out, and it shows as its
-  key, like a value without a target row
+  key, like a value without a target row. On SQLite such values could get
+  a label before; they no longer do
   ([#191](https://github.com/bekzod818/faststudio/issues/191)).
 
 ## [1.1.1] - 2026-12-31
