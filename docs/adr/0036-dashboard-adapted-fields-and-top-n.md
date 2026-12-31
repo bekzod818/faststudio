@@ -37,10 +37,24 @@ with scope on every joined model; this ADR leaves it out (Alternatives).
     also `date` and `datetime`);
   - the column's own SQL type is numeric (date or datetime for
     `min`/`max`), checked at `register()`.
-- **SQL** aggregates the stored values, as for any column. **The result**
-  goes through the adapter's `to_wire`, then through ADR-0024 §5's
-  number rules for the adapter's `field_type`. `sum` of no rows passes
-  the stored zero through `to_wire`.
+- All other ADR-0024 §2 rules and the T4 and T9 dashboard rows still
+  apply (the field is not excluded, `where` and scope are unchanged,
+  `visible_rows` applies); only the adapter refusal is lifted, and only
+  for adapters that declare `"aggregate"`.
+- **SQL** aggregates the stored values, as for any column.
+- **The value given to `to_wire`** is one the column could store:
+  - `sum`, `min` and `max` results are converted back to the column's
+    Python type first (`int` for an integer column, `Decimal` for
+    `Numeric`), because dialects widen them (PostgreSQL's `SUM(bigint)`
+    returns `numeric`);
+  - a sum beyond the column type's range is not passed to `to_wire`;
+    it is an error (`500`, logged without the value), tested;
+  - `avg` over an adapted field is `to_wire(SUM) / COUNT`, computed in
+    `Decimal`; `to_wire` never receives an average;
+  - `sum` of no rows passes the stored zero through `to_wire`.
+- The result then follows ADR-0024 §5's number rules for the adapter's
+  `field_type`. Tests cover the empty set, the overflow case and all
+  three databases.
 - **What the host asserts** by declaring `"aggregate"`: `to_wire` of a
   sum is the sum of `to_wire`s (a linear mapping such as minor units to
   a decimal amount), and it is monotonic for `min`/`max`. An encrypting
@@ -86,6 +100,7 @@ with scope on every joined model; this ADR leaves it out (Alternatives).
 
 - Money and similar adapted numbers can appear in metrics and charts.
 - "Top N" charts show only the top N.
-- `tests/stability` pins the new literal value and the new keyword.
+- Widening the public `Operation` literal and adding the keyword are
+  reviewed pin changes in `tests/stability` (condition 3, architect).
 - docs/dashboard (and the field adapter guide) document the linearity
   rule.

@@ -115,7 +115,7 @@ amendment).
 - Enum and Boolean primary keys that open, edit and pick (#175), and
   MySQL `UNSIGNED` integer bounds in `/meta` (#197)
 - Search on large tables without a second full scan (#150) *(ADR)*
-- Higher upload-quota throughput (#184) *(ADR-0031 erratum)*
+- Higher upload-quota throughput (#184) *(ADR-0031 §4 amendment)*
 - Parameters for actions (#139) *(ADR-0034)*
 - Several files per upload field, or batch uploads in related panels
   (#140) *(ADR-0035)*
