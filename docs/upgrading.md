@@ -1,5 +1,48 @@
 # Upgrading
 
+## 1.1.1 → 1.1.2
+
+```bash
+pip install -U faststudio
+```
+
+**No changes are required.** 1.1.2 is a patch release: it fixes bugs and
+adds, renames, deprecates and removes nothing.
+
+### Check these if they apply to you
+
+- **A foreign key whose type is wider than its target's key.** A value
+  that fits the foreign-key column but not the target's key column is now
+  a `422 validation_error` with issue type `foreign_key`, like a missing
+  key, without querying the target, for every key type: an integer outside
+  the target's 16-, 32- or 64-bit range (unsigned for MySQL's `SMALLINT`,
+  `INT` and `BIGINT UNSIGNED`) or its `Numeric` digits, a decimal that is
+  not a whole number within an integer key's range, or a string longer than
+  its `String(n)`.
+  Before, PostgreSQL answered `500` for an integer beyond the target's range
+  (a `BigInteger` foreign key pointing at an `Integer` key), and on
+  PostgreSQL and MySQL the other cases were already a `422` after a query.
+  On MySQL and MariaDB, a fraction for a registered target's `Numeric()`
+  key (`DECIMAL(10,0)`) is refused before the query too. SQLite
+  does not enforce these types: there, a target row stored outside the
+  admin with a key beyond its column's portable range or length can no
+  longer be chosen (its URL was already refused for an integer key)
+  ([#191](https://github.com/bekzod818/faststudio/issues/191)).
+- **A many-to-many association column narrower than the target's key**
+  (an `Integer` link column for a `BigInteger` key, a `String(5)` one for
+  a `String(20)` key). A key the column cannot hold is now a
+  `422 validation_error` with issue type `foreign_key`. Before, PostgreSQL
+  answered `500` and MySQL a `422` with issue type `database`; SQLite,
+  which does not enforce these types, stored the key. On SQLite, such a
+  record that already links a key beyond the column's portable range (or
+  longer than its length) cannot save that field until the link is
+  removed outside the admin.
+- **Stored values wider than the target's key** (written outside the
+  admin, without a database foreign key) no longer make lists, records,
+  exports and dashboards answer `500` on PostgreSQL: they get no label
+  and show as their key. On SQLite, which stores such values and could
+  find a target row for them, they now lose their label too.
+
 ## 1.1.0 → 1.1.1
 
 ```bash

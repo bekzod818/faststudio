@@ -33,7 +33,7 @@ a type that renders but cannot be edited safely (or vice versa).
   `_EMULATED` instead. `base_type()` in `_columns.py` already fails closed for
   dialect variants and value-converting decorators.
 - `src/faststudio/introspection/_fields.py`: add type-specific flags (like
-  `_max_length`, `_choices`, `_int_range`, the timezone/precision guards) and
+  `_max_length`, `_choices`, `int_range`, the timezone/precision guards) and
   extend `json_default` if the wire format of defaults differs.
 
 ## 3. Contract + validation

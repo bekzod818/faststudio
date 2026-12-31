@@ -7,7 +7,9 @@ or MariaDB, and the exact-fit check (`fits_numeric`) refuses a fraction or an
 eleventh integer digit with `value_error`. The published `precision` and
 `scale` (`/meta`, Pydantic's digit checks, dashboard rounding) stay as
 declared. PostgreSQL and SQLite keep the column unconstrained. No database
-is contacted: creating an engine does not connect.
+is contacted: creating an engine does not connect. The consequences (record
+keys, write refusals) run on a session maker that reports MySQL's dialect
+without any driver, so they run in the lowest-dependencies CI job too.
 """
 
 from __future__ import annotations
@@ -25,7 +27,12 @@ from sqlalchemy.dialects.mysql.mariadb import MariaDBDialect
 from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.dialects.sqlite.base import SQLiteDialect
 from sqlalchemy.engine import Dialect, Engine
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.schema import CreateTable
 
@@ -298,7 +305,6 @@ async def test_a_failing_bind_lookup_is_an_unknown_dialect(
     app: FastAPI, secret_key: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A host `get_bind` that needs a request, say, fails at `register()`: not fatal."""
-    from sqlalchemy.ext.asyncio import AsyncSession  # noqa: PLC0415
 
     class Routing(AsyncSession):
         def get_bind(self, *args: Any, **kwargs: Any) -> Any:
@@ -315,11 +321,36 @@ async def test_a_failing_bind_lookup_is_an_unknown_dialect(
 # --------------------------------------------------------------------------- consequences
 
 
+class _MySQLBind:
+    """What `register()` reads of a bind: its dialect. No driver, no engine."""
+
+    dialect = MySQLDialect()
+
+
+class _OnMySQL(AsyncSession):
+    """Sessions that resolve every bind to MySQL's dialect (never used for SQL)."""
+
+    def get_bind(self, *args: Any, **kwargs: Any) -> Any:
+        return _MySQLBind()
+
+
 @pytest.fixture
-async def mysql_engine() -> Any:
-    engine = _async_engine(MYSQL_ASYNC_URL)
-    yield engine
-    await engine.dispose()
+def on_mysql() -> async_sessionmaker[AsyncSession]:
+    """A session maker on MySQL's dialect that needs no driver.
+
+    So the consequences below also run where no MySQL driver is installed
+    (the lowest-dependencies CI job); `test_register_reads_the_dialect_*`
+    cover real engines.
+    """
+    return async_sessionmaker(class_=_OnMySQL)
+
+
+def test_the_driver_free_maker_reads_as_mysql(
+    app: FastAPI, secret_key: str, on_mysql: async_sessionmaker[AsyncSession]
+) -> None:
+    pegs, hooks = _register(_admin(app, secret_key, session_maker=on_mysql))
+    assert _bounds(pegs.field_specs["ref"]) == (10, 0)
+    assert {f: _bounds(hooks.field_specs[f]) for f in ON_MYSQL} == ON_MYSQL
 
 
 @pytest.mark.parametrize(
@@ -336,9 +367,13 @@ async def mysql_engine() -> Any:
     ],
 )
 async def test_mysql_route_keys_must_fit_decimal_10_0(
-    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, raw: str, fits: bool
+    app: FastAPI,
+    secret_key: str,
+    on_mysql: async_sessionmaker[AsyncSession],
+    raw: str,
+    fits: bool,
 ) -> None:
-    pegs, _hooks = _register(_admin(app, secret_key, engine=mysql_engine))
+    pegs, _hooks = _register(_admin(app, secret_key, session_maker=on_mysql))
     assert _fits(pegs, raw) is fits
 
 
@@ -356,10 +391,14 @@ async def test_mysql_route_keys_must_fit_decimal_10_0(
     ],
 )
 async def test_mysql_writes_refuse_what_decimal_10_0_cannot_hold(
-    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, field: str, value: str
+    app: FastAPI,
+    secret_key: str,
+    on_mysql: async_sessionmaker[AsyncSession],
+    field: str,
+    value: str,
 ) -> None:
     """Every refusal is a `value_error`, as for the other fit failures (#176)."""
-    _pegs, hooks = _register(_admin(app, secret_key, engine=mysql_engine))
+    _pegs, hooks = _register(_admin(app, secret_key, session_maker=on_mysql))
     with pytest.raises(ValidationError) as caught:
         hooks.create_schema.model_validate({field: value})
     assert [(e["loc"], e["type"]) for e in caught.value.errors()] == [((field,), "value_error")]
@@ -368,10 +407,10 @@ async def test_mysql_writes_refuse_what_decimal_10_0_cannot_hold(
 
 @pytest.mark.parametrize("value", ["12.5", "10000000000"])
 async def test_a_declared_scale_without_a_precision_is_whole_on_mysql(
-    app: FastAPI, secret_key: str, mysql_engine: AsyncEngine, value: str
+    app: FastAPI, secret_key: str, on_mysql: async_sessionmaker[AsyncSession], value: str
 ) -> None:
     """`Numeric(scale=2)` is plain `NUMERIC` too: `DECIMAL(10,0)` takes no fraction."""
-    _pegs, hooks = _register(_admin(app, secret_key, engine=mysql_engine))
+    _pegs, hooks = _register(_admin(app, secret_key, session_maker=on_mysql))
     with pytest.raises(ValidationError) as caught:
         hooks.create_schema.model_validate({"scale_only": value})
     assert [e["type"] for e in caught.value.errors()] == ["value_error"]

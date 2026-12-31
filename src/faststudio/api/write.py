@@ -5,13 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
-from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
-from sqlalchemy import ColumnElement, Numeric, select, true
+from sqlalchemy import Column, ColumnElement, select, true
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import DataError, IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +28,7 @@ from faststudio.api._many import affected_fields, bind_to
 from faststudio.api._paths import API_PREFIX
 from faststudio.api._records import detail_row, load_or_404
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import Key, encode_value, key_of, to_row
+from faststudio.api._serialize import Key, encode_value, key_of, stored_key_bounds, to_row
 from faststudio.api._uploads import token_key
 from faststudio.api.auth import CurrentUser, current_user, get_context
 from faststudio.api.errors import ApiError, Issue, plain_message, validation_issues
@@ -42,11 +41,9 @@ from faststudio.auth.guard import (
     _refusal_code,
 )
 from faststudio.auth.permissions import cached_permissions
-from faststudio.introspection._columns import base_type
 from faststudio.introspection._fields import Relation
-from faststudio.introspection._types import value_type
 from faststudio.query._files import key_stored_statement
-from faststudio.query._keys import fits_numeric
+from faststudio.query._keys import column_holds
 from faststudio.query._list import attribute
 from faststudio.query._many import (
     INSERT_CHUNK_SIZE,
@@ -231,18 +228,22 @@ def _minimal_row(
     return to_row(registered, obj, list(values), {}, many=keys)
 
 
-def _target_holds(relation: Relation, value: object) -> bool:
-    """Whether the relation's target key column holds a decimal `value` exactly (#181).
+def _key_bounds(registry: Registry, column: Column[Any]) -> tuple[int | None, int | None] | None:
+    """Return the stored bounds of a registered model's decimal key `column` (#179), or None."""
+    target = registry.target_of(column)
+    return None if target is None else stored_key_bounds(target)
 
-    The foreign-key column's own fit check (#176) uses its own precision and
-    scale; a target key with a smaller scale would round the value onto
-    another row, and one with fewer integer digits would overflow in the
-    driver, when the existence check binds it with the target's type.
+
+def _target_holds(registry: Registry, relation: Relation, value: object) -> bool:
+    """Whether the relation's target key column can hold `value` (#181, #191).
+
+    The foreign-key column's own checks (#176) use its own type; a target key
+    with a narrower type would round the value onto another row, or overflow
+    in the driver when the existence check binds it with the target's type.
+    A registered target's stored bounds apply (MySQL's `DECIMAL(10,0)`, #179).
     """
-    if not isinstance(value, Decimal) or value_type(relation.target) != "decimal":
-        return True
-    type_ = base_type(relation.target.type)  # a `Numeric`, as `value_type` said "decimal"
-    return not isinstance(type_, Numeric) or fits_numeric(value, type_.precision, type_.scale)
+    stored = _key_bounds(registry, relation.target)
+    return column_holds(relation.target.type, value, stored=stored)
 
 
 async def _check_relations(
@@ -268,7 +269,7 @@ async def _check_relations(
         relation = registered.field_specs[name].relation
         if relation is None or value is None:
             continue
-        if not _target_holds(relation, value):
+        if not _target_holds(registry, relation, value):
             issues.append(Issue(loc=[name], msg=Text("issue.foreign_key"), type="foreign_key"))
             continue
         target = registry.target_of(relation.target)
@@ -303,8 +304,20 @@ async def _visible_keys(
     *,
     scope: Scope | None,
 ) -> set[object]:
-    """Which of `keys` exist as targets of the field (only rows in `scope`, when given)."""
+    """Which of `keys` exist as targets of the field (only rows in `scope`, when given).
+
+    A key the target key column or the association column cannot hold is never
+    found, and never bound: it would overflow in the driver, in this query or
+    in the insert of the link (#191).
+    """
     link = registered.many_to_many[name].link
+    stored = _key_bounds(registry, link.target_pk)
+    keys = [
+        key
+        for key in keys
+        if column_holds(link.target_pk.type, key, stored=stored)
+        and column_holds(link.remote_fk.type, key)
+    ]
     target = registry.target_of(link.target_pk)
     column: ColumnElement[Any] | InstrumentedAttribute[Any]
     criterion: ColumnElement[bool]

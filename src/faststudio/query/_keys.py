@@ -10,10 +10,22 @@ import re
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from uuid import UUID
+
+from sqlalchemy import Enum, Float, Integer, Numeric, String
+from sqlalchemy.dialects import mysql
+from sqlalchemy.types import TypeEngine
+
+from faststudio.introspection._columns import base_type
+from faststudio.introspection._fields import int_range
 
 _ASCII_INT = re.compile(r"-?[0-9]{1,19}")
 _INT64 = (-(2**63), 2**63 - 1)
+#: MySQL and MariaDB integer types, which may be `UNSIGNED` (no driver needed).
+_MYSQL_INTEGERS = (mysql.TINYINT, mysql.SMALLINT, mysql.MEDIUMINT, mysql.INTEGER, mysql.BIGINT)
+#: Digits of the widest integer key, `BIGINT UNSIGNED` (2**64 - 1).
+_INT_DIGITS = 20
 
 
 def parse_int_key(raw: str, low: int | None, high: int | None) -> int:
@@ -62,6 +74,61 @@ def fits_numeric(value: Decimal, precision: int | None, scale: int | None) -> bo
         return max(fraction, integer) <= _MAX_UNCONSTRAINED_DIGITS
     places = scale or 0
     return fraction <= places and integer <= precision - places
+
+
+def _int_bounds(type_: Integer) -> tuple[int, int]:
+    """Return the portable range of an integer type; unsigned of the same width if `UNSIGNED`."""
+    low, high = int_range(type_)
+    if isinstance(type_, _MYSQL_INTEGERS) and type_.unsigned:
+        return 0, 2 * high + 1
+    return low, high
+
+
+def column_holds(
+    type_: TypeEngine[Any],
+    value: object,
+    *,
+    stored: tuple[int | None, int | None] | None = None,
+) -> bool:
+    """Whether a column of `type_` can hold `value` unchanged (#191).
+
+    A key column that cannot hold a value has no row with it, and binding the
+    value with the column's type would overflow in the driver (asyncpg binds
+    with the column's type) or fail on insert. Checked: an integer against an
+    integer type's portable range (the bounds of its field spec; for MySQL's
+    `UNSIGNED` types, the unsigned range of the same width) or a `Numeric`'s
+    digits; a decimal against a `Numeric`'s digits, or against an integer
+    type's range as a whole number; a string against a `String`'s length (an
+    `Enum` takes only its choices). `stored` is the `(precision, scale)` a
+    registered column stores, which on MySQL and MariaDB is `(10, 0)` for an
+    unconstrained `Numeric` (#179); without it the declared ones apply. Any
+    other pair holds: it is compared without overflow or rounding, or the
+    database refuses it.
+    """
+    if isinstance(value, bool):
+        return True
+    column_type = base_type(type_)
+    if isinstance(value, int | Decimal) and isinstance(column_type, Integer):
+        low, high = _int_bounds(column_type)
+        if isinstance(value, Decimal):
+            # A whole number of at most 20 digits first: `int()` of `1E+999999999`
+            # would build a billion-digit integer.
+            if not fits_numeric(value, _INT_DIGITS, 0):
+                return False
+            value = int(value)
+        return low <= value <= high
+    if (
+        isinstance(value, int | Decimal)
+        and isinstance(column_type, Numeric)
+        and not isinstance(column_type, Float)  # binary precision, no scale
+    ):
+        precision, scale = stored or (column_type.precision, column_type.scale)
+        number = value if isinstance(value, Decimal) else Decimal(value)
+        return fits_numeric(number, precision, scale)
+    if isinstance(value, str) and isinstance(column_type, String):
+        length = column_type.length
+        return isinstance(column_type, Enum) or length is None or len(value) <= length
+    return True
 
 
 _PK_PARSERS: dict[str, Callable[[str], object]] = {
