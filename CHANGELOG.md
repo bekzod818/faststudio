@@ -16,12 +16,13 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
   column is refused with `422 validation_error` (issue type `foreign_key`),
   like a missing key, without querying the target, for every key type, not
   only decimals (#181): an integer outside the target key's portable range
-  (16, 32 or 64 bits; the unsigned range of the same width for MySQL's
-  `UNSIGNED` types) or `Numeric` digits, a decimal that is not a whole
-  number within an integer key's range, or a string longer than the
-  target's `String(n)`. On PostgreSQL, a `BigInteger` foreign-key value
-  beyond int4 pointing at an `Integer` key (or beyond int2 at a
-  `SmallInteger` key) overflowed in the existence check: a `500`. A
+  (16, 32 or 64 bits; for MySQL's `SMALLINT`, `INT` and `BIGINT UNSIGNED`
+  the unsigned range of the same width) or `Numeric` digits, a decimal
+  that is not a whole number within an integer key's range, or a string
+  longer than the target's `String(n)`. On PostgreSQL, a `BigInteger`
+  foreign-key value beyond int4 pointing at an `Integer` key (or beyond
+  int2 at a `SmallInteger` key) overflowed in the existence check: a
+  `500`. A
   registered target's stored bounds apply, so on MySQL and MariaDB a value
   with a fraction for an unconstrained `Numeric()` key is refused the same
   way before any query. SQLite, which does not enforce these types, could
