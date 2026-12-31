@@ -98,7 +98,7 @@ amendment).
 - Path: 0.8.0 (released) ships the audit's fixes, `help_texts` and the
   deprecation machinery, with no deprecations; then 1.0.0rc1 and 1.0.0
 
-## v1.1 — Accessible, and safe to run in public (planned: [docs/plans/v1.1.md](docs/plans/v1.1.md))
+## v1.1 — Accessible, and safe to run in public (released; [docs/plans/v1.1.md](docs/plans/v1.1.md))
 
 - Accessibility to WCAG 2.2 AA: contrast tokens, page titles, focus on
   navigation, skip link, disabled selects, a conformance statement
@@ -107,9 +107,20 @@ amendment).
   *(ADR-0031)*
 - Relation, date, datetime and number range list filters *(ADR-0032)*
 - Localized labels for enum choices *(ADR-0033)*
-- Deferred to v1.2: actions with parameters (#139), galleries (#140),
-  dashboard widgets over adapted and related fields (#142), large-table
-  search (#150)
+- Patches 1.1.1 and 1.1.2: foreign-key and decimal fixes (#179–#181,
+  #191)
+
+## v1.2 — Keys that work, large tables, richer actions (proposed: [docs/plans/v1.2.md](docs/plans/v1.2.md))
+
+- Enum and Boolean primary keys that open, edit and pick (#175), and
+  MySQL `UNSIGNED` integer bounds in `/meta` (#197)
+- Search on large tables without a second full scan (#150) *(ADR)*
+- Higher upload-quota throughput (#184) *(ADR-0031 erratum)*
+- Parameters for actions (#139) *(ADR-0034)*
+- Several files per upload field, or batch uploads in related panels
+  (#140) *(ADR-0035)*
+- Dashboard widgets over adapted fields, and "top N" charts without
+  "Other" (#142) *(ADR-0036)*
 
 ## Post-1.0 (not planned)
 
