@@ -132,6 +132,9 @@ nav:
       - "ADR-0031: Controls for public deployments": adr/0031-public-deployment-controls.md
       - "ADR-0032: Relation and range list filters": adr/0032-relation-and-range-filters.md
       - "ADR-0033: Localized labels for enum choices": adr/0033-choice-labels.md
+      - "ADR-0034: Parameters for actions": adr/0034-action-parameters.md
+      - "ADR-0035: Several files per upload field": adr/0035-multiple-files-per-upload-field.md
+      - "ADR-0036: Dashboard widgets over adapted fields, and charts without Other": adr/0036-dashboard-adapted-fields-and-top-n.md
   - Plans:
       - "v0.2": plans/v0.2.md
       - "v0.3": plans/v0.3.md
@@ -141,3 +144,4 @@ nav:
       - "v0.7": plans/v0.7.md
       - "v1.0": plans/v1.0.md
       - "v1.1": plans/v1.1.md
+      - "v1.2": plans/v1.2.md
