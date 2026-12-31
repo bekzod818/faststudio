@@ -50,7 +50,10 @@ with scope on every joined model; this ADR leaves it out (Alternatives).
   - a sum beyond the column type's range is not passed to `to_wire`;
     it is an error (`500`, logged without the value), tested;
   - `avg` over an adapted field is `to_wire(SUM) / COUNT`, computed in
-    `Decimal`; `to_wire` never receives an average;
+    `Decimal`: the `to_wire` result is converted with `Decimal(str(...))`
+    before dividing by `COUNT`, and a result that does not convert is a
+    generic `500`, with the value not logged; `to_wire` never receives an
+    average;
   - `sum` of no rows passes the stored zero through `to_wire`.
 - The result then follows ADR-0024 §5's number rules for the adapter's
   `field_type`. Tests cover the empty set, the overflow case and all

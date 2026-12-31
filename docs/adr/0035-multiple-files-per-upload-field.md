@@ -55,6 +55,7 @@ per row (`ProductImage.image`), shown in a related panel (ADR-0021).
     possible (the child's upload field and the parent foreign key are
     writable);
   - every other required child field has a default.
+- `related_uploads` is added to `OPTION_NAMES` (ADR-0021 §1).
 
 #### B2. Behaviour
 
@@ -102,7 +103,9 @@ stored key format itself is unchanged (ADR-0029 §1.5).
 - **`ref` is opaque.** It is a truncated HMAC, with a key derived from
   the admin secret for this purpose, over `base_url`, the model's
   identity, the field, the record key and the file key. It is resolved
-  by recomputing it over the record's current list. A signed token
+  by recomputing it over the record's current list. The HMAC is
+  truncated to at least 128 bits, and `ref`s are compared in constant
+  time. A signed token
   (itsdangerous) would sign but not encrypt, so it would carry the key
   to the browser (ADR-0023 §4, T12).
 - **Write** (create and PATCH): field omitted is unchanged; otherwise a
@@ -140,9 +143,11 @@ row hidden from the admin that still holds the key.
 - **Uploads:** one token per file, through the existing route; the quota
   (ADR-0031 §4) counts each file.
 - **Audit:** changes are recorded as `{"added": [{"name": ...}],
-  "removed": [{"name": ...}]}`. This combines the many-to-many container
-  with the file `{"name": ...}` element; whether that is a new form under
-  ADR-0029 §1.5 is the architect's call when A is chosen.
+  "removed": [{"name": ...}]}`. This is a new `changes` value form,
+  produced only by list fields (`multiple=True`), so no existing field's
+  form changes; it is documented with the other stored forms and pinned
+  in `tests/stability` (ADR-0029 §1.5). The CHANGELOG lists it under
+  **Added**.
 - **Export:** names joined with `; `, with T11's formula escaping.
 - **Not allowed:** list fields in `search_fields`, `list_filter`,
   ordering; on models of an `AccountGuard` or a `PermissionSchema`.
