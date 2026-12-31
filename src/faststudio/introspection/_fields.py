@@ -190,7 +190,7 @@ def build_field_spec(
     required = is_required_column(column, siblings, managed=managed) and not readonly
     type_ = base_type(column.type)
     publish_default = not unsupported and not looks_sensitive(key)
-    min_value, max_value = _int_range(type_) if own_type == "integer" else (None, None)
+    min_value, max_value = int_range(type_) if own_type == "integer" else (None, None)
     precision, scale = (
         (type_.precision, type_.scale)
         if own_type == "decimal" and isinstance(type_, Numeric)
@@ -475,7 +475,8 @@ def _scalar_default(default: object, field_type: FieldType) -> JsonValue:
     return None
 
 
-def _int_range(type_: object) -> tuple[int, int]:
+def int_range(type_: object) -> tuple[int, int]:
+    """Return the portable range of an integer column type (the bounds of its field spec)."""
     for cls, low, high in _INT_RANGES:
         if isinstance(type_, cls):
             return low, high

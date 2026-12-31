@@ -196,13 +196,16 @@ created, edited and deleted through the child model's own routes, with
   visible string/text field (`list_display` first), falling back to its
   primary key (also used when the value is empty); `__str__` is never used.
   Labels are at most 200 characters. With inheritance, only rows of the
-  registered target class are labelled.
+  registered target class are labelled. A stored value the target's key
+  column cannot hold (written outside the admin, with no database foreign
+  key) is not looked up, as no target row can have it (#191).
 - **Many-to-many fields** (`ModelAdmin.many_to_many`, ADR-0010) appear only
   when retrieving one record:
   - `data[field]` is the list of linked target keys in key order, in the same
     wire form as foreign keys;
   - `many_labels[field]` maps each key (as a string) to its label, which falls
-    back to the key when the target model is not registered;
+    back to the key when the target model is not registered or has no row
+    for it;
   - at most `max_items` keys are returned. When more links exist, the field
     is listed in `truncated` and is read-only for that record.
 
@@ -588,11 +591,15 @@ for create without view; see Authorization).
     Integers beyond ±(2^53 − 1) are *read* as strings (see Rows), so saving
     such a JSON value from the UI stores them as strings.
 - **Foreign keys:** a non-null value must reference an existing row, else
-  `422` with `type: "foreign_key"`. A decimal value that fits the
-  foreign-key column but not the target's key column (more fraction digits
-  than the target's scale, or more integer digits than its precision
-  allows) gets the same `422`, without querying the target, as it cannot equal a
-  stored key (#181). When the target model has
+  `422` with `type: "foreign_key"`. A value that fits the foreign-key
+  column but not the target's key column gets the same `422`, without
+  querying the target, as it cannot equal a stored key: a decimal with more
+  fraction digits than the target's scale or more integer digits than its
+  precision allows (#181), an integer outside the target's portable integer
+  range (16, 32 or 64 bits, as for `min_value`/`max_value`) or `Numeric`
+  digits, or a string longer than the target's `String(n)` (#191). A
+  registered target's unconstrained `Numeric()` key counts as the
+  `DECIMAL(10,0)` that MySQL and MariaDB store (#179). When the target model has
   `visible_rows`, a new or changed value must also be a row the admin may see
   (same `422`); sending back the stored value is never refused for that.
 - **Delete:** refused with `409` while an ORM `relationship()` the delete
@@ -626,7 +633,9 @@ for create without view; see Authorization).
   Links to targets the admin may not see (`visible_rows`) are kept. It is
   refused with `422` when:
   - a key does not exist, or a key the write adds is outside the target's
-    `visible_rows` (`type: "foreign_key"`);
+    `visible_rows` (`type: "foreign_key"`). So is a key the association
+    table's column cannot hold (an integer outside its portable range, a
+    string longer than its `String(n)`), without inserting it (#191);
   - a key is repeated (`value_error`) or has the wrong type;
   - there are more than `max_items` keys (`too_long`);
   - the record already has more links than `max_items` (`truncated`);

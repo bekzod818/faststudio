@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faststudio._i18n import translate
 from faststudio.api._scope import Scope
-from faststudio.api._serialize import encode_pk, encode_value, format_label
+from faststudio.api._serialize import encode_pk, encode_value, format_label, queryable_keys
 from faststudio.introspection._fields import JsonValue
 from faststudio.introspection._many import ManyToManyField
 from faststudio.query._list import label_statement
@@ -73,7 +73,8 @@ async def many_values(
         target = registry.target_of(many.link.target_pk)
         if target is not None and target.identity in visible:
             criterion = await scope.where(target)
-            for chunk in chunks(keys):
+            # A stored key the target cannot hold keeps itself as its label (#191).
+            for chunk in chunks(queryable_keys(target, keys)):
                 rows = await session.execute(label_statement(target, chunk, criterion))
                 for key, label in rows.all():
                     labels[encode_pk(key)] = format_label(key, label)

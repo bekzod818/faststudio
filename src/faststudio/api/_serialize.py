@@ -6,7 +6,7 @@ import enum
 import logging
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -17,7 +17,7 @@ from faststudio._files import is_key, name_of
 from faststudio.api.errors import ApiError
 from faststudio.introspection._fields import FieldSpec, JsonValue, decimal_text, is_plain_json
 from faststudio.introspection._types import FieldType
-from faststudio.query._keys import fits_numeric, parse_key
+from faststudio.query._keys import fits_numeric, holds, parse_key
 from faststudio.query._list import label_statement
 from faststudio.query._many import chunks
 from faststudio.registry import RegisteredModel, Registry
@@ -239,6 +239,28 @@ def _canonical_part(value: object, part: str) -> bool:
     return isinstance(value, Decimal) and _escape_part(str(value)) == part
 
 
+def stored_key_bounds(target: RegisteredModel) -> tuple[int | None, int | None] | None:
+    """Return the `(precision, scale)` a decimal key column of `target` stores (#179).
+
+    `(10, 0)` for an unconstrained `Numeric` on MySQL and MariaDB; None for
+    a key of any other type (its column type alone says what it holds).
+    """
+    spec = target.field_specs[target.pk_field]
+    field_type = spec.relation.value_type if spec.relation is not None else spec.type
+    return (spec.stored_precision, spec.stored_scale) if field_type == "decimal" else None
+
+
+def queryable_keys(target: RegisteredModel, keys: Iterable[object]) -> list[object]:
+    """Return the `keys` the target's key column can hold, in a stable order (#191).
+
+    Only these are bound in a query on the target: any other key has no row
+    there, and binding it with the column's type would overflow in the driver.
+    """
+    column = target.fields[target.pk_field]
+    stored = stored_key_bounds(target)
+    return sorted((key for key in keys if holds(column.type, key, stored=stored)), key=repr)
+
+
 def format_label(pk: object, label: object) -> str:
     """Display label of a related record: its label value, or its key when empty."""
     if label is None or label == "":
@@ -262,7 +284,9 @@ async def relation_labels(
 
     Targets outside `visible` (models the admin may not view) are labelled with
     the key itself and never queried (A1); so are target rows outside the
-    admin's visibility (ADR-0014).
+    admin's visibility (ADR-0014). A stored value the target key column cannot
+    hold (written outside the admin) is never queried either: it has no
+    target row, and binding it would overflow in the driver (#191).
     """
     labels: list[dict[str, str]] = [{} for _ in rows]
     for name in fields:
@@ -276,7 +300,7 @@ async def relation_labels(
                 if value is not None:
                     labels[index][name] = encode_pk(value)
             continue
-        values = sorted({getattr(row, name) for row in rows} - {None}, key=repr)
+        values = queryable_keys(target, {getattr(row, name) for row in rows} - {None})
         criterion = await scope.criterion(target)
         where = await scope.where(target)
         by_pk: dict[object, str] = {}
