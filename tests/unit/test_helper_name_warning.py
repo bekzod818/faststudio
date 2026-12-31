@@ -314,4 +314,4 @@ def test_the_compat_snapshot_admins_do_not_warn(
 
 
 def test_the_compat_snapshots_are_all_checked() -> None:
-    assert len(_COMPAT_APPS) == 8
+    assert len(_COMPAT_APPS) == 9
