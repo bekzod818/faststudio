@@ -10,6 +10,17 @@ stability promise and the deprecation policy in `docs/stability.md` apply.
 
 ## [Unreleased]
 
+### Tests
+
+- A v1.1.2 compat snapshot (`tests/compat/v1_1_2/`) runs the v1.1.2 README
+  quickstart, with no warning, and `examples/basic` as released: localized
+  enum choice labels with unchanged wire values, and relation and range
+  list filters (in lists, the choices endpoint and exports). It also runs
+  that example with the 1.1 options the README documents switched on:
+  `login_notice`, a protected account (`409 protected_account`), write and
+  export rate limits (`429 rate_limited` with `Retry-After`) and an upload
+  quota (`507 storage_full`).
+
 ## [1.1.2] - 2026-12-31
 
 ### Fixed

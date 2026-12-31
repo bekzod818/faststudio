@@ -16,3 +16,5 @@ tests/compat/v0_7_1/** -text
 tests/compat/v0_8_0/** -text
 # Frozen v1.0.1 snapshot: hashed byte-for-byte (tests/compat/v1_0_1/SNAPSHOT.md).
 tests/compat/v1_0_1/** -text
+# Frozen v1.1.2 snapshot: hashed byte-for-byte (tests/compat/v1_1_2/SNAPSHOT.md).
+tests/compat/v1_1_2/** -text
