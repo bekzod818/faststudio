@@ -105,9 +105,8 @@ stored key format itself is unchanged (ADR-0029 §1.5).
   identity, the field, the record key and the file key. It is resolved
   by recomputing it over the record's current list. The HMAC is
   truncated to at least 128 bits, and `ref`s are compared in constant
-  time. A signed token
-  (itsdangerous) would sign but not encrypt, so it would carry the key
-  to the browser (ADR-0023 §4, T12).
+  time. A signed token (itsdangerous) would sign but not encrypt, so it
+  would carry the key to the browser (ADR-0023 §4, T12).
 - **Write** (create and PATCH): field omitted is unchanged; otherwise a
   list of items, each an upload token (a new file) or a `ref` (a kept
   file). The list replaces the stored list in the given order. A `ref`

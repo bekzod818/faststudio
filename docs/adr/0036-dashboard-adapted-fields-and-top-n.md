@@ -53,7 +53,8 @@ with scope on every joined model; this ADR leaves it out (Alternatives).
     `Decimal`: the `to_wire` result is converted with `Decimal(str(...))`
     before dividing by `COUNT`, and a result that does not convert is a
     generic `500`, with the value not logged; `to_wire` never receives an
-    average;
+    average. `avg` of no rows is `null`, as for any column (ADR-0024 §5);
+    `to_wire` is not called;
   - `sum` of no rows passes the stored zero through `to_wire`.
 - The result then follows ADR-0024 §5's number rules for the adapter's
   `field_type`. Tests cover the empty set, the overflow case and all
