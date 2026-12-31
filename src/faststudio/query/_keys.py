@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Enum, Float, Integer, Numeric, String
+from sqlalchemy.dialects import mysql
 from sqlalchemy.types import TypeEngine
 
 from faststudio.introspection._columns import base_type
@@ -21,6 +22,8 @@ from faststudio.introspection._fields import int_range
 
 _ASCII_INT = re.compile(r"-?[0-9]{1,19}")
 _INT64 = (-(2**63), 2**63 - 1)
+#: MySQL and MariaDB integer types, which may be `UNSIGNED` (no driver needed).
+_MYSQL_INTEGERS = (mysql.TINYINT, mysql.SMALLINT, mysql.MEDIUMINT, mysql.INTEGER, mysql.BIGINT)
 #: Digits of the widest integer key, `BIGINT UNSIGNED` (2**64 - 1).
 _INT_DIGITS = 20
 
@@ -76,7 +79,7 @@ def fits_numeric(value: Decimal, precision: int | None, scale: int | None) -> bo
 def _int_bounds(type_: Integer) -> tuple[int, int]:
     """Return the portable range of an integer type; unsigned of the same width if `UNSIGNED`."""
     low, high = int_range(type_)
-    if getattr(type_, "unsigned", False) is True:  # MySQL and MariaDB integer types
+    if isinstance(type_, _MYSQL_INTEGERS) and type_.unsigned:
         return 0, 2 * high + 1
     return low, high
 
