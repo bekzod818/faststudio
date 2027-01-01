@@ -282,7 +282,10 @@ gets its own codec:
   (still parsed with the target's key type, ADR-0032 erratum);
 - the keys of `Row.many_labels`, which then match the many-to-many values
   (already encoded with `encode_value`: member names, JSON booleans);
-- the key fallback of relation labels and of dashboard group labels.
+- the key fallback of relation labels and of dashboard group labels,
+  used only when no label is found. A dashboard point's `key` does not
+  change: it is a field value, encoded with `encode_value` (member names),
+  as `tests/compat/test_v1_1_2.py` pins ("Products by status").
 
 **3. Foreign-key and many-to-many values are unchanged.** They are field
 values, not key strings: an Enum foreign key is written and returned as
@@ -301,7 +304,8 @@ type:
 - for an Enum, the member names with the labels of `enum_choices`.
   `choice_labels` still refuses an Enum foreign key (ADR-0033 erratum);
 - for a Boolean, `true` and `false`, labelled from the server's message
-  catalogs.
+  catalogs. Their new `en`, `ru` and `uz` catalog keys land in the same
+  code PR.
 
 A filter value must be one of these choices, or `null` on a nullable
 column; anything else, the 1.1 text included, is `400 invalid_query`. An
@@ -319,44 +323,75 @@ values FastStudio writes. Events written before 1.2 carry the key as
 §6 and `encode_pk` wrote it, so:
 
 - **Writing.** An audit event's `key` keeps the 1.1 form. For an Enum
-  part it is `str(member)` (for a string Enum, the string); for a Boolean
-  part it is `True` or `False`. Every other part is written as before.
-  A composite key escapes each part and joins the parts with `,`, as §6
-  says. The mapping lives in one private helper in `api/_audit.py`. It
-  is the only place that still encodes with `str()`, and it sees the key
-  value, not the canonical text, so it needs no reverse lookup. Events
-  written by 1.1 and by 1.2 for the same row therefore carry the same
-  key, and stored events are never rewritten.
+  part it is the member's 1.1 text (for a string Enum, the string); for a
+  Boolean part it is `True` or `False`. Every other part is written as
+  before. A composite key escapes each part and joins the parts with `,`,
+  as §6 says.
+  - **One table per column, built at `register()`.** For each Enum key
+    column, `register()` builds a member → text table, each text computed
+    with `str(member)`, never `format()` or an f-string: the `format()`
+    of mixed-in enums changed in Python 3.12, while `str()` gives the 1.1
+    text on every supported Python (3.11–3.14).
+  - The writer, one private helper in `api/_audit.py`, looks the member
+    up in that table and never calls `str()` at request time, so a
+    `__str__` changed after `register()` changes nothing. It sees the key
+    value, not the canonical text, so it needs no reverse lookup.
+  - A member that is not in the table (for example, an enum class
+    extended after `register()`) fails closed: the event's key is stored
+    as `NULL`, as for a key longer than the audit column.
+
+  Events written by 1.1 and by 1.2 for the same row therefore carry the
+  same key, and stored events are never rewritten.
 - **Matching (`visible_events`).** For a model whose `visible_rows`
   scopes it, the SQL wire form from §6 gets two more part types. 1.1
   hid the events of these models from scoped admins (fail closed, §6 and
-  ADR-0016 §11); 1.2 shows the events of rows in scope:
+  ADR-0016 §11); 1.2 shows the events of rows in scope. This **widens
+  T10 visibility from fail-closed to scope-exact for Enum and Boolean
+  keys** (ADR-0016 §11), following the maintainer's option (a). Before
+  any of this code merges, the security tests prove both directions on
+  SQLite, PostgreSQL and MySQL: events of in-scope rows are visible and
+  events of out-of-scope rows are hidden.
   - an Enum part is a `CASE` on the key column with one branch per
-    member. The member is bound through the column's own Enum type
-    (native enums, `values_callable` and `TypeDecorator`s bind as
-    writes do), and the result is the member's stored text, with the
-    §2 escapes applied in Python for a composite part. A stored value
-    that is not a member gives `NULL`, which matches no event;
+    member, taking its text from the `register()` table. The member is
+    bound through the column's own Enum type (native enums,
+    `values_callable` and `TypeDecorator`s bind as writes do), and the
+    result is the member's stored text, with the §2 escapes applied in
+    Python for a composite part. A stored value that is not a member
+    gives `NULL`, which matches no event. On MySQL and MariaDB the
+    comparison uses a binary collation (`BINARY col`, or
+    `col COLLATE <binary collation>`), so a stored non-member such as
+    `gold` or `GOLD ` gives `NULL` exactly, not the text of `GOLD`;
   - a Boolean part is
     `CASE WHEN col = true THEN 'True' WHEN col = false THEN 'False' END`.
     A MySQL `TINYINT(1)` holding `2` gives `NULL`, so that row's events
     stay hidden and it cannot make the events of the row holding `1`
-    visible;
+    visible. No admin write path can produce an event for a row whose
+    stored Boolean is not 0 or 1: §1 makes such rows unaddressable, and
+    URL, action and `parent` keys parse `true` and bind `1`. A later
+    feature that writes events from loaded rows (cascades, bulk changes)
+    must check this again;
   - the result goes through `_BinaryKey` per part and for the whole key,
     as today. Every literal is a bound parameter; no SQL text is built
     from member names or from input.
-- **Fail closed.** If two members of an Enum key column have the same
-  `str()`, for example through a custom `__str__`, their 1.1 events
-  cannot be told apart. The model's events then stay hidden from scoped
-  admins, as in 1.1, and `register()` logs a warning naming the model and
-  the column. The texts are computed once, at `register()`, so a
-  `__str__` cannot change them at request time. A key longer than the
-  audit column is stored as `NULL`, as today (`contrib.audit`).
+- **Fail closed.** The model's events stay hidden from scoped admins,
+  as in 1.1, and `register()` logs a warning naming the model and the
+  column, when building the table for an Enum key column finds:
+  - two members with the same `str()`, for example through a custom
+    `__str__`, so their 1.1 events cannot be told apart;
+  - a `__str__` that raises, or that returns something other than a
+    `str`.
+
+  The texts are computed once, at `register()`, so a `__str__` cannot
+  change them at request time. A key longer than the audit column is
+  stored as `NULL`, as today (`contrib.audit`).
 - **What the audit list shows.** The `key` column shows the stored form
   (`Medal.GOLD`, `7,True`), in old and new events alike. Search on `key`
   is unchanged. docs/auth.md ("Audit log") gives the canonical-to-stored
   mapping for Enum and Boolean keys, and says why the audit key differs
-  from `Row.pk` for these types.
+  from `Row.pk` for these types. Showing the canonical key next to the
+  stored one is decided against for 1.2: it would add a response field
+  or change what `key` means, and the mapping table suffices. It can be
+  added later, additively, if asked for.
 - **Rejected:** (b) writing the canonical form and matching both forms,
   because the same row would have two keys in the log and SIEM rules
   would need both; (c) writing the canonical form and documenting the
@@ -392,12 +427,24 @@ disagree again.
 | `Integer`, `mysql.INTEGER` | −2³¹ … 2³¹−1 | 0 … 2³²−1 |
 | `BigInteger`, `mysql.BIGINT` | −2⁶³ … 2⁶³−1 | 0 … 2⁶⁴−1 |
 
-- `UNSIGNED` is read only from the `sqlalchemy.dialects.mysql` integer
-  types (`unsigned=True`). The declared type decides on every dialect,
-  as #191's key check does in 1.1.2, so `/meta` does not depend on the
-  engine. A generic `Integer` (or `Integer().with_variant(...)`) mapped
-  onto an `INT UNSIGNED` column stays signed. The docs say so, and tell
-  hosts to declare the MySQL type to get the unsigned range.
+`mysql.INT` is an alias of `mysql.INTEGER`.
+
+- `UNSIGNED` is read from the type the column has on the database the
+  model is bound to, as #179 determines it at `register()`: the declared
+  type's variant for that dialect (`with_variant`), else the declared
+  type. `unsigned=True` counts only on a `sqlalchemy.dialects.mysql`
+  integer type resolved for MySQL or MariaDB.
+  - So `BigInteger().with_variant(mysql.BIGINT(unsigned=True), "mysql")`
+    is unsigned on MySQL and signed elsewhere.
+  - A `mysql.INTEGER(unsigned=True)` used on another database is checked
+    as the signed integer that database creates.
+  - When FastStudio cannot tell the database, the declared type decides,
+    and the #179 startup warning names the model.
+  - A generic `Integer` mapped onto an `INT UNSIGNED` column, with no
+    MySQL variant, stays signed. The docs say so, and tell hosts to
+    declare the MySQL type, directly or through `with_variant`, to get
+    the unsigned range.
+  - `column_holds` uses the same resolution.
 - `TINYINT` and `MEDIUMINT` get their exact ranges. In 1.1.2 they count
   as 32-bit.
 - `/meta` publishes bounds only within ±(2⁵³−1), as today. For
@@ -421,13 +468,16 @@ disagree again.
   MySQL: a write was `422` with issue type `database`, or was silently
   clamped under a non-strict `sql_mode`. This is stricter than 1.1.2's
   32-bit fallback, and the upgrading note says so.
+- A MySQL unsigned type used on another database (a misuse): in 1.1.2,
+  `column_holds` took the unsigned range from the declared type, so a key
+  above the signed maximum could reach that database's driver and fail
+  there. From 1.2 it is checked against the signed range and refused
+  before any SQL (`404`, or `422 foreign_key`). This tightening affects
+  only that misuse.
 
-**11. Known limitation.** A column declared with an unsigned MySQL type
-and used on another database is unsigned only by declaration.
-SQLAlchemy creates it there as a signed `INTEGER`, so a key above the
-signed maximum can reach the driver and fail there. This happens
-already in 1.1.2's key check. The docs say to use the MySQL types only
-on MySQL and MariaDB.
+**11. When the database cannot be determined.** The declared type
+decides, and the #179 startup warning names the model, as for the stored
+bounds of an unconstrained `Numeric`.
 
 #### C. Upgrading notes (1.1 → 1.2)
 
@@ -443,7 +493,8 @@ on MySQL and MariaDB.
   type's values and accepts them.
 - MySQL and MariaDB: `/meta` bounds, URL keys and write validation of
   `TINYINT`, `MEDIUMINT` and any `UNSIGNED` column declared with the
-  MySQL types change as §10 says. A generic `Integer` stays signed.
+  MySQL types, directly or through `with_variant`, change as §10 says.
+  A generic `Integer` with no MySQL variant stays signed.
 
 #### D. Threat model rows (updated in the M84 PR)
 
@@ -456,11 +507,18 @@ on MySQL and MariaDB.
   - the `TINYINT`/`MEDIUMINT` wording ("which only lets MySQL compare
     exactly") is tightened (#197 item 4).
 - **T10 audit:**
-  - keys keep the 1.1 stored form;
-  - scoped visibility maps members and booleans to that form in SQL with
-    bound literals;
-  - an ambiguous `str()`, a value that is not a member and a non-0/1
-    Boolean fail closed.
+  - keys keep the 1.1 stored form, from a member → text table built at
+    `register()` with `str(member)`; a member not in the table is
+    stored as a `NULL` key;
+  - visibility widens from fail-closed to scope-exact for Enum and
+    Boolean keys (ADR-0016 §11, option (a)): scoped visibility maps
+    members and booleans to that form in SQL with bound literals, using
+    a binary collation for Enum parts on MySQL and MariaDB;
+  - fail closed: an ambiguous `str()`, a `__str__` that raises or
+    returns a non-`str`, a stored value that is not a member, and a
+    non-0/1 Boolean;
+  - no admin write path produces an event for a row whose stored Boolean
+    is not 0 or 1.
 
 #### E. Tests (M84 acceptance)
 
@@ -488,11 +546,22 @@ on MySQL and MariaDB.
 - **Audit** (in `tests/integration/security`, a protected path):
   - new events carry the 1.1 form for every Enum kind, for Booleans and
     for composite keys;
+  - the 1.1-form test runs on every Python in the CI matrix. It pins
+    `str()` for a plain `Enum`, a `(str, Enum)` mix-in, `StrEnum`,
+    `IntEnum` and a custom `__str__`;
   - events seeded in the 1.1 form and events written by 1.2 are both
-    visible to a scoped admin when the row is in scope and both hidden
-    when it is not;
-  - the fail-closed cases: a non-injective `__str__` (with the log
-    line), a stored non-member, and a MySQL Boolean stored as `2`;
+    visible to a scoped admin when the row is in scope, and both hidden
+    when it is not, on SQLite, PostgreSQL and MySQL;
+  - a `__str__` changed after `register()`: the event key is still the
+    register-time text, and the event stays hidden when its row is out
+    of scope;
+  - the fail-closed cases:
+    - a non-injective `__str__`, and a `__str__` that raises or returns a
+      non-`str`, each with the log line;
+    - a member missing from the table, stored as a `NULL` key;
+    - a stored non-member, including a MySQL test with a stored `gold`
+      non-member (binary collation);
+    - a MySQL Boolean stored as `2`;
   - the existing "SQL form equals the Python codec" test is extended to
     Enum and Boolean parts on all three dialects.
 - **SPA:**
@@ -506,7 +575,12 @@ on MySQL and MariaDB.
   - writes at and past each bound;
   - the foreign-key and many-to-many key check;
   - relation filter values;
-  - a generic `Integer` on an `INT UNSIGNED` column stays signed.
+  - a generic `Integer` on an `INT UNSIGNED` column stays signed;
+  - `with_variant(mysql.…(unsigned=True), "mysql")` is unsigned on MySQL,
+    and the same model is signed on SQLite and PostgreSQL;
+  - a MySQL unsigned type used on PostgreSQL: a key above the signed
+    maximum is refused before any SQL (`404`, or `422 foreign_key`),
+    never a `500`.
 
   `int_range` also gets unit tests that need no database.
 - **Gates.** The v0.1.0–v1.1.2 compat snapshots and the stability pins
