@@ -419,7 +419,7 @@ disagree again.
 
 **9. The ranges.** By the column's base type:
 
-| Declared type | Signed | `unsigned=True` |
+| Type (resolved for the bound database) | Signed | `unsigned=True` |
 |---|---|---|
 | `mysql.TINYINT` | −2⁷ … 2⁷−1 | 0 … 2⁸−1 |
 | `SmallInteger`, `mysql.SMALLINT` | −2¹⁵ … 2¹⁵−1 | 0 … 2¹⁶−1 |
@@ -438,8 +438,11 @@ disagree again.
     is unsigned on MySQL and signed elsewhere.
   - A `mysql.INTEGER(unsigned=True)` used on another database is checked
     as the signed integer that database creates.
-  - When FastStudio cannot tell the database, the declared type decides,
-    and the #179 startup warning names the model.
+  - When FastStudio cannot tell the database, the declared type decides.
+    The #179 startup warning names the model only if one of its integer
+    columns declares a MySQL integer type with `unsigned=True`, directly
+    or as a `with_variant` variant; a column with generic types only gets
+    no warning, since its range is the same on every database.
   - A generic `Integer` mapped onto an `INT UNSIGNED` column, with no
     MySQL variant, stays signed. The docs say so, and tell hosts to
     declare the MySQL type, directly or through `with_variant`, to get
@@ -476,8 +479,9 @@ disagree again.
   only that misuse.
 
 **11. When the database cannot be determined.** The declared type
-decides, and the #179 startup warning names the model, as for the stored
-bounds of an unconstrained `Numeric`.
+decides, and the #179 startup warning fires only as §9 says: for a model
+with an integer column that declares a MySQL integer type with
+`unsigned=True`, directly or as a `with_variant` variant.
 
 #### C. Upgrading notes (1.1 → 1.2)
 
@@ -580,7 +584,9 @@ bounds of an unconstrained `Numeric`.
     and the same model is signed on SQLite and PostgreSQL;
   - a MySQL unsigned type used on PostgreSQL: a key above the signed
     maximum is refused before any SQL (`404`, or `422 foreign_key`),
-    never a `500`.
+    never a `500`;
+  - a session maker without a bind and generic integer types only: no
+    FastStudio log record.
 
   `int_range` also gets unit tests that need no database.
 - **Gates.** The v0.1.0–v1.1.2 compat snapshots and the stability pins
